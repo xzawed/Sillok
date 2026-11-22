@@ -2,6 +2,8 @@
 name = "sillok"
 version = "0.0.1"
 description = "Git에는 현재 진실만, Postgres에는 사건 원장만 — 저장 위치를 강제하는 지식 원장"
+# D72: 패키지 메타데이터의 라이선스. 조문 정본은 루트 LICENSE, 저작권 표시는 NOTICE.
+license = "Apache-2.0"
 # D18: CPython 3.12 고정. 범위를 두지 않는다.
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -183,4 +183,5 @@ DECIDED: unknown keys -> VALIDATION on both faces; filters stripped, enums check
 DECIDED: ingest reads through the D36 walk (no O_NOFOLLOW -> failed); .md FIFO/socket/device -> skipped not-regular;
          unstorable .md name -> failed in sort order (D70)
 DECIDED: kb_documents.rules_version + RULES_VERSION: same hash but older rules -> re-chunk, indexed_at kept (D71)
+DECIDED: license = Apache-2.0; copyright notice Copyright 2026 xzawed (D72 amends D27)
 ```

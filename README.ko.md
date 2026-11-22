@@ -11,7 +11,7 @@
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![uv](https://img.shields.io/badge/uv-managed-DE5FE9?logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-000000?logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
 공개된 개인 도구입니다 — 지원도, 하위호환 약속도 없습니다.
 
@@ -388,7 +388,7 @@ docker compose -p other-repo \
 
 ## 라이선스
 
-[MIT](LICENSE).
+[Apache-2.0](LICENSE).
 
 공개돼 있지만 **개인 도구**입니다.
 기여 절차도, 이슈 템플릿도, 하위호환 약속도 없습니다.

@@ -11,7 +11,7 @@ The agent gets a few rows, not the files.**
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![uv](https://img.shields.io/badge/uv-managed-DE5FE9?logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-000000?logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
 A personal tool that happens to be public — no support, no compatibility promise.
 
@@ -388,7 +388,7 @@ The runbook blocks then follow that stack — see [docs/operations.md](docs/oper
 
 ## License
 
-[MIT](LICENSE).
+[Apache-2.0](LICENSE).
 
 This is a **personal tool** that happens to be public. There is no contribution process,
 no issue template, and no backward-compatibility promise.
