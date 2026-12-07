@@ -506,46 +506,89 @@ def test_methods_v1_does_not_make_are_not_found(era, method):
     assert body["error"]["code"] == METHOD_NOT_FOUND, body
 
 
-@pytest.mark.parametrize("method", ["resources/read", "prompts/get"])
-@pytest.mark.parametrize("era", ERAS)
-def test_request_state_is_checked_before_the_missing_method(client, era, method):
-    """SDK 의 `requestState` 검사는 처리기를 찾기 전에 선다 (D73 이 적은 예외, 적대 리뷰 실측).
+# --- SDK 가 처리기보다 먼저 서는 검사 (D73) ----------------------------------
+#
+# D73 이 잠그는 것은 **처리기가 없다** 이지 오류 번호가 아니다. 그래도 문서가 적은 앞단 검사는 하나하나 잠근다 —
+# 문서가 "전부 Method not found" 라고 적었다가 리뷰 세 판에 차례로 뒤집혔다. SDK 를 올려 순서가 바뀌면 여기서 운다.
+# 이 검사들은 허용 목록을 재지 않는다(처리기를 되살려도 같은 오류다). 허용 목록은 위의 갈래들이 잰다.
 
-    처리기가 없다는 사실은 그대로다 — 결과가 아니라 오류이고, 같은 요청에서 그 필드만 빼면 `Method not found` 다.
-    """
-    params = dict(NOT_SERVED[method], requestState="garbage")
+# 처리기를 찾기 전에 SDK 가 `requestState` 를 보는 메서드. 셋째는 우리가 섬기는 도구다.
+_STATE_CARRIERS = {
+    "resources/read": NOT_SERVED["resources/read"],
+    "prompts/get": NOT_SERVED["prompts/get"],
+    "tools/call": {"name": "kb_status", "arguments": {"project": "sillok"}},
+}
+
+
+@pytest.mark.parametrize("method", sorted(_STATE_CARRIERS))
+@pytest.mark.parametrize("era", ERAS)
+def test_request_state_is_checked_before_any_handler(client, era, method):
+    """틀린 `requestState` 는 처리기 전에 `-32602` 다. 같은 요청에서 그 필드만 빼면
+    없는 둘은 `Method not found`(위), `tools/call` 은 봉투다(위)."""
+    params = dict(_STATE_CARRIERS[method], requestState="garbage")
     response = mcpwire.post(client, method, params, era)
     assert response.status_code == (200 if era == HANDSHAKE else 400)
     body = response.json()
     assert "result" not in body
+    assert body["error"] == {
+        "code": -32602,
+        "message": "Invalid or expired requestState",
+        "data": {"reason": "invalid_request_state"},
+    }
+
+
+@pytest.mark.parametrize("method", ["resources/read", "prompts/get"])
+@pytest.mark.parametrize("era", ERAS)
+def test_parameter_shape_is_checked_before_the_missing_method(client, era, method):
+    """명세의 메서드는 처리기가 없어도 매개변수 모양부터 본다 (SDK 러너의 `Pinned compat`)."""
+    response = mcpwire.post(client, method, {}, era)
+    assert response.status_code == (200 if era == HANDSHAKE else 400)
+    body = response.json()
+    assert "result" not in body
     assert body["error"]["code"] == -32602
-    assert body["error"]["message"] == "Invalid or expired requestState"
+    assert body["error"]["message"] == "Invalid request parameters"
 
 
-# (세대, 메서드, Accept) → 기대 상태. 2026-07-28 의 406 은 본문이 없다 — 핸드셰이크 세대의 406 은 JSON-RPC 본문이 있다.
+# (메서드, Accept) → 2026-07-28 의 기대 상태. 그 세대의 406 은 본문이 없다.
 _ACCEPT_CASES = [
-    (MODERN, "subscriptions/listen", "application/json", 406),
-    (MODERN, "tools/list", "text/event-stream", 406),
-    (MODERN, "tools/list", "application/json", 200),  # 대조군: 같은 세대가 맞는 Accept 로는 답한다
+    ("subscriptions/listen", "application/json", 406),
+    ("subscriptions/listen", "text/event-stream", 406),  # listen 은 둘 다 받아야 한다
+    ("tools/list", "text/event-stream", 406),
+    ("tools/list", "application/json", 200),  # 대조군: 같은 세대가 맞는 Accept 로는 답한다
 ]
 
 
-@pytest.mark.parametrize(("era", "method", "accept", "expected"), _ACCEPT_CASES)
-def test_a_failed_accept_is_a_bodyless_406_on_the_modern_era(era, method, accept, expected):
-    """`Accept` 협상은 SDK 의 것이고 처리기보다 앞이다 (D73). 스트림이 열리지 않는 것도 여기서 본다."""
+@pytest.mark.parametrize(("method", "accept", "expected"), _ACCEPT_CASES)
+def test_a_failed_accept_is_a_bodyless_406_on_the_modern_era(method, accept, expected):
+    """`Accept` 협상은 SDK 전송층의 것이고 처리기보다 앞이다 (D73).
+
+    ASGI 로 직접 부르는 것은 시간 제한 때문이다 — 고장이 나면 이 요청이 스트림을 열 수 있다.
+    """
     app = api.create_app(_config())
     params = NOT_SERVED.get(method, {})
 
     async def once():
         async with app.router.lifespan_context(app):
-            return await _asgi_post(app, method, params, era, accept=accept)
+            return await _asgi_post(app, method, params, MODERN, accept=accept)
 
     status, body = anyio.run(once)
     assert status == expected, body
     if expected == 406:
         assert body is None
     else:
-        mcpwire.assert_era(body["result"], era)
+        mcpwire.assert_era(body["result"], MODERN)
+
+
+@pytest.mark.parametrize("era", ERAS)
+def test_a_wrong_content_type_is_plain_400_on_both_eras(client, era):
+    """`/mcp` 의 미디어 타입은 SDK 전송층이 본다 — 봉투가 아닌 평문 400 이다 (D67 이 적은 그대로, D73 이 두 세대로 잰다)."""
+    wire = mcpwire.headers("tools/list", {}, era)
+    mcpwire.result(mcpwire.post(client, "tools/list", {}, era, headers=wire), era)  # 대조군
+
+    wire["Content-Type"] = "text/plain"
+    response = mcpwire.post(client, "tools/list", {}, era, headers=wire)
+    assert response.status_code == 400
+    assert response.text == "Invalid Content-Type header"
 
 
 def test_ping_stays_on_the_handshake_era(client):
@@ -754,3 +797,13 @@ def test_stdio_fixes_the_era_on_the_first_request():
 
     no_handshake = _stdio({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
     assert "result" not in no_handshake[1] and "error" in no_handshake[1]
+
+
+def test_stdio_answers_ping_before_initialize():
+    """stdio 의 핸드셰이크 세대는 `initialize` 가 먼저다 — `ping` 만 그 전에 답한다 (D73)."""
+    replies = _stdio(
+        {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    )
+    assert replies[1]["result"] == {}
+    assert replies[2]["error"]["code"] == -32602
