@@ -474,5 +474,5 @@ K–O절과 같은 감사(F009·F010)를 고치려고 `/mcp` 를 **다른 프로
 - SDK 가 다음 세대를 데려오면 누가 아는가
 
 → **D73.** 두 세대를 다 섬기고 약속은 두 세대 모두에서 성립한다 — D46 의 대조도 두 세대로 돈다.
-섬기는 요청 메서드는 도구 둘과 `ping`·`server/discover` 뿐이고, 나머지는 `Method not found` 이며 광고는 `tools` 하나다.
+섬기는 요청 메서드는 도구 둘과 `ping`·`server/discover`(그리고 SDK 가 쥔 `initialize`)뿐이고, 나머지는 처리기가 없어 결과도 스트림도 내지 않으며(대개 `Method not found`) 광고는 `tools` 하나다.
 SDK 가 아는 세대 목록이 바뀌면 검사가 운다.

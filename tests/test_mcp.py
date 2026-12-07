@@ -369,6 +369,14 @@ def test_query_embedding_failure_leaks_nothing_on_the_mcp_face(client, monkeypat
 
 # D42–D46 이 `만들지 않는다` 고 한 표면과, 광고가 없으면 부를 까닭이 없는 메서드들.
 # 핸드셰이크 세대에서는 HTTP 200 + JSON-RPC 오류, 2026-07-28 에서는 HTTP 404 + 같은 오류다.
+#
+# **모든 갈래가 허용 목록을 재는 것은 아니다** (두 리뷰의 고장 주입 실측).
+# - 넷은 무엇으로도 붉어지지 않는다 — 2026-07-28 의 `logging/setLevel`·`resources/subscribe`·
+#   `resources/unsubscribe` 와 핸드셰이크의 `subscriptions/listen` 은 그 세대에 없는 메서드라 SDK 의 세대 경계가
+#   처리기와 상관없이 `Method not found` 를 낸다. "그 세대에서 없다" 를 잠글 뿐이다.
+# - `resources/(un)subscribe`·`completion/complete`·`logging/setLevel` 은 `MCPServer` 가 처음부터 달지 않는다 —
+#   고치기 전 코드로 되돌려도 초록이고, SDK 가 그 처리기를 달기 시작하면 운다(회귀 감시).
+# 고치기 전으로 되돌리면 붉어지는 것은 나머지 열하나다(resources 셋·prompts 둘 × 두 세대 + 2026-07-28 listen).
 NOT_SERVED = {
     "resources/list": {},
     "resources/templates/list": {},
@@ -395,11 +403,13 @@ METHOD_NOT_FOUND = -32601
 _ANSWER_WITHIN = 30
 
 
-async def _asgi_post(app, method: str, params: dict, era: str) -> tuple[int, dict]:
-    """`TestClient` 없이 한 요청을 보낸다. (상태코드, JSON 본문) 을 돌려준다."""
+async def _asgi_post(app, method: str, params: dict, era: str, *, accept: str | None = None):
+    """`TestClient` 없이 한 요청을 보낸다. (상태코드, 본문) 을 돌려준다 — 본문은 JSON 이거나, 비었으면 None."""
     body = json.dumps(mcpwire.message(method, params, era), ensure_ascii=False).encode("utf-8")
-    raw_headers = [(k.lower().encode("latin-1"), v.encode("latin-1"))
-                   for k, v in mcpwire.headers(method, params, era).items()]
+    wire_headers = mcpwire.headers(method, params, era)
+    if accept is not None:
+        wire_headers["Accept"] = accept
+    raw_headers = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in wire_headers.items()]
     raw_headers.append((b"content-length", str(len(body)).encode("ascii")))
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
@@ -429,9 +439,10 @@ async def _asgi_post(app, method: str, params: dict, era: str) -> tuple[int, dic
     if waited.cancelled_caught:
         pytest.fail(f"{era} {method}: {_ANSWER_WITHIN}초 안에 끝나지 않았다 — 스트림이 열렸다 "
                     f"(상태 {status}, 받은 것 {b''.join(chunks)[:200]!r})")
-    return status[0], json.loads(b"".join(chunks))
+    raw = b"".join(chunks)
+    return status[0], (json.loads(raw) if raw else None)
 
-# 광고는 이것 하나다. `listChanged` 는 false — 무상태라 서버가 먼저 보낼 길이 없다 (D43).
+# 광고는 이것 하나다. `listChanged` 는 false — 도구 여덟은 바뀌지 않고 서버가 먼저 보낼 것이 없다 (D43).
 TOOLS_ONLY = {"tools": {"listChanged": False}}
 
 
@@ -495,6 +506,48 @@ def test_methods_v1_does_not_make_are_not_found(era, method):
     assert body["error"]["code"] == METHOD_NOT_FOUND, body
 
 
+@pytest.mark.parametrize("method", ["resources/read", "prompts/get"])
+@pytest.mark.parametrize("era", ERAS)
+def test_request_state_is_checked_before_the_missing_method(client, era, method):
+    """SDK 의 `requestState` 검사는 처리기를 찾기 전에 선다 (D73 이 적은 예외, 적대 리뷰 실측).
+
+    처리기가 없다는 사실은 그대로다 — 결과가 아니라 오류이고, 같은 요청에서 그 필드만 빼면 `Method not found` 다.
+    """
+    params = dict(NOT_SERVED[method], requestState="garbage")
+    response = mcpwire.post(client, method, params, era)
+    assert response.status_code == (200 if era == HANDSHAKE else 400)
+    body = response.json()
+    assert "result" not in body
+    assert body["error"]["code"] == -32602
+    assert body["error"]["message"] == "Invalid or expired requestState"
+
+
+# (세대, 메서드, Accept) → 기대 상태. 2026-07-28 의 406 은 본문이 없다 — 핸드셰이크 세대의 406 은 JSON-RPC 본문이 있다.
+_ACCEPT_CASES = [
+    (MODERN, "subscriptions/listen", "application/json", 406),
+    (MODERN, "tools/list", "text/event-stream", 406),
+    (MODERN, "tools/list", "application/json", 200),  # 대조군: 같은 세대가 맞는 Accept 로는 답한다
+]
+
+
+@pytest.mark.parametrize(("era", "method", "accept", "expected"), _ACCEPT_CASES)
+def test_a_failed_accept_is_a_bodyless_406_on_the_modern_era(era, method, accept, expected):
+    """`Accept` 협상은 SDK 의 것이고 처리기보다 앞이다 (D73). 스트림이 열리지 않는 것도 여기서 본다."""
+    app = api.create_app(_config())
+    params = NOT_SERVED.get(method, {})
+
+    async def once():
+        async with app.router.lifespan_context(app):
+            return await _asgi_post(app, method, params, era, accept=accept)
+
+    status, body = anyio.run(once)
+    assert status == expected, body
+    if expected == 406:
+        assert body is None
+    else:
+        mcpwire.assert_era(body["result"], era)
+
+
 def test_ping_stays_on_the_handshake_era(client):
     """`ping` 은 허용 목록에 있다 — 표면이 아니라 핸드셰이크 세대의 생존 확인이다 (D73 ③).
     2026-07-28 은 SDK 가 이미 `ping` 을 없앴다. 그쪽은 이 검사가 보지 않는다."""
@@ -527,20 +580,74 @@ def test_unknown_keys_are_refused_on_both_eras(client, era):
 
 
 def test_the_local_gate_covers_the_modern_era(client):
-    """D67 의 게이트는 앱 미들웨어라 SDK 가 세대를 가르기 전에 선다."""
+    """D67 의 게이트는 앱 미들웨어라 SDK 가 세대를 가르기 전에 선다.
+
+    **대조군이 먼저다.** 같은 요청이 루프백 `Host` 로는 2026-07-28 결과를 내야 한다 —
+    그러지 않으면 요청이 옛 길로 새도 이 검사는 초록이다(리뷰의 고장 주입).
+    """
+    mcpwire.result(mcpwire.post(client, "tools/list", {}, MODERN), MODERN)
+
     response = mcpwire.post(client, "tools/list", {}, MODERN, headers={"Host": "evil.example:8080"})
     assert response.status_code == 422
     assert response.json() == {
         "ok": False,
         "error": {"code": "VALIDATION", "message": "host not allowed"},
     }
+    response = mcpwire.post(
+        client, "tools/list", {}, MODERN, headers={"Origin": "https://evil.example"}
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "ok": False,
+        "error": {"code": "VALIDATION", "message": "origin not allowed"},
+    }
 
 
 @pytest.mark.parametrize("client", [{"bearer_token": "secret-token"}], indirect=True)
 def test_the_bearer_gate_covers_the_modern_era(client):
+    """대조군: 맞는 토큰이면 같은 요청이 2026-07-28 결과를 낸다."""
+    served = mcpwire.post(
+        client, "tools/list", {}, MODERN, headers={"Authorization": "Bearer secret-token"}
+    )
+    mcpwire.result(served, MODERN)
+
     response = mcpwire.post(client, "tools/list", {}, MODERN)
     assert response.status_code == 401
     assert response.json()["error"] == {"code": "UNAUTHORIZED", "message": "bearer required"}
+
+
+def test_the_body_ceiling_covers_the_modern_era(client):
+    """D68 의 4 MiB 는 앱의 가장 바깥이다 — 2026-07-28 헤더가 붙어도 SDK 의 평문 413 에 닿지 않는다."""
+    response = client.post(
+        "/mcp",
+        content=b"{" + b" " * api.BODY_MAX + b"}",
+        headers=mcpwire.headers("tools/list", {}, MODERN),
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "ok": False,
+        "error": {"code": "VALIDATION", "message": f"body larger than {api.BODY_MAX} bytes"},
+    }
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_other_methods_stay_the_app_envelope_on_the_modern_era(client, method):
+    """D73 이 닫지 않은 자리 그대로다 — 2026-07-28 헤더가 붙어도 앱의 405 가 D21 봉투(422)로 접힌다."""
+    response = client.request(method, "/mcp", headers=mcpwire.headers("tools/list", {}, MODERN))
+    assert response.status_code == 422
+    assert response.json() == {
+        "ok": False,
+        "error": {"code": "VALIDATION", "message": "Method Not Allowed"},
+    }
+
+
+def test_modern_protocol_errors_are_json_rpc_with_a_status(client):
+    """2026-07-28 의 프로토콜 오류는 HTTP 상태를 갖고 본문은 JSON-RPC 다 — 봉투가 아니다 (D43 · D73)."""
+    response = mcpwire.post(client, "tools/list", {}, MODERN, headers={"Mcp-Method": "tools/call"})
+    assert response.status_code == 400
+    body = response.json()
+    assert "ok" not in body and body["jsonrpc"] == "2.0"
+    assert body["error"]["code"] == -32020  # 헤더와 본문이 어긋난다
 
 
 # --- stdio 도 두 세대다 (D45 · D73) ------------------------------------------
@@ -588,14 +695,21 @@ def _stdio(*messages: dict) -> dict[int, dict]:
         child.wait(timeout=60)
 
 
+def _initialize(request_id: int) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "method": "initialize", "params": {
+        "protocolVersion": HANDSHAKE_VERSIONS[-1],
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    }}
+
+
+_INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+
 def test_stdio_handshake_era_advertises_tools_only():
     replies = _stdio(
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": HANDSHAKE_VERSIONS[-1],
-            "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1"},
-        }},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        _initialize(1),
+        _INITIALIZED,
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
         {"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}},
     )
@@ -609,9 +723,34 @@ def test_stdio_modern_era_advertises_tools_only():
         mcpwire.message("server/discover", {}, MODERN, request_id=1),
         mcpwire.message("tools/list", {}, MODERN, request_id=2),
         mcpwire.message("resources/list", {}, MODERN, request_id=3),
+        # 고치기 전 main 에서는 stdio 의 이 요청이 끝내 답하지 않았다 (리뷰 실측).
+        mcpwire.message(
+            "subscriptions/listen", {"notifications": {"toolsListChanged": True}}, MODERN, request_id=4
+        ),
     )
     discovered = replies[1]["result"]
     mcpwire.assert_era(discovered, MODERN)
     assert mcpwire.advertised(discovered["capabilities"]) == TOOLS_ONLY
     assert sorted(t["name"] for t in replies[2]["result"]["tools"]) == sorted(TOOL_NAMES)
     assert replies[3]["error"]["code"] == METHOD_NOT_FOUND
+    assert replies[4]["error"]["code"] == METHOD_NOT_FOUND
+
+
+def test_stdio_fixes_the_era_on_the_first_request():
+    """stdio 는 **연결의 첫 요청이** 세대를 정한다 (D73). HTTP 처럼 요청마다 고르지 못한다.
+
+    ADR 이 처음에 `줄마다 세대를 가른다` 고 적었다가 리뷰가 실측으로 뒤집었다 — 그 문장을 잠그는 자리다.
+    거절은 SDK 의 것이고 앱은 막지도 열지도 않는다. 핸드셰이크 세대는 `initialize` 가 먼저다.
+    """
+    handshake_first = _stdio(
+        _initialize(1), _INITIALIZED, mcpwire.message("tools/list", {}, MODERN, request_id=2)
+    )
+    assert "result" in handshake_first[1]  # 대조군: 그 연결은 핸드셰이크 세대로 열렸다
+    assert handshake_first[2]["error"]["code"] == -32600
+
+    modern_first = _stdio(mcpwire.message("server/discover", {}, MODERN, request_id=1), _initialize(2))
+    mcpwire.assert_era(modern_first[1]["result"], MODERN)
+    assert modern_first[2]["error"]["code"] == -32022
+
+    no_handshake = _stdio({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+    assert "result" not in no_handshake[1] and "error" in no_handshake[1]

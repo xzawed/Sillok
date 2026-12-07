@@ -3718,7 +3718,7 @@ MIT 가 더 짧고 널리 읽힌다는 것이었다. 2026-11-22 에 소유자 xz
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D73 | A | ① `/mcp` 와 `sillok mcp` 는 MCP 의 **두 세대**를 다 섬긴다 — `initialize` 핸드셰이크 세대(`2024-11-05`–`2025-11-25`)와, 요청마다 `params._meta` 봉투를 싣는 `2026-07-28`. 세대는 SDK 가 가른다(HTTP 는 `MCP-Protocol-Version` 헤더). 앱은 세대를 고르지도 막지도 않는다. ② D42–D46·D67–D69 의 약속은 **두 세대 모두에서** 성립하고, D46 의 대조는 두 세대로 돈다. ③ 섬기는 요청 메서드는 `tools/list`·`tools/call` 과 프로토콜 자체의 `ping`·`server/discover`(그리고 SDK 러너가 쥔 `initialize`)뿐이다. resources·prompts·`subscriptions/listen` 은 **없는 메서드**(`Method not found`)이고, capabilities 는 두 세대·두 전송 모두 `tools` 하나에 `listChanged: false` 다 | Q40 |
+| D73 | A | ① `/mcp` 와 `sillok mcp` 는 MCP 의 **두 세대**를 다 섬긴다 — `initialize` 핸드셰이크 세대(`2024-11-05`–`2025-11-25`)와, 요청마다 `params._meta` 봉투를 싣는 `2026-07-28`. 세대는 SDK 가 가른다(HTTP 는 `MCP-Protocol-Version` 헤더). 앱은 세대를 고르지도 막지도 않는다. ② D42–D46·D67–D69 의 약속은 **두 세대 모두에서** 성립하고, D46 의 대조는 두 세대로 돈다. ③ 섬기는 요청 메서드는 `tools/list`·`tools/call` 과 프로토콜 자체의 `ping`·`server/discover`(그리고 SDK 러너가 쥔 `initialize`)뿐이다. resources·prompts·`subscriptions/listen` 은 **없는 메서드**(`Method not found`)이고, 광고는 두 세대·두 전송 모두 `tools` 하나에 `listChanged: false` 다(핸드셰이크 세대의 `initialize` 에는 SDK 가 빈 `experimental` 을 붙인다 — 아무것도 광고하지 않는 값이다) | Q40 |
 
 ### 왜 — 잰 것
 
@@ -3749,7 +3749,10 @@ MIT 가 더 짧고 널리 읽힌다는 것이었다. 2026-11-22 에 소유자 xz
 2026-07-28 의 프로토콜 오류는 HTTP 상태를 갖는다 — `Method not found` 는 404, 매개변수·헤더 오류는 400 이다.
 본문은 JSON-RPC 이고 D43 대로 봉투 계약 밖이다. 앱의 게이트(D67)와 본문 상한(D68)은 SDK 가 세대를 가르기 전에 선다.
 
-stdio 도 같다. `sillok mcp` 는 같은 서버 객체를 열고(D45), SDK 의 러너가 줄마다 세대를 가른다.
+stdio 도 두 세대를 섬기지만 **가르는 단위가 연결이다.** `sillok mcp` 는 같은 서버 객체를 열고(D45),
+SDK 의 러너는 연결의 첫 요청으로 세대를 정한다 — 핸드셰이크로 연 파이프의 2026-07-28 요청은 `-32600`,
+2026-07-28 로 연 파이프의 `initialize` 는 `-32022` 다(실측). 핸드셰이크 세대는 `initialize` 가 먼저다 —
+HTTP 는 무상태라 요청마다 고르지만 stdio 는 연결이 상태를 갖는다.
 
 ### 도구 말고는 광고하지 않는다
 
@@ -3764,6 +3767,13 @@ SDK 는 capabilities 를 **등록된 처리기의 유무**로 유도하고, 높�
 SDK 를 올려 그 자리가 바뀌면 깨질 수 있다 — 광고와 `Method not found` 를 두 세대·두 전송에서 대조하는 검사가 운다.
 SDK 가 아는 세대 목록이 이 결정이 이름 붙인 목록과 같은지도 검사가 대조한다. 새 세대는 SDK 가 헤더 하나로
 데려오고 우리 코드는 한 줄도 바뀌지 않으므로, 그 세대에서 ②·③ 이 성립하는지 재라는 신호가 거기서 켜진다.
+
+**`Method not found` 보다 먼저 서는 SDK 검사가 둘 있다** (적대 리뷰가 찾고 실측으로 확인).
+틀린 `requestState` 가 붙은 `resources/read`·`prompts/get` 은 처리기를 찾기 전에 `-32602 Invalid or expired requestState` 다 —
+SDK 의 미들웨어가 그 둘과 `tools/call` 에서 그 필드를 먼저 검증한다. 2026-07-28 의 `Accept` 협상에 실패하면 본문 없는 406 이고,
+`subscriptions/listen` 은 `text/event-stream` 까지 받아야 그 검사를 지난다. 어느 쪽이든 처리기가 없으니 결과도 스트림도 없다.
+이 결정이 잠그는 것은 `처리기가 없다` 이지 오류 번호가 아니다 — 앞단 검사를 끄려면 SDK 의 비공개 자리를 하나 더 만져야 해서
+그러지 않았다. D67 게이트가 라우팅보다 먼저 422 를 내는 것과 같은 모양이다.
 
 `ping` 은 남긴다 — 핸드셰이크 세대의 생존 확인이고 표면이 아니라 프로토콜이다. 2026-07-28 에서는 SDK 가 이미 없앴다.
 `server/discover` 는 2026-07-28 에서 `initialize` 가 하던 일을 한다.

@@ -3,7 +3,8 @@
 **클라이언트 SDK 를 쓰지 않는다.** 전선 위의 모양이 계약이다 (`test_mcp.py` 와 같은 이유).
 세대마다 요청이 다르다.
 
-- 핸드셰이크 세대 — 헤더 없는 JSON-RPC. 무상태라 `initialize` 없이 바로 부른다 (D43)
+- 핸드셰이크 세대 — 헤더 없는 JSON-RPC. HTTP 는 무상태라 `initialize` 없이 바로 부른다 (D43).
+  stdio 는 다르다 — 연결의 첫 요청이 세대를 정하고, 핸드셰이크 세대는 `initialize` 가 먼저다
 - `2026-07-28` — `params._meta` 의 봉투와, 그것을 되비추는 헤더(`MCP-Protocol-Version`·`Mcp-Method`·`Mcp-Name`)
 
 **결과가 정말 그 세대의 길로 왔는지 매번 본다** (`result`). SDK 는 헤더 하나로 길을 가르고,
@@ -95,6 +96,15 @@ def result(response, era: str) -> dict:
     return out
 
 
+# 비어 있으면 아무것도 광고하지 않는 키. **이 둘뿐이다** — MCP 에서 `"logging": {}`·`"completions": {}` 는
+# 빈 객체 자체가 광고다. 빈 값을 다 지우던 첫 판은 처리기를 되살린 고장 주입에서 그 광고를 숨겼다 (리뷰 실측).
+_EMPTY_MEANS_NOTHING = ("experimental", "extensions")
+
+
 def advertised(capabilities: dict) -> dict:
-    """광고된 것만 남긴다. 빈 `experimental`·`extensions` 는 아무것도 광고하지 않은 것이다."""
-    return {k: v for k, v in capabilities.items() if v not in (None, {})}
+    """광고된 것만 남긴다. 빈 `experimental`·`extensions` 와 `null` 만 걷는다."""
+    return {
+        k: v
+        for k, v in capabilities.items()
+        if v is not None and not (k in _EMPTY_MEANS_NOTHING and v == {})
+    }

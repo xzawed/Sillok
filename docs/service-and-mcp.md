@@ -408,16 +408,21 @@ SDK 의 리바인딩 보호는 두 모드 모두 끈다 — 경계는 로컬 모
 
 | 세대 | 요청 | 서버를 알아보는 메서드 |
 |---|---|---|
-| 핸드셰이크 (`2024-11-05`–`2025-11-25`) | JSON-RPC 그대로. 무상태라 `initialize` 없이 불러도 된다 | `initialize` |
+| 핸드셰이크 (`2024-11-05`–`2025-11-25`) | JSON-RPC 그대로. HTTP 는 무상태라 `initialize` 없이 불러도 되고, stdio 는 `initialize` 가 먼저다 | `initialize` |
 | `2026-07-28` | `params._meta` 에 세대·클라이언트 능력을 싣고, HTTP 는 `MCP-Protocol-Version`·`Mcp-Method`·`Mcp-Name` 헤더로 되비춘다 | `server/discover` |
 
 위의 약속(인자·결과·봉투·게이트·본문 상한)은 **두 세대에서 같다.** 2026-07-28 결과에는 SDK 가
 `resultType` 과 `_meta` 의 서버 신원을 더 붙인다 — 껍데기이고 도구 텍스트는 같은 봉투다.
 2026-07-28 의 프로토콜 오류는 HTTP 상태를 갖는다(`Method not found` 404, 매개변수·헤더 오류 400). 본문은 JSON-RPC 다.
+`Accept` 협상에 실패한 406 만 본문이 없다 — `subscriptions/listen` 은 `text/event-stream` 을, 나머지는 `application/json` 을 받아야 한다.
 
-**섬기는 요청 메서드는 `tools/list`·`tools/call` 과 `ping`·`server/discover` 뿐이다.**
-resources·prompts·`subscriptions/listen` 은 `Method not found` 이고, capabilities 는 두 세대 모두
-`{"tools": {"listChanged": false}}` 하나다 — 무상태라 서버가 먼저 보낼 길이 없다 (D43).
+HTTP 는 요청마다 세대를 고르고, **stdio 는 연결의 첫 요청이 세대를 정한다** — 한 파이프에서 세대를 섞지 못한다.
+
+**섬기는 요청 메서드는 `tools/list`·`tools/call` 과 `ping`·`server/discover` 뿐이다** (핸드셰이크의 `initialize` 는 SDK 가 쥔다).
+resources·prompts·`subscriptions/listen` 은 `Method not found` 이고, 광고는 두 세대 모두
+`"tools": {"listChanged": false}` 하나다 — 도구 여덟은 바뀌지 않고 서버가 먼저 보낼 것이 없다 (D43).
+핸드셰이크 세대의 `initialize` 에는 SDK 가 빈 `experimental` 을 붙이고, 그것은 아무것도 광고하지 않는다.
+틀린 `requestState` 는 `resources/read`·`prompts/get`·`tools/call` 에서 처리기보다 먼저 `-32602` 로 거절된다(SDK 검사, D73).
 
 ### 인자 (D42)
 
