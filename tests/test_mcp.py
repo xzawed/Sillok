@@ -540,7 +540,10 @@ def test_request_state_is_checked_before_any_handler(client, era, method):
 @pytest.mark.parametrize("method", ["resources/read", "prompts/get"])
 @pytest.mark.parametrize("era", ERAS)
 def test_parameter_shape_is_checked_before_the_missing_method(client, era, method):
-    """명세의 메서드는 처리기가 없어도 매개변수 모양부터 본다 (SDK 러너의 `Pinned compat`)."""
+    """**그 세대** 명세의 메서드는 처리기가 없어도 매개변수 모양부터 본다 (SDK 러너의 `Pinned compat`).
+
+    그 세대에 없는 메서드는 모양을 보지 않는다 — `NOT_SERVED` 의 빈 `{}` 갈래가 `Method not found` 인 까닭이다.
+    """
     response = mcpwire.post(client, method, {}, era)
     assert response.status_code == (200 if era == HANDSHAKE else 400)
     body = response.json()
@@ -579,16 +582,32 @@ def test_a_failed_accept_is_a_bodyless_406_on_the_modern_era(method, accept, exp
         mcpwire.assert_era(body["result"], MODERN)
 
 
-@pytest.mark.parametrize("era", ERAS)
-def test_a_wrong_content_type_is_plain_400_on_both_eras(client, era):
-    """`/mcp` 의 미디어 타입은 SDK 전송층이 본다 — 봉투가 아닌 평문 400 이다 (D67 이 적은 그대로, D73 이 두 세대로 잰다)."""
-    wire = mcpwire.headers("tools/list", {}, era)
-    mcpwire.result(mcpwire.post(client, "tools/list", {}, era, headers=wire), era)  # 대조군
+# (세대, Content-Type) → 기대. SDK 는 앞자리 `application/json` 만 본다 — 그 뒤는 세대마다 다르다 (재검토 실측).
+_CONTENT_TYPE_CASES = [
+    (HANDSHAKE, "text/plain", "plain 400"),
+    (MODERN, "text/plain", "plain 400"),
+    (HANDSHAKE, "application/jsonx", "json-rpc 415"),
+    (HANDSHAKE, "APPLICATION/JSON", "json-rpc 415"),
+    (MODERN, "application/jsonx", "served"),
+    (MODERN, "APPLICATION/JSON", "served"),
+    (HANDSHAKE, "application/json; charset=utf-8", "served"),  # 대조군
+]
 
-    wire["Content-Type"] = "text/plain"
+
+@pytest.mark.parametrize(("era", "content_type", "expected"), _CONTENT_TYPE_CASES)
+def test_the_mcp_content_type_is_the_sdks(client, era, content_type, expected):
+    """`/mcp` 의 미디어 타입은 SDK 전송층이 본다 — 봉투가 아니다 (D67 이 맡기고 D73 이 세대별로 잰다)."""
+    wire = mcpwire.headers("tools/list", {}, era)
+    wire["Content-Type"] = content_type
     response = mcpwire.post(client, "tools/list", {}, era, headers=wire)
-    assert response.status_code == 400
-    assert response.text == "Invalid Content-Type header"
+    if expected == "plain 400":
+        assert response.status_code == 400
+        assert response.text == "Invalid Content-Type header"
+    elif expected == "json-rpc 415":
+        assert response.status_code == 415
+        assert response.json()["error"]["code"] == -32600
+    else:
+        mcpwire.result(response, era)
 
 
 def test_ping_stays_on_the_handshake_era(client):

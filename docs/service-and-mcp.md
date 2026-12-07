@@ -415,7 +415,8 @@ SDK 의 리바인딩 보호는 두 모드 모두 끈다 — 경계는 로컬 모
 `resultType` 과 `_meta` 의 서버 신원을 더 붙인다 — 껍데기이고 도구 텍스트는 같은 봉투다.
 2026-07-28 의 프로토콜 오류는 HTTP 상태를 갖는다(`Method not found` 404, 매개변수·헤더 오류 400). 본문은 JSON-RPC 다.
 예외는 SDK 전송층이다 — 2026-07-28 의 `Accept` 협상 실패는 본문 없는 406 이고(`subscriptions/listen` 은 `application/json` 과
-`text/event-stream` 을 둘 다, 나머지는 `application/json` 을 받아야 한다), `Content-Type` 이 틀리면 두 세대 모두 평문 400 이다(D67).
+`text/event-stream` 을 둘 다, 나머지는 `application/json` 을 받아야 한다). `Content-Type` 이 `application/json` 으로 시작하지 않으면
+두 세대 모두 평문 400 이고, 그 밖의 `application/json…`(대문자 포함)은 핸드셰이크 세대가 415(JSON-RPC 본문)로 거절하고 2026-07-28 은 받는다.
 
 HTTP 는 요청마다 세대를 고르고, **stdio 는 연결의 첫 요청이 세대를 정한다** — 한 파이프에서 세대를 섞지 못한다.
 
