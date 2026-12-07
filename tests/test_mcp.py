@@ -542,7 +542,8 @@ def test_request_state_is_checked_before_any_handler(client, era, method):
 def test_parameter_shape_is_checked_before_the_missing_method(client, era, method):
     """**그 세대** 명세의 메서드는 처리기가 없어도 매개변수 모양부터 본다 (SDK 러너의 `Pinned compat`).
 
-    그 세대에 없는 메서드는 모양을 보지 않는다 — `NOT_SERVED` 의 빈 `{}` 갈래가 `Method not found` 인 까닭이다.
+    그 세대에 없는 메서드는 모양을 보지 않고 `Method not found` 다(2026-07-28 의 `resources/subscribe {}`).
+    `NOT_SERVED` 의 빈 `{}` 갈래는 모양이 맞아 처리기 조회까지 가서 `Method not found` 다.
     """
     response = mcpwire.post(client, method, {}, era)
     assert response.status_code == (200 if era == HANDSHAKE else 400)

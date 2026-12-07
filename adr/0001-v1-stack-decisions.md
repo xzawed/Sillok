@@ -3775,9 +3775,9 @@ SDK 가 아는 세대 목록이 이 결정이 이름 붙인 목록과 같은지�
   (그 세대에 없는 메서드는 모양을 보지 않고 `Method not found` 다 — 2026-07-28 의 `resources/subscribe {}` 처럼)
 - `requestState` — `resources/read`·`prompts/get`·`tools/call` 에서 틀리면 `-32602 Invalid or expired requestState`
 - 2026-07-28 의 헤더·봉투 — 헤더와 본문이 어긋나면 `-32020` 등, 상태는 400
-- 전송층 — 2026-07-28 의 `Accept` 협상 실패는 본문 없는 406. `Content-Type` 이 `application/json` 으로 시작하지 않으면
-  두 세대 모두 평문 400 이고, 그 밖의 `application/json…`(`application/jsonx`·대문자 등)은 핸드셰이크 세대가 JSON-RPC 본문의
-  415 로 거절하고 2026-07-28 은 받는다. 앞자리만 보는 SDK 의 검사다 — D67 의 `Host`·`Origin` 게이트는 그 앞에서 두 세대 모두 선다
+- 전송층 — 2026-07-28 의 `Accept` 협상 실패는 본문 없는 406. `Content-Type` 이 `application/json` 으로 시작하지 않으면(대소문자 무시)
+  두 세대 모두 평문 400 이다. 그 앞자리는 지났어도 미디어 타입이 소문자 `application/json` 이 아니면(`application/jsonx`·
+  `Application/Json` 등, 매개변수는 된다) 핸드셰이크 세대는 JSON-RPC 본문의 415 로 거절하고 2026-07-28 은 받는다. 앞자리만 보는 SDK 의 검사다 — D67 의 `Host`·`Origin` 게이트는 그 앞에서 두 세대 모두 선다
 
 어느 쪽이든 처리기가 없으니 결과도 스트림도 없다. 이 결정이 잠그는 것은 **처리기가 없다** 이지 오류 번호가 아니다.
 앞단 검사는 끄지 않는다. 모양·헤더·전송층 검사는 SDK 의 러너와 전송에 있어 끌 자리가 없다.
