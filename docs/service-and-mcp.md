@@ -386,7 +386,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL`
 | `kb_status` | `GET /v1/status` | |
 
 노출하지 않음: 임의 SQL, 대량 export, 문서 전체 덤프, 이벤트 일괄 삭제.
-**resources·prompts·notifications도 v1에 없다.** 도구 여덟뿐이다 (D42–D46).
+**resources·prompts·notifications도 v1에 없다.** 도구 여덟뿐이다 (D42–D46). **광고하지도 않는다** (D73).
 
 ### 표면과 전송 (D43 · D45)
 
@@ -401,6 +401,23 @@ D7 게이트는 앱 미들웨어라 `/mcp`도 덮는다. stdio는 부모 프로�
 토큰이 없으면 D67 의 `Host` 게이트가 같은 자리에서 `/mcp` 를 먼저 거절한다(봉투, 422).
 SDK 의 리바인딩 보호는 두 모드 모두 끈다 — 경계는 로컬 모드의 이 게이트와 노출 모드의 토큰이다 (D67).
 본문 상한도 앱이 먼저 본다 — SDK 에 같은 4 MiB 를 명시해 넘기고 비교도 같아 SDK 의 평문 413 에는 닿지 않는다 (D68).
+
+### 세대와 광고 (D73)
+
+두 입구 모두 MCP 의 **두 세대**를 섬긴다. 세대는 SDK 가 가르고 앱은 고르지도 막지도 않는다.
+
+| 세대 | 요청 | 서버를 알아보는 메서드 |
+|---|---|---|
+| 핸드셰이크 (`2024-11-05`–`2025-11-25`) | JSON-RPC 그대로. 무상태라 `initialize` 없이 불러도 된다 | `initialize` |
+| `2026-07-28` | `params._meta` 에 세대·클라이언트 능력을 싣고, HTTP 는 `MCP-Protocol-Version`·`Mcp-Method`·`Mcp-Name` 헤더로 되비춘다 | `server/discover` |
+
+위의 약속(인자·결과·봉투·게이트·본문 상한)은 **두 세대에서 같다.** 2026-07-28 결과에는 SDK 가
+`resultType` 과 `_meta` 의 서버 신원을 더 붙인다 — 껍데기이고 도구 텍스트는 같은 봉투다.
+2026-07-28 의 프로토콜 오류는 HTTP 상태를 갖는다(`Method not found` 404, 매개변수·헤더 오류 400). 본문은 JSON-RPC 다.
+
+**섬기는 요청 메서드는 `tools/list`·`tools/call` 과 `ping`·`server/discover` 뿐이다.**
+resources·prompts·`subscriptions/listen` 은 `Method not found` 이고, capabilities 는 두 세대 모두
+`{"tools": {"listChanged": false}}` 하나다 — 무상태라 서버가 먼저 보낼 길이 없다 (D43).
 
 ### 인자 (D42)
 

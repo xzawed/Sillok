@@ -31,6 +31,11 @@ log = logging.getLogger(__name__)
 MCP_PATH = "/mcp"
 SERVER_NAME = "sillok"
 
+# D73 ③. 서버가 섬기는 요청 메서드는 이 넷뿐이다 — 도구 둘과 프로토콜 자체의 둘
+# (`ping` 은 핸드셰이크 세대의 생존 확인, `server/discover` 는 2026-07-28 의 `initialize` 자리).
+# `initialize` 는 SDK 의 러너가 따로 쥐고 있어 처리기 사전에 없다.
+SERVED_METHODS = frozenset({"ping", "server/discover", "tools/list", "tools/call"})
+
 
 def _text(call: Callable[[], Any]) -> str:
     """Service 를 부르고 봉투 JSON 한 덩이를 만든다.
@@ -223,7 +228,26 @@ def build(cfg: Config) -> MCPServer:
     def kb_status(project: str | None = None) -> str:
         return _text(lambda: service.kb_status(cfg.database_url, project))
 
+    _serve_only(mcp, SERVED_METHODS)
     return mcp
+
+
+def _serve_only(server: MCPServer, methods: frozenset[str]) -> None:
+    """허용 목록 밖의 요청 처리기를 걷어낸다 (D73 ③).
+
+    `MCPServer` 는 resources·prompts·`subscriptions/listen` 처리기를 늘 달고, SDK 는 capabilities 를
+    **처리기의 유무**로 유도한다. 그래서 v1 에 없는 표면(D42–D46)이 빈 목록으로 답하고 광고까지 됐다 —
+    2026-07-28 의 `server/discover` 는 세 표면 모두 `listChanged: true` 였다(실측).
+    처리기를 걷어내면 그 메서드는 `Method not found` 이고 광고에서도 빠진다.
+    처리기를 `Method not found` 를 던지는 것으로 바꿔 달면 유무가 그대로라 광고가 남는다.
+
+    **SDK 의 비공개 사전을 만진다** — 끄는 공개 API 가 없다. 허용 목록이라 SDK 가 기본 처리기를
+    더해도 따라 들어오지 않는다. SDK 를 올려 이 자리가 바뀌면 test_mcp.py 의 광고·`Method not found`
+    검사가 두 세대·두 전송에서 운다.
+    """
+    handlers = server._lowlevel_server._request_handlers  # noqa: SLF001 - 위 설명
+    for method in [m for m in handlers if m not in methods]:
+        del handlers[method]
 
 
 def _without_none(body: dict[str, Any]) -> dict[str, Any]:

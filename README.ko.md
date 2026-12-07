@@ -244,7 +244,9 @@ docker compose exec -T api sillok mcp
 ```
 
 stdio 에서는 **stdout 이 프로토콜만 나르고** 기동 로그는 stderr 로 갑니다.
-어느 입구든 `initialize` 와 `tools/list` 에 답하고, 모든 도구가 `project` 라벨을 받습니다.
+어느 입구든 MCP 의 두 세대에 답합니다 —
+`initialize` 핸드셰이크와, `server/discover` 로 찾는 2026-07-28 의 요청별 형식입니다.
+광고하는 것은 도구뿐이고, 모든 도구가 `project` 라벨을 받습니다.
 에이전트는 ingest run 이 끝난 뒤에 붙이십시오.
 그 전까지는 인덱스를 완료된 것으로 보지 마십시오.
 

@@ -184,4 +184,6 @@ DECIDED: ingest reads through the D36 walk (no O_NOFOLLOW -> failed); .md FIFO/s
          unstorable .md name -> failed in sort order (D70)
 DECIDED: kb_documents.rules_version + RULES_VERSION: same hash but older rules -> re-chunk, indexed_at kept (D71)
 DECIDED: license = Apache-2.0; the copyright notice lives only in NOTICE (D72 amends D27)
+DECIDED: MCP serves both eras (initialize handshake + 2026-07-28); only tools/list, tools/call, ping,
+         server/discover are served; capabilities = tools only, listChanged false (D73)
 ```
