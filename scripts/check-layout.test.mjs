@@ -502,6 +502,25 @@ const CASES = [
     ),
   },
   {
+    // D72 가 폐기한 MIT 선언. 바늘이 둘이라 케이스도 둘이다 — 한 케이스에 둘을 넣으면
+    // 한 바늘이 죽어도 다른 바늘이 울어 초록이 된다.
+    // **메타는 M3 가 이미 덮는다** — 새 검사가 아니라 검사 11 의 새 항목이다.
+    id: '25i D72 가 폐기한 MIT 라이선스 절이 되살아나면 운다',
+    expect: 'fail',
+    mentions: ['폐기된 문구', '[MIT](LICENSE)'],
+    mutate: (dir) =>
+      edit(dir, 'README.md', (t) => t.replace('[Apache-2.0](LICENSE).', '[MIT](LICENSE).')),
+  },
+  {
+    id: '25j D72 가 폐기한 MIT 배지가 한국어 README 에 되살아나면 운다',
+    expect: 'fail',
+    mentions: ['폐기된 문구', 'License-MIT'],
+    mutate: (dir) =>
+      edit(dir, 'README.ko.md', (t) =>
+        t.replace('License-Apache--2.0-blue', 'License-MIT-yellow')
+      ),
+  },
+  {
     // 2026-09-06 감사가 고친 넷의 **대조군**. 넷 다 문맥에 따라 참이 되므로 RETIRED 에 넣지 않았다.
     // 그래서 이 넷은 통과해야 한다 — 누가 다시 등록하면 여기가 붉어져 거짓 양성을 드러낸다.
     // **문자열은 등록될 바늘과 글자까지 같아야 한다.** 앞선 판에서 링크 href 를 `plan.md` 로

@@ -3182,10 +3182,11 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [migrations/002_schema.sql](../migrations/002_schema.sql) | `kb_ingest_runs.status` 값 주석 (D32) |
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
-| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표 |
+| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
 | [Dockerfile](../Dockerfile) | 파이썬 버전과 digest·uv 의 판과 digest(D18), runtime 의 PATH·CMD |
-| [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다 |
+| [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다. 패키지 메타데이터의 `license`(D72) |
+| [LICENSE](../LICENSE) · [NOTICE](../NOTICE) | 라이선스 전문과 저작권 표시(D72). **저작권 표시 문자열은 `NOTICE` 가 정본이다** |
 | [compose.override.example.yml](../compose.override.example.yml) | 호스트에서 `5432` 를 여는 예 (D16 의 예외) |
 
 ## D65 — Q33 의 답: 죽은 신호를 대신할 것을 만들지 않는다 (2026-09-05 확정)
@@ -3678,7 +3679,7 @@ run 행이 생긴 뒤라서 D32 의 한 길(`failed` · 정상 반환 · CLI 가
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D72 | B | 프로젝트 라이선스는 **Apache-2.0** 이다. 저작권 표시는 `Copyright 2026 xzawed` | D27 의 MIT |
+| D72 | B | 프로젝트 라이선스는 **Apache-2.0** 이다. 저작권 표시는 루트 `NOTICE` 가 갖는다 | D27 의 MIT |
 
 **D27 을 부분 개정한다.** D27 의 두 축 중 라이선스만 뒤집고, README 는 영문이 정본이라는 규칙은 그대로 둔다.
 D26 이 D15 의 `비공개` 만 뒤집은 것과 같은 모양이다.
@@ -3689,9 +3690,9 @@ MIT 가 더 짧고 널리 읽힌다는 것이었다. 2026-11-22 에 소유자 xz
 그 하나가 Apache-2.0 이다.
 
 - 루트 `LICENSE` 는 Apache License 2.0 전문이다. 조항은 고치지 않는다
-- 저작권 표시 `Copyright 2026 xzawed` 는 루트 `NOTICE` 에 둔다
-- 이 프로젝트를 MIT 라고 적던 선언은 Apache-2.0 이다. 자리는 README 두 벌의 배지와 라이선스 절,
-  그리고 `pyproject.toml` 의 `license` 다
+- 저작권 표시는 루트 `NOTICE` 에 둔다. **그 문자열은 `NOTICE` 에만 적는다** — 다른 문서는 `NOTICE` 를 가리킨다
+- 이 프로젝트를 MIT 라고 적던 선언은 README 두 벌의 배지와 라이선스 절이었고, 이제 Apache-2.0 이다.
+  `pyproject.toml` 에는 라이선스 자리가 없었다 — D72 가 `license` 를 새로 둔다
 - 제3자 코드의 라이선스는 이 결정의 밖이다. 이 저장소에는 벤더된 제3자 라이선스 본문이 없다
 
 ### D72 선택지
