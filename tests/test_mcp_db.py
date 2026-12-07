@@ -4,6 +4,9 @@
 **글자까지 같은 봉투**로 대조한다. HTTP 상태코드와 JSON-RPC 껍데기는 대조에서 뺀다 —
 전송이 다르니 당연히 다르다. `UNAUTHORIZED` 는 HTTP 전용이라 대상이 아니다.
 
+**두 세대로 돈다** (D73). 핸드셰이크 세대와 2026-07-28 이 같은 Service 를 같은 봉투로 낸다 —
+`client` 픽스처가 세대를 갈라 이 파일의 모든 검사를 두 번 태운다.
+
 DB 가 필요하므로 D22 의 `--profile test` 에서 돈다.
 """
 
@@ -20,6 +23,9 @@ from sillok import api, ingest as ingest_rules, service
 from sillok.config import Config
 
 from dbcheck import DSN, needs_db, require_walk
+
+import mcpwire
+from mcpwire import ERAS
 
 PROJECT = "t_step8"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
@@ -70,8 +76,8 @@ def event(ws):
     )["id"]
 
 
-@pytest.fixture
-def client(ws):
+@pytest.fixture(params=ERAS)
+def client(request, ws):
     cfg = Config(
         database_url=DSN,
         host="127.0.0.1",
@@ -81,22 +87,14 @@ def client(ws):
         openai_api_key="",
     )
     with TestClient(api.create_app(cfg)) as c:
+        c.mcp_era = request.param  # call() 이 읽는다
         yield c
 
 
 def call(client: TestClient, name: str, arguments: dict) -> dict:
-    response = client.post(
-        "/mcp",
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": name, "arguments": arguments},
-        },
-        headers=HEADERS,
-    )
-    assert response.status_code == 200, response.text
-    result = response.json()["result"]
+    """그 세대로 도구를 부른다. 결과가 정말 그 세대의 길로 왔는지는 `mcpwire.result` 가 본다."""
+    params = {"name": name, "arguments": arguments}
+    result = mcpwire.result(mcpwire.post(client, "tools/call", params, client.mcp_era), client.mcp_era)
     assert result.get("isError") is False, result
     return json.loads(result["content"][0]["text"])
 
@@ -131,17 +129,9 @@ def test_the_two_faces_agree_byte_for_byte(client):
     한쪽이 들여쓰기를 바꾸면 그 문장이 조용히 거짓이 된다 (Grok 지적).
     """
     http = client.get(f"/v1/status?project={PROJECT}", headers=HEADERS)
-    rpc = client.post(
-        "/mcp",
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "kb_status", "arguments": {"project": PROJECT}},
-        },
-        headers=HEADERS,
-    )
-    text = rpc.json()["result"]["content"][0]["text"]
+    params = {"name": "kb_status", "arguments": {"project": PROJECT}}
+    rpc = mcpwire.result(mcpwire.post(client, "tools/call", params, client.mcp_era), client.mcp_era)
+    text = rpc["content"][0]["text"]
     assert text == http.text
 
 

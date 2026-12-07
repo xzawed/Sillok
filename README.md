@@ -245,7 +245,9 @@ docker compose exec -T api sillok mcp
 ```
 
 On stdio, **stdout carries the protocol and nothing else**; startup logs go to stderr.
-Either entrance answers `initialize` and `tools/list`, and every tool takes the `project` label.
+Either entrance speaks both MCP generations — the `initialize` handshake and
+2026-07-28's per-request form, found through `server/discover` — and advertises the tools only.
+Every tool takes the `project` label.
 Point the agent at it after the ingest run finishes.
 Until then do not treat the index as complete.
 
