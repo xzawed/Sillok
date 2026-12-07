@@ -502,6 +502,25 @@ const CASES = [
     ),
   },
   {
+    // D72 가 폐기한 MIT 선언. 바늘이 둘이라 케이스도 둘이다 — 한 케이스에 둘을 넣으면
+    // 한 바늘이 죽어도 다른 바늘이 울어 초록이 된다.
+    // **메타는 M3 가 이미 덮는다** — 새 검사가 아니라 검사 11 의 새 항목이다.
+    id: '25i D72 가 폐기한 MIT 라이선스 절이 되살아나면 운다',
+    expect: 'fail',
+    mentions: ['폐기된 문구', '[MIT](LICENSE)'],
+    mutate: (dir) =>
+      edit(dir, 'README.md', (t) => t.replace('[Apache-2.0](LICENSE).', '[MIT](LICENSE).')),
+  },
+  {
+    id: '25j D72 가 폐기한 MIT 배지가 한국어 README 에 되살아나면 운다',
+    expect: 'fail',
+    mentions: ['폐기된 문구', 'License-MIT'],
+    mutate: (dir) =>
+      edit(dir, 'README.ko.md', (t) =>
+        t.replace('License-Apache--2.0-blue', 'License-MIT-yellow')
+      ),
+  },
+  {
     // 2026-09-06 감사가 고친 넷의 **대조군**. 넷 다 문맥에 따라 참이 되므로 RETIRED 에 넣지 않았다.
     // 그래서 이 넷은 통과해야 한다 — 누가 다시 등록하면 여기가 붉어져 거짓 양성을 드러낸다.
     // **문자열은 등록될 바늘과 글자까지 같아야 한다.** 앞선 판에서 링크 href 를 `plan.md` 로
@@ -1214,14 +1233,14 @@ const CASES = [
     expect: 'fail',
     mentions: ['다음 번호는 D', 'docs/open-questions.md'],
     mutate: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D72 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D73 이후로', 'D60 이후로')),
   },
   {
     // 대조군. **번호가 앞서 가도 틀린 것이다** — `다음 번호` 는 하나뿐이라서다.
     id: '63 다음 D 번호가 앞서 가도 운다',
     expect: 'fail',
     mentions: ['다음 번호는 D', 'CLAUDE.md'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D72 이후로', 'D99 이후로')),
+    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D73 이후로', 'D99 이후로')),
   },
   {
     // 같은 몰의 두 번째 굴. 열거가 일찍 끊기면 그 뒤 결정이 `임의로 뒤집지 않는다` 밖에 남는다.
@@ -1235,7 +1254,7 @@ const CASES = [
     mutate: (dir) =>
       edit(dir, 'CLAUDE.md', (t) =>
         t.replace(
-          '  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26 확정. 임의로 뒤집지 않는다.',
+          '  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26, D72는 2026-11-22 확정. 임의로 뒤집지 않는다.',
           '  D35–D46은 2026-09-02, D47–D53은 2026-09-03' + NL + '  확정. 임의로 뒤집지 않는다.'
         )
       ),
@@ -1244,17 +1263,17 @@ const CASES = [
     id: '65 확정 열거가 마지막 D 에서 끊기면 운다',
     expect: 'fail',
     mentions: ['임의로 뒤집지 않는다', '에서 끊긴다'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace(', D67–D71은 2026-09-26 확정', ' 확정')),
+    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace(', D72는 2026-11-22 확정', ' 확정')),
   },
   {
     // 대조군 둘. **ADR 에 결정을 더하면 세 사본이 함께 따라와야 한다.**
     // 마지막 `## Dnn` 만 바꾸면 셋이 한꺼번에 낡는다 — 그때 울어야 한다.
     id: '64 ADR 에 D 를 더하고 사본을 안 고치면 운다',
     expect: 'fail',
-    mentions: ['다음 번호는 D73'],
+    mentions: ['다음 번호는 D74'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D72 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
+        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D73 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
       ),
   },
   {
@@ -1337,13 +1356,13 @@ const META = [
     disable: (s) =>
       s.replace('if (mentioned.length && Math.max(...mentioned) !== next - 1) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'CLAUDE.md', (t) => t.replace(', D67–D71은 2026-09-26 확정', ' 확정')),
+      edit(dir, 'CLAUDE.md', (t) => t.replace(', D72는 2026-11-22 확정', ' 확정')),
   },
   {
     id: 'M22 검사 21(다음 D 번호)을 끄면 낡은 번호가 통과한다',
     disable: (s) => s.replace('if (Number(m[1]) !== next) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D72 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D73 이후로', 'D60 이후로')),
   },
   {
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',
