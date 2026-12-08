@@ -280,8 +280,8 @@ def test_the_candidate_pool_boundary_uses_c_collation(indexed, tmp_path, db):
     v1 에서 아예 실행되지 않으므로 여기서 잠기지 않는다 (Grok 지적).
     """
     # **공허해질 수 있는 검사라 먼저 대조한다.** DB 기본 정렬이 이미 C 면 `COLLATE` 를
-    # 지워도 순서가 같아 이 검사가 초록인 채로 아무것도 증명하지 않는다 — 이 PR 이
-    # 없애려는 바로 그 부류다. 조용히 지나가지 않게 이유를 적고 skip 한다.
+    # 지워도 순서가 같아 이 검사가 초록인 채로 아무것도 증명하지 않는다 — #66 이
+    # 없애려던 바로 그 부류다. 조용히 지나가지 않게 이유를 적고 skip 한다.
     #
     # `VALUES (...)` 로 쓰지 않는다 — `test_db_tests_only_touch_their_own_project` 의
     # 그물이 그 모양의 첫 문자열을 project 이름으로 읽는다. 실제로 한 번 물렸다.

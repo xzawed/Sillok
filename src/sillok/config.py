@@ -35,13 +35,17 @@ class Config:
         return bool(self.openai_api_key)
 
 
-def _port_from_env(raw: str) -> int:
+def parse_port(raw: str, source: str = "SILLOK_PORT") -> int:
+    """bind 포트 하나의 규칙. 환경변수와 `sillok serve --port` 가 같이 쓴다 (D16·D19).
+
+    0 을 받지 않는다 — OS 가 고른 포트로 뜨면 D16 의 주소가 거짓이 된다.
+    """
     try:
         port = int(raw)
     except ValueError:
-        raise ValueError(f"SILLOK_PORT 가 정수가 아니다: {raw!r}") from None
+        raise ValueError(f"{source} 가 정수가 아니다: {raw!r}") from None
     if not 1 <= port <= 65535:
-        raise ValueError(f"SILLOK_PORT 가 범위 밖이다: {port}")
+        raise ValueError(f"{source} 가 범위 밖이다: {port}")
     return port
 
 
@@ -50,7 +54,7 @@ def load(env: dict[str, str] | None = None) -> Config:
     return Config(
         database_url=src.get("DATABASE_URL") or DEFAULT_DATABASE_URL,
         host=src.get("SILLOK_HOST") or DEFAULT_HOST,
-        port=_port_from_env(src.get("SILLOK_PORT") or str(DEFAULT_PORT)),
+        port=parse_port(src.get("SILLOK_PORT") or str(DEFAULT_PORT)),
         workspace=src.get("SILLOK_WORKSPACE") or DEFAULT_WORKSPACE,
         # 빈 문자열이 의미를 갖는 값들이다. or 로 기본값을 덮지 않는다.
         bearer_token=src.get("SILLOK_BEARER_TOKEN", ""),

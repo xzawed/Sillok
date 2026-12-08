@@ -19,7 +19,9 @@ function flag(name, fallback) {
   return at >= 0 && args[at + 1] ? args[at + 1] : fallback
 }
 
-const BASE = flag('base', process.env.SILLOK_BASE || 'http://127.0.0.1:8080')
+// 주소는 `--base` 하나로 받는다. 예전에는 문서 어디에도 없는 `SILLOK_*` 이름도 읽었다 —
+// D16 의 접두라 앱 변수처럼 보였다 (감사 F016, tests/test_documented_surface.py 가 막는다).
+const BASE = flag('base', 'http://127.0.0.1:8080')
 const PROJECT = flag('project', 'sillok')
 // 검색어는 project 이름과 다른 축이다. 섞어 쓰면 "색인이 비었다" 와
 // "그 이름이 본문에 없다" 를 구분하지 못한다 — 고장 주입에서 드러났다.

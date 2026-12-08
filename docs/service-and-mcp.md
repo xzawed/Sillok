@@ -42,7 +42,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 
 ```json
 { "ok": true, "data": {} }
-{ "ok": false, "error": { "code": "VALIDATION", "message": "result required" } }
+{ "ok": false, "error": { "code": "VALIDATION", "message": "query required" } }
 ```
 
 에러 코드: `VALIDATION` | `UNAUTHORIZED` | `NOT_FOUND` | `CONFLICT` | `INTERNAL`
@@ -342,6 +342,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 `POST /v1/ingest`
 
 요청은 CLI 인자와 같다 — `project` 필수, `workspace` 선택. **변경 파일 목록을 받지 않는다** (D30).
+`workspace` 가 빈 문자열이면 없는 것으로 읽는다 — CLI 의 `--workspace ''` 도 같은 함수(`service.resolve_workspace`)를 탄다 (D19·D37).
 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지 구분되지 않아 삭제 판정이 성립하지 않는다.
 
 ```json
@@ -452,9 +453,13 @@ capabilities 원본이 그것뿐이고 빈 값도 붙지 않는다 (`tests/test_
 **표에 없는 인자는 HTTP 와 같은 봉투로 거절한다** (D69) — `unknown field: <이름>`, 정상 결과다(D44).
 SDK 는 선언 밖 인자를 조용히 버리므로 서버가 도구를 부르기 전에 선언된 이름과 대조한다.
 
-**타입을 어긴 호출은 예외다.** 값의 타입이 스키마와 다르면 SDK가 도구를 부르기 전에 거절하고
-그 본문은 봉투가 아니다. 전송 계층의 일이며, HTTP 얼굴에서 FastAPI가 `offset=x`를 먼저 거절하는 것과
-같은 자리다 — 다른 점은 그쪽은 D21이 봉투로 덮고 이쪽은 덮지 못한다는 것뿐이다.
+**타입이 걸린 자리는 예외다 — 둘이다** (D42). 스키마로 바꿀 수 없는 값(`top_k` 의 `5.5`, `query` 의 `5`)은
+SDK가 도구를 부르기 전에 거절하고, 결과는 `isError` 이며 본문은 봉투가 아니다.
+바꿀 수 있는 값은 SDK가 **넓혀 받는다** — `"8"`·`5.0`·`true` 가 정수 `8`·`5`·`1` 로, `'{"a":1}'` 이 객체로 Service에 닿는다.
+HTTP 얼굴의 POST 본문에서는 같은 글자가 `VALIDATION` 이다 — 정수 자리의 bool 도 Service가 거절한다.
+GET 의 경로·질의 값은 FastAPI 가 먼저 읽어 `5.0` 을 `5` 로 넓히고 `true` 는 거절한다 (D42).
+전송 계층의 일이며, HTTP 얼굴에서 FastAPI가 `offset=x`를 먼저 거절하는 것과
+같은 자리다 — 그쪽은 D21이 봉투로 덮고 이쪽은 덮지 못한다.
 
 ### 결과 (D44)
 
@@ -466,7 +471,7 @@ HTTP 얼굴이 돌려주는 **같은 봉투 JSON**이다. `structuredContent`를
 
 **같은 인자면 두 얼굴의 봉투가 같아야 한다** (D46). 그 대조는 검사가 한다.
 GET 의 필수 인자(`project`·`path`)도 Service 가 판정하므로 빠뜨린 호출의 문구가 두 얼굴에서 같다 (D69).
-예외는 형이 틀린 값이다 — HTTP 는 FastAPI 가, MCP 는 SDK 가 먼저 거절하고 문구가 다르다 (D42).
+예외는 형이 틀린 값이다 — 어느 값을 거절하고 어느 값을 넓혀 받는지가 두 얼굴에서 다르다 (D42, 위 인자 절).
 JSON 으로 파싱되지 않는 본문(짝 없는 서로게이트가 든 키 등)은 MCP 에서 JSON-RPC 파싱 오류다.
 
 ## 반환 크기

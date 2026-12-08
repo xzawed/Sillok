@@ -163,7 +163,7 @@ OPERATIONS = REPO / "docs" / "operations.md"
 
 # `test` 이미지에는 `docs/` 가 없다 — compose 가 `./src` 와 `./tests` 만 마운트하고
 # Dockerfile 도 문서를 굽지 않는다 (D22 가 그렇게 정했다). 그래서 이 파일을 읽는 검사는
-# 컨테이너에서 skip 되고 **호스트 `uv run pytest -q` 에서 돈다.** 증거 6종이 둘 다 돌리므로
+# 컨테이너에서 skip 되고 **호스트 `uv run pytest -q` 에서 돈다.** 증거(`scripts/evidence.mjs`)가 둘 다 돌리므로
 # 이 부류가 어디에서도 안 도는 일은 없다. 아래 대조군은 파일을 읽지 않아 양쪽에서 다 돈다.
 needs_repo_docs = pytest.mark.skipif(
     not OPERATIONS.exists(),
@@ -196,7 +196,7 @@ def test_restore_runbook_chains_its_guard_to_the_truncate():
 
     `test -s` 를 따로 한 줄에 두면 그 종료 코드를 아무도 소비하지 않는다. 그러면 가드가
     있는 것처럼 보이는데 아무 일도 하지 않고, 0바이트 덤프에 `TRUNCATE` 가 그대로 돈다 —
-    **`kb_events` 는 Git 에 원본이 없는 유일한 데이터다** (D11).
+    **`kb_events` 는 Git 에 원본이 없는 유일한 데이터다** (D54).
 
     2026-09-05 실측: 옛 블록을 0바이트 덤프에 대고 그대로 돌리니 `test -s` 가 `1` 을 냈는데도
     이벤트 셋이 0 이 됐다. **가드가 `1` 을 냈는데 아무도 그것을 보지 않았다** — 뒤의 둘

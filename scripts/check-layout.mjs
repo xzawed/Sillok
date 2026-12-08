@@ -602,6 +602,19 @@ const RETIRED = [
   // 마크다운에서는 코드 스팬을 빈 글자로 지우고 보므로 바늘은 **지운 뒤의 글자**다 — `SQL `VALUES` 의` 가 `SQL  의`(빈칸 둘)가 된다.
   // `의 첫 칸을 본다` 만 등록하면 `표의 첫 칸을 본다` 같은 참인 문장을 물었다 (재검토 실측) — 옛 목록의 꼬리까지 넣는다. 대조군은 하네스 103b.
   ['인자, SQL  의 첫 칸을 본다', 't_ 그물의 모양은 tests/test_conventions.py 의 PROJECT_SHAPES 가 소유한다 — 런북은 가리키기만 한다'],
+  // 2026-12-09: 7단계 이름에 없던 감사 잔여. 전부 고친 그 커밋에서 등록한다.
+  ['유일한 데이터다 (D11)', 'D11 은 자동 승격 금지다 — 백업 대상의 근거는 D54 다 (F034)'],
+  // 같은 문장이 굵게 쓰이면 `**` 가 위 바늘을 끊는다 — tests/test_conventions.py 의 docstring 이 그렇게 빠졌다 (리뷰 실측).
+  ['데이터다** (D11)', 'D11 은 자동 승격 금지다 — 백업 대상의 근거는 D54 다 (F034)'],
+  ['증거 6종', '개수를 적지 않는다 — 증거의 단계는 scripts/evidence-lib.mjs 가 갖는다 (F119)'],
+  ['pytest 의 DB 검사를 돌릴 때만 이 오버라이드가', '호스트에서 DB 에 붙는 명령이면 다 필요하다 — pytest 의 DB 검사·sillok migrate·ingest·serve·mcp (F047)'],
+  ['003 과 마찬가지로 **정본 DDL 의 컬럼 순서와', 'kb_events 는 정본도 tsv 가 마지막 컬럼이라 순서가 갈라지지 않는다 (F065)'],
+  // 같은 거짓을 ADR D34 가 `004` 에 적으라고 지시하고 있었다 — 사본까지 고쳐야 닫힌다 (리뷰 실측).
+  ['정본 DDL 과 실제 컬럼 순서가 갈라진다**는', 'kb_events 는 정본도 tsv 가 마지막 컬럼이라 순서가 갈라지지 않는다 (F065)'],
+  // `도구를 부르기 전에 거절` 만 등록하면 D42 1 항의 같은 뜻 `도구 실행 전에 오류 결과로` 가 빠졌다 (리뷰 실측) — 앞머리만 본다.
+  // D42 1 항은 이 앞머리를 취소선으로 남기므로 `~~` 가 바늘을 끊는다.
+  ['값의 타입이 스키마와 다르면 SDK가', 'SDK 는 바꿀 수 있는 값을 넓혀 받는다 — 거절하는 것은 바꿀 수 없는 값뿐이다 (D42, F049)'],
+  ['MCP 는 SDK 가 먼저 거절하고 문구가 다르다', 'SDK 는 거절하거나 넓혀 받는다 (D42, F049)'],
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로
@@ -618,7 +631,9 @@ const textish = all.filter(
   (p) =>
     !RETIRED_HOLDERS.has(p) &&
     !RUNBOOK_ARTIFACTS(p) &&
-    /\.(md|py|mjs|yml|yaml|toml|example|sql)$|(^|\/)Dockerfile$/.test(p)
+    // `.gitignore`·`.gitattributes` 의 주석도 사실을 말한다 — 거기 남은 `(D11)`·낡은 미래형을
+    // 확장자 정규식이 비켜 갔다 (리뷰 1·2차 실측).
+    /\.(md|py|mjs|yml|yaml|toml|example|sql)$|(^|\/)(Dockerfile|\.gitignore|\.gitattributes|\.dockerignore)$/.test(p)
 )
 for (const p of textish) {
   // 문서에서는 폐기된 문구를 **인용**할 수 있어야 한다 — 왜 폐기했는지 적으려면 그 말을 써야 한다.
@@ -629,6 +644,21 @@ for (const p of textish) {
   const s = p.endsWith('.md') ? stripCode(raw).prose : raw
   for (const [phrase, why] of RETIRED) {
     if (s.includes(phrase)) fail(`${p} : 폐기된 문구 "${phrase}" — ${why}`)
+  }
+}
+
+// 8b. 검사 8 의 지시어를 코드 파일에서도 본다 (감사 F119).
+//     주석·docstring 도 머지 뒤에 남아 읽힌다 — tests 에 `이 PR 이 없애려는`·`이 변경이 없앤` 이 있었다 (리뷰 실측).
+//     코드에는 지울 코드 스팬이 없어 조사 `이` 뒤의 낱말이 어간과 겹친다 —
+//     `up` 이 커밋된 설정 · 그 사이 커밋된 (2026-12-09 실측). 어간 바로 뒤가 `되`·`된` 이면 지시어가 아니다.
+//     남은 거짓 양성은 검사 8 과 같은 부류다 — 조사 `이` 뒤에 명사가 오는 자리(`DSN 이 변경 없이`·`main 이 브랜치`)와
+//     줄어든 꼴(`커밋돼`)은 운다(리뷰 2차 실측). 그때는 조사를 바꿔 고쳐 쓴다(`DSN 은`). 공백 둘·줄 나눔은 못 본다.
+const DEICTIC_IN_CODE = DEICTIC.map((d) => new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![되된])'))
+for (const p of textish.filter((q) => !q.endsWith('.md'))) {
+  const s = readFileSync(join(ROOT, p), 'utf8')
+  for (const re of DEICTIC_IN_CODE) {
+    const m = re.exec(s)
+    if (m) fail(`${p} : 머지 후 의미를 잃는 지시어 "${m[0]}" — 커밋 해시·날짜·PR 번호로 고정한다.`)
   }
 }
 

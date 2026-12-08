@@ -369,13 +369,19 @@ def test_step4_routes_stay_in_the_envelope_without_a_db():
     assert r.json() == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
 
 
-def test_service_connect_always_passes_a_timeout(monkeypatch):
+@pytest.mark.parametrize("site", ["service", "runner"])
+def test_every_connect_passes_the_one_timeout(monkeypatch, site):
     """타임아웃이 없으면 DB 가 닿지 않을 때 요청이 매달린다 (실측 130초).
 
     경과 시간으로 재면 OS 마다 다르다 — 리눅스는 죽은 포트에 즉시 RST 를 보내므로
     타임아웃이 없어도 빨리 끝나 검사가 공허해진다(Grok 지적).
     그래서 시간이 아니라 **인자가 넘어가는지**를 본다.
+
+    값은 상수 하나이고 연결하는 두 자리(Service · 러너)가 같이 쓴다 (D16, 감사 F014).
+    DSN 이 `connect_timeout` 을 들고 와도 그 상수가 넘어간다.
     """
+    from sillok import migrations
+
     seen = {}
 
     def _fake_connect(dsn, **kwargs):
@@ -383,10 +389,51 @@ def test_service_connect_always_passes_a_timeout(monkeypatch):
         raise RuntimeError("연결하지 않는다")
 
     monkeypatch.setattr(service.psycopg, "connect", _fake_connect)
+    # 상수를 다른 수로 바꿔 둔다 — 그대로 두면 두 자리 중 하나가 `10` 을 글자로 박아도 초록이다(리뷰 실측).
+    monkeypatch.setattr(migrations, "CONNECT_TIMEOUT_SECONDS", 7)
+    dsn = "postgresql://x/y?connect_timeout=2"
     with pytest.raises(RuntimeError):
-        service.connect("postgresql://x/y")
+        service.connect(dsn) if site == "service" else migrations.apply(dsn)
 
-    assert seen.get("connect_timeout"), "connect_timeout 이 넘어가지 않는다"
+    assert seen.get("connect_timeout") == 7
+
+
+def test_the_timeout_argument_beats_the_dsn_and_pgconnect_timeout(monkeypatch):
+    """D16 이 적은 앞섬이다 — 인자가 DSN 의 값과 `PGCONNECT_TIMEOUT` 을 둘 다 덮는다.
+
+    타임아웃을 집행하는 것은 libpq 가 아니라 psycopg 다(`timeout_from_conninfo`, 리뷰 2차 실측) —
+    그 함수가 인자를 먼저, 환경을 나중에 본다. psycopg 가 이것을 바꾸면 D16 의 문장이 거짓이 된다.
+    """
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo, timeout_from_conninfo
+
+    from sillok import migrations
+
+    ours = migrations.CONNECT_TIMEOUT_SECONDS
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "2")
+    # 대조: 인자가 없으면 환경이 읽힌다 — 이것이 2 가 아니면 아래 비교가 공허하다.
+    assert timeout_from_conninfo(conninfo_to_dict("host=h dbname=d")) == 2
+    for dsn in ("postgresql://u@h/d?connect_timeout=2", "host=h dbname=d connect_timeout=2", "host=h dbname=d"):
+        merged = conninfo_to_dict(make_conninfo(dsn, connect_timeout=ours))
+        assert merged["connect_timeout"] == str(ours)
+        assert timeout_from_conninfo(merged) == ours
+
+
+def test_get_path_and_query_integers_widen_as_d42_says(monkeypatch):
+    """D42 2 항의 GET 문장이다 — FastAPI 가 경로·질의의 `5.0` 을 정수 `5` 로 넓히고 `true` 는 거절한다.
+
+    프레임워크의 동작을 현재형으로 적었으므로 올리면 거짓이 될 수 있다 — MCP 쪽을 tests/test_mcp.py 가 재는 것과 같은 이유다.
+    """
+    seen = []
+    monkeypatch.setattr(service, "get_event", lambda dsn, event_id, project: seen.append(event_id) or {"id": 1})
+    monkeypatch.setattr(service, "get_file", lambda dsn, project, path, offset, ws: seen.append(offset) or {})
+    client = _client()
+    for url in ("/v1/events/5.0?project=t_api", "/v1/files?project=t_api&path=a.md&offset=5.0"):
+        assert client.get(url).status_code == 200, url
+    assert [(type(v), v) for v in seen] == [(int, 5), (int, 5)]
+    for url in ("/v1/events/true?project=t_api", "/v1/files?project=t_api&path=a.md&offset=true"):
+        r = client.get(url)
+        assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION"), url
+    assert len(seen) == 2  # 거절된 둘은 Service 에 닿지 않았다
 
 
 @pytest.mark.parametrize(
