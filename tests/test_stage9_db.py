@@ -344,6 +344,52 @@ def test_by_module_omitted_is_zero_under_the_cap(ws, db):
     assert stats["by_module_omitted"] == 0
 
 
+def test_by_module_keeps_the_twelve_by_count_then_key(ws, db):
+    """D58 — **어느 열둘이 남는가**는 `count` 내림 → 키 오름이 정한다.
+
+    위 천장 검사는 몇 개가 남는지만 본다. 순서가 틀려도 열둘은 열둘이라 초록이다 (감사 F077).
+    자르는 경계에 규칙이 하나씩 걸리게 놓는다. 로케일이 가르지 않는 키만 쓴다 — 어느 DB 에서나 돈다.
+
+    - `zz` 는 셋이라 키가 맨 뒤인데도 남는다 — `count` 내림이 없으면 잘린다
+    - `a11`·`a12` 가 잘린다 — 키 오름이 내림이 되면 `a00`·`a01` 이 잘린다
+    """
+    for _ in range(3):
+        _event(db, "zz")
+    for i in range(13):
+        _event(db, f"a{i:02d}")
+
+    stats = service.event_stats(DSN, PROJECT)
+    # 키 순서까지 본다 — 응답의 순서가 곧 선택의 순서다.
+    assert list(stats["by_module"]) == ["zz"] + [f"a{i:02d}" for i in range(11)]
+    assert stats["by_module"]["zz"] == 3
+    assert stats["by_module_omitted"] == 2
+
+
+def test_by_module_ties_are_cut_bytewise(ws, db):
+    """D58 — 동순의 키 정렬은 `COLLATE "C"` 다. 로케일이 어느 열둘인지를 바꾸면 안 된다.
+
+    동점 열셋 중 `_x` 하나만 로케일이 가른다. C 순서에서 `_`(0x5F) 는 `a` 앞이라 `_x` 가 남고
+    `a11` 이 잘린다. DB 기본 정렬은 `_` 를 거의 보지 않아 `x` 로 읽고 맨 뒤로 보낸다 —
+    `COLLATE "C"` 를 지우면 `_x` 가 잘린다.
+    """
+    # 공허해질 수 있는 검사라 먼저 대조한다 — DB 기본 정렬이 이미 C 면 `COLLATE` 를 지워도
+    # 같은 열둘이 남는다. 조용히 초록이 되지 않게 이유를 적고 skip 한다.
+    row = db.execute(
+        """
+        SELECT ('_x' < 'a00') AS by_default,
+               ('_x' COLLATE "C" < 'a00' COLLATE "C") AS by_c
+        """
+    ).fetchone()
+    if row["by_default"] == row["by_c"]:
+        pytest.skip("이 DB 의 기본 정렬이 C 와 같아 COLLATE 제거를 관측할 수 없다")
+    for module in ["_x"] + [f"a{i:02d}" for i in range(12)]:
+        _event(db, module)
+
+    stats = service.event_stats(DSN, PROJECT)
+    assert list(stats["by_module"]) == ["_x"] + [f"a{i:02d}" for i in range(11)]
+    assert stats["by_module_omitted"] == 1
+
+
 def test_module_less_rows_stay_out_of_by_module(ws, db):
     """D23 그대로다 — NULL 은 키가 되지 않고 `total` 에는 남는다. 천장과 섞이지 않는다."""
     _event(db, "auth")

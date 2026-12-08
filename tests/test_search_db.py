@@ -307,6 +307,80 @@ def test_the_candidate_pool_boundary_uses_c_collation(indexed, tmp_path, db):
     assert paths[0] == "docs/_x.md", f"풀이 C 순서로 잘리지 않았다: {paths[:3]}"
 
 
+def test_the_candidate_pool_is_sixty_per_arm_whatever_top_k(clean, tmp_path, db, monkeypatch):
+    """D33 §2 — **후보 풀은 팔마다 60행이고 `top_k` 와 무관하다.** 두 팔이 다 차야 보인다.
+
+    팔이 하나면 풀이 몇이든 앞 열둘이 같다 — 순위가 그대로 점수라서다. 두 팔이 모두 60행을 넘게
+    차 있고, **두 팔에 다 든 행 하나**가 각 팔의 60번째에 서야 풀의 크기가 결과를 가른다.
+    두 팔에 든 행은 `1/61 + 1/120` 으로 한 팔에만 든 어느 행(`≤ 1/61`)보다 앞선다.
+
+    - `X`(`k059`) 는 두 팔 모두 정확히 60번째다 — 풀이 59 면 어느 팔에서 빠져도 열둘 밖으로 밀린다
+    - `Y`(`k060`) 는 두 팔 모두 61번째다 — 풀이 61 이면 두 팔에 다 들어 둘째 자리를 차지한다
+    - 풀이 `top_k` 에 비례하면(`top_k × 5`) 12 에서는 `X` 가 들고 8 에서는 빠진다 —
+      `top_k=8` 의 결과가 `top_k=12` 의 앞 여덟이 아니게 된다
+
+    키워드 팔은 동점이라 풀의 경계를 경로가 정한다(`COLLATE "C"`). 벡터 팔은 거리가 정한다 —
+    질의 벡터에서 각이 점점 벌어지게 놓는다. 키는 쓰지 않는다. `_embed` 를 갈아끼워 질의 벡터만
+    만들고 청크 벡터는 직접 넣는다 (`test_a_key_without_vectors_still_returns_nothing` 과 같은 길).
+    ADR D33 의 검사표가 이 행을 `없다` 로 적었던 자리다 (감사 F075).
+    """
+    # 상수를 읽지 않는다 — 읽으면 상수를 바꿔도 이 검사가 따라 움직여 아무것도 잠그지 않는다.
+    pool = 60
+    query_vector = [1.0] + [0.0] * 1535
+
+    def angled(t: float) -> str:
+        return str([1.0, t] + [0.0] * 1534)  # 질의와의 코사인 거리가 t 와 함께 커진다
+
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    keyword_body = FM + "# 키워드\n\n풀고정낱말 본문\n"
+    vector_body = FM + "# 벡터\n\n벡터전용 본문\n"
+    for i in range(pool + 10):  # k000..k069 — 키워드 팔 70행, 전부 동점
+        (docs_dir / f"k{i:03d}.md").write_text(keyword_body, encoding="utf-8")
+    for i in range(pool + 9):  # v000..v068 — 낱말이 없다. 벡터 팔에만 든다
+        (docs_dir / f"v{i:03d}.md").write_text(vector_body, encoding="utf-8")
+    service.ingest(DSN, PROJECT, str(tmp_path))
+
+    x, y = f"docs/k{pool - 1:03d}.md", f"docs/k{pool:03d}.md"
+    # 벡터 팔의 순서: v000..v058 (59행) → X → Y → v059..v068. X 가 60번째, Y 가 61번째다.
+    angles = {f"docs/v{i:03d}.md": 0.1 * (i + 1) for i in range(pool - 1)}
+    angles[x] = 0.1 * (pool - 1) + 0.05
+    angles[y] = 0.1 * (pool - 1) + 0.07
+    angles.update({f"docs/v{i:03d}.md": 0.1 * (i + 1) + 0.1 for i in range(pool - 1, pool + 9)})
+    for path, t in angles.items():
+        db.execute(
+            "UPDATE kb_chunks SET embedding = %s::vector WHERE document_id ="
+            " (SELECT id FROM kb_documents WHERE project = %s AND path = %s)",
+            (angled(t), PROJECT, path),
+        )
+
+    # **전제를 먼저 본다.** 두 팔이 풀보다 많이 차 있지 않으면 아래 단언은 공허하다.
+    counts = db.execute(
+        """
+        SELECT count(*) FILTER (WHERE c.embedding IS NOT NULL) AS embedded,
+               count(*) FILTER (WHERE c.tsv @@ plainto_tsquery('simple', '풀고정낱말')) AS matched,
+               count(*) AS chunks
+        FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+        WHERE d.project = %s
+        """,
+        (PROJECT,),
+    ).fetchone()
+    assert counts["chunks"] == 2 * pool + 19, "문서 하나가 청크 하나여야 순위를 셀 수 있다"
+    assert counts["embedded"] == pool + 11 and counts["matched"] == pool + 10
+
+    monkeypatch.setattr(service, "_embed", lambda texts, api_key: [query_vector])
+
+    def paths(top_k: int) -> list[str]:
+        body = {"project": PROJECT, "query": "풀고정낱말", "top_k": top_k}
+        return [r["path"] for r in service.search_docs(DSN, body, "sk-not-real")["results"]]
+
+    full = paths(12)
+    # X 가 맨 앞이고(두 팔에 다 들었다), Y 는 없다(어느 팔에도 못 들었다). 나머지는 1/61 동점이라 키 순서다.
+    assert full == [x] + [f"docs/k{i:03d}.md" for i in range(11)], full
+    for top_k in range(1, 12):
+        assert paths(top_k) == full[:top_k], f"top_k={top_k} 가 결과의 내용을 바꿨다"
+
+
 def test_the_same_query_returns_the_same_rows(indexed):
     """순서가 실행마다 달라지면 9단계의 원장이 무엇의 기록도 아니다."""
     first = [(r["path"], r["heading_path"]) for r in docs({"query": "검색"})]

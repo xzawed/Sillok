@@ -13,6 +13,10 @@ DB 가 필요하므로 D22 의 `--profile test` 에서 돈다.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
 
 import psycopg
 import pytest
@@ -243,71 +247,6 @@ def test_save_event_writes_one_row(client, db, ws):
     assert got["data"]["source"] == "agent", "source 를 비우면 Service 가 기본값을 넣는다 (D25)"
 
 
-# --- 오류 (D46: 그 도구가 낼 수 있는 코드를 전부) -----------------------------
-
-
-def test_not_found_matches(client, event):
-    for name, arguments, fn, args in (
-        (
-            "get_event",
-            {"event_id": event, "project": PROJECT + "_other"},
-            service.get_event,
-            (DSN, event, PROJECT + "_other"),
-        ),
-        (
-            "get_file",
-            {"project": PROJECT, "path": "docs/none.md"},
-            service.get_file,
-            (DSN, PROJECT, "docs/none.md", None, "."),
-        ),
-    ):
-        body = compare(client, name, arguments, fn, *args)
-        assert body["error"]["code"] == "NOT_FOUND"
-
-
-def test_conflict_matches(client, ws):
-    body = compare(
-        client,
-        "save_doc",
-        {
-            "project": PROJECT,
-            "path": "docs/one.md",
-            "body": ONE,
-            "base_hash": "sha256:" + "0" * 64,
-        },
-        service.save_doc,
-        DSN,
-        {
-            "project": PROJECT,
-            "path": "docs/one.md",
-            "body": ONE,
-            "base_hash": "sha256:" + "0" * 64,
-        },
-        str(ws),
-    )
-    assert body["error"] == {"code": "CONFLICT", "message": service.BASE_HASH_MESSAGE}
-
-
-def test_validation_matches(client):
-    for name, arguments, fn, args in (
-        (
-            "search_docs",
-            {"project": PROJECT},
-            service.search_docs,
-            (DSN, {"project": PROJECT}, ""),
-        ),
-        ("kb_status", {"project": "has/slash"}, service.kb_status, (DSN, "has/slash")),
-        (
-            "get_file",
-            {"project": PROJECT, "path": "docs/one.md", "offset": -1},
-            service.get_file,
-            (DSN, PROJECT, "docs/one.md", -1, "."),
-        ),
-    ):
-        body = compare(client, name, arguments, fn, *args)
-        assert body["error"]["code"] == "VALIDATION"
-
-
 def test_the_indexed_hash_is_what_save_doc_compares(client, ws):
     """MCP 로 들어온 제안도 **지금 파일**과 대조된다 (D41). 얼굴이 달라도 규칙은 하나다."""
     digest = ingest_rules.content_hash(ONE)
@@ -325,48 +264,231 @@ def test_the_indexed_hash_is_what_save_doc_compares(client, ws):
     assert body["data"]["proposal"]["diff"].startswith("--- a/docs/one.md")
 
 
-# --- D46 대조가 덮지 못하던 조합들 --------------------------------------------
+# --- 오류 (D46: 그 도구가 낼 수 있는 코드를 전부) -----------------------------
 #
-# D46 은 "그 도구가 낼 수 있는 모든 오류 코드" 를 대조하라고 했는데, 실제로 덮인 것은
-# 도구 둘의 VALIDATION 과 kb_status 의 INTERNAL 뿐이었다 (Grok 적대 리뷰).
-# 여기 있는 조합은 **표를 검사 안 데이터로 둔다** — 도구가 늘면 빠뜨릴 수 없게.
+# **표가 곧 검사다** (감사 F076). 한 행이 (도구, 코드, MCP 인자, Service 호출) 이고,
+# `test_each_error_matches` 가 행마다 두 얼굴을 대조한 뒤 **돌아온 코드가 그 행의 코드인지**까지 본다 —
+# 그래서 표의 (도구, 코드) 는 선언이 아니라 관측이다. `test_the_table_covers_every_code_every_tool_can_emit`
+# 가 그 집합을 `EMITS` 와 맞추고, `EMITS` 의 도구를 서버가 광고하는 도구와 맞춘다 —
+# 도구가 늘면 표에서 빠뜨릴 수 없다.
+#
+# 옛 본문은 같은 약속을 주석으로만 달았다. 단언이 없어 `get_event` 의 `VALIDATION` 과
+# `kb_status` 말고 일곱 도구의 `INTERNAL` 이 빠진 채 초록이었다.
+
+# 도구마다 낼 수 있는 오류 코드 (D46). `UNAUTHORIZED` 는 HTTP 전용이라 대상이 아니다.
+# - `VALIDATION`·`INTERNAL` — 여덟 다 낸다. 모두 `project` 를 검증하고(D35) 모두 DB 를 만진다
+# - `NOT_FOUND` — **하나를 지목한 조회**만 낸다 (D35). `get_event`·`get_file`, 그리고 `get_file` 과
+#   같은 판정을 받는 `save_doc` (D36·D38). 집합 질의는 404 가 아니라 빈 결과다
+# - `CONFLICT` — `save_doc` 의 `base_hash` 뿐이다 (D38). ingest 의 `CONFLICT`(D32) 는 MCP 에 없다 (D64)
+EMITS = {
+    "search_docs": {"VALIDATION", "INTERNAL"},
+    "search_events": {"VALIDATION", "INTERNAL"},
+    "get_event": {"VALIDATION", "NOT_FOUND", "INTERNAL"},
+    "get_file": {"VALIDATION", "NOT_FOUND", "INTERNAL"},
+    "save_event": {"VALIDATION", "INTERNAL"},
+    "save_doc": {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL"},
+    "event_stats": {"VALIDATION", "INTERNAL"},
+    "kb_status": {"VALIDATION", "INTERNAL"},
+}
+
+# `INTERNAL` 은 죽은 DSN 으로 낸다. 두 얼굴이 **같은 Service 호출**에서 같은 고장을 만나야
+# 대조가 된다 — 얼굴 하나에만 고장을 넣으면 같은 자리가 아니다. 포트 1 은 아무도 듣지 않는다.
+DEAD_DSN = "postgresql://sillok:x@127.0.0.1:1/sillok"
+STALE_HASH = "sha256:" + "0" * 64
+VALID_EVENT = {
+    "project": PROJECT,
+    "kind": "decision",
+    "title": "제목",
+    "summary": "요약",
+    "occurred_at": "2026-09-02T09:00:00Z",
+    "result": "success",
+}
 
 
-def test_validation_matches_for_the_rest(client, ws):
-    """남은 도구들의 `VALIDATION` 도 두 얼굴이 같은 봉투를 낸다 (D46)."""
-    for name, arguments, fn, args in (
-        (
-            "search_events",
-            {"project": PROJECT, "top_k": 99},
-            service.search_events,
-            (DSN, {"project": PROJECT, "top_k": 99}),
-        ),
-        # `since` 의 파싱은 **얼굴**이 한다 (`api.since_filter`). Service 를 직접 부르면
-        # 이미 datetime 이라 같은 자리가 아니다 — D46 의 대조는 *같은 Service 호출*이 기준이다.
-        # 그래서 event_stats 는 Service 자신이 내는 거절로 민다.
-        ("event_stats", {"project": "has/slash"}, service.event_stats, (DSN, "has/slash")),
-        ("save_event", {"project": PROJECT}, service.save_event, (DSN, {"project": PROJECT})),
-        (
-            "save_doc",
+@dataclass(frozen=True)
+class Case:
+    """한 행. 인자는 호출마다 새로 만든다 — Service 가 dict 를 건드려도 다음 세대가 같은 것을 받는다."""
+
+    tool: str
+    code: str
+    arguments: Callable[[dict], dict]  # ctx → MCP 인자
+    fn: Callable[..., Any]  # Service 함수
+    args: Callable[[str, dict], tuple]  # (dsn, ctx) → Service 인자
+    message: str | None = None  # 문구까지 못 박을 때
+
+
+CASES = (
+    # --- VALIDATION ---
+    Case(
+        "search_docs", "VALIDATION",
+        lambda c: {"project": PROJECT},
+        service.search_docs, lambda dsn, c: (dsn, {"project": PROJECT}, ""),
+    ),
+    Case(
+        "search_events", "VALIDATION",
+        lambda c: {"project": PROJECT, "top_k": 99},
+        service.search_events, lambda dsn, c: (dsn, {"project": PROJECT, "top_k": 99}),
+    ),
+    Case(
+        "get_event", "VALIDATION",
+        lambda c: {"project": PROJECT},
+        service.get_event, lambda dsn, c: (dsn, None, PROJECT),
+    ),
+    Case(
+        "get_file", "VALIDATION",
+        lambda c: {"project": PROJECT, "path": "docs/one.md", "offset": -1},
+        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/one.md", -1, c["ws"]),
+    ),
+    Case(
+        "save_event", "VALIDATION",
+        lambda c: {"project": PROJECT},
+        service.save_event, lambda dsn, c: (dsn, {"project": PROJECT}),
+    ),
+    Case(
+        "save_doc", "VALIDATION",
+        lambda c: {"project": PROJECT, "path": "docs/one.md", "body": "x", "base_hash": "없는접두사"},
+        service.save_doc,
+        lambda dsn, c: (
+            dsn,
             {"project": PROJECT, "path": "docs/one.md", "body": "x", "base_hash": "없는접두사"},
-            service.save_doc,
-            (DSN, {"project": PROJECT, "path": "docs/one.md", "body": "x", "base_hash": "없는접두사"}, str(ws)),
+            c["ws"],
         ),
-    ):
-        body = compare(client, name, arguments, fn, *args)
-        assert body["error"]["code"] == "VALIDATION", name
+    ),
+    # `since` 의 파싱은 **얼굴**이 한다 (`api.since_filter`). Service 를 직접 부르면
+    # 이미 datetime 이라 같은 자리가 아니다 — D46 의 대조는 *같은 Service 호출*이 기준이다.
+    # 그래서 event_stats 는 Service 자신이 내는 거절로 민다.
+    Case(
+        "event_stats", "VALIDATION",
+        lambda c: {"project": "has/slash"},
+        service.event_stats, lambda dsn, c: (dsn, "has/slash"),
+    ),
+    Case(
+        "kb_status", "VALIDATION",
+        lambda c: {"project": "has/slash"},
+        service.kb_status, lambda dsn, c: (dsn, "has/slash"),
+    ),
+    # --- NOT_FOUND --- 없는 id 와 남의 id 는 같은 응답이다 (D35)
+    Case(
+        "get_event", "NOT_FOUND",
+        lambda c: {"event_id": c["event"], "project": PROJECT + "_other"},
+        service.get_event, lambda dsn, c: (dsn, c["event"], PROJECT + "_other"),
+    ),
+    Case(
+        "get_file", "NOT_FOUND",
+        lambda c: {"project": PROJECT, "path": "docs/none.md"},
+        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/none.md", None, c["ws"]),
+    ),
+    # 색인에 없는 경로의 제안은 `NOT_FOUND` 다 (D36·D38).
+    Case(
+        "save_doc", "NOT_FOUND",
+        lambda c: {"project": PROJECT, "path": "docs/없는문서.md", "body": "x", "base_hash": STALE_HASH},
+        service.save_doc,
+        lambda dsn, c: (
+            dsn,
+            {"project": PROJECT, "path": "docs/없는문서.md", "body": "x", "base_hash": STALE_HASH},
+            c["ws"],
+        ),
+    ),
+    # --- CONFLICT --- ingest 의 고정 문구를 쓰지 않는다 (D38)
+    Case(
+        "save_doc", "CONFLICT",
+        lambda c: {"project": PROJECT, "path": "docs/one.md", "body": ONE, "base_hash": STALE_HASH},
+        service.save_doc,
+        lambda dsn, c: (
+            dsn,
+            {"project": PROJECT, "path": "docs/one.md", "body": ONE, "base_hash": STALE_HASH},
+            c["ws"],
+        ),
+        message=service.BASE_HASH_MESSAGE,
+    ),
+    # --- INTERNAL --- 인자는 전부 **통과하는 것**이다. 검증에서 걸리면 DB 에 닿지 않는다
+    Case(
+        "search_docs", "INTERNAL",
+        lambda c: {"project": PROJECT, "query": "가나다"},
+        service.search_docs, lambda dsn, c: (dsn, {"project": PROJECT, "query": "가나다"}, ""),
+    ),
+    Case(
+        "search_events", "INTERNAL",
+        lambda c: {"project": PROJECT},
+        service.search_events, lambda dsn, c: (dsn, {"project": PROJECT}),
+    ),
+    Case(
+        "get_event", "INTERNAL",
+        lambda c: {"event_id": c["event"], "project": PROJECT},
+        service.get_event, lambda dsn, c: (dsn, c["event"], PROJECT),
+    ),
+    Case(
+        "get_file", "INTERNAL",
+        lambda c: {"project": PROJECT, "path": "docs/one.md"},
+        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/one.md", None, c["ws"]),
+    ),
+    Case(
+        "save_event", "INTERNAL",
+        lambda c: dict(VALID_EVENT),
+        service.save_event, lambda dsn, c: (dsn, dict(VALID_EVENT)),
+    ),
+    Case(
+        "save_doc", "INTERNAL",
+        lambda c: {"project": PROJECT, "path": "docs/one.md", "body": ONE},
+        service.save_doc,
+        lambda dsn, c: (dsn, {"project": PROJECT, "path": "docs/one.md", "body": ONE}, c["ws"]),
+    ),
+    Case(
+        "event_stats", "INTERNAL",
+        lambda c: {"project": PROJECT},
+        service.event_stats, lambda dsn, c: (dsn, PROJECT),
+    ),
+    Case(
+        "kb_status", "INTERNAL",
+        lambda c: {"project": PROJECT},
+        service.kb_status, lambda dsn, c: (dsn, PROJECT),
+    ),
+)
 
 
-def test_not_found_matches_for_save_doc(client, ws):
-    """색인에 없는 경로의 제안은 `NOT_FOUND` 다 (D36·D38). 두 얼굴이 같다."""
-    payload = {
-        "project": PROJECT,
-        "path": "docs/없는문서.md",
-        "body": "x",
-        "base_hash": "sha256:" + "0" * 64,
-    }
-    body = compare(client, "save_doc", payload, service.save_doc, DSN, payload, str(ws))
-    assert body["error"]["code"] == "NOT_FOUND"
+@contextmanager
+def _dead_twin(era: str, ws):
+    """같은 세대의 클라이언트를 **죽은 DSN** 으로 하나 더 세운다. 작업 나무는 같다."""
+    cfg = Config(
+        database_url=DEAD_DSN,
+        host="127.0.0.1",
+        port=8080,
+        workspace=str(ws),
+        bearer_token="",
+        openai_api_key="",
+    )
+    with TestClient(api.create_app(cfg)) as c:
+        c.mcp_era = era
+        yield c
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.code}")
+def test_each_error_matches(case, client, event, ws):
+    """두 얼굴이 같은 봉투를 내고, **그 봉투의 코드가 표의 코드다** (D46)."""
+    ctx = {"event": event, "ws": str(ws)}
+    if case.code == "INTERNAL":
+        with _dead_twin(client.mcp_era, ws) as dead:
+            body = compare(dead, case.tool, case.arguments(ctx), case.fn, *case.args(DEAD_DSN, ctx))
+        assert body["error"] == {"code": "INTERNAL", "message": "internal error"}, body
+    else:
+        body = compare(client, case.tool, case.arguments(ctx), case.fn, *case.args(DSN, ctx))
+    assert body["ok"] is False and body["error"]["code"] == case.code, (case.tool, body)
+    if case.message is not None:
+        assert body["error"]["message"] == case.message
+
+
+def test_the_table_covers_every_code_every_tool_can_emit(client):
+    """`EMITS` 의 도구가 서버가 광고하는 도구이고, 표가 `EMITS` 의 칸을 하나도 빠뜨리지 않는다."""
+    listed = mcpwire.result(mcpwire.post(client, "tools/list", None, client.mcp_era), client.mcp_era)
+    assert set(EMITS) == {t["name"] for t in listed["tools"]}, "광고하는 도구와 EMITS 가 다르다"
+    universe = set(api.STATUS_FOR_CODE) - {api.ErrorCode.UNAUTHORIZED}
+    for tool, codes in EMITS.items():
+        assert codes <= universe, (tool, codes - universe)
+        # 바닥이다. 여덟 다 project 를 검증하고 DB 를 만진다 — EMITS 와 표를 함께 줄여도 여기서 걸린다.
+        assert {"VALIDATION", "INTERNAL"} <= codes, tool
+    covered = {(c.tool, c.code) for c in CASES}
+    wanted = {(tool, code) for tool, codes in EMITS.items() for code in codes}
+    assert covered == wanted, {"빠졌다": sorted(wanted - covered), "남는다": sorted(covered - wanted)}
 
 
 def test_the_mcp_face_widens_types_where_http_rejects(client):
