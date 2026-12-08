@@ -1408,6 +1408,105 @@ const CASES = [
       write('tests/_probe_note.py', '# 표 파서는 각 행의 첫 칸을 본다' + NL)(dir)
     },
   },
+  // 2026-12-09 감사 잔여: 고쳐 쓴 문장마다 옛 문장이 돌아오면 운다. 자리는 옛 문장이 있던 파일이다.
+  {
+    id: '104 백업 근거를 D11 로 다시 대면 운다',
+    expect: 'fail',
+    mentions: ['docs/operations.md : 폐기된 문구 "유일한 데이터다 (D11)"', 'F034'],
+    mutate: append('docs/operations.md', NL + '`kb_events` 는 Git 에 원본이 없는 유일한 데이터다 (D11).' + NL),
+  },
+  {
+    // 104 의 대조군. 바늘이 D 번호까지 들고 있어 D54 로 고친 문장은 물지 않는다.
+    id: '104b 근거를 D54 로 댄 같은 문장은 물지 않는다',
+    expect: 'pass',
+    mutate: append('docs/operations.md', NL + '`kb_events` 는 Git 에 원본이 없는 유일한 데이터다 (D54).' + NL),
+  },
+  {
+    id: '105 코드 주석에 증거 개수가 되살아나면 운다',
+    expect: 'fail',
+    mentions: ['tests/_probe_note.py : 폐기된 문구 "증거 6종"', 'F119'],
+    mutate: write('tests/_probe_note.py', '# 증거 6종이 둘 다 돌린다' + NL),
+  },
+  {
+    id: '106 오버라이드가 pytest 때만 필요하다는 주석이 돌아오면 운다',
+    expect: 'fail',
+    mentions: ['compose.override.example.yml : 폐기된 문구', 'F047'],
+    mutate: append('compose.override.example.yml', '# **호스트에서** pytest 의 DB 검사를 돌릴 때만 이 오버라이드가 필요하다.' + NL),
+  },
+  {
+    id: '107 004 가 컬럼 순서가 갈라진다고 다시 적으면 운다',
+    expect: 'fail',
+    mentions: ['migrations/004_event_tsv.sql : 폐기된 문구', 'F065'],
+    mutate: append('migrations/004_event_tsv.sql', NL + '-- 그 결과 003 과 마찬가지로 **정본 DDL 의 컬럼 순서와 실제 DB 의 컬럼 순서가 갈라진다.**' + NL),
+  },
+  {
+    id: '108 SDK 가 형이 다르면 거절한다고만 다시 적으면 운다',
+    expect: 'fail',
+    mentions: ['docs/service-and-mcp.md : 폐기된 문구 "값의 타입이 스키마와 다르면', 'F049'],
+    mutate: append('docs/service-and-mcp.md', NL + '값의 타입이 스키마와 다르면 SDK가 도구를 부르기 전에 거절하고 그 본문은 봉투가 아니다.' + NL),
+  },
+  {
+    id: '108b 형이 틀린 값을 SDK 가 먼저 거절한다고만 다시 적으면 운다',
+    expect: 'fail',
+    mentions: ['docs/service-and-mcp.md : 폐기된 문구 "MCP 는 SDK 가 먼저 거절하고 문구가 다르다"', 'F049'],
+    mutate: append('docs/service-and-mcp.md', NL + '예외는 형이 틀린 값이다 — HTTP 는 FastAPI 가, MCP 는 SDK 가 먼저 거절하고 문구가 다르다 (D42).' + NL),
+  },
+  {
+    // 처음 판은 이것을 "참인 문장" 의 대조군으로 고정했다 — `"8"`·`true`·`5.0` 에 대해 거짓이다 (리뷰 실측).
+    id: '108c D42 첫 예외의 옛 문장(넓힘을 빼먹은)도 운다',
+    expect: 'fail',
+    mentions: ['docs/service-and-mcp.md : 폐기된 문구 "값의 타입이 스키마와 다르면 SDK가"', 'F049'],
+    mutate: append('docs/service-and-mcp.md', NL + '값의 타입이 스키마와 다르면 SDK가 도구 실행 전에 오류 결과로 답한다.' + NL),
+  },
+  {
+    // 108c 의 대조군. 고친 D42 1 항의 문장과 취소선으로 남긴 앞머리는 물지 않는다.
+    id: '108d 바꿀 수 없는 값만 거절한다는 문장과 취소선 이력은 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/service-and-mcp.md',
+      NL + '~~값의 타입이 스키마와 다르면~~ 값을 스키마의 타입으로 바꿀 수 없으면 SDK가 도구 실행 전에 오류 결과로 답한다.' + NL
+    ),
+  },
+  {
+    id: '104c .gitignore 주석이 백업 근거를 D11 로 다시 대면 운다',
+    expect: 'fail',
+    mentions: ['.gitignore : 폐기된 문구 "유일한 데이터다 (D11)"', 'F034'],
+    mutate: append('.gitignore', '# kb_events 는 Git 에 원본이 없는 유일한 데이터다 (D11).' + NL),
+  },
+  {
+    id: '104d 굵게 쓴 같은 문장도 운다',
+    expect: 'fail',
+    mentions: ['tests/_probe_note.py : 폐기된 문구 "데이터다** (D11)"', 'F034'],
+    mutate: write('tests/_probe_note.py', '# **`kb_events` 는 Git 에 원본이 없는 유일한 데이터다** (D11).' + NL),
+  },
+  {
+    id: '107b ADR 이 004 에 컬럼 순서가 갈라진다고 적으라고 다시 지시하면 운다',
+    expect: 'fail',
+    mentions: ['adr/0001-v1-stack-decisions.md : 폐기된 문구 "정본 DDL 과 실제 컬럼 순서가 갈라진다**는"', 'F065'],
+    mutate: append(
+      'adr/0001-v1-stack-decisions.md',
+      NL + '`004` 에도 **정본 DDL 과 실제 컬럼 순서가 갈라진다**는 사실을 적는다.' + NL
+    ),
+  },
+  // 검사 8b: 코드 파일의 지시어.
+  {
+    id: '109 코드 주석에 머지 상대 지시어가 들어가면 운다',
+    expect: 'fail',
+    mentions: ['tests/_probe_note.py : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: write('tests/_probe_note.py', '# 이 PR 이 없애려는 바로 그 부류다' + NL),
+  },
+  {
+    id: '109b 코드 docstring 의 `이 변경이` 도 운다',
+    expect: 'fail',
+    mentions: ['scripts/_probe.mjs : 머지 후 의미를 잃는 지시어 "이 변경"'],
+    mutate: write('scripts/_probe.mjs', '// 이 변경이 없앤 정규식과 같은 부류다' + NL),
+  },
+  {
+    // 109 의 대조군. 조사 `이` 뒤에 동사가 오는 자리는 지시어가 아니다 (2026-12-09 실측 두 줄).
+    id: '109c 조사 뒤 `커밋된` 은 물지 않는다',
+    expect: 'pass',
+    mutate: write('tests/_probe_note.py', '# 이름만이면 `up` 이 커밋된 설정으로 돈다 · 그 사이 커밋된 동시 ingest' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -1445,6 +1544,11 @@ const META = [
     id: 'M4 검사 8(지시어)을 끄면 지시어 주입이 통과한다',
     disable: (s) => s.replace('for (const d of DEICTIC) {', 'for (const d of []) {'),
     inject: append('docs/spec.md', '\n이 PR은 그것을 고쳤다.\n'),
+  },
+  {
+    id: 'M4b 검사 8b(코드의 지시어)를 끄면 코드 주석의 지시어가 통과한다',
+    disable: (s) => s.replace('for (const re of DEICTIC_IN_CODE) {', 'for (const re of []) {'),
+    inject: write('tests/_probe_note.py', '# 이 PR 이 없애려는 바로 그 부류다' + NL),
   },
   {
     id: 'M5 검사 12(루트 README front matter)를 끄면 주입이 통과한다',

@@ -109,6 +109,51 @@ def test_registered_commands_are_exactly_the_implemented_ones():
     assert sorted(actions[0].choices) == ["ingest", "mcp", "migrate", "serve"]
 
 
+# --- serve 의 --host·--port (D19, 감사 F017) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["serve", "--port", "0"],
+        ["serve", "--port", "65536"],
+        ["serve", "--port", "-1"],
+        ["serve", "--port", "x"],
+        ["serve", "--host", ""],
+        ["serve", "--host", "  "],
+        ["ingest", "--project", "t_cli", "--workspace", ""],
+    ],
+)
+def test_a_flag_refuses_a_value_instead_of_swapping_in_the_default(argv, capsys, monkeypatch):
+    """D19 의 기본값은 플래그가 **없을 때**의 것이다. 준 값을 기본값으로 바꾸지 않는다.
+
+    `args.port or cfg.port` 는 `--port 0` 을 조용히 SILLOK_PORT 로, `--host ''` 를 기본 호스트로
+    바꿨다. `--workspace ''` 도 Service 가 없는 것으로 읽어 SILLOK_WORKSPACE 가 됐다(리뷰 실측).
+    포트의 범위는 SILLOK_PORT 와 같은 규칙이다 (D16). 거절은 인자 오류(2)이고 DB 에 닿기 전이다 —
+    닿았다면 죽은 DSN 에서 1 이 나왔을 것이다.
+    """
+    monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == 2
+    assert argv[-2] in capsys.readouterr().err  # 어느 플래그인지 말한다
+
+
+def test_serve_binds_what_it_was_given_and_the_default_only_when_absent(monkeypatch):
+    import uvicorn
+
+    bound: list[tuple[str, int]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, host, port, **kwargs: bound.append((host, port)))
+    monkeypatch.setattr(cli.migrations, "apply", lambda dsn: [])
+    monkeypatch.setenv("SILLOK_HOST", "127.0.0.3")
+    monkeypatch.setenv("SILLOK_PORT", "9000")
+
+    assert cli.main(["serve"]) == 0
+    assert cli.main(["serve", "--host", "127.0.0.2", "--port", "8081"]) == 0
+    assert cli.main(["serve", "--port", "65535"]) == 0
+    assert bound == [("127.0.0.3", 9000), ("127.0.0.2", 8081), ("127.0.0.3", 65535)]
+
+
 # --- stdio (D45). `sillok mcp` 는 지금까지 검사가 하나도 없었다 ----------------
 
 

@@ -151,7 +151,7 @@ def _code_for_status(status: int) -> str:
 def _flatten(exc: RequestValidationError) -> str:
     """Pydantic 의 오류 목록을 한 줄로 만든다.
 
-    봉투의 message 는 문자열이다 (service-and-mcp.md 예: "result required").
+    봉투의 message 는 문자열이다 (예시는 service-and-mcp.md 의 공통 응답).
     loc 배열을 그대로 실을 자리가 없다.
     """
     parts = []

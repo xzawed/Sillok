@@ -183,6 +183,64 @@ def test_the_envelope_is_the_only_shape(client):
     assert "structuredContent" not in result or result["structuredContent"] is None
 
 
+# --- 타입이 걸린 두 자리 (D42) ---------------------------------------------------
+# D42 는 검증 계층이 하나라고 하면서 둘을 예외로 적었다 — SDK 가 넓혀 받는 것과 거절하는 것.
+# 문서가 SDK 의 동작을 현재형으로 적었으므로 SDK 를 올리면 그 문장이 거짓이 될 수 있다 (2026-12-08 PR #81 의 교훈).
+# 그래서 Service 가 **실제로 받는 값**을 전선 위에서 잰다. DB 없이 돈다.
+
+_SEEN = {
+    "search_docs": lambda args: args[1]["top_k"],
+    "get_event": lambda args: args[1],
+    "save_event": lambda args: args[1]["payload"],
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "seen"),
+    [
+        ("search_docs", {"project": "t_sillok", "query": "q", "top_k": "8"}, 8),
+        ("search_docs", {"project": "t_sillok", "query": "q", "top_k": True}, 1),
+        ("search_docs", {"project": "t_sillok", "query": "q", "top_k": False}, 0),
+        ("search_docs", {"project": "t_sillok", "query": "q", "top_k": 5.0}, 5),
+        ("get_event", {"project": "t_sillok", "event_id": True}, 1),
+        ("save_event", {"payload": '{"a": 1}'}, {"a": 1}),
+    ],
+)
+def test_the_sdk_widens_what_d42_lists_before_the_service_sees_it(
+    monkeypatch, client, tool, arguments, seen
+):
+    """HTTP 얼굴의 Service 는 같은 글자를 `VALIDATION` 으로 거절한다 — 정수 자리의 bool 도 (bool 가드).
+
+    **값과 형을 함께 본다.** `True == 1` 이라 값만 보면 넓히지 않고 그대로 넘겨도 초록이다.
+    """
+    received: list[tuple] = []
+    monkeypatch.setattr(service, tool, lambda *args, **kwargs: received.append(args) or {})
+    assert call(client, tool, arguments)["ok"] is True
+    assert len(received) == 1
+    got = _SEEN[tool](received[0])
+    assert (type(got), got) == (type(seen), seen)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"project": "t_sillok", "query": "q", "top_k": 5.5},
+        {"project": "t_sillok", "query": 5},
+    ],
+)
+def test_the_sdk_refuses_a_wrong_type_with_a_result_that_is_not_the_envelope(
+    monkeypatch, client, arguments
+):
+    """D42 의 첫 예외다. 거절은 도구 실행 전이고, 결과는 `isError` 이며 본문은 봉투가 아니다."""
+    received: list[tuple] = []
+    monkeypatch.setattr(service, "search_docs", lambda *args, **kwargs: received.append(args) or {})
+    result = rpc(client, "tools/call", {"name": "search_docs", "arguments": arguments}).json()["result"]
+    assert received == []
+    assert result["isError"] is True
+    with pytest.raises(ValueError):
+        json.loads(result["content"][0]["text"])
+
+
 # --- 경로와 게이트 (D43) ------------------------------------------------------
 
 

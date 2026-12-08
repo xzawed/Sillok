@@ -13,9 +13,31 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from pathlib import Path
 
 from . import config, migrations
+
+
+def _port(raw: str) -> int:
+    """`--port`. 규칙은 SILLOK_PORT 와 하나다 (D16) — 틀리면 argparse 의 인자 오류(종료 코드 2)."""
+    try:
+        return config.parse_port(raw, "--port")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _given(flag: str):
+    """빈 값을 받지 않는 플래그. 빈 값을 기본값으로 바꾸지 않는다 — 준 값을 조용히 다른 값으로 바꾸던 것이 결함이었다.
+
+    `--workspace ''` 는 Service 의 `resolve_workspace` 가 없는 것으로 읽는다(HTTP 본문의 규칙이다).
+    CLI 에서는 준 값이므로 여기서 먼저 막는다.
+    """
+
+    def check(raw: str) -> str:
+        if not raw.strip():
+            raise argparse.ArgumentTypeError(f"{flag} 가 비어 있다: {raw!r}")
+        return raw
+
+    return check
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -25,22 +47,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    migrate = sub.add_parser(
-        "migrate",
-        help="마이그레이션을 적용하고 끝낸다 (D17)",
-    )
-    migrate.add_argument(
-        "--migrations-dir",
-        type=Path,
-        default=None,
-        help=f"기본값: {migrations.DEFAULT_MIGRATIONS_DIR}",
-    )
+    # 명령과 플래그는 D19 의 블록이 전부다 (tests/test_documented_surface.py 가 대조한다).
+    # migrate 의 `--migrations-dir` 은 그 블록 밖의 발명이라 뺐다 (감사 F015).
+    sub.add_parser("migrate", help="마이그레이션을 적용하고 끝낸다 (D17)")
 
     serve = sub.add_parser("serve", help="FastAPI 를 띄운다 (D6·D16)")
     # D19 가 정한 인자만 둔다. 편의 플래그를 발명하지 않는다 —
     # --skip-migrate 는 D17("bind 전에 적용")을 끄는 스위치라 계약 밖이었다.
-    serve.add_argument("--host", default=None, help="기본값: SILLOK_HOST")
-    serve.add_argument("--port", type=int, default=None, help="기본값: SILLOK_PORT")
+    # 기본값은 플래그가 **없을 때**만이다. 준 값은 검사하고, 틀리면 기본값으로 바꾸지 않고 거절한다 (감사 F017).
+    serve.add_argument("--host", type=_given("--host"), default=None, help="기본값: SILLOK_HOST")
+    serve.add_argument("--port", type=_port, default=None, help="기본값: SILLOK_PORT")
 
     ingest = sub.add_parser("ingest", help="D9 경로를 색인한다 (D8·D30–D32)")
     # D19 가 정한 인자만 둔다. --paths·--since·--commit-sha 를 만들지 않는다 —
@@ -48,7 +64,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--project", required=True, help="색인 대상 project (D5)")
     # SILLOK_WORKSPACE 와 **같은 나무**여야 한다 (D37). 다르면 거절한다 —
     # 저쪽을 색인해 두면 get_file 이 이 나무를 저쪽의 path 로 연다.
-    ingest.add_argument("--workspace", default=None, help="기본값: SILLOK_WORKSPACE (달라선 안 된다)")
+    ingest.add_argument(
+        "--workspace", type=_given("--workspace"), default=None, help="기본값: SILLOK_WORKSPACE (달라선 안 된다)"
+    )
 
     # D45. 편의 플래그가 아니라 D6 이 요구한 두 전송 중 하나다.
     # serve 에 --stdio 를 붙이지 않는다 — 한 명령이 stdout 의 의미를 바꾸게 된다.
@@ -126,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         cfg = config.load()
         try:
-            applied = migrations.apply(cfg.database_url, args.migrations_dir)
+            applied = migrations.apply(cfg.database_url)
         except migrations.ConnectionFailed as exc:
             # 스택 트레이스 대신 무엇을 어디로 시도했는지 보여준다.
             # 메시지는 러너가 이미 암호를 가려서 만든 것이다.
@@ -143,8 +161,8 @@ def main(argv: list[str] | None = None) -> int:
         from .api import create_app
 
         cfg = config.load()
-        host = args.host or cfg.host
-        port = args.port or cfg.port
+        host = cfg.host if args.host is None else args.host
+        port = cfg.port if args.port is None else args.port
 
         # D17: bind 전에 마이그레이션을 적용한다. 여기서 실패하면 뜨지 않는 것이 맞다 —
         # 스키마가 없는 채로 포트를 열면 첫 요청까지 결함이 숨는다.

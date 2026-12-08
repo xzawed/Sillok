@@ -391,7 +391,7 @@ def test_strip_inline_keeps_code_spans_and_strips_only_real_markup(raw, want):
 )
 def test_strip_inline_is_near_linear(heading):
     """ingest 는 모든 헤딩을 이 함수에 넣고 run 내내 락을 쥔다 (D32). 처음 구현은 3만 자에 1.4초, 12만 자에 20초였다
-    (2026-09-26 리뷰 실측) — 이 변경이 없앤 `\\s+#.*$` 과 같은 부류다."""
+    (2026-09-26 리뷰 실측) — #73(D71)이 없앤 `\\s+#.*$` 과 같은 부류다."""
     import time
 
     started = time.perf_counter()

@@ -19,7 +19,7 @@ module: null
 
 | 대상 | 백업 | 이유 |
 |---|---|---|
-| `kb_events` | **한다** | Git에 원본이 없는 유일한 데이터다 (D11) |
+| `kb_events` | **한다** | Git에 원본이 없는 유일한 데이터다 (D54) |
 | `kb_documents` · `kb_chunks` | 하지 않는다 | Git이 원본이고 `sillok ingest`가 언제든 다시 만든다 |
 | `kb_ingest_runs` | 하지 않는다 | 색인 이력이지 지식이 아니다 |
 | `kb_query_logs` | 하지 않는다 | v1 성공 조건의 *측정*이다 (D51). 잃으면 측정을 잃지 지식을 잃지 않는다 |
@@ -111,7 +111,7 @@ docker compose exec -T api sillok ingest --project "$PROJECT"   # 문서 인덱�
 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** 나머지는 Git 과 이 절차가 다시 만든다 —
 스키마는 마이그레이션이 (D17), 문서 인덱스는 `sillok ingest` 가 만든다.
 **덤프를 가져가지 않으면 이벤트가 없는 채로 뜬다.** 문서가 이벤트 id 를 인용하는 자리는
-그 머신에서만 끊긴다 — `kb_events` 는 Git 에 원본이 없는 유일한 데이터다 (D11).
+그 머신에서만 끊긴다 — `kb_events` 는 Git 에 원본이 없는 유일한 데이터다 (D54).
 질의 로그와 색인 이력은 옮기지 않는다 (위 표) — `같은 상태`는 **문서 인덱스와 원장**을 말한다.
 
 셸은 위 `이벤트 백업` 절과 같다 — POSIX 이고 Windows 에서는 Git Bash 다.
