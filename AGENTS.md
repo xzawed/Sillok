@@ -64,6 +64,8 @@ node scripts/evidence.mjs
 - `docker compose --profile test run --rm test` — DB 검사까지 (D22)
 - `smoke.test.mjs` — 10단계 스모크가 무는지 (D53). **스모크 자신은 증거가 아니다** —
   살아 있는 `api` 를 요구하고, 그것은 v1 완료 판정이지 PR 하나의 증거가 아니다
+- `check-index-parity.mjs` — 게이트의 색인 목록과 ingest 의 스캔(`ingest.scan`)이 같은지 (D30).
+  스캔만 돈다 — DB 에도 CLI 에도 닿지 않는다. `test` 이미지 안에서 돌므로 도커가 필요하다
 
 여기에 더해 **새로 생긴 표면을 실제로 호출한 결과 하나**를 손으로 붙인다. 그건 자동화하지 않는다 —
 무엇이 새 표면인지는 사람이 안다.
@@ -118,7 +120,8 @@ node scripts/evidence.mjs
 - **명세에 답이 있으면 테스트를 먼저 쓴다. 여기에는 불변식도 포함된다.**
   - `error()`의 `INTERNAL` 고정 — D21에 문장으로 있었는데 구현이 어겼다
   - `/openapi.json`이 살아남은 것과 빈 본문 307 — D12(웹 페이지 없음)와 D21(본문은 언제나 봉투)에서 나온다.
-    `test_openapi_docs_are_off`가 `/docs`만 때린 것은 **불완전한 TDD**였지 도달 불가가 아니었다
+    `test_openapi_docs_are_off`(`64d23f3` 부터 `test_no_human_facing_surface`)가 `/docs`만 때린 것은
+    **불완전한 TDD**였지 도달 불가가 아니었다
   - 파서·새니타이저 같은 순수 로직 — `redact_dsn`의 libpq 대체 형식, Q 게이트 파서.
     게이트 파서는 **테스트 0개로 나갔고 결함이 3건 있었다**
 - **테스트 먼저로 도달하지 못하는 것은 프레임워크·인프라의 우연한 기본값이다.**
@@ -166,7 +169,7 @@ DECIDED: Python FastAPI
 DECIDED: embedding = text-embedding-3-small (1536); no key -> keyword only
 DECIDED: save_doc = proposal only
 DECIDED: get_file = workspace path
-DECIDED: MCP = stdio + HTTP, same Service process
+DECIDED: MCP = stdio + HTTP, same Service functions (HTTP in the serve process; stdio = `sillok mcp`, D45)
 DECIDED: ingest CLI; docs/** + root README* + adr/**
 DECIDED: no web UI in v1 (JSON status API only)
 DECIDED: python 3.12 + uv + pytest
@@ -175,8 +178,8 @@ DECIDED: migrations = versioned raw .sql, idempotent, applied on serve startup b
 DECIDED: sillok ingest calls Service functions in-process; the CLI owns no SQL
 DECIDED: POST /v1/ingest = same function over HTTP; operator entry point is the CLI
 DECIDED: error code -> HTTP: VALIDATION 422, UNAUTHORIZED 401, NOT_FOUND 404,
-         CONFLICT 409 (D32: concurrent ingest on the same project), INTERNAL 500
-DECIDED: body is always the {ok, data|error} envelope; INTERNAL message is a fixed string
+         CONFLICT 409 (D32: concurrent ingest on the same project; D38: save_doc base_hash mismatch), INTERNAL 500
+DECIDED: every body the app sends outside /mcp is the {ok, data|error} envelope (D21, D43); INTERNAL message is a fixed string
 DECIDED: no token -> loopback Host/Origin gate on every path, VALIDATION (D67); token -> bearer only
 DECIDED: client values never become INTERNAL; ceilings on fields, search query, 4 MiB body (D68)
 DECIDED: unknown keys -> VALIDATION on both faces; filters stripped, enums checked, [since, until) (D69)

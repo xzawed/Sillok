@@ -6,7 +6,8 @@
 // 대조할 수 없고, 갈라지면 **게이트는 초록인데 색인은 비어 있는** 부류가 생긴다.
 // 그래서 둘 다 실제로 돌려 목록을 맞춘다.
 //
-// 저장소 자신을 대상으로 도는 첫 ingest 스모크이기도 하다 (docs/conventions.md 자기 색인).
+// 저장소 자신에 ingest 의 **스캔**(ingest.scan)만 돌린다 — DB 에도 CLI 에도 닿지 않는다.
+// 그래서 ingest 스모크가 아니다. 저장소 자신을 실제로 색인하는 것은 plan.md §9 의 `sillok ingest` 줄이다.
 //
 // 사용: node scripts/check-index-parity.mjs
 

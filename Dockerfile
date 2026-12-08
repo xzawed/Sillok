@@ -3,8 +3,8 @@
 # D18: CPython 3.12, uv. 이미지도 로컬도 3.12 다.
 
 # 다단계다. runtime 이 제품 이미지이고 test 는 거기에 tests/ 와 dev 의존성을 더한 것이다.
-# **compose 의 api 는 target: runtime 을 명시해야 한다** — build 는 마지막 스테이지를
-# 기본으로 쓰므로 빠뜨리면 pytest 가 운영 이미지로 들어간다 (D22 가 피하려던 바로 그것).
+# **compose 의 api 는 target: runtime 을 명시해야 한다** (D22) — build 는 마지막 스테이지를 기본으로 쓴다.
+# 맨 아래 default 가 runtime 을 그대로 이어 지금은 빠뜨려도 안전하지만, 그 안전은 스테이지 순서 하나에 기댄다.
 # D18 (2026-09-27): 입력은 digest 로 고정한다. 태그는 사람이 읽으라고 남긴다 — 받는 것은 digest 가 정한다.
 # 올리는 법은 판을 올리는 PR 하나에서 digest 를 바꾸고 다시 구워 증거를 내는 것이다. tests/test_image.py 가 모양을 잠근다.
 FROM python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f AS runtime

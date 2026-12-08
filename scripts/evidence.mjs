@@ -59,7 +59,7 @@ const STEPS = [
     name: '색인 목록 대조 (D30)',
     cmd: ['node', ['scripts/check-index-parity.mjs']],
     summary: (out) => lastMatch(out, /색인 대상 \d+개가 게이트와 같다|색인 목록 불일치/),
-    note: '저장소 자신을 대상으로 도는 첫 ingest 스모크다 (자기 색인)',
+    note: '저장소 자신에 ingest 의 스캔만 돌린다 — DB 쓰기도 CLI 도 지나지 않는다 (자기 색인)',
   },
 ]
 

@@ -103,8 +103,8 @@ Knowledge Service FastAPI — DB를 만지는 유일한 문 (단위는 함수지
 출구              MCP 도구 8개 + Skill + JSON 현황 API
 ```
 
-**MCP와 사람용 UI는 DB에 직접 붙지 않는다.** 둘 다 Service의 HTTP API만 호출하고,
-API와 MCP 도구는 **같은 Service 함수를 탄다** (도구별로 로직을 복제하지 않는다).
+**MCP와 사람용 UI는 DB에 직접 붙지 않는다.** 사람용 UI는 HTTP API만 부르고 MCP 도구는 Service 함수를 인프로세스로 부른다 (D45·D46).
+API와 MCP 도구는 **같은 Service 함수를 탄다** (도구별로 로직을 복제하지 않는다). stdio 는 별도 프로세스 `sillok mcp` 다.
 
 ### 도구 ↔ 엔드포인트 (이름 고정)
 
@@ -124,7 +124,7 @@ MCP에 노출하지 않는 HTTP: `POST /v1/ingest` 하나다 (D64).
 입출력 JSON 전문은 [docs/service-and-mcp.md](docs/service-and-mcp.md). MCP 도구 설명문은 짧게 — 길면 모델이 도구를 안 고른다.
 
 공통 응답: `{ "ok": true, "data": {} }` / `{ "ok": false, "error": { "code": "...", "message": "..." } }`
-에러 코드 → HTTP (D21): `VALIDATION` 422 · `UNAUTHORIZED` 401 · `NOT_FOUND` 404 · `CONFLICT` 409(D32: 같은 project 의 동시 ingest) · `INTERNAL` 500
+에러 코드 → HTTP (D21): `VALIDATION` 422 · `UNAUTHORIZED` 401 · `NOT_FOUND` 404 · `CONFLICT` 409(D32 동시 ingest · D38 `base_hash` 불일치) · `INTERNAL` 500
 `INTERNAL`의 `message`는 고정 문자열 `internal error`. 예외 문구를 싣지 않는다 — DSN·토큰·키가 새는 길이다.
 
 ## 구현 순서 (이 순서를 어기지 말 것)

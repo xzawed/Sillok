@@ -579,6 +579,25 @@ const RETIRED = [
   // ADR 의 D27 이력은 `**MIT**` 와 취소선으로 남아 있어 이 두 바늘에 걸리지 않는다.
   ['[MIT](LICENSE)', 'D72: 라이선스는 Apache-2.0 이다'],
   ['License-MIT', 'D72: 라이선스는 Apache-2.0 이다'],
+  // 2026-12-08 문서 불일치 일괄 (감사 로드맵 7단계). 전부 고친 그 커밋에서 등록한다.
+  // ADR 이 이력으로 남긴 옛 문장(D19 의 `프로세스 동일성`, D22 의 `pytest가 운영 이미지로`)은 등록하지 않는다 —
+  // 자기가 자기를 문다. 펜스 안의 사본(AGENTS 의 DECIDED 블록)은 검사가 보지 않는다.
+  // 거짓인 부분이 코드 스팬 안에 있던 것(F060 의 `migrations/`, F030 의 이벤트 번호)은 스팬을 빼고 남는 조각이
+  // 참인 문장(스팬 안만 `data-model.md` 로 바꾼 같은 문장)이 남기는 조각과 같다 — 등록하면 참을 문다.
+  ['MCP와 사람용 UI는 이 HTTP API만 호출한다', 'D45·D46: MCP 도구는 Service 함수를 인프로세스로 부른다 (F058)'],
+  ['MCP와 사람용 UI는 HTTP만 호출한다', 'D45·D46: MCP 도구는 Service 함수를 인프로세스로 부른다 (F058)'],
+  ['MCP and any human UI must go through the HTTP API', 'D45·D46: MCP 도구는 Service 함수를 인프로세스로 부른다 (F058)'],
+  ['MCP와 사람용 UI는 HTTP API를 통해야', 'D45·D46: MCP 도구는 Service 함수를 인프로세스로 부른다 (F058)'],
+  ['둘 다 Service의 HTTP API만 호출하고', 'D45·D46: MCP 도구는 Service 함수를 인프로세스로 부른다 (F058)'],
+  ['Asking for a label you never indexed returns an empty result', 'D35: get_file 은 지목 조회라 404 다 (F057)'],
+  ['색인하지 않은 라벨을 물으면 빈 결과가', 'D35: get_file 은 지목 조회라 404 다 (F057)'],
+  ['documentation gate. Independent of the code', '게이트는 src/·migrations/ 도 읽는다 — Q 게이트와 pg_trgm 금지 (F086)'],
+  ['문서 게이트. 코드와 무관하다', '게이트는 src/·migrations/ 도 읽는다 — Q 게이트와 pg_trgm 금지 (F086)'],
+  ['64KB 헤더도 봉투로', '큰 헤더도 앱 앞에서 평문 400·끊긴 연결이 된다 (F053, 2026-12-08 실측)'],
+  ['마지막 스테이지(test)', 'Dockerfile 의 마지막 스테이지는 runtime 을 잇는 default 다 (F031)'],
+  ['D25 가 제안한', 'GET /v1/skill 을 제안한 것은 Q25 다 (F033)'],
+  ['해결됐어도 지우지 않는다 (D22)', '절을 지우지 않는 규칙은 plan.md §7 의 것이다 (F033)'],
+  ['409(D32: 같은 project 의 동시 ingest)', 'CONFLICT 의 발신자는 둘이다 — D32 ingest 락과 D38 base_hash (F085)'],
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로

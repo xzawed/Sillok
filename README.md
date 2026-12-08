@@ -130,7 +130,7 @@ Four calls, four envelopes. Ids start at 1 on an empty database and increment.
 { "ok": true, "data": { "id": 4 } }
 ```
 
-Success or failure, **the body is always the same envelope.**
+Success or failure, **every `/v1` body the app sends is the same envelope.**
 Framework defaults never leak through.
 
 ### Repeats are counted per module
@@ -182,7 +182,9 @@ One instance serves one workspace, and the indexed paths are always the same thr
 A tree without them gives a run that ends `failed` with no files seen.
 
 Search, `get_file` and statistics all take the same label.
-Asking for a label you never indexed returns an empty result, and that is the correct answer.
+Searching or counting a label you never indexed returns an empty result,
+and that is the correct answer.
+`get_file` names one path, so it answers `NOT_FOUND` instead.
 
 ### Search returns rows
 
@@ -222,7 +224,8 @@ Layers 1 and 2 are the running parts. Layer 3 is how you reach them —
 the JSON API and the eight MCP tools.
 
 - **The only code that talks to the database is the Service.**
-  MCP and any human UI must go through the HTTP API; the CLI calls the same functions in-process.
+  A human UI goes through the HTTP API;
+  the MCP tools and the CLI call the same functions in-process.
   What is forbidden is a second SQL layer anywhere.
 - **Embeddings are optional by design.** Without `OPENAI_API_KEY` the `embedding` column
   stays NULL and document search uses keyword matching only. Event search is keywords only
@@ -268,7 +271,7 @@ Until then do not treat the index as complete.
 **No stubs.**
 A route that merely responds, parked on a completion criterion, would look like progress.
 
-Design questions, while any are open, are recorded in [docs/open-questions.md](docs/open-questions.md).
+Open design questions, if any, are recorded in [docs/open-questions.md](docs/open-questions.md).
 An unanswered one **blocks the stages that depend on it** — enforced by a check, not by convention.
 
 ## Documentation
@@ -296,8 +299,9 @@ node scripts/evidence.mjs   # runs everything a change must show, in one command
 
 | Command | What it checks |
 |---|---|
-| `node scripts/check-layout.mjs` | The documentation gate. Independent of the code |
+| `node scripts/check-layout.mjs` | The documentation gate. It reads code and config too — the Q gate, the `pg_trgm` ban, retired phrases, secrets — so a code-only change can fail it |
 | `node scripts/check-layout.test.mjs` | **Whether that gate actually bites.** It copies the repo to a temp directory and injects faults into the copy |
+| `node scripts/check-index-parity.mjs` | Whether the gate's index list matches what ingest's scan picks up. Runs in the `test` image and writes nothing to the database |
 | `uv run pytest -q` | Host tests. Database tests are skipped |
 | `docker compose --profile test run --rm test` | Everything, including database tests, with `5432` still closed |
 
@@ -327,7 +331,8 @@ address moves, so it is not ours to commit. The `test` service builds separately
 services:
   api:
     build:
-      # Look the current address up. 203.0.113.10 is a documentation placeholder, not a real host.
+      # Look the current address up.
+      # 203.0.113.10 is a documentation placeholder, not a real host.
       extra_hosts: ["files.pythonhosted.org:203.0.113.10"]
   test:
     build:
@@ -367,8 +372,9 @@ That file is a machine-local exception, not part of this recipe —
 adding it to the chain applies it to the whole stack, `db` included,
 and naming a path that does not exist makes Compose refuse to start at all.
 
-`-p` gives the stack its own network, volume and database — that separation is what keeps the two apart,
-not the label. Its search, files, statistics and MCP entrance answer for that tree
+`-p` gives the stack its own network, volume and database.
+That separation, not the label, is what keeps the two apart.
+Its search, files, statistics and MCP entrance answer for that tree
 while the first stack carries on untouched.
 
 To back up or restore that stack, export `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` first.
@@ -385,7 +391,7 @@ The runbook blocks then follow that stack — see [docs/operations.md](docs/oper
 | `src/sillok/service.py` | The only door to the database. Validation lives here, not in DDL constraints |
 | `src/sillok/api.py` | The HTTP adapter — the common envelope, the loopback host gate and the bearer gate. Holds no SQL |
 | `src/sillok/cli.py` | `sillok migrate` · `sillok serve` · `sillok ingest` · `sillok mcp` |
-| `scripts/` | Documentation gate, its fault-injection harness, evidence collector, stage-10 smoke |
+| `scripts/` | Documentation gate, its fault-injection harness, evidence collector, index-list parity check, stage-10 smoke and its fault injection |
 | `tests/` | pytest |
 
 ## License
