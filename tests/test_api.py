@@ -287,7 +287,7 @@ def test_step7_routes_exist(method, path):
 def test_get_event_requires_project_and_an_integer_id():
     """D35: `project` 는 필수다. 정수가 아닌 id 도 같은 자리에서 걸린다 (D21)."""
     client = _client(database_url="postgresql://sillok:x@127.0.0.1:1/sillok")
-    for path in ("/v1/events/1", "/v1/events/abc?project=sillok"):
+    for path in ("/v1/events/1", "/v1/events/abc?project=t_sillok"):
         r = client.get(path)
         assert r.status_code == 422, path
         assert r.json()["error"]["code"] == "VALIDATION"
@@ -295,7 +295,7 @@ def test_get_event_requires_project_and_an_integer_id():
 
 def test_get_file_requires_project_and_path():
     client = _client(database_url="postgresql://sillok:x@127.0.0.1:1/sillok")
-    for path in ("/v1/files", "/v1/files?project=sillok", "/v1/files?path=docs/plan.md"):
+    for path in ("/v1/files", "/v1/files?project=t_sillok", "/v1/files?path=docs/plan.md"):
         r = client.get(path)
         assert r.status_code == 422, path
         assert r.json()["error"]["code"] == "VALIDATION"
@@ -308,7 +308,7 @@ def test_get_file_requires_project_and_path():
 def test_get_file_offset_validation_reaches_the_client(query, fragment):
     """DB 에 닿기 전에 걸린다 — 죽은 DSN 이어도 422 다 (D36)."""
     client = _client(database_url="postgresql://sillok:x@127.0.0.1:1/sillok")
-    r = client.get(f"/v1/files?project=sillok&path=docs/plan.md{query}")
+    r = client.get(f"/v1/files?project=t_sillok&path=docs/plan.md{query}")
     assert r.status_code == 422
     assert fragment in r.json()["error"]["message"]
 
@@ -316,10 +316,10 @@ def test_get_file_offset_validation_reaches_the_client(query, fragment):
 @pytest.mark.parametrize(
     ("payload", "fragment"),
     [
-        ({"project": "sillok", "path": "docs/plan.md"}, "body required"),
-        ({"project": "sillok", "path": "docs/plan.md", "body": 7}, "body required"),
+        ({"project": "t_sillok", "path": "docs/plan.md"}, "body required"),
+        ({"project": "t_sillok", "path": "docs/plan.md", "body": 7}, "body required"),
         (
-            {"project": "sillok", "path": "docs/plan.md", "body": "새 본문", "base_hash": "a" * 64},
+            {"project": "t_sillok", "path": "docs/plan.md", "body": "새 본문", "base_hash": "a" * 64},
             "base_hash",
         ),
     ],
@@ -335,7 +335,7 @@ def test_save_doc_validation_reaches_the_client(payload, fragment):
 def test_nul_in_path_is_validation_over_http():
     """살아 있는 Service 에서 이것이 INTERNAL 500 이었다 (Grok 이 라이브에서 찾았다)."""
     client = _client(database_url="postgresql://sillok:x@127.0.0.1:1/sillok")
-    r = client.get("/v1/files", params={"project": "sillok", "path": "docs/plan.md\x00.txt"})
+    r = client.get("/v1/files", params={"project": "t_sillok", "path": "docs/plan.md\x00.txt"})
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "VALIDATION"
 
@@ -345,7 +345,7 @@ def test_ingest_refuses_another_workspace_over_http(tmp_path):
     client = _client(
         database_url="postgresql://sillok:x@127.0.0.1:1/sillok", workspace=str(tmp_path)
     )
-    r = client.post("/v1/ingest", json={"project": "sillok", "workspace": str(tmp_path.parent)})
+    r = client.post("/v1/ingest", json={"project": "t_sillok", "workspace": str(tmp_path.parent)})
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "VALIDATION"
     assert "SILLOK_WORKSPACE" in r.json()["error"]["message"]
@@ -364,7 +364,7 @@ def test_step4_routes_exist(method, path):
 def test_step4_routes_stay_in_the_envelope_without_a_db():
     """DB 가 없어도 봉투를 깨지 않는다 — INTERNAL 이지 스택 트레이스가 아니다."""
     client = _client(database_url="postgresql://sillok:x@127.0.0.1:1/sillok")
-    r = client.get("/v1/status?project=sillok")
+    r = client.get("/v1/status?project=t_sillok")
     assert r.status_code == 500
     assert r.json() == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
 
@@ -655,9 +655,9 @@ def test_exposure_mode_leaves_host_to_the_bearer_token():
 # 핸들러가 등록되지 않으면 저쪽은 초록인 채 여기서만 500 이 된다 (Grok 지적).
 
 _STAGE7 = [
-    ("GET", "/v1/events/1?project=sillok", "get_event", None),
-    ("GET", "/v1/files?project=sillok&path=docs/plan.md", "get_file", None),
-    ("POST", "/v1/docs/proposals", "save_doc", {"project": "sillok", "path": "docs/plan.md", "body": "x"}),
+    ("GET", "/v1/events/1?project=t_sillok", "get_event", None),
+    ("GET", "/v1/files?project=t_sillok&path=docs/plan.md", "get_file", None),
+    ("POST", "/v1/docs/proposals", "save_doc", {"project": "t_sillok", "path": "docs/plan.md", "body": "x"}),
 ]
 _NOT_FOUND_MESSAGE = {
     "get_event": service.NOT_FOUND_EVENT,
@@ -692,7 +692,7 @@ def test_not_found_text_outside_the_contract_is_dropped(monkeypatch):
     monkeypatch.setattr(
         service, "get_file", _raiser(service.NotFound("postgresql://u:hunter2@h/db 없다"))
     )
-    r = _hit("GET", "/v1/files?project=sillok&path=docs/plan.md", None)
+    r = _hit("GET", "/v1/files?project=t_sillok&path=docs/plan.md", None)
     assert r.status_code == 404
     assert "hunter2" not in r.text
     assert r.json()["error"]["message"] == api.NOT_FOUND_FALLBACK
@@ -774,10 +774,10 @@ def _capture(seen):
 @pytest.mark.parametrize(
     ("path", "func"),
     [
-        ("/v1/events/1?project=first&project=last", "get_event"),
-        ("/v1/files?path=docs/a.md&project=first&project=last", "get_file"),
-        ("/v1/status?project=first&project=last", "kb_status"),
-        ("/v1/stats/events?project=first&project=last", "event_stats"),
+        ("/v1/events/1?project=t_first&project=t_last", "get_event"),
+        ("/v1/files?path=docs/a.md&project=t_first&project=t_last", "get_file"),
+        ("/v1/status?project=t_first&project=t_last", "kb_status"),
+        ("/v1/stats/events?project=t_first&project=t_last", "event_stats"),
     ],
 )
 def test_a_repeated_query_parameter_is_refused(monkeypatch, path, func):
@@ -796,7 +796,7 @@ def test_a_repeated_offset_is_refused(monkeypatch):
     """숫자 인자도 같다. 두 번 붙여 보낸 창 번호 중 무엇을 뜻했는지 서버가 고르지 않는다 (D69)."""
     seen: dict[str, tuple] = {}
     monkeypatch.setattr(service, "get_file", _capture(seen))
-    r = _client().get("/v1/files?project=p&path=docs/a.md&offset=1&offset=2")
+    r = _client().get("/v1/files?project=t_p&path=docs/a.md&offset=1&offset=2")
     assert r.status_code == 422
     assert r.json()["error"]["message"] == "duplicate field: offset"
     assert seen == {}
@@ -828,7 +828,7 @@ def _search_docs_with_a_broken_embedder(monkeypatch):
     monkeypatch.setattr(service, "_embed", _embed_boom)
     monkeypatch.setattr(service, "connect", _connect_tripwire)
     return _client(openai_api_key="sk-live-hunter2").post(
-        "/v1/search/docs", json={"project": "sillok", "query": "검색"}
+        "/v1/search/docs", json={"project": "t_sillok", "query": "검색"}
     )
 
 

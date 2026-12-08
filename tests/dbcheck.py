@@ -39,7 +39,9 @@ def db_available() -> bool:
         return False
 
 
-needs_db = pytest.mark.skipif(not db_available(), reason=SKIP_REASON)
+# 한 번만 잰다. `conftest.py` 가 같은 판정으로 스키마를 세운다 — 두 번 재면 둘이 갈라질 수 있다.
+AVAILABLE = db_available()
+needs_db = pytest.mark.skipif(not AVAILABLE, reason=SKIP_REASON)
 
 # ingest 는 D36 의 걸음으로 읽는다 (D70 ③). 그 플래그가 없는 호스트(Windows)에서는 5432 를 게시해 DB 에 붙어도
 # ingest 가 스캔 전에 `failed` 로 끝난다 — 실패가 아니라 skip 이 맞다. 이 검사들은 --profile test 에서 돈다.

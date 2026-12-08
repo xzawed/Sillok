@@ -11,7 +11,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -26,7 +26,8 @@ const STEPS = [
     name: '게이트 자체 (고장 주입)',
     cmd: ['node', ['scripts/check-layout.test.mjs']],
     // 대조군에서 중단되면 "불일치" 줄이 없다. 그 경로도 잡아야 요약이 비지 않는다.
-    summary: (out) => lastMatch(out, /전부 기대와 일치|불일치 \d+건|무손상 복사본이 이미 실패한다/),
+    // 건너뛴 케이스가 있으면 요약은 `전부` 없이 `기대와 일치 — SKIP …` 이다 (감사 F113).
+    summary: (out) => lastMatch(out, /기대와 일치|불일치 \d+건|무손상 복사본이 이미 실패한다/),
   },
   {
     name: '호스트 테스트',
@@ -45,6 +46,12 @@ const STEPS = [
        'uv', 'run', '--no-sync', 'pytest', '-q', '-rs'],
     ],
     summary: (out) => lastMatch(out, /\d+ (passed|failed|skipped|error)[^\n]*/),
+  },
+  {
+    // 아래 `judge` 가 무는지 (감사 F113). 판정이 조용해지면 SKIP·skip 사유를 지운 요약이 PASS 로 나간다.
+    name: '증거 판정 주입',
+    cmd: ['node', ['scripts/evidence.test.mjs']],
+    summary: (out) => lastMatch(out, /전부 기대와 일치|불일치 \d+건/),
   },
   {
     // 스모크 자신은 살아 있는 api 를 요구하므로 여기 없다 (D53).
@@ -91,8 +98,6 @@ function runStep(step) {
   }
 }
 
-const results = STEPS.map((step) => ({ step, ...runStep(step) }))
-
 // Q26 이 막으려던 실패 모드: **DB 검사가 전부 skip 됐는데 통과로 적히는 것.**
 // 종료 코드만 보면 그 상태가 PASS 다.
 //
@@ -106,30 +111,52 @@ const results = STEPS.map((step) => ({ step, ...runStep(step) }))
 // **이 판정은 두 가지에 기댄다** — 위 단계가 `-rs` 를 주는 것과, pytest 가 그 사유를
 // stdout 에 적는 것. 둘 중 하나가 바뀌면 이 게이트는 붉어지지 않고 **조용해진다**.
 // 성공 경로의 out 은 stdout 뿐이다 (execFileSync). 바꿀 때 이 줄을 함께 본다.
-const DB_SKIP_REASON = 'Postgres 에 붙을 수 없다'
-const withDb = results.find((r) => r.step.name.startsWith('DB 포함'))
-if (withDb?.ok && (withDb.out || '').includes(DB_SKIP_REASON)) {
-  withDb.ok = false
-  withDb.line = `${withDb.line} — DB 검사가 skip 됐다. 그 실행은 D22 의 증거가 아니다 (Q26).`
-}
+export const DB_SKIP_REASON = 'Postgres 에 붙을 수 없다'
 
-console.log('## 검증 (실측)\n')
-console.log('```text')
-for (const { step, ok, line } of results) {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${step.name.padEnd(22)} ${line}`)
-}
-console.log('```')
-for (const { step, ok } of results) {
-  if (ok && step.note) console.log(`\n> ${step.name}: ${step.note}`)
-}
-
-const failed = results.filter((r) => !r.ok)
-if (failed.length) {
-  console.error(`\n증거 ${failed.length}종이 빠졌다. PR 본문에 위 목록이 다 있어야 한다 (AGENTS).`)
-  for (const f of failed) {
-    if (f.missing) {
-      console.error(`  - ${f.step.name}: 도구가 없다. 빠뜨린 채 머지하지 않는다.`)
+// 단계들의 결과를 증거로 받을지 판정한다. **받은 배열을 그 자리에서 고친다** — `ok` 를 내리고 `line` 에 이유를 붙인다.
+// 순수 함수로 꺼낸 것은 `scripts/evidence.test.mjs` 가 여기에 고장을 주입하기 위해서다 (AGENTS `테스트를 쓰는 방식`).
+export function judge(results) {
+  // **요약 줄이 SKIP 을 지우면 증거가 아니다** (감사 F113). 이 스크립트가 옮기는 것은 마지막 줄 하나라,
+  // 단계가 `SKIP …` 줄을 찍고도 요약에 그것을 싣지 않으면 PR 본문에서 건너뛴 케이스가 사라진다 — 실제로 그랬다.
+  // 요약이 SKIP 을 말하는지만 본다. 몇 개인지 다시 세지 않는다 — 세는 것은 그 단계의 몫이다.
+  for (const r of results) {
+    if (r.ok && /^SKIP /m.test(r.out || '') && !r.line.includes('SKIP')) {
+      r.ok = false
+      r.line = `${r.line} — 출력에 SKIP 줄이 있는데 요약이 그것을 싣지 않는다 (F113).`
     }
   }
-  process.exit(1)
+  const withDb = results.find((r) => r.step.name.startsWith('DB 포함'))
+  if (withDb?.ok && (withDb.out || '').includes(DB_SKIP_REASON)) {
+    withDb.ok = false
+    withDb.line = `${withDb.line} — DB 검사가 skip 됐다. 그 실행은 D22 의 증거가 아니다 (Q26).`
+  }
+  return results
 }
+
+function main() {
+  const results = judge(STEPS.map((step) => ({ step, ...runStep(step) })))
+
+  console.log('## 검증 (실측)\n')
+  console.log('```text')
+  for (const { step, ok, line } of results) {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${step.name.padEnd(22)} ${line}`)
+  }
+  console.log('```')
+  for (const { step, ok } of results) {
+    if (ok && step.note) console.log(`\n> ${step.name}: ${step.note}`)
+  }
+
+  const failed = results.filter((r) => !r.ok)
+  if (failed.length) {
+    console.error(`\n증거 ${failed.length}종이 빠졌다. PR 본문에 위 목록이 다 있어야 한다 (AGENTS).`)
+    for (const f of failed) {
+      if (f.missing) {
+        console.error(`  - ${f.step.name}: 도구가 없다. 빠뜨린 채 머지하지 않는다.`)
+      }
+    }
+    process.exit(1)
+  }
+}
+
+// 주입 검사(`evidence.test.mjs`)가 이 파일을 임포트한다 — 그때는 단계를 돌리지 않는다.
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main()

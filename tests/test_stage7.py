@@ -89,9 +89,9 @@ def test_path_with_a_nul_is_validation_not_internal():
     with pytest.raises(service.ValidationFailed):
         service._require_path("docs/plan.md\x00.txt")
     with pytest.raises(service.ValidationFailed):
-        service.get_file(DEAD_DSN, "sillok", "docs/plan.md\x00.txt", 0, ".")
+        service.get_file(DEAD_DSN, "t_sillok", "docs/plan.md\x00.txt", 0, ".")
     with pytest.raises(service.ValidationFailed):
-        service.save_doc(DEAD_DSN, {"project": "sillok", "path": "a\x00b", "body": "본문"}, ".")
+        service.save_doc(DEAD_DSN, {"project": "t_sillok", "path": "a\x00b", "body": "본문"}, ".")
 
 
 # --- diff (D38 · D41) --------------------------------------------------------
@@ -166,7 +166,7 @@ def test_non_string_workspace_is_validation(tmp_path):
 def test_get_file_validates_before_touching_the_db():
     """죽은 DSN 으로도 VALIDATION 이다. DB 를 먼저 만지면 이것이 INTERNAL 로 나간다."""
     with pytest.raises(service.ValidationFailed):
-        service.get_file(DEAD_DSN, "sillok", "docs/plan.md", -1, ".")
+        service.get_file(DEAD_DSN, "t_sillok", "docs/plan.md", -1, ".")
     with pytest.raises(service.ValidationFailed):
         service.get_file(DEAD_DSN, "", "docs/plan.md", 0, ".")
 
@@ -174,7 +174,7 @@ def test_get_file_validates_before_touching_the_db():
 @pytest.mark.parametrize("body", [None, 7, 1.5, True, ["조각"], {"text": "본문"}])
 def test_body_must_be_a_string(body):
     """문서 전체를 문자열로 받는다 (D38). 다른 모양을 서버가 풀어 주지 않는다."""
-    request = {"project": "sillok", "path": "docs/plan.md"}
+    request = {"project": "t_sillok", "path": "docs/plan.md"}
     if body is not None:
         request["body"] = body
     with pytest.raises(service.ValidationFailed):
@@ -183,11 +183,11 @@ def test_body_must_be_a_string(body):
 
 def test_save_doc_validates_before_touching_the_db():
     with pytest.raises(service.ValidationFailed):
-        service.save_doc(DEAD_DSN, {"project": "sillok", "path": "docs/plan.md"}, ".")
+        service.save_doc(DEAD_DSN, {"project": "t_sillok", "path": "docs/plan.md"}, ".")
     with pytest.raises(service.ValidationFailed):
         service.save_doc(
             DEAD_DSN,
-            {"project": "sillok", "path": "docs/plan.md", "body": "새 본문", "base_hash": "sha256:x"},
+            {"project": "t_sillok", "path": "docs/plan.md", "body": "새 본문", "base_hash": "sha256:x"},
             ".",
         )
 

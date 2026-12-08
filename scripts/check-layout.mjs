@@ -607,11 +607,14 @@ const RETIRED = [
 // 실측으로 둘 다 게이트를 붉게 만들었다 — 런북을 그대로 따른 결과가 종료 코드 1 이었다.
 // `SKIP_DIRS` 에 넣지 않는다. 그러면 검사 15 가 ingest 와 갈라졌다고 운다.
 const RUNBOOK_ARTIFACTS = (p) => /^kb_events.*\.sql/.test(p) || p === 'compose.override.yml'
+// 목록 자체를 들고 있는 파일은 둘뿐이다 — 이 게이트와 그 주입 하네스. 예전에는 `scripts/` 를 통째로 비켜 가고
+// `.mjs` 를 아예 보지 않아 evidence·smoke 같은 나머지 스크립트의 주석이 그물 밖이었다 (감사 F118).
+const RETIRED_HOLDERS = new Set(['scripts/check-layout.mjs', 'scripts/check-layout.test.mjs'])
 const textish = all.filter(
   (p) =>
-    !p.startsWith('scripts/') && // 목록 자체를 들고 있는 파일
+    !RETIRED_HOLDERS.has(p) &&
     !RUNBOOK_ARTIFACTS(p) &&
-    /\.(md|py|yml|yaml|toml|example|sql)$|(^|\/)Dockerfile$/.test(p)
+    /\.(md|py|mjs|yml|yaml|toml|example|sql)$|(^|\/)Dockerfile$/.test(p)
 )
 for (const p of textish) {
   // 문서에서는 폐기된 문구를 **인용**할 수 있어야 한다 — 왜 폐기했는지 적으려면 그 말을 써야 한다.
@@ -884,8 +887,7 @@ const SECRETS = [
   [dsnSecret, '비밀이 든 DSN', 'not-tests'],
 ]
 // **주입 하네스만 비켜 간다.** 그 파일은 이 검사를 밀기 위해 needle 을 들고 있어야 한다 —
-// 검사 11(폐기 문구)이 `scripts/` 를 통째로 비켜 가는 것과 같은 이유이고, 여기서는
-// 한 파일만 빼서 나머지 스크립트는 계속 본다.
+// 검사 11(폐기 문구)이 목록을 든 두 파일만 비켜 가는 것과 같은 이유다. 나머지 스크립트는 본다.
 const SECRET_SCAN_EXEMPT = 'scripts/check-layout.test.mjs'
 // 검사 11 과 같은 이유로 런북 산출물을 뺀다. D56 이 막는 것은 **저장소에 들어온** 모양이고,
 // 그 둘은 `.gitignore` 가 이미 막는다 — 겹치는 세 층 중 첫 층이 그 파일들을 담당한다.

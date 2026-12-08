@@ -160,25 +160,25 @@ def test_missing_fields_come_back_as_the_service_message(client):
 
 def test_validation_failures_are_normal_results(client):
     """`VALIDATION`·`NOT_FOUND`·`CONFLICT` 를 프로토콜 오류로 접지 않는다 (D44)."""
-    assert call(client, "get_event", {"project": "sillok"})["error"] == {
+    assert call(client, "get_event", {"project": "t_sillok"})["error"] == {
         "code": "VALIDATION",
         "message": "event_id must be an integer",
     }
-    assert call(client, "get_file", {"project": "sillok", "path": "x", "offset": -1})["error"][
+    assert call(client, "get_file", {"project": "t_sillok", "path": "x", "offset": -1})["error"][
         "code"
     ] == "VALIDATION"
 
 
 def test_a_dead_database_is_internal_with_the_fixed_message(client):
     """DSN 은 예외 문구를 품는다. MCP 얼굴에도 같은 고정 장치가 걸린다 (D21)."""
-    body = call(client, "kb_status", {"project": "sillok"})
+    body = call(client, "kb_status", {"project": "t_sillok"})
     assert body == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
 
 
 def test_the_envelope_is_the_only_shape(client):
     """`structuredContent` 를 함께 내보내지 않는다 — 두 모양은 두 계약이 된다 (D44)."""
     result = rpc(
-        client, "tools/call", {"name": "kb_status", "arguments": {"project": "sillok"}}
+        client, "tools/call", {"name": "kb_status", "arguments": {"project": "t_sillok"}}
     ).json()["result"]
     assert "structuredContent" not in result or result["structuredContent"] is None
 
@@ -276,11 +276,11 @@ def test_tools_call_the_service_in_process(monkeypatch, client):
         return {"documents": 1}
 
     monkeypatch.setattr(service, "kb_status", _fake_status)
-    assert call(client, "kb_status", {"project": "sillok"}) == {
+    assert call(client, "kb_status", {"project": "t_sillok"}) == {
         "ok": True,
         "data": {"documents": 1},
     }
-    assert seen["args"] == (DEAD_DSN, "sillok")
+    assert seen["args"] == (DEAD_DSN, "t_sillok")
 
 
 def test_both_faces_fold_failures_with_the_same_mapping(client):
@@ -336,7 +336,7 @@ def test_query_embedding_failure_is_a_normal_result_with_the_fixed_message(clien
     JSON-RPC `error` 로 나가면 모델은 코드를 못 보고 같은 인자로 재시도한다.
     """
     _break_the_embedder(monkeypatch)
-    body = call(client, "search_docs", {"project": "sillok", "query": "검색"})
+    body = call(client, "search_docs", {"project": "t_sillok", "query": "검색"})
     assert body == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
 
 
@@ -352,7 +352,7 @@ def test_query_embedding_failure_leaks_nothing_on_the_mcp_face(client, monkeypat
     2026-07-28 결과는 `_meta` 를 더 싣는다 — 그 껍데기도 같이 훑는다 (D73).
     """
     _break_the_embedder(monkeypatch)
-    params = {"name": "search_docs", "arguments": {"project": "sillok", "query": "검색"}}
+    params = {"name": "search_docs", "arguments": {"project": "t_sillok", "query": "검색"}}
     response = mcpwire.post(client, "tools/call", params, era)
     mcpwire.assert_era(response.json()["result"], era)
     raw = response.text
@@ -519,7 +519,7 @@ def test_methods_v1_does_not_make_are_not_found(era, method):
 _STATE_CARRIERS = {
     "resources/read": NOT_SERVED["resources/read"],
     "prompts/get": NOT_SERVED["prompts/get"],
-    "tools/call": {"name": "kb_status", "arguments": {"project": "sillok"}},
+    "tools/call": {"name": "kb_status", "arguments": {"project": "t_sillok"}},
 }
 
 
@@ -623,7 +623,7 @@ def test_ping_stays_on_the_handshake_era(client):
 @pytest.mark.parametrize("era", ERAS)
 def test_tool_results_are_one_envelope_on_both_eras(client, era):
     """D44 가 두 세대에서 같다. 2026-07-28 이 더하는 것은 껍데기(`resultType`·`_meta`)뿐이다."""
-    params = {"name": "kb_status", "arguments": {"project": "sillok"}}
+    params = {"name": "kb_status", "arguments": {"project": "t_sillok"}}
     result = mcpwire.result(mcpwire.post(client, "tools/call", params, era), era)
     assert result["isError"] is False
     assert result.get("structuredContent") is None

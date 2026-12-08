@@ -21,14 +21,14 @@ DEAD_DSN = "postgresql://sillok:x@127.0.0.1:1/sillok"
 
 def test_log_filters_drops_project():
     """`project` 는 자기 컬럼이 있다 (D49). 같은 사실을 두 자리에 적지 않는다."""
-    out = service._log_filters({"project": "p", "status": "current"})
+    out = service._log_filters({"project": "t_p", "status": "current"})
     assert out == {"status": "current"}
 
 
 def test_log_filters_isoformats_timestamps():
     """`Z` 와 `+00:00` 이 같은 순간인데 문자열이 다르면 원장이 같은 질의를 둘로 센다 (D49)."""
     when = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    out = service._log_filters({"project": "p", "since": when})
+    out = service._log_filters({"project": "t_p", "since": when})
     assert out == {"since": "2026-01-01T00:00:00+00:00"}
 
 
@@ -38,12 +38,12 @@ def test_log_filters_keeps_only_what_the_builders_returned():
     요청이 `null` 을 명시해도, MCP 얼굴이 `None` 으로 채워 넘겨도 같은 자리에서 사라진다.
     그래서 **같은 질의는 어느 얼굴로 들어와도 같은 `filters` 를 남긴다.**
     """
-    body = {"project": "p", "module": None, "doc_type": None, "status": "current"}
-    _where, params = service._doc_filters(body, "p")
+    body = {"project": "t_p", "module": None, "doc_type": None, "status": "current"}
+    _where, params = service._doc_filters(body, "t_p")
     assert service._log_filters(params) == {"status": "current"}
 
-    events = {"project": "p", "kind": None, "module": None}
-    _w2, p2 = service._event_search_filters(events, "p")
+    events = {"project": "t_p", "kind": None, "module": None}
+    _w2, p2 = service._event_search_filters(events, "t_p")
     assert service._log_filters(p2) == {}
 
 
@@ -72,9 +72,9 @@ def test_log_write_failure_is_swallowed(caplog):
             DEAD_DSN,
             client="http",
             tool="search_docs",
-            project="p",
+            project="t_p",
             query="q",
-            params={"project": "p"},
+            params={"project": "t_p"},
             results=[],
             with_paths=True,
             started=0.0,
@@ -89,9 +89,9 @@ def test_log_warning_does_not_carry_the_dsn(caplog):
             DEAD_DSN,
             client="http",
             tool="search_docs",
-            project="p",
+            project="t_p",
             query="q",
-            params={"project": "p"},
+            params={"project": "t_p"},
             results=[],
             with_paths=False,
             started=0.0,
@@ -115,9 +115,9 @@ def test_payload_bugs_are_swallowed_too(caplog, monkeypatch):
             DEAD_DSN,
             client="http",
             tool="search_events",
-            project="p",
+            project="t_p",
             query=None,
-            params={"project": "p", "kind": "failure"},
+            params={"project": "t_p", "kind": "failure"},
             results=[],
             with_paths=False,
             started=0.0,
@@ -150,9 +150,9 @@ def test_values_are_built_inside_the_try(caplog, monkeypatch):
             DEAD_DSN,
             client="http",
             tool="search_docs",
-            project="p",
+            project="t_p",
             query="q",
-            params={"project": "p"},
+            params={"project": "t_p"},
             results=[],
             with_paths=True,
             started=0.0,
@@ -167,9 +167,9 @@ def test_hit_paths_are_built_inside_the_try(caplog):
             DEAD_DSN,
             client="http",
             tool="search_docs",
-            project="p",
+            project="t_p",
             query="q",
-            params={"project": "p"},
+            params={"project": "t_p"},
             results=[{"경로가": "없다"}],
             with_paths=True,
             started=0.0,
@@ -189,7 +189,7 @@ def test_event_fields_are_not_trimmed():
     """
     event = service.build_event(
         {
-            "project": " sillok ",
+            "project": " t_sillok ",
             "kind": "failure",
             "title": "제목",
             "summary": "요약",
@@ -198,14 +198,14 @@ def test_event_fields_are_not_trimmed():
             "module": "  auth  ",
         }
     )
-    assert event.project == "sillok"  # project 만 정규화한다 (D25)
+    assert event.project == "t_sillok"  # project 만 정규화한다 (D25)
     assert event.module == "  auth  "  # 나머지는 받은 그대로다
 
 
 def test_blank_severity_is_rejected_not_swallowed():
     """`관대하게 채우지 않는다` (D10). 공백뿐인 enum 은 거절이지 None 이 아니다."""
     body = {
-        "project": "sillok",
+        "project": "t_sillok",
         "kind": "failure",
         "title": "제목",
         "summary": "요약",
@@ -222,14 +222,14 @@ def test_search_filters_still_trim():
 
     **두 빌더를 다 본다.** 하나만 보면 나머지가 조용히 되돌아가도 초록이다 (Grok 재검토).
     """
-    _where, params = service._doc_filters({"project": "p", "status": "  current  "}, "p")
+    _where, params = service._doc_filters({"project": "t_p", "status": "  current  "}, "t_p")
     assert params["status"] == "current"
-    _w2, p2 = service._doc_filters({"project": "p", "status": "   "}, "p")
+    _w2, p2 = service._doc_filters({"project": "t_p", "status": "   "}, "t_p")
     assert "status" not in p2
 
-    _w3, p3 = service._event_search_filters({"project": "p", "kind": "  failure  "}, "p")
+    _w3, p3 = service._event_search_filters({"project": "t_p", "kind": "  failure  "}, "t_p")
     assert p3["kind"] == "failure"
-    _w4, p4 = service._event_search_filters({"project": "p", "module": "   "}, "p")
+    _w4, p4 = service._event_search_filters({"project": "t_p", "module": "   "}, "t_p")
     assert "module" not in p4
 
 
@@ -242,7 +242,7 @@ def test_blank_optional_text_is_stored_as_given():
     """
     event = service.build_event(
         {
-            "project": "sillok",
+            "project": "t_sillok",
             "kind": "failure",
             "title": "제목",
             "summary": "요약",
@@ -255,7 +255,7 @@ def test_blank_optional_text_is_stored_as_given():
     assert event.module == ""
     assert event.root_cause == "  까닭  "
 
-    _where, params = service._event_search_filters({"project": "p", "module": "  x  "}, "p")
+    _where, params = service._event_search_filters({"project": "t_p", "module": "  x  "}, "t_p")
     assert params["module"] == "x"  # 검색은 접는다 — 그래서 위 행을 못 찾는다
 
 
@@ -275,7 +275,7 @@ def test_payload_length_is_measured_one_way():
 def test_payload_over_the_cap_is_rejected_with_the_d25_wording():
     """거절 문구는 D25 의 형태를 따른다 — `payload longer than 2000`."""
     body = {
-        "project": "sillok",
+        "project": "t_sillok",
         "kind": "failure",
         "title": "제목",
         "summary": "요약",
@@ -292,7 +292,7 @@ def test_payload_at_the_cap_passes():
     """경계는 통과다. 상한을 넘을 때만 거절한다."""
     filler = "x" * (service.PAYLOAD_MAX - len('{"blob":""}'))
     body = {
-        "project": "sillok",
+        "project": "t_sillok",
         "kind": "failure",
         "title": "제목",
         "summary": "요약",
