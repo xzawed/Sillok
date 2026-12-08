@@ -22,17 +22,51 @@ TEST_PROJECT_PREFIX = "t_"
 # 처음에는 `PROJECT` 상수만 봤고, `_wipe(db, "t_step4")` 는 그 그물 밖이었다 (Grok 적대 리뷰).
 # 질의 문자열(`?project=…`)·키워드 인자와 SQL 비교(`project="…"`, `project = '…'`)·CLI 인자(`"--project", "…"`)는
 # 2026-12-08 에 더했다 — HTTP·CLI 얼굴로 때리는 검사가 `sillok` 을 그물 밖에서 쓰고 있었다 (감사 F115·리뷰).
-# 상수는 들여쓰기·타입 주석이 붙어도 본다. f-string 은 `{` 가 없을 때만 값이다 — 계산한 값은 이 그물이 볼 수 없다.
+# 상수는 들여쓰기·타입 주석이 붙어도 보고, 키워드 인자는 타입 주석 붙은 기본값(`project: str = "…"`)도 본다.
+# 따옴표 앞의 `r`·`f` 접두사는 어느 모양에서나 받는다. f-string 은 `{` 가 없을 때만 값이다 — 계산한 값은 이 그물이 볼 수 없다.
 # **이 목록이 정본이다.** ADR D55 와 런북은 수를 세지 않고 여기를 가리킨다. 무엇이 새는지는 ADR D55 `닫지 않는 것`.
 # 쌍(`("project", "x")`)은 보지 않는다 — 필드 이름 목록(`["project", "kind", …]`)과 글자가 같아 거짓 양성이 났다(실측).
+# 모양마다 무는 꼴은 아래 `CAUGHT`·`NOT_CAUGHT` 가 잠근다.
+_Q = r'[rRfF]?["\']'  # 따옴표 여는 자리 — 접두사 하나까지
 PROJECT_SHAPES = (
-    re.compile(r'^[ \t]*PROJECT\s*(?::[^=\n]*)?=\s*["\']([^"\']+)["\']', re.M),
-    re.compile(r'["\']project["\']\s*:\s*f?["\']([^"\'{]+)["\']'),
-    re.compile(r'_wipe\([^,)]+,\s*["\']([^"\']+)["\']'),
+    re.compile(r'^[ \t]*PROJECT\s*(?::[^=\n]*)?=\s*' + _Q + r'([^"\'{]+)["\']', re.M),
+    re.compile(r'["\']project["\']\s*:\s*' + _Q + r'([^"\'{]+)["\']'),
+    re.compile(r'_wipe\([^,)]+,\s*' + _Q + r'([^"\'{]+)["\']'),
     re.compile(r"VALUES\s*\(\s*'([^']+)'", re.I),
     re.compile(r'[?&]project=([^&"\'\s#{}]+)'),
-    re.compile(r'\bproject\s*=\s*f?["\']([^"\'{]+)["\']'),
-    re.compile(r'["\']--project["\']\s*,\s*f?["\']([^"\'{]+)["\']'),
+    re.compile(r'\bproject\s*(?::[^=\n,)]*)?=\s*' + _Q + r'([^"\'{]+)["\']'),
+    re.compile(r'["\']--project["\']\s*,\s*' + _Q + r'([^"\'{]+)["\']'),
+    re.compile(r'--project=([^"\'\s{]+)'),
+)
+
+# 실제 검사 파일에 아직 없는 꼴만 지키는 모양 — 아래 `test_every_shape_finds_something` 이 실제 파일에서 찾지 않는다.
+# argv 한 토큰 `--project=x` 는 argparse 가 받는 꼴이라(재검토) 먼저 막아 둔다.
+GUARD_ONLY = frozenset({PROJECT_SHAPES[-1]})
+
+# 모양마다 그것이 무는 꼴. 실제 검사 파일에 그 꼴이 없으면 넓힌 정규식을 되돌려도 그물 검사는 초록이었다
+# (재검토 실측) — 그래서 합성 문자열로 따로 잠근다. 값은 늘 `x` 다.
+CAUGHT = (
+    'PROJECT = "x"',
+    '    PROJECT = "x"',
+    'PROJECT: str = "x"',
+    'PROJECT = f"x"',
+    '{"project": "x"}',
+    '{"project": f"x"}',
+    '_wipe(db, "x")',
+    "VALUES ('x', %s)",
+    '"/v1/status?project=x"',
+    'f(project="x")',
+    'f(project=f"x")',
+    'f(project=r"x")',
+    'def f(db, project: str = "x"):',
+    '["ingest", "--project", "x"]',
+    '["ingest", "--project=x"]',
+)
+# 걸리면 안 되는 꼴 — 이름 목록, 값 없는 기본값, 계산한 값(그물 밖, D55).
+NOT_CAUGHT = (
+    '["project", "kind", "title"]',
+    'def f(project: str | None = None):',
+    '{"project": f"{P}"}',
 )
 
 
@@ -91,6 +125,18 @@ def test_the_net_actually_covers_the_db_tests():
     assert db_files <= files, sorted(p.name for p in db_files - files)
 
 
+@pytest.mark.parametrize("line", CAUGHT)
+def test_each_form_is_caught(line):
+    found = {m for shape in PROJECT_SHAPES for m in shape.findall(line)}
+    assert "x" in found, f"이 꼴이 그물에 걸리지 않는다: {line!r}"
+
+
+@pytest.mark.parametrize("line", NOT_CAUGHT)
+def test_these_forms_are_not_project_values(line):
+    found = [m for shape in PROJECT_SHAPES for m in shape.findall(line)]
+    assert not found, f"project 값이 아닌 꼴을 문다: {line!r} -> {found}"
+
+
 def test_every_shape_finds_something():
     """대조군 둘. **모양 하나가 아무것도 못 찾으면 그 갈래는 죽은 그물이다.**
 
@@ -98,8 +144,16 @@ def test_every_shape_finds_something():
     """
     bodies = [p.read_text(encoding="utf-8") for p in _net()]
     for shape in PROJECT_SHAPES:
+        if shape in GUARD_ONLY:
+            continue
         hits = sum(len(shape.findall(b)) for b in bodies)
         assert hits > 0, f"이 모양이 하나도 걸리지 않는다 — 그물이 낡았다: {shape.pattern}"
+
+
+def test_every_shape_catches_a_form():
+    """모양마다 `CAUGHT` 에서 무는 꼴이 하나는 있다. `GUARD_ONLY` 처럼 실제 파일에 없는 모양도 죽지 않았음을 본다."""
+    for shape in PROJECT_SHAPES:
+        assert any("x" in shape.findall(line) for line in CAUGHT), f"이 모양이 무는 꼴이 CAUGHT 에 없다: {shape.pattern}"
 
 
 # --- 복원 절차의 가드가 실제로 무는가 (D54) ---------------------------------

@@ -118,6 +118,13 @@ function stepsProblems(steps) {
 }
 
 let failures = 0
+// 줄마다 종류를 붙여 센다. 요약의 수를 손으로 더하면 검사를 빼도 요약이 그대로였다 (재검토 실측).
+const tally = { 판정: 0, 구조: 0, 메타: 0 }
+const report = (kind, ok, label, detail = '') => {
+  tally[kind]++
+  if (!ok) failures++
+  console.log(`${ok ? 'OK  ' : 'BAD '} ${label}${detail}`)
+}
 const check = (judgeFn, c) => {
   const results = judgeFn(c.results())
   const got = results.map((r) => r.ok)
@@ -128,33 +135,32 @@ const check = (judgeFn, c) => {
 
 for (const c of CASES) {
   const { ok, got } = check(judge, c)
-  if (!ok) failures++
-  console.log(`${ok ? 'OK  ' : 'BAD '} ${c.id}  기대=${JSON.stringify(c.expect)} 실제=${JSON.stringify(got)}`)
+  report('판정', ok, c.id, `  기대=${JSON.stringify(c.expect)} 실제=${JSON.stringify(got)}`)
 }
+
+// --- 구조: 판정이 기대는 바깥 사실 ---
 {
   const problems = stepsProblems(lib.STEPS)
-  if (problems.length) failures++
-  console.log(`${problems.length ? 'BAD ' : 'OK  '} S1 STEPS 의 db 단계가 하나이고 -rs 를 준다${problems.length ? '  ' + problems.join(', ') : ''}`)
+  report('구조', !problems.length, 'S1 STEPS 의 db 단계가 하나이고 -rs 를 준다', problems.length ? '  ' + problems.join(', ') : '')
 }
 // evidence.mjs 는 **조건 없이** 단계를 돌린다. "직접 실행일 때만" 으로 감싸면 그 판별이 틀리는 경로(디렉터리 정션)에서
-// 아무것도 돌리지 않고 종료 코드 0 으로 끝났다 (2026-12-08 리뷰 실측). 줄 머리의 그 문장이 감싸이지 않았는지 본다.
+// 아무것도 돌리지 않고 종료 코드 0 으로 끝났다 (2026-12-08 리뷰 실측). 감싸는 것만이 아니라 **그 앞에서 빠져나가는 것**도
+// 같은 회귀다 — 재검토가 `if (…argv…) process.exit(0)` 한 줄로 글자만 보던 이 검사를 통과시켰다.
+// 그래서 실행 줄이 줄 머리에 있고, 그 앞에 `process.exit` 가 없고, 파일 어디에도 실행 판별 재료(`process.argv`·`import.meta.main`)가 없어야 한다.
+const RUNNER = readFileSync(resolve(HERE, 'evidence.mjs'), 'utf8')
+const RUN_LINE = /^const results = judge\(STEPS\.map\(/m
+const runsUnconditionally = (src) => {
+  const at = src.search(RUN_LINE)
+  return at >= 0 && !/process\.argv|import\.meta\.main/.test(src) && !/process\.exit/.test(src.slice(0, at))
+}
+report('구조', runsUnconditionally(RUNNER), 'S2 evidence.mjs 가 단계를 조건 없이 돌린다')
 // Q26 판정은 pytest 가 찍는 사유의 **글자**에 기댄다. 그 사유는 파이썬(`tests/dbcheck.py`)이 만들고 판정은 여기 있다 —
 // 한쪽만 바꾸면 판정이 붉어지지 않고 조용해진다. `scripts/` 는 test 컨테이너에 없어 파이썬 쪽에서는 잠글 수 없다.
 const DBCHECK = readFileSync(resolve(HERE, '..', 'tests', 'dbcheck.py'), 'utf8')
 const reasonMatches = (py, reason) => py.includes(`f"${reason}: `)
-{
-  const ok = reasonMatches(DBCHECK, DB_SKIP_REASON)
-  if (!ok) failures++
-  console.log(`${ok ? 'OK  ' : 'BAD '} S3 tests/dbcheck.py 의 skip 사유가 DB_SKIP_REASON 으로 시작한다`)
-}
-const RUNNER = readFileSync(resolve(HERE, 'evidence.mjs'), 'utf8')
-const runsUnconditionally = (src) => /^const results = judge\(STEPS\.map\(/m.test(src)
-{
-  const ok = runsUnconditionally(RUNNER)
-  if (!ok) failures++
-  console.log(`${ok ? 'OK  ' : 'BAD '} S2 evidence.mjs 가 단계를 조건 없이 돌린다`)
-}
+report('구조', reasonMatches(DBCHECK, DB_SKIP_REASON), 'S3 tests/dbcheck.py 의 skip 사유가 DB_SKIP_REASON 으로 시작한다')
 
+// --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
 const original = readFileSync(SOURCE, 'utf8')
 const withCopy = async (text, fn) => {
   const dir = mkdtempSync(join(tmpdir(), 'sillok-evidence-'))
@@ -169,17 +175,14 @@ const withCopy = async (text, fn) => {
 for (const m of META) {
   const after = m.disable(original)
   if (after === original) {
-    failures++
-    console.log(`BAD  ${m.id}  판정을 끄지 못했다 — 치환이 빗나갔다`)
+    report('메타', false, m.id, '  판정을 끄지 못했다 — 치환이 빗나갔다')
     continue
   }
   const ok = await withCopy(after, ({ judge: off }) => {
     const c = CASES.find((x) => x.id.startsWith(m.case + ' '))
     return off(c.results()).every((r) => r.ok)
   })
-  if (!ok) failures++
-  console.log(`${ok ? 'OK  ' : 'BAD '} ${m.id}`)
-  if (!ok) console.log('       판정을 껐는데도 내려간다 — 그 케이스는 다른 이유로 붉었다.')
+  report('메타', ok, m.id, ok ? '' : '\n       판정을 껐는데도 내려간다 — 그 케이스는 다른 이유로 붉었다.')
 }
 // S1 의 반대 방향. 표식이나 `-rs` 를 뺀 STEPS 에서는 S1 이 울어야 한다.
 for (const [id, a, b] of [
@@ -188,32 +191,35 @@ for (const [id, a, b] of [
 ]) {
   const after = original.replace(a, b)
   if (after === original) {
-    failures++
-    console.log(`BAD  ${id}  주입이 아무것도 바꾸지 못했다`)
+    report('메타', false, id, '  주입이 아무것도 바꾸지 못했다')
     continue
   }
-  const bites = await withCopy(after, (copy) => stepsProblems(copy.STEPS).length > 0)
-  if (!bites) failures++
-  console.log(`${bites ? 'OK  ' : 'BAD '} ${id}`)
+  report('메타', await withCopy(after, (copy) => stepsProblems(copy.STEPS).length > 0), id)
 }
-{
-  // S2 의 반대 방향. 실행을 함수 안으로 넣어 조건을 걸면 S2 가 울어야 한다.
-  const wrapped = RUNNER.replace('const results = judge(STEPS.map(', 'if (isMain) {\n  const results = judge(STEPS.map(')
-  const bites = wrapped !== RUNNER && !runsUnconditionally(wrapped)
-  if (!bites) failures++
-  console.log(`${bites ? 'OK  ' : 'BAD '} M5 실행을 조건으로 감싸면 S2 가 운다`)
+// S2 의 반대 방향. 실행을 감싸거나, 그 앞에서 빠져나가거나, 판별 재료를 들이면 S2 가 울어야 한다.
+for (const [id, inject] of [
+  ['M5 실행을 조건으로 감싸면 S2 가 운다', (t) => t.replace('const results = judge(STEPS.map(', 'if (isMain) {\n  const results = judge(STEPS.map(')],
+  [
+    'M6 실행 앞에서 빠져나가면 S2 가 운다 (재검토의 주입)',
+    (t) => t.replace(
+      'const results = judge(STEPS.map(',
+      'if (process.argv[1] && import.meta.url !== pathToFileURL(resolve(process.argv[1])).href) process.exit(0)\nconst results = judge(STEPS.map('
+    ),
+  ],
+  ['M7 import.meta.main 으로 가르면 S2 가 운다', (t) => t.replace('const results = judge(STEPS.map(', 'const results = !import.meta.main ? [] : judge(STEPS.map(')],
+]) {
+  const after = inject(RUNNER)
+  report('메타', after !== RUNNER && !runsUnconditionally(after), id)
 }
 {
   // S3 의 반대 방향. 파이썬 쪽 사유의 글자를 바꾸면 S3 이 울어야 한다.
   const changed = DBCHECK.replace(`f"${DB_SKIP_REASON}: `, 'f"DB 에 붙을 수 없다: ')
-  const bites = changed !== DBCHECK && !reasonMatches(changed, DB_SKIP_REASON)
-  if (!bites) failures++
-  console.log(`${bites ? 'OK  ' : 'BAD '} M6 dbcheck 의 사유 글자를 바꾸면 S3 이 운다`)
+  report('메타', changed !== DBCHECK && !reasonMatches(changed, DB_SKIP_REASON), 'M8 dbcheck 의 사유 글자를 바꾸면 S3 이 운다')
 }
 
 console.log(
   failures === 0
-    ? `\n판정 주입 ${CASES.length + 3}종 + 메타 ${META.length + 4}종 전부 기대와 일치`
+    ? `\n판정 주입 ${tally.판정}종 + 구조 ${tally.구조}종 + 메타 ${tally.메타}종 전부 기대와 일치`
     : `\n불일치 ${failures}건`
 )
 process.exit(failures === 0 ? 0 : 1)

@@ -1390,11 +1390,23 @@ const CASES = [
     // 런북이 `t_` 그물의 모양을 베껴 두었다가 정본과 갈라졌다 (2026-12-08 리뷰 N6). 옛 문장이 돌아오면 운다.
     id: '103 런북이 t_ 그물의 모양 사본을 되살리면 운다',
     expect: 'fail',
-    mentions: ['docs/operations.md : 폐기된 문구 "의 첫 칸을 본다"'],
+    mentions: ['docs/operations.md : 폐기된 문구 "인자, SQL  의 첫 칸을 본다"'],
     mutate: (dir) =>
       edit(dir, 'docs/operations.md', (t) =>
-        t.replace('`PROJECT_SHAPES` 가 소유하고,', '`project` 값, SQL `VALUES` 의 첫 칸을 본다. 그 목록은')
+        t.replace(
+          '지킨다 — 어느 모양을 보는지는 그 파일의',
+          '지킨다 — `PROJECT` 상수, `project` 값, `_wipe(...)` 인자, SQL `VALUES` 의 첫 칸을 본다. 그 파일의'
+        )
       ),
+  },
+  {
+    // 103 의 대조군. 바늘이 짧던 판은 이 두 참인 문장을 물었다 (재검토 실측) — RETIRED 는 지금 거짓인 문구만 든다.
+    id: '103b 첫 칸을 본다는 참인 문장은 물지 않는다',
+    expect: 'pass',
+    mutate: (dir) => {
+      edit(dir, 'docs/conventions.md', (t) => t + NL + '검사 14 는 §7 표의 첫 칸을 본다.' + NL)
+      write('tests/_probe_note.py', '# 표 파서는 각 행의 첫 칸을 본다' + NL)(dir)
+    },
   },
 ]
 
