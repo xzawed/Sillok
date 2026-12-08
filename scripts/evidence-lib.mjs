@@ -35,7 +35,7 @@ export const STEPS = [
     // `-rs` 로 skip **사유**를 찍게 한다. 개수로는 판정할 수 없다 — 아래 주석 참고.
     cmd: [
       'docker',
-      ['compose', '--profile', 'test', 'run', '--rm', '-e', 'DATABASE_URL=postgresql://sillok:sillok@nohost.invalid:5432/sillok', 'test',
+      ['compose', '--profile', 'test', 'run', '--rm', 'test',
        'uv', 'run', '--no-sync', 'pytest', '-q', '-rs'],
     ],
     summary: (out) => lastMatch(out, /\d+ (passed|failed|skipped|error)[^\n]*/),

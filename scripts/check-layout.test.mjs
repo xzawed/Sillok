@@ -1149,7 +1149,7 @@ const CASES = [
     optional: true,   // 윈도우에는 파일시스템 FIFO 가 없다
     expectOut: ['docs/x.md (not-regular)'],
     mutate: (dir) => {
-      if (true) throw new Error('FAULT-8b: 일부러 건너뛴다')
+      if (process.platform === 'win32') throw new Error('FIFO 를 만들 수 없는 플랫폼이다')
       execFileSync('mkfifo', [join(dir, 'docs', 'x.md')])
     },
   },
