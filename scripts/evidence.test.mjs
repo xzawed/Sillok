@@ -361,6 +361,21 @@ const blobProblems = (dir) => {
   const problems = blobProblems(ROOT_DIR)
   report('구조', !problems.length, 'S7 index 의 워크플로 blob 도 기대 본문과 같다 — GitHub 가 읽는 바이트 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
 }
+// S5 와 같은 것을 index 에서 본다. 작업 트리의 목록만 보면 대소문자만 다른 `EVIDENCE.yml` 이 Windows 체크아웃에서
+// 한 파일로 겹쳐 지나갔다 (리뷰 5판 N-2, 실측). GitHub 는 커밋된 파일을 다 읽는다.
+const WORKFLOWS_PREFIX = '.github/workflows/'
+const indexFiles = (dir) => {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', WORKFLOWS_PREFIX], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] })
+    return out.toString('utf8').split('\0').filter(Boolean).map((f) => f.slice(WORKFLOWS_PREFIX.length)).sort()
+  } catch {
+    return []
+  }
+}
+{
+  const files = filesProblems(indexFiles(ROOT_DIR))
+  report('구조', !files.length, 'S8 index 의 워크플로 파일도 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
+}
 
 // --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
 const original = readFileSync(SOURCE, 'utf8')
@@ -517,7 +532,8 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
   try {
     const file = join(dir, '.github', 'workflows', 'evidence.yml')
     mkdirSync(dirname(file), { recursive: true })
-    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
+    // 쓰는 사람의 git 설정이 임시 저장소를 흔들지 않게 한다 — autocrlf 와 safecrlf 를 함께 켠 설정에서 `git add` 가 실패했다 (리뷰 5판 N-1).
+    const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', ...args], { cwd: dir, stdio: 'ignore' })
     const stage = (bytes) => {
       writeFileSync(file, bytes)
       git('add', '-A')
@@ -534,6 +550,12 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
     const latin = blobProblems(dir).some((p) => p.includes('UTF-8'))
     const ok = WORKFLOW !== null && !W.includes('~') && clean && hidden && latin
     report('메타', ok, id, ok ? '' : `  깨끗함 ${clean} · NEL ${hidden} · Latin-1 ${latin}`)
+    // S8 의 반대 방향. 대소문자만 다른 쌍둥이를 index 에만 넣는다 — 대소문자를 가리지 않는 파일 시스템에서도 만들 수 있게.
+    const one = filesProblems(indexFiles(dir)).length === 0
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: W, stdio: ['pipe', 'pipe', 'ignore'] }).toString().trim()
+    git('update-index', '--add', '--cacheinfo', `100644,${blob},${WORKFLOWS_PREFIX}EVIDENCE.yml`)
+    const twin = filesProblems(indexFiles(dir)).length > 0
+    report('메타', one && twin, 'M25 index 에 대소문자만 다른 워크플로가 있으면 S8 이 운다 (리뷰 5판)', one && twin ? '' : `  하나 ${one} · 쌍둥이 ${twin}`)
   } catch (e) {
     report('메타', false, id, `  ${e.message}`)
   } finally {
