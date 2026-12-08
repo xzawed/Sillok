@@ -12,10 +12,12 @@ DB 가 필요하므로 D22 의 `--profile test` 에서 돈다.
 
 from __future__ import annotations
 
+import ast
 import json
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -489,6 +491,86 @@ def test_the_table_covers_every_code_every_tool_can_emit(client):
     covered = {(c.tool, c.code) for c in CASES}
     wanted = {(tool, code) for tool, codes in EMITS.items() for code in codes}
     assert covered == wanted, {"빠졌다": sorted(wanted - covered), "남는다": sorted(covered - wanted)}
+
+
+# --- EMITS 를 코드에서 유도해 맞춘다 ----------------------------------------------------------
+#
+# EMITS 는 손으로 쓴 선언이다. 위 완결성 검사는 표가 EMITS 를 덮는지만 보므로, **EMITS 와 표를 함께
+# 줄이거나**(get_event 의 NOT_FOUND) **Service 에 새 오류 경로를 더해도**(search_events 의 NotFound)
+# 초록이었다 (2026-12-08 리뷰 실측). 그래서 같은 집합을 코드에서 한 번 더 유도해 둘을 맞춘다.
+
+SERVICE_PY = Path(service.__file__)
+
+
+def _contract_exceptions() -> dict[str, str]:
+    """`service.py` 의 예외 클래스 → 코드. 매핑은 `api.classify` 하나뿐이다 (D46) — 여기서 다시 쓰지 않는다."""
+    tree = ast.parse(SERVICE_PY.read_text(encoding="utf-8"))
+    message = sorted(api.NOT_FOUND_MESSAGES)[0]  # NotFound 는 계약 밖 문구를 로그에 남긴다 — 계약 안의 것을 준다
+    out = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            cls = getattr(service, node.name)
+            if isinstance(cls, type) and issubclass(cls, Exception):
+                out[node.name] = api.classify(cls(message))[0]
+    return out
+
+
+def raisable_codes(entry: str) -> set[str]:
+    """Service 함수 `entry` 가 닿는 함수들이 `raise` 하는 계약 예외의 코드. DB 에 닿으면(`connect`) INTERNAL.
+
+    같은 모듈의 **이름 참조를 전부** 따라간다 — 호출이 아니어도 넘겨진 함수일 수 있다. 넓게 잡으면
+    붉어질 뿐 조용히 빠지지 않는다. 다른 모듈은 따라가지 않으므로, 계약 예외를 `service.py` 밖에서
+    던지지 않는다는 것을 아래 검사가 함께 잠근다.
+    """
+    tree = ast.parse(SERVICE_PY.read_text(encoding="utf-8"))
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    codes_of = _contract_exceptions()
+    seen, stack, codes = set(), [entry], set()
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node in ast.walk(funcs[name]):
+            if isinstance(node, ast.Raise) and node.exc is not None:
+                target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+                if isinstance(target, ast.Name) and target.id in codes_of:
+                    codes.add(codes_of[target.id])
+            elif isinstance(node, ast.Name) and node.id in funcs:
+                stack.append(node.id)
+    if "connect" in seen:
+        codes.add("INTERNAL")
+    return codes
+
+
+def test_raisable_codes_reads_the_code():
+    """유도기가 공허하지 않음을 먼저 본다 — 아무것도 못 읽으면 아래 대조가 `{} == {}` 가 될 수 있다."""
+    assert raisable_codes("save_doc") == {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL"}
+    assert "connect" in {n.name for n in ast.parse(SERVICE_PY.read_text(encoding="utf-8")).body
+                         if isinstance(n, ast.FunctionDef)}
+
+
+def test_emits_is_what_the_service_can_raise():
+    """도구마다 EMITS == 그 Service 함수가 닿는 `raise` 에서 유도한 코드 (도구 이름 == Service 함수 이름)."""
+    derived = {tool: raisable_codes(tool) for tool in EMITS}
+    assert derived == EMITS, {t: (sorted(derived[t]), sorted(EMITS[t])) for t in EMITS if derived[t] != EMITS[t]}
+
+
+def test_contract_exceptions_are_raised_only_in_the_service():
+    """유도기는 `service.py` 만 읽는다. 다른 모듈이 계약 예외를 던지기 시작하면 그 길이 유도 밖에 선다."""
+    names = {name for name, code in _contract_exceptions().items() if code != "INTERNAL"}
+    assert names >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked"}
+    offenders = []
+    for path in SERVICE_PY.parent.glob("*.py"):
+        if path == SERVICE_PY:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Raise) and node.exc is not None:
+                target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+                label = getattr(target, "id", None) or getattr(target, "attr", None)
+                if label in names:
+                    offenders.append(f"{path.name}:{node.lineno} {label}")
+    assert offenders == [], offenders
 
 
 def test_the_mcp_face_widens_types_where_http_rejects(client):

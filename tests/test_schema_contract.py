@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 import psycopg
 import pytest
@@ -41,12 +42,18 @@ needs_repo_docs = pytest.mark.skipif(
 
 # --- 파서 ----------------------------------------------------------------------
 
-_ENUM = re.compile(r"\s*([a-z_]+(?:\s*\|\s*[a-z_]+)+)")
+# enum 주석의 꼴. 값은 낱말·숫자·`_`·`-`·`.` 다 — 소문자만 받으면 `p1 | p2` 같은 새 주석이 산문으로 버려진다.
+# `|` 가 있는데 이 꼴로 읽히지 않는 주석은 버리지 않고 멈춘다 (아래 parse_schema).
+_ENUM = re.compile(r"\s*([A-Za-z0-9_.-]+(?:\s*\|\s*[A-Za-z0-9_.-]+)+)")
 _CREATE_TABLE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)\s*\(", re.I)
 _ADD_COLUMN = re.compile(
     r"ALTER\s+TABLE\s+([a-z_][a-z0-9_]*)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(.*)", re.I | re.S
 )
-_IGNORED = re.compile(r"CREATE\s+(?:EXTENSION|(?:UNIQUE\s+)?INDEX)\b", re.I)
+_EXTENSION = re.compile(r"CREATE\s+EXTENSION\b", re.I)
+# CONCURRENTLY·따옴표 이름은 v1 에 없다 — 이 꼴에 안 맞는 `CREATE INDEX` 는 모르는 문장으로 멈춘다.
+_INDEX = re.compile(
+    r"CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)\s+ON\s+(.*)", re.I | re.S
+)
 _CONSTRAINT_HEADS = {"UNIQUE", "PRIMARY", "CHECK", "FOREIGN", "CONSTRAINT", "EXCLUDE"}
 _IDENT = re.compile(r"[a-z_][a-z0-9_]*")
 
@@ -138,9 +145,16 @@ def _top_level(body: str, base: int) -> list[tuple[int, str]]:
 
 
 def norm(text: str) -> str:
-    """공백만 접는다. 괄호·쉼표 양옆의 공백은 뜻이 없으므로 지운다 — `coalesce(a, '')` == `coalesce(a,'')`."""
-    text = re.sub(r"\s+", " ", text).strip()
-    return re.sub(r" ?([(),]) ?", r"\1", text)
+    """공백만 접는다 — **따옴표 밖에서만.** 괄호·쉼표 양옆의 공백은 뜻이 없으므로 지운다
+    (`coalesce(a, '')` == `coalesce(a,'')`). 리터럴 안의 공백과 쉼표는 값이다 —
+    `DEFAULT 'a, b'` 와 `DEFAULT 'a,b'` 는 다른 기본값이라 접으면 그 차이가 대조 밖으로 샌다.
+    """
+    parts = text.split("'")
+    # 짝수 조각이 따옴표 밖이다. 리터럴 안의 `''` 는 빈 바깥 조각을 낳아 제자리다.
+    # 조각마다 따옴표가 짝이 맞는 것은 호출자가 보장한다 (`scan` 이 짝을 보고 `_top_level` 이 따옴표 밖에서만 자른다).
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(r" ?([(),]) ?", r"\1", re.sub(r"\s+", " ", parts[i]))
+    return "'".join(parts).strip()
 
 
 def _column(text: str) -> tuple[str, str]:
@@ -152,19 +166,33 @@ def _column(text: str) -> tuple[str, str]:
     return name, norm(rest)
 
 
-def parse_schema(sql: str) -> tuple[dict[str, dict], dict[tuple[str, str], frozenset[str]]]:
-    """SQL 을 차례로 적용한 스키마와, 컬럼에 붙은 enum 주석.
+class Schema(NamedTuple):
+    tables: dict[str, dict]
+    enums: dict[tuple[str, str], frozenset[str]]
+    indexes: dict[str, str]  # 이름 → `[UNIQUE ]ON …` 정의
+
+
+def parse_schema(sql: str) -> Schema:
+    """SQL 을 차례로 적용한 스키마와, 컬럼에 붙은 enum 주석과, 인덱스.
 
     스키마는 `{표: {"columns": {이름: 정의}, "constraints": {정의}}}` 다. 컬럼 순서는 보지 않는다 —
     `ADD COLUMN` 은 끝에 붙으므로 정본의 자리와 다를 수 있다 (003 의 `files_deleted`).
     """
     code, comments = scan(sql)
     tables: dict[str, dict] = {}
+    indexes: dict[str, str] = {}
     anchors: list[tuple[int, int, int, str, str | None]] = []  # (문장 시작, 끝, 자리, 표, 컬럼)
     for s, e, text in _statements(code):
         stripped = text.strip()
         head = s + len(text) - len(text.lstrip())
-        if _IGNORED.match(stripped):
+        if _EXTENSION.match(stripped):
+            anchors.append((s, e, head, "", None))
+            continue
+        if m := _INDEX.match(stripped):
+            name = m.group(2)
+            if name in indexes:
+                raise AssertionError(f"같은 인덱스가 두 번: {name}")
+            indexes[name] = norm(f"{'UNIQUE ' if m.group(1) else ''}ON {m.group(3)}")
             anchors.append((s, e, head, "", None))
             continue
         if m := _CREATE_TABLE.match(stripped):
@@ -207,6 +235,8 @@ def parse_schema(sql: str) -> tuple[dict[str, dict], dict[tuple[str, str], froze
     for at, body in comments:
         m = _ENUM.match(body)
         if not m:
+            if "|" in body:
+                raise AssertionError(f"`|` 가 있는데 enum 꼴로 읽히지 않는 주석: {body.strip()[:60]}")
             continue
         owners = [a for a in anchors if a[0] <= at <= a[1] and a[2] < at]
         if not owners or owners[-1][4] is None:
@@ -215,7 +245,7 @@ def parse_schema(sql: str) -> tuple[dict[str, dict], dict[tuple[str, str], froze
         if key in enums:
             raise AssertionError(f"한 컬럼에 enum 주석이 둘: {key}")
         enums[key] = frozenset(v.strip() for v in m.group(1).split("|"))
-    return tables, enums
+    return Schema(tables, enums, indexes)
 
 
 def sql_blocks(markdown: str) -> str:
@@ -250,7 +280,7 @@ ALTER TABLE t ADD COLUMN IF NOT EXISTS n int NOT NULL DEFAULT 0;  -- p | q
 
 
 def test_parser_reads_columns_constraints_and_comments():
-    tables, enums = parse_schema(SAMPLE)
+    tables, enums, indexes = parse_schema(SAMPLE)
     assert tables == {
         "t": {
             "columns": {
@@ -265,6 +295,7 @@ def test_parser_reads_columns_constraints_and_comments():
     }
     # 다음 줄의 주석은 위 컬럼에, 같은 줄의 주석은 그 줄의 컬럼에 붙는다.
     assert enums == {("t", "kind"): {"x", "y"}, ("t", "n"): {"p", "q"}}
+    assert indexes == {"t_g": "ON t USING gin(g)"}
 
 
 def test_spacing_does_not_matter_but_a_token_does():
@@ -273,6 +304,11 @@ def test_spacing_does_not_matter_but_a_token_does():
     changed = "CREATE TABLE t (g tsvector GENERATED ALWAYS AS (f(b, '')) STORED);"
     assert parse_schema(tight)[0] == parse_schema(loose)[0]
     assert parse_schema(tight)[0] != parse_schema(changed)[0]
+    # 리터럴 안은 값이다 — 접으면 다른 기본값이 같게 보인다.
+    for a, b in (("'a, b'", "'a,b'"), ("'a  b'", "'a b'"), ("'( x )'", "'(x)'")):
+        assert parse_schema(f"CREATE TABLE t (c text DEFAULT {a});")[0] != parse_schema(
+            f"CREATE TABLE t (c text DEFAULT {b});"
+        )[0], (a, b)
 
 
 @pytest.mark.parametrize(
@@ -284,6 +320,7 @@ def test_spacing_does_not_matter_but_a_token_does():
         "CREATE TABLE t (a int);\nDROP TABLE t;",
         "CREATE TABLE t (a int) PARTITION BY RANGE (a);",
         "CREATE TABLE t (a int)",
+        "CREATE TABLE t (a int);\nCREATE INDEX CONCURRENTLY i ON t (a);",
     ],
 )
 def test_an_unknown_statement_stops_the_parser(sql):
@@ -302,6 +339,7 @@ def test_an_unknown_statement_stops_the_parser(sql):
         'CREATE TABLE t (a int DEFAULT "x");',  # 이름 검사가 아니라 따옴표 규칙이 물게 한다
         "CREATE TABLE t (a int DEFAULT $$x$$);",
         "CREATE TABLE t (a int,);",
+        "CREATE TABLE t (a int);\nCREATE INDEX i ON t (a);\nCREATE INDEX i ON t (a);",
     ],
 )
 def test_an_impossible_schema_stops_the_parser(sql):
@@ -325,8 +363,21 @@ def test_an_enum_comment_must_belong_to_one_column(sql):
         parse_schema(sql)
 
 
+def test_enum_values_are_wider_than_lowercase_words():
+    """새 enum 주석이 숫자나 `-` 를 품어도 enum 으로 읽혀야 대조 안에 선다."""
+    _, enums, _ = parse_schema("CREATE TABLE t (\n  a int,  -- p1 | p2\n  b int  -- low-ish | High.x\n);")
+    assert enums == {("t", "a"): {"p1", "p2"}, ("t", "b"): {"low-ish", "High.x"}}
+
+
+@pytest.mark.parametrize("comment", ["-- 가 | 나", "-- a |", "-- | a", "-- a, b | c"])
+def test_a_pipe_comment_that_is_not_an_enum_stops_the_parser(comment):
+    """`|` 가 있으면 enum 의 사본일 가능성이 크다. 꼴이 안 맞는다고 산문으로 버리면 대조 밖에서 낡는다."""
+    with pytest.raises(AssertionError):
+        parse_schema(f"CREATE TABLE t (\n  a int  {comment}\n);")
+
+
 def test_prose_comments_are_not_enums():
-    tables, enums = parse_schema(
+    tables, enums, _ = parse_schema(
         "CREATE TABLE t (\n  e vector(3),  -- text-embedding-3-small\n  f int  -- D49. 돌려준 행 수\n);"
     )
     assert set(tables["t"]["columns"]) == {"e", "f"} and enums == {}
@@ -337,7 +388,7 @@ def test_the_migrations_parse_to_the_five_tables():
 
     `ADD COLUMN` 세 개가 실제로 자기 표에 붙었는지도 본다 (003·004·006).
     """
-    tables, _ = parse_schema(migration_sql())
+    tables, _, _ = parse_schema(migration_sql())
     assert set(tables) == {"kb_documents", "kb_chunks", "kb_events", "kb_ingest_runs", "kb_query_logs"}
     assert "files_deleted" in tables["kb_ingest_runs"]["columns"]
     assert tables["kb_events"]["columns"]["tsv"].startswith("tsvector GENERATED ALWAYS AS")
@@ -349,16 +400,29 @@ def test_the_migrations_parse_to_the_five_tables():
 
 @needs_repo_docs
 def test_the_canonical_ddl_is_what_the_migrations_build():
-    """data-model.md 의 표·컬럼 정의·표 제약이 마이그레이션을 차례로 적용한 것과 같다.
-
-    인덱스는 여기서 보지 않는다 — 정본은 v1 이 만들지 않는 HNSW 를 적어 두고(D33),
-    살아 있는 인덱스와 마이그레이션의 대조는 `test_migrations.py` 가 소유한다.
-    """
-    canonical, _ = parse_schema(canonical_sql())
-    built, _ = parse_schema(migration_sql())
+    """data-model.md 의 표·컬럼 정의·표 제약이 마이그레이션을 차례로 적용한 것과 같다."""
+    canonical = parse_schema(canonical_sql()).tables
+    built = parse_schema(migration_sql()).tables
     assert set(canonical) == set(built)
     for name in canonical:
         assert canonical[name] == built[name], name
+
+
+@needs_repo_docs
+def test_the_canonical_indexes_are_what_the_migrations_build():
+    """정본의 인덱스 == 마이그레이션의 인덱스. **HNSW 만 예외다** — v1 은 만들지 않는다 (D33·D34).
+
+    예외는 이름 목록이 아니라 규칙으로 가른다. 정본에서 `USING hnsw` 인 것은 마이그레이션에
+    **없어야** 하고, 나머지는 글자까지 같아야 한다. 살아 있는 인덱스 == 마이그레이션은
+    `test_migrations.py` 가 소유한다 — 둘이 이어져 정본의 인덱스와 실물이 맞물린다.
+    """
+    canonical = parse_schema(canonical_sql()).indexes
+    built = parse_schema(migration_sql()).indexes
+    hnsw = {name for name, definition in canonical.items() if "USING hnsw" in definition}
+    # 정본이 HNSW 를 적어 두는 것은 D33 의 결정이다. 없어지면 이 예외가 무엇을 가르는지 다시 본다.
+    assert hnsw, "정본에 HNSW 가 없다 — 예외 규칙이 공허해졌다"
+    assert not [name for name, definition in built.items() if "hnsw" in definition.lower()]
+    assert {name: d for name, d in canonical.items() if name not in hnsw} == built
 
 
 # --- 2. 마이그레이션 == 카탈로그 ---------------------------------------------------------
@@ -414,7 +478,7 @@ def test_the_live_catalog_is_what_the_migrations_declare():
     live: dict[str, dict[str, tuple]] = {}
     for table, column, typ, not_null, has_default, generated in rows:
         live.setdefault(table, {})[column] = (typ, not_null, has_default, generated)
-    tables, _ = parse_schema(migration_sql())
+    tables, _, _ = parse_schema(migration_sql())
     declared = {t: {c: shape(d) for c, d in spec["columns"].items()} for t, spec in tables.items()}
     assert live == declared
 
@@ -457,7 +521,7 @@ def test_the_source_literals_are_found():
 
 @needs_repo_docs
 def test_the_canonical_enum_comments_are_the_code_sets():
-    _, enums = parse_schema(canonical_sql())
+    _, enums, _ = parse_schema(canonical_sql())
     assert set(enums) == set(CODE_SETS), "enum 주석과 코드 집합의 자리가 다르다"
     for key, values in enums.items():
         assert values == CODE_SETS[key], key
@@ -465,7 +529,7 @@ def test_the_canonical_enum_comments_are_the_code_sets():
 
 def test_the_migration_enum_comments_are_the_code_sets():
     """마이그레이션에 남은 같은 주석도 사본이다. 있는 자리는 전부 코드와 같아야 한다."""
-    _, enums = parse_schema(migration_sql())
+    _, enums, _ = parse_schema(migration_sql())
     assert enums, "마이그레이션에서 enum 주석을 하나도 못 읽었다"
     for key, values in enums.items():
         assert key in CODE_SETS, key

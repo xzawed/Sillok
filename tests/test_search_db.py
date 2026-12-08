@@ -311,13 +311,21 @@ def test_the_candidate_pool_is_sixty_per_arm_whatever_top_k(clean, tmp_path, db,
     """D33 §2 — **후보 풀은 팔마다 60행이고 `top_k` 와 무관하다.** 두 팔이 다 차야 보인다.
 
     팔이 하나면 풀이 몇이든 앞 열둘이 같다 — 순위가 그대로 점수라서다. 두 팔이 모두 60행을 넘게
-    차 있고, **두 팔에 다 든 행 하나**가 각 팔의 60번째에 서야 풀의 크기가 결과를 가른다.
-    두 팔에 든 행은 `1/61 + 1/120` 으로 한 팔에만 든 어느 행(`≤ 1/61`)보다 앞선다.
+    차 있고, **각 팔의 60번째와 61번째 행이 다른 팔의 풀 안에** 서야 팔마다의 경계가 결과를 가른다.
+    두 팔에 든 행은 `1/61 + 1/(60+r)` 로 한 팔에만 든 어느 행(`≤ 1/61`)보다 앞선다.
 
-    - `X`(`k059`) 는 두 팔 모두 정확히 60번째다 — 풀이 59 면 어느 팔에서 빠져도 열둘 밖으로 밀린다
-    - `Y`(`k060`) 는 두 팔 모두 61번째다 — 풀이 61 이면 두 팔에 다 들어 둘째 자리를 차지한다
-    - 풀이 `top_k` 에 비례하면(`top_k × 5`) 12 에서는 `X` 가 들고 8 에서는 빠진다 —
-      `top_k=8` 의 결과가 `top_k=12` 의 앞 여덟이 아니게 된다
+        행     키워드 팔  벡터 팔
+        k057     58        60      ← 벡터 풀이 59 면 빠진다
+        k058     59        61      ← 벡터 풀이 61 이면 들어와 셋째가 된다
+        k059     60        58      ← 키워드 풀이 59 면 빠진다
+        k060     61        59      ← 키워드 풀이 61 이면 들어와 둘째가 된다
+
+    풀이 `top_k` 에 비례하면(`top_k × 5`) 12 에서는 둘이 들고 8 에서는 빠진다 —
+    `top_k=8` 의 결과가 `top_k=12` 의 앞 여덟이 아니게 된다.
+
+    **옛 구성은 두 팔에 같은 자리를 줬다** — 60번째와 61번째가 두 팔 모두 같은 행이라, 한 팔만
+    풀이 61 이 되면 그 행이 한 팔에만 들어 `1/61` 동점 무리에 묻혔다. 리뷰가 한 팔짜리 주입
+    넷(`+1`·`×2`, 팔마다)이 초록인 것을 실측으로 보였다 (2026-12-08). 그래서 자리를 엇갈려 놓는다.
 
     키워드 팔은 동점이라 풀의 경계를 경로가 정한다(`COLLATE "C"`). 벡터 팔은 거리가 정한다 —
     질의 벡터에서 각이 점점 벌어지게 놓는다. 키는 쓰지 않는다. `_embed` 를 갈아끼워 질의 벡터만
@@ -331,22 +339,30 @@ def test_the_candidate_pool_is_sixty_per_arm_whatever_top_k(clean, tmp_path, db,
     def angled(t: float) -> str:
         return str([1.0, t] + [0.0] * 1534)  # 질의와의 코사인 거리가 t 와 함께 커진다
 
+    def k(i: int) -> str:
+        return f"docs/k{i:03d}.md"
+
+    def v(i: int) -> str:
+        return f"docs/v{i:03d}.md"
+
     docs_dir = tmp_path / "docs"
     docs_dir.mkdir()
     keyword_body = FM + "# 키워드\n\n풀고정낱말 본문\n"
     vector_body = FM + "# 벡터\n\n벡터전용 본문\n"
     for i in range(pool + 10):  # k000..k069 — 키워드 팔 70행, 전부 동점
-        (docs_dir / f"k{i:03d}.md").write_text(keyword_body, encoding="utf-8")
+        (tmp_path / k(i)).write_text(keyword_body, encoding="utf-8")
     for i in range(pool + 9):  # v000..v068 — 낱말이 없다. 벡터 팔에만 든다
-        (docs_dir / f"v{i:03d}.md").write_text(vector_body, encoding="utf-8")
+        (tmp_path / v(i)).write_text(vector_body, encoding="utf-8")
     service.ingest(DSN, PROJECT, str(tmp_path))
 
-    x, y = f"docs/k{pool - 1:03d}.md", f"docs/k{pool:03d}.md"
-    # 벡터 팔의 순서: v000..v058 (59행) → X → Y → v059..v068. X 가 60번째, Y 가 61번째다.
-    angles = {f"docs/v{i:03d}.md": 0.1 * (i + 1) for i in range(pool - 1)}
-    angles[x] = 0.1 * (pool - 1) + 0.05
-    angles[y] = 0.1 * (pool - 1) + 0.07
-    angles.update({f"docs/v{i:03d}.md": 0.1 * (i + 1) + 0.1 for i in range(pool - 1, pool + 9)})
+    # 벡터 팔의 순서: v000..v056 (57행) → k059 → k060 → k057 → k058 → v057..v068.
+    near = pool - 3
+    angles = {v(i): 0.1 * (i + 1) for i in range(near)}
+    angles[k(pool - 1)] = 0.1 * near + 0.05  # 58번째
+    angles[k(pool)] = 0.1 * near + 0.07  # 59번째
+    angles[k(pool - 3)] = 0.1 * near + 0.09  # 60번째
+    angles[k(pool - 2)] = 0.1 * near + 0.11  # 61번째
+    angles.update({v(i): 0.1 * (i + 1) + 0.2 for i in range(near, pool + 9)})
     for path, t in angles.items():
         db.execute(
             "UPDATE kb_chunks SET embedding = %s::vector WHERE document_id ="
@@ -366,7 +382,20 @@ def test_the_candidate_pool_is_sixty_per_arm_whatever_top_k(clean, tmp_path, db,
         (PROJECT,),
     ).fetchone()
     assert counts["chunks"] == 2 * pool + 19, "문서 하나가 청크 하나여야 순위를 셀 수 있다"
-    assert counts["embedded"] == pool + 11 and counts["matched"] == pool + 10
+    assert counts["embedded"] == pool + 13 and counts["matched"] == pool + 10
+    # 벡터 팔의 자리가 표대로인지 SQL 로 직접 본다 — 각도 계산이 틀리면 아래 단언이 엉뚱한 것을 잠근다.
+    ranked = [
+        r["path"]
+        for r in db.execute(
+            """
+            SELECT d.path FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+            WHERE d.project = %s AND c.embedding IS NOT NULL
+            ORDER BY c.embedding <=> %s::vector, d.path COLLATE "C"
+            """,
+            (PROJECT, str(query_vector)),
+        )
+    ]
+    assert ranked[near : near + 4] == [k(pool - 1), k(pool), k(pool - 3), k(pool - 2)], ranked[near - 1 : near + 5]
 
     monkeypatch.setattr(service, "_embed", lambda texts, api_key: [query_vector])
 
@@ -375,8 +404,8 @@ def test_the_candidate_pool_is_sixty_per_arm_whatever_top_k(clean, tmp_path, db,
         return [r["path"] for r in service.search_docs(DSN, body, "sk-not-real")["results"]]
 
     full = paths(12)
-    # X 가 맨 앞이고(두 팔에 다 들었다), Y 는 없다(어느 팔에도 못 들었다). 나머지는 1/61 동점이라 키 순서다.
-    assert full == [x] + [f"docs/k{i:03d}.md" for i in range(11)], full
+    # 두 팔에 든 둘(k059·k057)이 앞이고, 한 팔의 61번째(k060·k058)는 없다. 나머지는 1/61 동점이라 키 순서다.
+    assert full == [k(pool - 1), k(pool - 3)] + [k(i) for i in range(10)], full
     for top_k in range(1, 12):
         assert paths(top_k) == full[:top_k], f"top_k={top_k} 가 결과의 내용을 바꿨다"
 
