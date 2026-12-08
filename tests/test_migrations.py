@@ -223,7 +223,7 @@ def test_scrubbing_keeps_the_public_default_password():
 
 def test_the_db_skip_reason_carries_no_password():
     """skip 사유는 `pytest -rs` 가 검사마다 찍는다. 예전에는 DSN 을 암호째 실었다 (감사 F023).
-    접두 `Postgres 에 붙을 수 없다` 는 evidence.mjs 가 찾는 판정 문자열이라 글자 그대로 둔다."""
+    접두 `Postgres 에 붙을 수 없다` 는 scripts/evidence-lib.mjs 가 찾는 판정 문자열이라 글자 그대로 둔다."""
     import dbcheck
 
     reason = dbcheck.skip_reason("postgresql://u:pa/SeCrEt@127.0.0.1:5432/db")

@@ -196,18 +196,18 @@ UNSTORABLE_CASES = [
     ("save_event root_cause NUL", "POST", "/v1/events", _event(root_cause=NUL)),
     ("save_event title surrogate", "POST", "/v1/events", _event(title="a" + LONE + "b")),
     ("save_event summary surrogate", "POST", "/v1/events", _event(summary="a" + LONE + "b")),
-    ("search_docs query NUL", "POST", "/v1/search/docs", {"project": "p", "query": "a" + NUL}),
-    ("search_docs module NUL", "POST", "/v1/search/docs", {"project": "p", "query": "a", "module": NUL}),
-    ("search_docs query surrogate", "POST", "/v1/search/docs", {"project": "p", "query": "a" + LONE}),
-    ("search_docs module surrogate", "POST", "/v1/search/docs", {"project": "p", "query": "a", "module": LONE}),
-    ("search_docs project surrogate", "POST", "/v1/search/docs", {"project": "p" + LONE, "query": "a"}),
-    ("search_events query NUL", "POST", "/v1/search/events", {"project": "p", "query": "a" + NUL}),
-    ("search_events module NUL", "POST", "/v1/search/events", {"project": "p", "query": "a", "module": NUL}),
-    ("search_events kind NUL", "POST", "/v1/search/events", {"project": "p", "query": "a", "kind": NUL}),
-    ("search_events query surrogate", "POST", "/v1/search/events", {"project": "p", "query": "a" + LONE}),
-    ("stats module NUL", "GET", "/v1/stats/events?project=p&module=%00", None),
-    ("ingest workspace NUL", "POST", "/v1/ingest", {"project": "p", "workspace": "/w" + NUL}),
-    ("ingest workspace surrogate", "POST", "/v1/ingest", {"project": "p", "workspace": "/w" + LONE}),
+    ("search_docs query NUL", "POST", "/v1/search/docs", {"project": "t_p", "query": "a" + NUL}),
+    ("search_docs module NUL", "POST", "/v1/search/docs", {"project": "t_p", "query": "a", "module": NUL}),
+    ("search_docs query surrogate", "POST", "/v1/search/docs", {"project": "t_p", "query": "a" + LONE}),
+    ("search_docs module surrogate", "POST", "/v1/search/docs", {"project": "t_p", "query": "a", "module": LONE}),
+    ("search_docs project surrogate", "POST", "/v1/search/docs", {"project": "t_p" + LONE, "query": "a"}),
+    ("search_events query NUL", "POST", "/v1/search/events", {"project": "t_p", "query": "a" + NUL}),
+    ("search_events module NUL", "POST", "/v1/search/events", {"project": "t_p", "query": "a", "module": NUL}),
+    ("search_events kind NUL", "POST", "/v1/search/events", {"project": "t_p", "query": "a", "kind": NUL}),
+    ("search_events query surrogate", "POST", "/v1/search/events", {"project": "t_p", "query": "a" + LONE}),
+    ("stats module NUL", "GET", "/v1/stats/events?project=t_p&module=%00", None),
+    ("ingest workspace NUL", "POST", "/v1/ingest", {"project": "t_p", "workspace": "/w" + NUL}),
+    ("ingest workspace surrogate", "POST", "/v1/ingest", {"project": "t_p", "workspace": "/w" + LONE}),
     # payload 는 `jsonb` 로 들어간다 — **안쪽까지** 같은 규칙이다 (Grok 이 라이브에서 찾았다).
     ("payload value NUL", "POST", "/v1/events", _event(payload={"x": "a" + NUL})),
     ("payload value surrogate", "POST", "/v1/events", _event(payload={"x": "a" + LONE})),
@@ -215,14 +215,14 @@ UNSTORABLE_CASES = [
     ("payload key surrogate", "POST", "/v1/events", _event(payload={"a" + LONE: "x"})),
     ("payload inside a list", "POST", "/v1/events", _event(payload={"a": ["ok", "b" + NUL]})),
     ("payload nested three deep", "POST", "/v1/events", _event(payload={"a": {"b": {"c": NUL}}})),
-    ("save_doc body surrogate", "POST", "/v1/docs/proposals", {"project": "p", "path": "docs/spec.md", "body": "a" + LONE, "base_hash": "sha256:" + "0" * 64}),
+    ("save_doc body surrogate", "POST", "/v1/docs/proposals", {"project": "t_p", "path": "docs/spec.md", "body": "a" + LONE, "base_hash": "sha256:" + "0" * 64}),
     ("save_event occurred_at overflows", "POST", "/v1/events", _event(occurred_at="0001-01-01T00:00:00+23:59")),
     # `parse_timestamp` 는 네 자리에서 불린다. 셋만 덮으면 네 번째가 조용히 열린다 —
     # 가드가 공유 함수에 있어 오늘은 맞지만, 잠그지 않으면 그 공유가 깨져도 모른다 (Grok 감사).
     ("save_event resolved_at overflows", "POST", "/v1/events", _event(resolved_at="9999-12-31T23:59:59-23:59")),
-    ("stats since overflows", "GET", "/v1/stats/events?project=p&since=0001-01-01T00%3A00%3A00%2B23%3A59", None),
-    ("search_events since overflows", "POST", "/v1/search/events", {"project": "p", "query": "a", "since": "0001-01-01T00:00:00+23:59"}),
-    ("search_events until overflows", "POST", "/v1/search/events", {"project": "p", "query": "a", "until": "9999-12-31T23:59:59-23:59"}),
+    ("stats since overflows", "GET", "/v1/stats/events?project=t_p&since=0001-01-01T00%3A00%3A00%2B23%3A59", None),
+    ("search_events since overflows", "POST", "/v1/search/events", {"project": "t_p", "query": "a", "since": "0001-01-01T00:00:00+23:59"}),
+    ("search_events until overflows", "POST", "/v1/search/events", {"project": "t_p", "query": "a", "until": "9999-12-31T23:59:59-23:59"}),
 ]
 
 
@@ -262,7 +262,7 @@ def test_the_dead_dsn_really_would_have_produced_internal(client):
     이 검사가 없으면 위 22 건이 `VALIDATION` 인 이유가 가드 때문인지
     라우트가 원래 못 도는 것인지 구분되지 않는다.
     """
-    response = client.post("/v1/search/docs", json={"project": "p", "query": "정상"})
+    response = client.post("/v1/search/docs", json={"project": "t_p", "query": "정상"})
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "INTERNAL"
 
@@ -272,8 +272,8 @@ def test_the_dead_dsn_really_would_have_produced_internal(client):
 
 MCP_PARITY_CASES = [
     ("save_event", _event(title="a" + NUL + "b"), "title must not contain NUL"),
-    ("search_docs", {"project": "p", "query": "a" + NUL}, "query must not contain NUL"),
-    ("event_stats", {"project": "p", "module": NUL}, "module must not contain NUL"),
+    ("search_docs", {"project": "t_p", "query": "a" + NUL}, "query must not contain NUL"),
+    ("event_stats", {"project": "t_p", "module": NUL}, "module must not contain NUL"),
 ]
 
 
@@ -310,7 +310,7 @@ def test_mcp_transport_rejects_a_lone_surrogate_before_the_service_sees_it(clien
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {"name": "search_docs", "arguments": {"project": "p", "query": "a" + LONE}},
+        "params": {"name": "search_docs", "arguments": {"project": "t_p", "query": "a" + LONE}},
     }
     response = client.post("/mcp", content=json.dumps(rpc).encode("ascii"), headers=MCP_HEADERS)
     assert response.status_code == 400, response.text

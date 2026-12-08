@@ -231,8 +231,8 @@ docker compose exec api sillok ingest --project <name>
 
 `--profile test`는 **제품과 같은 Postgres, 같은 볼륨**을 쓴다 (D55).
 격리는 이름으로 한다 — 검사는 `t_`로 시작하는 `project` 밖을 건드리지 않는다.
-`tests/test_conventions.py`가 그것을 **파이썬 소스에서** 지킨다 — `PROJECT` 상수,
-`project` 값, `_wipe(...)` 인자, SQL `VALUES` 의 첫 칸을 본다.
+`tests/test_conventions.py`가 그것을 **파이썬 소스에서** 지킨다 — 어느 모양을 보는지는 그 파일의
+`PROJECT_SHAPES` 가 소유하고, 무엇이 그 그물 밖인지는 ADR D55 `닫지 않는 것` 이 적는다.
 **계산해서 만든 project 는 그 그물 밖이다.** 그런 것을 쓰려면 이 검사를 함께 넓힌다.
 
 지우려면 그 접두사만 지운다:

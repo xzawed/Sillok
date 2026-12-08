@@ -215,9 +215,10 @@ const CASES = [
   {
     // 6단계(Q8·Q9)가 D33–D34 로 닫히면서 검색 라우트는 더 이상 막히지 않는다.
     // 케이스 11 과 같은 형태로 바꾼다 — Q 를 다시 열어 게이트가 문서를 따라가는지 본다.
+    // 10·11·12·12c 는 진짜 src 가 이미 같은 표면을 가져 probe 없이도 붉었다 — probe 가 인용되는지까지 본다 (2026-12-08 리뷰).
     id: '10 Q8 을 다시 열면 6단계 라우트가 막힌다',
     expect: 'fail',
-    mentions: ['6단계', 'Q8', '/v1/search/docs'],
+    mentions: ['6단계', 'Q8', '/v1/search/docs', 'src/sillok/_probe.py'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (s) => s.replace(' — **해결 → D33**', ''))
       write('src/sillok/_probe.py', '@app.post("/v1/search/docs")' + NL + 'def s(): pass' + NL)(dir)
@@ -238,7 +239,7 @@ const CASES = [
     // 이 케이스가 BAD 로 떨어진다.
     id: '11 Q6 를 다시 열면 CLI ingest 가 막힌다',
     expect: 'fail',
-    mentions: ['5단계', 'Q6', 'CLI ingest'],
+    mentions: ['5단계', 'Q6', 'CLI ingest', 'src/sillok/_probe.py'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (s) => s.replace(' — **해결 → D30**', ''))
       write('src/sillok/_probe.py', 'sub.add_parser("ingest")' + NL)(dir)
@@ -256,7 +257,7 @@ const CASES = [
     // 케이스 09·10·11 과 같은 형태로 바꾼다 — Q 를 다시 열어 게이트가 문서를 따라가는지 본다.
     id: '12 Q17 을 다시 열면 8단계 MCP import 가 막힌다',
     expect: 'fail',
-    mentions: ['8단계', 'Q17'],
+    mentions: ['8단계', 'Q17', 'src/sillok/_probe.py : MCP SDK import'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (t) => t.replace('— **해결 → D42–D46.**', ''))
       write('src/sillok/_probe.py', 'from mcp import server' + NL)(dir)
@@ -272,7 +273,7 @@ const CASES = [
     // CLI 분기도 8단계를 안다 (D45). Q 를 다시 열어 그 분기가 살아 있는지 본다.
     id: '12c Q17 을 다시 열면 CLI mcp 가 막힌다',
     expect: 'fail',
-    mentions: ['8단계', 'Q17', 'CLI mcp'],
+    mentions: ['8단계', 'Q17', 'CLI mcp', 'src/sillok/_probe.py'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (t) => t.replace('— **해결 → D42–D46.**', ''))
       write('src/sillok/_probe.py', 'sub.add_parser("mcp")' + NL)(dir)
@@ -355,12 +356,29 @@ const CASES = [
     },
   },
   {
+    // **Q 가 다 닫힌 뒤로 이 케이스는 공허했다** (감사 F114) — 열린 Q 가 없으면 무엇을 써도 통과한다.
+    // 그래서 Q19·Q6 를 다시 연다. 그러면 진짜 src(api.py·cli.py)가 먼저 울어 종료 코드로는 못 가르므로
+    // **probe 가 인용되지 않는지**를 본다 (`absent`). 같은 주입을 주석 거르기 없이 돌리면 인용된다 — 17b.
     id: '17 주석에만 있는 경로는 잡지 않는다',
-    expect: 'pass',
-    mutate: write(
-      'src/sillok/_probe.py',
-      '# 7단계에서 @app.get("/v1/files") 를 붙인다\nX = "/v1/ingest"\n'
-    ),
+    expect: 'fail',
+    mentions: ['7단계', 'Q19', '5단계', 'Q6'],
+    absent: ['src/sillok/_probe.py'],
+    mutate: (dir) => {
+      edit(dir, 'docs/open-questions.md', (t) => t.replace(' — **해결 → D36**', '').replace(' — **해결 → D30**', ''))
+      write('src/sillok/_probe.py', '# 7단계에서 @app.get("/v1/files") 를 붙인다' + NL + 'X = "/v1/ingest"' + NL)(dir)
+    },
+  },
+  {
+    // 17 의 `absent` 가 무는지. 게이트의 주석 거르기를 꺼서 같은 주입을 돌리면 probe 가 인용돼야 한다 —
+    // 아니면 17 은 주석을 거르는 것이 아니라 probe 를 아예 못 읽는 것을 보고 있다 (71 과 같은 형태의 메타).
+    id: '17b 주석 거르기를 끄면 주석 속 경로가 인용된다',
+    expect: 'fail',
+    mentions: ['src/sillok/_probe.py', '/v1/files'],
+    mutate: (dir) => {
+      edit(dir, CHECKER, (s) => s.replace(".filter((line) => !/^\\s*#/.test(line))", '.filter(() => true)'))
+      edit(dir, 'docs/open-questions.md', (t) => t.replace(' — **해결 → D36**', ''))
+      write('src/sillok/_probe.py', '# 7단계에서 @app.get("/v1/files") 를 붙인다' + NL)(dir)
+    },
   },
   {
     id: '19 §7 게이트 문장을 통째로 지우면 운다',
@@ -1307,6 +1325,89 @@ const CASES = [
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace('> 본문 해시', '> 해시 없음')),
   },
+
+  // --- 주입 없이 살아 있던 분기 (감사 F114, 2026-12-08) ---
+  // 하네스를 V8 커버리지로 돌려 게이트의 `fail(` 자리마다 그것을 실행한 케이스를 셌다. 아래는 **어느 케이스도
+  // 지나가지 않던** 자리다. 통과 출력만으로는 그 분기가 살아 있는지 알 수 없다 — 이 문서가 처음부터 말한 그것이다.
+  {
+    // 검사 11 은 `scripts/` 를 통째로 비켜 가고 `.mjs` 를 아예 안 봤다 (감사 F118). 목록을 든 것은 두 파일뿐이다.
+    id: '94 폐기 문구가 다른 스크립트(.mjs)에 되살아나도 운다',
+    expect: 'fail',
+    mentions: ['scripts/_probe.mjs : 폐기된 문구'],
+    mutate: write('scripts/_probe.mjs', '// 업무 라우트는 아직 없다' + NL),
+  },
+  // front matter 의 필수 키는 셋이다. 키마다 케이스 하나 — 목록에서 하나를 빼도 다른 둘이 울어 초록이 되지 않게.
+  ...['title', 'doc_type', 'status'].map((key, i) => ({
+    id: `${95 + i} front matter 에 ${key} 가 없으면 운다`,
+    expect: 'fail',
+    mentions: [`docs/spec.md : front matter 에 ${key} 없음`],
+    mutate: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace(new RegExp(`^${key}: .*\\r?\\n`, 'm'), '')),
+  })),
+  {
+    id: '98 Q 항목을 하나도 못 찾으면 운다',
+    expect: 'fail',
+    mentions: ['Q 항목을 하나도 찾지 못했다'],
+    mutate: (dir) => edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('**Q', '**X')),
+  },
+  {
+    // 검사 15 의 대조 상대가 없어지면 조용히 넘어가지 않는다 (Grok 재검토가 만든 분기다).
+    id: '99 ingest.py 가 없으면 두 walk 대조가 운다',
+    expect: 'fail',
+    mentions: ['src/sillok/ingest.py : 없다 — D47 의 두 walk 을 대조할 수 없다'],
+    mutate: remove('src/sillok/ingest.py'),
+  },
+  {
+    // 주석 처리된 옛 대입이 위에 있으면 첫 개만 읽고 통과할 수 있다 — 둘이면 그 자체가 실패다.
+    id: '100 _SKIP_DIRS 대입이 둘이면 운다',
+    expect: 'fail',
+    mentions: ['_SKIP_DIRS 대입을 2개 찾았다'],
+    mutate: (dir) =>
+      edit(dir, 'src/sillok/ingest.py', (t) => '# _SKIP_DIRS = {".git"}' + NL + t),
+  },
+  {
+    // 검사 17 의 git 원천이 읽기에 실패하면 walk 로 물러서지 않고 운다 (D56). 설정 파일을 깨면 rev-parse 가 죽는다.
+    id: '101 git 이 나무를 못 읽으면 검사 17 이 운다',
+    optional: true,   // git 이 없는 머신에서는 git init 을 할 수 없다
+    expect: 'fail',
+    mentions: ['검사 17 : git 이 이 나무를 읽지 못했다', 'bad config'],
+    mutate: (dir) => {
+      gitInit(dir)
+      writeFileSync(join(dir, '.git', 'config'), '[core' + NL, 'utf8')
+    },
+  },
+  {
+    // rev-parse 는 인덱스를 안 읽는다. 인덱스를 깨면 최상위 확인은 지나고 목록에서 죽는다 — 다른 분기다.
+    id: '102 git 이 목록을 못 주면 검사 17 이 운다',
+    optional: true,   // git 이 없는 머신에서는 git init 을 할 수 없다
+    expect: 'fail',
+    mentions: ['검사 17 : git 이 커밋될 파일 목록을 주지 못했다'],
+    mutate: (dir) => {
+      gitInit(dir)
+      writeFileSync(join(dir, '.git', 'index'), 'garbage', 'utf8')
+    },
+  },
+  {
+    // 런북이 `t_` 그물의 모양을 베껴 두었다가 정본과 갈라졌다 (2026-12-08 리뷰 N6). 옛 문장이 돌아오면 운다.
+    id: '103 런북이 t_ 그물의 모양 사본을 되살리면 운다',
+    expect: 'fail',
+    mentions: ['docs/operations.md : 폐기된 문구 "인자, SQL  의 첫 칸을 본다"'],
+    mutate: (dir) =>
+      edit(dir, 'docs/operations.md', (t) =>
+        t.replace(
+          '지킨다 — 어느 모양을 보는지는 그 파일의',
+          '지킨다 — `PROJECT` 상수, `project` 값, `_wipe(...)` 인자, SQL `VALUES` 의 첫 칸을 본다. 그 파일의'
+        )
+      ),
+  },
+  {
+    // 103 의 대조군. 바늘이 짧던 판은 이 두 참인 문장을 물었다 (재검토 실측) — RETIRED 는 지금 거짓인 문구만 든다.
+    id: '103b 첫 칸을 본다는 참인 문장은 물지 않는다',
+    expect: 'pass',
+    mutate: (dir) => {
+      edit(dir, 'docs/conventions.md', (t) => t + NL + '검사 14 는 §7 표의 첫 칸을 본다.' + NL)
+      write('tests/_probe_note.py', '# 표 파서는 각 행의 첫 칸을 본다' + NL)(dir)
+    },
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -1315,9 +1416,18 @@ const CASES = [
 const CHECKER = 'scripts/check-layout.mjs'
 const META = [
   {
-    id: 'M1 검사 9(Q 게이트)를 끄면 라우트 주입이 통과한다',
+    // **Q 가 다 닫힌 뒤로 이 메타는 공허했다** — 열린 Q 가 없으면 검사 9 를 켜도 같은 주입이 통과한다 (감사 F114).
+    // Q19 를 다시 열어야 검사 9 가 돈다. 그러면 검사 14 도 단계 주장이 1–6 이어야 한다고 우므로 주장도 함께 내린다 —
+    // 그래야 남은 붉은불이 검사 9 하나뿐이고, 그것을 끄면 통과한다.
+    // probe 를 쓰지 않는다 — 진짜 api.py 가 이미 7단계 라우트를 갖고 있어 probe 는 장식이었다 (리뷰 실측).
+    id: 'M1 검사 9(Q 게이트)를 끄면 Q19 를 다시 연 트리가 통과한다',
     disable: (s) => s.replace('for (const hit of found) {', 'for (const hit of []) {'),
-    inject: write('src/sillok/_probe.py', '@app.get("/v1/files")\ndef s(): pass\n'),
+    inject: (dir) => {
+      edit(dir, 'docs/open-questions.md', (t) => t.replace(' — **해결 → D36**', ''))
+      for (const f of ['docs/plan.md', 'CLAUDE.md', 'docs/open-questions.md']) {
+        edit(dir, f, (t) => t.replaceAll(CLAIM_NOW, claim(6)))
+      }
+    },
   },
   {
     id: 'M2 검사 10(수치)을 끄면 수치 주입이 통과한다',
@@ -1485,6 +1595,10 @@ let failures = 0
 }
 
 let controlBroken = false
+// 건너뛴 케이스는 **통과가 아니다** — 아무것도 재지 않았다. 따로 세어 요약에 싣는다 (감사 F113).
+// 예전에는 SKIP 셋이 있어도 요약이 `고장 주입 N종 … 전부 기대와 일치` 였고, evidence.mjs 는 그 마지막 줄만 옮겨
+// PR 본문에서 SKIP 이 통째로 사라졌다 — Windows 호스트에서 51·73·74 가 늘 그렇게 빠졌다.
+const skipped = []
 for (const c of CASES) {
   const dir = copyRepo()
   // 사본에 로컬 비밀이 들어오면 그 자체가 F120 의 회귀다 — 게이트 결과와 따로 센다.
@@ -1502,6 +1616,7 @@ for (const c of CASES) {
       // `tests/test_ingest.py` 가 같은 이유로 skip 한다 (Grok 재검토).
       if (c.optional) {
         console.log(`SKIP ${c.id}  이 머신에서는 주입할 수 없다: ${e.code ?? e.message}`)
+        skipped.push(c.id.split(' ')[0])
         continue
       }
       // 주입이 실패하면 그 케이스만 BAD 로 두고 나머지는 계속 돌린다.
@@ -1537,10 +1652,15 @@ for (const c of CASES) {
         }
       }
     }
+    // 반대 방향. **다른 파일이 같은 이유로 울어도** 주입한 파일이 인용되면 안 되는 자리가 있다 (케이스 17).
+    // Q 가 다 닫힌 뒤로는 Q 를 다시 열어야 게이트가 돌고, 그러면 진짜 src 가 먼저 운다 — 종료 코드로는 못 가른다.
+    const present = (c.absent || []).filter((m) => out.includes(m))
+    if (present.length) ok = false
     if (!ok) failures++
     console.log(`${ok ? 'OK  ' : 'BAD '} ${c.id}  기대=${c.expect} 실제=${got}`)
     if (!ok) {
       if (missing.length) console.log(`       메시지에 없음: ${missing.join(', ')}`)
+      if (present.length) console.log(`       메시지에 있으면 안 되는데 있음: ${present.join(', ')}`)
       for (const line of out.split('\n').filter((l) => l.trim().startsWith('-')).slice(0, 4)) {
         console.log('       ' + line.trim())
       }
@@ -1552,6 +1672,23 @@ for (const c of CASES) {
 
 if (controlBroken) process.exit(1)
 for (const m of META) {
+  // **먼저 검사를 켠 채로 같은 주입이 실패하는지 본다** (감사 F114). 켜도 통과하면 `끄면 통과한다` 는 아무것도
+  // 증명하지 못한다 — M1 이 그랬다. Q 가 다 닫힌 뒤로 그 주입(라우트 하나)은 검사 9 가 켜져 있어도 초록이었다.
+  const on = copyRepo()
+  try {
+    m.inject(on)
+    if (run(on).code === 0) {
+      failures++
+      console.log(`BAD  ${m.id}  검사를 켠 채로도 주입이 통과한다 — 이 메타는 공허하다`)
+      continue
+    }
+  } catch (e) {
+    failures++
+    console.log(`BAD  ${m.id}  주입 실패: ${e.message}`)
+    continue
+  } finally {
+    rmSync(on, { recursive: true, force: true })
+  }
   const dir = copyRepo()
   try {
     // 검사를 끄는 것 자체가 실패하면(문구가 바뀌었으면) 조용히 넘어가면 안 된다.
@@ -1575,9 +1712,16 @@ for (const m of META) {
   }
 }
 
+// `전부` 는 건너뛴 것이 없을 때만 쓴다. 건너뛴 것이 있으면 몇 종이 돌았는지와 무엇이 안 돌았는지를 같은 줄에 적는다 —
+// evidence.mjs 가 옮기는 것은 이 한 줄이다.
+const skipNote = skipped.length
+  ? ` — SKIP ${skipped.length}종 (${skipped.join(', ')}): 이 머신에서 주입할 수 없어 돌지 않았다`
+  : ''
 console.log(
   failures === 0
-    ? `\n고장 주입 ${CASES.length}종 + 메타 ${META.length}종 전부 기대와 일치`
-    : `\n불일치 ${failures}건`
+    ? skipped.length
+      ? `\n고장 주입 ${CASES.length}종 중 ${CASES.length - skipped.length}종 + 메타 ${META.length}종 기대와 일치${skipNote}`
+      : `\n고장 주입 ${CASES.length}종 + 메타 ${META.length}종 전부 기대와 일치`
+    : `\n불일치 ${failures}건${skipNote}`
 )
 process.exit(failures === 0 ? 0 : 1)

@@ -55,7 +55,7 @@ def test_ingest_refuses_a_different_workspace(capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
 
-    assert cli.main(["ingest", "--project", "sillok", "--workspace", str(other)]) == 1
+    assert cli.main(["ingest", "--project", "t_cli", "--workspace", str(other)]) == 1
     err = capsys.readouterr().err
     assert "SILLOK_WORKSPACE" in err
     assert "secret" not in err
@@ -71,7 +71,7 @@ def test_ingest_accepts_the_same_tree_spelled_differently(monkeypatch, tmp_path)
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
 
     with pytest.raises(Exception) as exc:
-        cli.main(["ingest", "--project", "sillok", "--workspace", "."])
+        cli.main(["ingest", "--project", "t_cli", "--workspace", "."])
     assert "SILLOK_WORKSPACE" not in str(exc.value)
 
 
@@ -90,7 +90,7 @@ def test_ingest_prints_paths_and_the_reason_in_display_form(capsys, monkeypatch,
     monkeypatch.setattr(service, "ingest", lambda *a, **k: failed)
     monkeypatch.setattr(service, "ingest_run_error", lambda *a, **k: "docs/a.md: 사유\x1b]0;제목\x07")
 
-    assert cli.main(["ingest", "--project", "sillok"]) == 1
+    assert cli.main(["ingest", "--project", "t_cli"]) == 1
     err = capsys.readouterr().err
     assert "\x1b" not in err
     assert "\x07" not in err

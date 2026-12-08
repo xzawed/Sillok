@@ -598,6 +598,10 @@ const RETIRED = [
   ['D25 가 제안한', 'GET /v1/skill 을 제안한 것은 Q25 다 (F033)'],
   ['해결됐어도 지우지 않는다 (D22)', '절을 지우지 않는 규칙은 plan.md §7 의 것이다 (F033)'],
   ['409(D32: 같은 project 의 동시 ingest)', 'CONFLICT 의 발신자는 둘이다 — D32 ingest 락과 D38 base_hash (F085)'],
+  // 런북이 `t_` 그물의 모양을 넷으로 베껴 두었다. 정본(`PROJECT_SHAPES`)이 늘어도 사본은 그대로였다 (2026-12-08 리뷰 N6).
+  // 마크다운에서는 코드 스팬을 빈 글자로 지우고 보므로 바늘은 **지운 뒤의 글자**다 — `SQL `VALUES` 의` 가 `SQL  의`(빈칸 둘)가 된다.
+  // `의 첫 칸을 본다` 만 등록하면 `표의 첫 칸을 본다` 같은 참인 문장을 물었다 (재검토 실측) — 옛 목록의 꼬리까지 넣는다. 대조군은 하네스 103b.
+  ['인자, SQL  의 첫 칸을 본다', 't_ 그물의 모양은 tests/test_conventions.py 의 PROJECT_SHAPES 가 소유한다 — 런북은 가리키기만 한다'],
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로
@@ -607,11 +611,14 @@ const RETIRED = [
 // 실측으로 둘 다 게이트를 붉게 만들었다 — 런북을 그대로 따른 결과가 종료 코드 1 이었다.
 // `SKIP_DIRS` 에 넣지 않는다. 그러면 검사 15 가 ingest 와 갈라졌다고 운다.
 const RUNBOOK_ARTIFACTS = (p) => /^kb_events.*\.sql/.test(p) || p === 'compose.override.yml'
+// 목록 자체를 들고 있는 파일은 둘뿐이다 — 이 게이트와 그 주입 하네스. 예전에는 `scripts/` 를 통째로 비켜 가고
+// `.mjs` 를 아예 보지 않아 evidence·smoke 같은 나머지 스크립트의 주석이 그물 밖이었다 (감사 F118).
+const RETIRED_HOLDERS = new Set(['scripts/check-layout.mjs', 'scripts/check-layout.test.mjs'])
 const textish = all.filter(
   (p) =>
-    !p.startsWith('scripts/') && // 목록 자체를 들고 있는 파일
+    !RETIRED_HOLDERS.has(p) &&
     !RUNBOOK_ARTIFACTS(p) &&
-    /\.(md|py|yml|yaml|toml|example|sql)$|(^|\/)Dockerfile$/.test(p)
+    /\.(md|py|mjs|yml|yaml|toml|example|sql)$|(^|\/)Dockerfile$/.test(p)
 )
 for (const p of textish) {
   // 문서에서는 폐기된 문구를 **인용**할 수 있어야 한다 — 왜 폐기했는지 적으려면 그 말을 써야 한다.
@@ -884,8 +891,7 @@ const SECRETS = [
   [dsnSecret, '비밀이 든 DSN', 'not-tests'],
 ]
 // **주입 하네스만 비켜 간다.** 그 파일은 이 검사를 밀기 위해 needle 을 들고 있어야 한다 —
-// 검사 11(폐기 문구)이 `scripts/` 를 통째로 비켜 가는 것과 같은 이유이고, 여기서는
-// 한 파일만 빼서 나머지 스크립트는 계속 본다.
+// 검사 11(폐기 문구)이 목록을 든 두 파일만 비켜 가는 것과 같은 이유다. 나머지 스크립트는 본다.
 const SECRET_SCAN_EXEMPT = 'scripts/check-layout.test.mjs'
 // 검사 11 과 같은 이유로 런북 산출물을 뺀다. D56 이 막는 것은 **저장소에 들어온** 모양이고,
 // 그 둘은 `.gitignore` 가 이미 막는다 — 겹치는 세 층 중 첫 층이 그 파일들을 담당한다.
