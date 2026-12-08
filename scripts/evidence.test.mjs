@@ -199,8 +199,9 @@ report('판정', envDefault(judge), `E1 엄격 모드의 기본값은 ${STRICT_E
 // 그래서 실행 줄이 줄 머리에 있고, 그 앞에 `process.exit` 가 없고, 파일 어디에도 실행 판별 재료(`process.argv`·`import.meta.main`)가 없어야 한다.
 // 실행 줄은 **그 꼴 그대로**다 — `judge` 에 둘째 인자를 넘기면 엄격 모드의 기본값(환경 변수)을 덮어써 CI 가 켠 것을 끌 수 있다 (8b 리뷰 N-2).
 // 그 `judge` 는 lib 의 것이어야 한다 — 별칭으로 들이고 같은 이름의 항등 함수를 두면 엄격 모드·F113·Q26 이 한꺼번에 꺼진다 (리뷰 2판 N-2).
-// 들이는 줄을 그 꼴로 고정하면 같은 이름을 다시 선언할 수 없다 — 모듈 최상위에서는 SyntaxError 다.
-// 이 둘과 아래 S6 은 **실수**를 잡는 글자 검사다. 이 파일을 일부러 비트는 PR 은 비튼 사본으로 자기 증거를 낸다 — 그 잠금은 리뷰다 (D74).
+// 그래서 들이는 줄을 그 꼴로 두고, `judge` 라는 낱말은 그 줄과 실행 줄에 한 번씩, 모두 두 번만 나와야 한다.
+// 들이는 줄을 주석 안에 두거나 블록 안에서 같은 이름을 다시 선언하면 낱말이 하나 더 나온다 — 둘 다 판정을 껐다 (리뷰 3판 N-1, 실측).
+// 이 둘과 아래 S6 은 **실수**를 잡는 글자 검사다. 증거 장치를 일부러 비트는 PR 은 비튼 장치로 자기 증거를 낸다 — 그 잠금은 리뷰다 (D74).
 const RUNNER = readFileSync(resolve(HERE, 'evidence.mjs'), 'utf8')
 const RUN_LINE = /^const results = judge\(STEPS\.map\(\(step\) => \(\{ step, \.\.\.runStep\(step\) \}\)\)\)$/m
 const LIB_IMPORT = /^import \{ STEPS, judge \} from '\.\/evidence-lib\.mjs'$/m
@@ -209,13 +210,16 @@ const runsUnconditionally = (src) => {
   return (
     at >= 0 &&
     LIB_IMPORT.test(src) &&
+    (src.match(/\bjudge\b/g) || []).length === 2 &&
     !/process\.argv|import\.meta\.main/.test(src) &&
     !/process\.exit/.test(src.slice(0, at))
   )
 }
 report('구조', runsUnconditionally(RUNNER), 'S2 evidence.mjs 가 단계를 조건 없이, lib 의 판정에 인자 하나로 돌린다')
 // 같은 이유로 evidence.mjs 는 환경을 만지지 않는다 — 엄격 모드의 스위치는 워크플로가 준 환경 변수 하나다 (D74).
-const leavesStrictAlone = (src) => !/process\.env|node:process|STRICT_ENV/.test(src)
+// 낱말로 본다 — 시뱅(`#!/usr/bin/env node`)을 뺀 본문에 `env`·`STRICT`·`SILLOK_` 이 없어야 한다.
+// `from 'process'`·`process['env']` 처럼 철자만 바꾼 꼴이 `process.env` 만 보던 검사를 지나갔다 (리뷰 3판 N-1, 실측).
+const leavesStrictAlone = (src) => !/\benv\b|STRICT|SILLOK_/.test(src.replace(/^#!.*\n/, ''))
 report('구조', leavesStrictAlone(RUNNER), 'S6 evidence.mjs 가 환경(엄격 모드의 스위치)을 건드리지 않는다')
 // Q26 판정은 pytest 가 찍는 사유의 **글자**에 기댄다. 그 사유는 파이썬(`tests/dbcheck.py`)이 만들고 판정은 여기 있다 —
 // 한쪽만 바꾸면 판정이 붉어지지 않고 조용해진다. `scripts/` 는 test 컨테이너에 없어 파이썬 쪽에서는 잠글 수 없다.
@@ -307,6 +311,17 @@ const WORKFLOW = readOrNull(join(WORKFLOWS_DIR, 'evidence.yml'))
   const files = filesProblems(workflowFiles())
   report('구조', !files.length, 'S5 워크플로 파일은 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
 }
+// S4 는 작업 트리의 글자를 읽고 GitHub 는 저장소의 blob 을 읽는다. 둘을 가르는 것이 `.gitattributes` 의 `working-tree-encoding` 이다 —
+// 워크플로에 Latin-1 을 걸고 blob 의 주석에 `Ã`+NEL 과 `shell:` 을 넣으니, 체크아웃은 그것을 `Å` 한 글자로 바꿔 S4 가 초록이었고
+// 같은 blob 을 YAML 파서는 단계의 `shell:` 로 읽었다 (리뷰 3판 B1, 실측). 그래서 워크플로까지의 경로에 있는 `.gitattributes`
+// 어디에도 그 낱말이 없어야 한다. 매크로(`[attr]`)로 감싸도 정의에 그 낱말이 나온다. `text`·`eol` 은 줄 끝만 바꾸고 S4 가 고른다.
+const ATTR_FILES = ['.gitattributes', '.github/.gitattributes', '.github/workflows/.gitattributes']
+const attrProblems = (read) =>
+  ATTR_FILES.filter((f) => /working-tree-encoding/i.test(read(f) ?? '')).map((f) => `${f} 에 working-tree-encoding 이 있다 — 작업 트리와 blob 이 갈라진다`)
+{
+  const problems = attrProblems((f) => readOrNull(resolve(HERE, '..', f)))
+  report('구조', !problems.length, 'S7 워크플로의 작업 트리와 blob 을 가르는 속성(working-tree-encoding)이 없다', problems.length ? '  ' + problems.join(', ') : '')
+}
 
 // --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
 const original = readFileSync(SOURCE, 'utf8')
@@ -388,6 +403,32 @@ for (const [id, inject, check] of [
     (t) => t.replace("import { STEPS, judge } from './evidence-lib.mjs'", "import { STEPS, judge as libJudge } from './evidence-lib.mjs'\nconst judge = (r) => r"),
     runsUnconditionally,
   ],
+  [
+    'M12d 들이는 줄을 주석 안에 두고 별칭으로 가려도 S2 가 운다 (리뷰 3판 W3)',
+    (t) => t.replace("import { STEPS, judge } from './evidence-lib.mjs'", "/*\nimport { STEPS, judge } from './evidence-lib.mjs'\n*/\nimport { STEPS, judge as libJudge } from './evidence-lib.mjs'\nconst judge = (r) => r"),
+    runsUnconditionally,
+  ],
+  [
+    'M12e 블록 안에서 judge 를 다시 선언해도 S2 가 운다 (리뷰 3판 W4)',
+    (t) => t.replace('const results = judge(', '{\nconst judge = (r) => r\nconst results = judge(') + '}\n',
+    runsUnconditionally,
+  ],
+  // S6 의 세 낱말을 하나씩만 쓰는 꼴 — 낱말 하나를 규칙에서 빼면 그 꼴이 지나간다.
+  [
+    "M12f `from 'process'` 의 env 로 꺼도 S6 이 운다 (리뷰 3판 W1 — 낱말 env 만 쓴다)",
+    (t) => t.replace('const results = judge(', "Object.assign((await import('process')).env, { [STEPS.at(-1).name.slice(0, 0) + 'SILLOK' + '_EVIDENCE_' + 'STR' + 'ICT']: '0' })\nconst results = judge("),
+    leavesStrictAlone,
+  ],
+  [
+    'M12g lib 의 STRICT_ENV 를 들여 꺼도 S6 이 운다 (낱말 STRICT 만 쓴다)',
+    (t) => t.replace('const results = judge(', "globalThis['proc' + 'ess']['e' + 'nv'][(await import('./evidence-lib.mjs')).STRICT_ENV] = '0'\nconst results = judge("),
+    leavesStrictAlone,
+  ],
+  [
+    'M12h 변수 이름을 글자로 써서 꺼도 S6 이 운다 (낱말 SILLOK_ 만 쓴다)',
+    (t) => t.replace('const results = judge(', "globalThis['proc' + 'ess']['e' + 'nv']['SILLOK_EVIDENCE_' + 'STR' + 'ICT'] = '0'\nconst results = judge("),
+    leavesStrictAlone,
+  ],
 ]) {
   const after = inject(RUNNER)
   report('메타', after !== RUNNER && !check(after), id)
@@ -402,18 +443,39 @@ for (const [id, inject, expectProblems] of [
   ['M15 증거를 형제 작업으로 옮기면 S4 가 운다 (B4)', (t) => t.replace(`\n${RUN}`, '') + `  real:\n    runs-on: ubuntu-24.04\n    steps:\n${RUN}\n`, true],
   ['M16 흐름 표기의 따옴표 안 ` #` 뒤에 숨긴 if 도 S4 가 운다 (B6)', (t) => t.replace(RUN, `      - {name: " #", if: false}\n${RUN}`), true],
   ['M17 엄격 모드 값을 바꾸면 S4 가 운다', (t) => t.replace(`${STRICT_ENV}: '1'`, `${STRICT_ENV}: '0'`), true],
-  ['M17b 주석 안의 NEL 뒤에 숨긴 shell 도 S4 가 운다 (리뷰 2판 B1)', (t) => t.replace(RUN, `${RUN} #\u0085        shell: 'true {0}'`), true],
+  // 파서가 줄바꿈으로 보는 네 글자 하나하나 — 하나만 잠그면 나머지를 범위에서 빼도 초록이었다 (리뷰 3판 N-2).
+  // 셋째 칸은 문제 문장에 실려야 할 표식이다. CR·U+2028·U+2029 는 JS 의 `.` 가 넘지 못해 주석 걷기에서도 남아 줄이 어긋나는데,
+  // 그 우연에 기대지 않고 **숨은 줄바꿈 검사가 그 글자를 짚는지** 본다.
+  ...[
+    ['CR', '\r', 'U+000D'],
+    ['NEL', '\u0085', 'U+0085'],
+    ['U+2028', '\u2028', 'U+2028'],
+    ['U+2029', '\u2029', 'U+2029'],
+  ].map(([name, c, mark]) => [`M17b 주석 안의 ${name} 뒤에 숨긴 shell 도 S4 가 운다 (리뷰 2판 B1)`, (t) => t.replace(RUN, `${RUN} #${c}        shell: 'true {0}'`), mark]),
   ['M17c 공백 없는 # 는 주석이 아니다 — 값에 붙이면 S4 가 운다 (리뷰 2판 N1)', (t) => t.replace('persist-credentials: false', 'persist-credentials: false#x'), true],
   ['M18 대조군 — 주석만 바꾸면 문제가 아니다', (t) => t.replace(RUN, `      # 주석은 걷어 내고 본다 — continue-on-error 도 if: 도 쓰지 않는다\n${RUN}`).replace(' # v7.0.1', ' # v7.0.1 (고정)'), false],
   ['M19 대조군 — CRLF 로 체크아웃돼도 문제가 아니다', (t) => t.replace(/\n/g, '\r\n'), false],
 ]) {
   const after = inject(W)
   const problems = workflowProblems(after)
-  const ok = WORKFLOW !== null && after !== W && (expectProblems ? problems.length > 0 : problems.length === 0)
+  const expected =
+    typeof expectProblems === 'string' ? problems.some((p) => p.includes(expectProblems)) : expectProblems ? problems.length > 0 : problems.length === 0
+  const ok = WORKFLOW !== null && after !== W && expected
   report('메타', ok, id, ok ? '' : after === W ? '  주입이 아무것도 바꾸지 못했다' : `  ${JSON.stringify(problems)}`)
 }
 // lib 에서 엄격 모드의 이름을 바꾸고 워크플로를 두면 CI 는 켰다고 적고 끈 채로 돈다. 기대 본문이 그 상수에서 오므로 S4 가 운다.
 report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILLOK_RENAMED_STRICT')).length > 0, 'M20 lib 의 엄격 모드 이름이 바뀌면 S4 가 운다')
+{
+  // S7 의 반대 방향. 리뷰의 꼴(루트에서 워크플로에 Latin-1)과, 매크로로 감싼 꼴과, 워크플로 옆에 둔 꼴이 모두 울어야 한다.
+  const only = (path, text) => (f) => (f === path ? text : null)
+  const cases = [
+    only('.gitattributes', '.github/workflows/evidence.yml working-tree-encoding=ISO-8859-1'),
+    only('.gitattributes', '[attr]latin Working-Tree-Encoding=ISO-8859-1'),
+    only('.github/workflows/.gitattributes', '*.yml working-tree-encoding=ISO-8859-1'),
+  ]
+  const ok = cases.every((read) => attrProblems(read).length > 0) && attrProblems(() => '*.yml text eol=lf').length === 0
+  report('메타', ok, 'M22 .gitattributes 에 working-tree-encoding 을 걸면 S7 이 운다 (리뷰 3판 B1)')
+}
 {
   // S5 의 반대 방향. 실제 디렉터리를 읽어서 본다 — 목록을 고정해 돌려주게 비틀면 여기가 운다 (리뷰 2판 N7).
   const dir = mkdtempSync(join(tmpdir(), 'sillok-workflows-'))

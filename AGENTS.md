@@ -60,7 +60,7 @@ node scripts/evidence.mjs
 **CI(ubuntu)도 PR 마다 같은 명령을 돌고, 그것이 main 의 필수 상태 검사다** (D74). CI 는 엄격 모드라
 하네스가 건너뛴 케이스(SKIP 줄)가 있으면 실패다 — pytest 의 skip 은 아니다.
 손의 증거를 대신하지 않는다 — 손이 못 돌리는 플랫폼을 더할 뿐이다.
-**증거 장치(워크플로·`scripts/evidence*.mjs`)를 고친 PR 의 CI 초록은 그 변경의 증거가 아니다** —
+**증거 장치(워크플로·`scripts/evidence*.mjs`·`.gitattributes`)를 고친 PR 의 CI 초록은 그 변경의 증거가 아니다** —
 고친 장치가 낸 것이라, 그 변경은 리뷰가 본다.
 
 - `check-layout.mjs` — 문서 게이트. 무는지까지 보려면 `check-layout.test.mjs`
