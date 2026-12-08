@@ -215,9 +215,10 @@ const CASES = [
   {
     // 6단계(Q8·Q9)가 D33–D34 로 닫히면서 검색 라우트는 더 이상 막히지 않는다.
     // 케이스 11 과 같은 형태로 바꾼다 — Q 를 다시 열어 게이트가 문서를 따라가는지 본다.
+    // 10·11·12·12c 는 진짜 src 가 이미 같은 표면을 가져 probe 없이도 붉었다 — probe 가 인용되는지까지 본다 (2026-12-08 리뷰).
     id: '10 Q8 을 다시 열면 6단계 라우트가 막힌다',
     expect: 'fail',
-    mentions: ['6단계', 'Q8', '/v1/search/docs'],
+    mentions: ['6단계', 'Q8', '/v1/search/docs', 'src/sillok/_probe.py'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (s) => s.replace(' — **해결 → D33**', ''))
       write('src/sillok/_probe.py', '@app.post("/v1/search/docs")' + NL + 'def s(): pass' + NL)(dir)
@@ -238,7 +239,7 @@ const CASES = [
     // 이 케이스가 BAD 로 떨어진다.
     id: '11 Q6 를 다시 열면 CLI ingest 가 막힌다',
     expect: 'fail',
-    mentions: ['5단계', 'Q6', 'CLI ingest'],
+    mentions: ['5단계', 'Q6', 'CLI ingest', 'src/sillok/_probe.py'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (s) => s.replace(' — **해결 → D30**', ''))
       write('src/sillok/_probe.py', 'sub.add_parser("ingest")' + NL)(dir)
@@ -256,7 +257,7 @@ const CASES = [
     // 케이스 09·10·11 과 같은 형태로 바꾼다 — Q 를 다시 열어 게이트가 문서를 따라가는지 본다.
     id: '12 Q17 을 다시 열면 8단계 MCP import 가 막힌다',
     expect: 'fail',
-    mentions: ['8단계', 'Q17'],
+    mentions: ['8단계', 'Q17', 'src/sillok/_probe.py : MCP SDK import'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (t) => t.replace('— **해결 → D42–D46.**', ''))
       write('src/sillok/_probe.py', 'from mcp import server' + NL)(dir)
@@ -272,7 +273,7 @@ const CASES = [
     // CLI 분기도 8단계를 안다 (D45). Q 를 다시 열어 그 분기가 살아 있는지 본다.
     id: '12c Q17 을 다시 열면 CLI mcp 가 막힌다',
     expect: 'fail',
-    mentions: ['8단계', 'Q17', 'CLI mcp'],
+    mentions: ['8단계', 'Q17', 'CLI mcp', 'src/sillok/_probe.py'],
     mutate: (dir) => {
       edit(dir, 'docs/open-questions.md', (t) => t.replace('— **해결 → D42–D46.**', ''))
       write('src/sillok/_probe.py', 'sub.add_parser("mcp")' + NL)(dir)
@@ -1385,6 +1386,16 @@ const CASES = [
       writeFileSync(join(dir, '.git', 'index'), 'garbage', 'utf8')
     },
   },
+  {
+    // 런북이 `t_` 그물의 모양을 베껴 두었다가 정본과 갈라졌다 (2026-12-08 리뷰 N6). 옛 문장이 돌아오면 운다.
+    id: '103 런북이 t_ 그물의 모양 사본을 되살리면 운다',
+    expect: 'fail',
+    mentions: ['docs/operations.md : 폐기된 문구 "의 첫 칸을 본다"'],
+    mutate: (dir) =>
+      edit(dir, 'docs/operations.md', (t) =>
+        t.replace('`PROJECT_SHAPES` 가 소유하고,', '`project` 값, SQL `VALUES` 의 첫 칸을 본다. 그 목록은')
+      ),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -1396,14 +1407,14 @@ const META = [
     // **Q 가 다 닫힌 뒤로 이 메타는 공허했다** — 열린 Q 가 없으면 검사 9 를 켜도 같은 주입이 통과한다 (감사 F114).
     // Q19 를 다시 열어야 검사 9 가 돈다. 그러면 검사 14 도 단계 주장이 1–6 이어야 한다고 우므로 주장도 함께 내린다 —
     // 그래야 남은 붉은불이 검사 9 하나뿐이고, 그것을 끄면 통과한다.
-    id: 'M1 검사 9(Q 게이트)를 끄면 라우트 주입이 통과한다',
+    // probe 를 쓰지 않는다 — 진짜 api.py 가 이미 7단계 라우트를 갖고 있어 probe 는 장식이었다 (리뷰 실측).
+    id: 'M1 검사 9(Q 게이트)를 끄면 Q19 를 다시 연 트리가 통과한다',
     disable: (s) => s.replace('for (const hit of found) {', 'for (const hit of []) {'),
     inject: (dir) => {
       edit(dir, 'docs/open-questions.md', (t) => t.replace(' — **해결 → D36**', ''))
       for (const f of ['docs/plan.md', 'CLAUDE.md', 'docs/open-questions.md']) {
         edit(dir, f, (t) => t.replaceAll(CLAIM_NOW, claim(6)))
       }
-      write('src/sillok/_probe.py', '@app.get("/v1/files")\ndef s(): pass\n')(dir)
     },
   },
   {

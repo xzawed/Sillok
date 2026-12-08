@@ -19,7 +19,7 @@ DSN = os.environ.get("DATABASE_URL", "postgresql://sillok:sillok@127.0.0.1:5432/
 
 def skip_reason(dsn: str) -> str:
     """`pytest -rs` 가 검사마다 찍는 사유다. DSN 은 가려서 싣는다 — 예전에는 암호째 실었다 (2026-09-27 감사 F023).
-    접두 `Postgres 에 붙을 수 없다` 는 scripts/evidence.mjs 가 찾는 판정 문자열이다 — 글자를 바꾸지 않는다."""
+    접두 `Postgres 에 붙을 수 없다` 는 scripts/evidence-lib.mjs 가 찾는 판정 문자열이다(evidence.test.mjs 가 맞춘다) — 글자를 바꾸지 않는다."""
     return (
         f"Postgres 에 붙을 수 없다: {redact_dsn(dsn)}. 호스트에서 돌리려면 5432 게시가 필요한데"
         " D16 이 그것을 막는다 — DB 검사까지 돌리려면"

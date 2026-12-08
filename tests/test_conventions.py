@@ -18,18 +18,21 @@ TESTS = Path(__file__).resolve().parent
 # D55. 검사는 제품과 같은 DB·같은 볼륨을 쓴다. 격리는 이름으로 한다.
 TEST_PROJECT_PREFIX = "t_"
 
-# `project` 값이 나타나는 여섯 모양. 하나만 보면 나머지로 새는 길이 남는다 —
+# `project` 값이 나타나는 모양. 하나만 보면 나머지로 새는 길이 남는다 —
 # 처음에는 `PROJECT` 상수만 봤고, `_wipe(db, "t_step4")` 는 그 그물 밖이었다 (Grok 적대 리뷰).
-# 질의 문자열(`?project=…`)과 키워드 인자·SQL 비교(`project="…"`, `project = '…'`)는 2026-12-08 에 더했다 —
-# HTTP 얼굴로 때리는 검사가 `/v1/status?project=sillok` 을 그물 밖에서 쓰고 있었다 (감사 F115).
-# `{` 로 시작하는 값은 f-string 자리다 — 계산한 값은 이 그물이 볼 수 없다 (ADR D55 `닫지 않는 것`).
+# 질의 문자열(`?project=…`)·키워드 인자와 SQL 비교(`project="…"`, `project = '…'`)·CLI 인자(`"--project", "…"`)는
+# 2026-12-08 에 더했다 — HTTP·CLI 얼굴로 때리는 검사가 `sillok` 을 그물 밖에서 쓰고 있었다 (감사 F115·리뷰).
+# 상수는 들여쓰기·타입 주석이 붙어도 본다. f-string 은 `{` 가 없을 때만 값이다 — 계산한 값은 이 그물이 볼 수 없다.
+# **이 목록이 정본이다.** ADR D55 와 런북은 수를 세지 않고 여기를 가리킨다. 무엇이 새는지는 ADR D55 `닫지 않는 것`.
+# 쌍(`("project", "x")`)은 보지 않는다 — 필드 이름 목록(`["project", "kind", …]`)과 글자가 같아 거짓 양성이 났다(실측).
 PROJECT_SHAPES = (
-    re.compile(r'^PROJECT\s*=\s*["\']([^"\']+)["\']', re.M),
-    re.compile(r'["\']project["\']\s*:\s*["\']([^"\']+)["\']'),
+    re.compile(r'^[ \t]*PROJECT\s*(?::[^=\n]*)?=\s*["\']([^"\']+)["\']', re.M),
+    re.compile(r'["\']project["\']\s*:\s*f?["\']([^"\'{]+)["\']'),
     re.compile(r'_wipe\([^,)]+,\s*["\']([^"\']+)["\']'),
     re.compile(r"VALUES\s*\(\s*'([^']+)'", re.I),
     re.compile(r'[?&]project=([^&"\'\s#{}]+)'),
-    re.compile(r'\bproject\s*=\s*["\']([^"\'{]+)["\']'),
+    re.compile(r'\bproject\s*=\s*f?["\']([^"\'{]+)["\']'),
+    re.compile(r'["\']--project["\']\s*,\s*f?["\']([^"\'{]+)["\']'),
 )
 
 
