@@ -443,6 +443,9 @@ async def _asgi_post(app, method: str, params: dict, era: str, *, accept: str | 
     return status[0], (json.loads(raw) if raw else None)
 
 # 광고는 이것 하나다. `listChanged` 는 false — 도구 여덟은 바뀌지 않고 서버가 먼저 보낼 것이 없다 (D43).
+# **원본 그대로 비교한다** — 빈 `experimental` 도 걷지 않는다. 문서가 이 모양을 적는다.
+# 빈 값을 걷던 판은 `mcp 2.1.1` 의 빈 `experimental` 을 못 봤고, 2.3.0 이 그것을 뺐을 때 문서 문장만 거짓이 됐다 (리뷰 실측).
+# SDK 를 올려 모양이 바뀌면 여기서 운다 — 그때 문서와 함께 다시 잰다.
 TOOLS_ONLY = {"tools": {"listChanged": False}}
 
 
@@ -468,7 +471,7 @@ def test_initialize_advertises_tools_only(client, version):
     })
     result = mcpwire.result(response, HANDSHAKE)
     assert result["protocolVersion"] == version  # 그 세대로 협상됐다는 증거
-    assert mcpwire.advertised(result["capabilities"]) == TOOLS_ONLY
+    assert result["capabilities"] == TOOLS_ONLY
 
 
 @pytest.mark.parametrize("version", MODERN_VERSIONS)
@@ -477,7 +480,7 @@ def test_discover_advertises_tools_only(client, version):
     `resources.subscribe: true` 였다 — `resources/subscribe` 는 그때도 없는 메서드였다."""
     result = mcpwire.result(mcpwire.post(client, "server/discover", {}, version), version)
     assert result["supportedVersions"] == list(MODERN_VERSIONS)
-    assert mcpwire.advertised(result["capabilities"]) == TOOLS_ONLY
+    assert result["capabilities"] == TOOLS_ONLY
 
 
 @pytest.mark.parametrize("method", sorted(NOT_SERVED))
@@ -776,7 +779,7 @@ def test_stdio_handshake_era_advertises_tools_only():
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
         {"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}},
     )
-    assert mcpwire.advertised(replies[1]["result"]["capabilities"]) == TOOLS_ONLY
+    assert replies[1]["result"]["capabilities"] == TOOLS_ONLY
     assert sorted(t["name"] for t in replies[2]["result"]["tools"]) == sorted(TOOL_NAMES)
     assert replies[3]["error"]["code"] == METHOD_NOT_FOUND
 
@@ -793,7 +796,7 @@ def test_stdio_modern_era_advertises_tools_only():
     )
     discovered = replies[1]["result"]
     mcpwire.assert_era(discovered, MODERN)
-    assert mcpwire.advertised(discovered["capabilities"]) == TOOLS_ONLY
+    assert discovered["capabilities"] == TOOLS_ONLY
     assert sorted(t["name"] for t in replies[2]["result"]["tools"]) == sorted(TOOL_NAMES)
     assert replies[3]["error"]["code"] == METHOD_NOT_FOUND
     assert replies[4]["error"]["code"] == METHOD_NOT_FOUND

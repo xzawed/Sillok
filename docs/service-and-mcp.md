@@ -430,7 +430,7 @@ HTTP 는 요청마다 세대를 고르고, **stdio 는 연결의 첫 요청이 �
 resources·prompts·`subscriptions/listen` 은 처리기가 없다 — 답은 `Method not found` 이거나, 그보다 먼저 선 SDK 검사
 (매개변수 모양·`requestState`·2026-07-28 헤더·전송층)의 오류다. 결과도 스트림도 없다. 광고는 두 세대 모두
 `"tools": {"listChanged": false}` 하나다 — 도구 여덟은 바뀌지 않고 서버가 먼저 보낼 것이 없다 (D43).
-핸드셰이크 세대의 `initialize` 에는 SDK 가 빈 `experimental` 을 붙이고, 그것은 아무것도 광고하지 않는다.
+capabilities 원본이 그것뿐이고 빈 값도 붙지 않는다 (`tests/test_mcp.py` 가 원본을 그대로 비교한다).
 틀린 `requestState` 는 `resources/read`·`prompts/get`·`tools/call` 에서 처리기보다 먼저 `-32602` 로 거절된다(SDK 검사, D73).
 
 ### 인자 (D42)

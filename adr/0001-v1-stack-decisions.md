@@ -3756,7 +3756,11 @@ MIT 가 더 짧고 널리 읽힌다는 것이었다. 2026-11-22 에 소유자 xz
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D73 | A | ① `/mcp` 와 `sillok mcp` 는 MCP 의 **두 세대**를 다 섬긴다 — `initialize` 핸드셰이크 세대(`2024-11-05`–`2025-11-25`)와, 요청마다 `params._meta` 봉투를 싣는 `2026-07-28`. 세대는 SDK 가 가른다(HTTP 는 `MCP-Protocol-Version` 헤더). 앱은 세대를 고르지도 막지도 않는다. ② D42–D46·D67–D69 의 약속은 **두 세대 모두에서** 성립하고, D46 의 대조는 두 세대로 돈다. ③ 섬기는 요청 메서드는 `tools/list`·`tools/call` 과 프로토콜 자체의 `ping`·`server/discover`(그리고 SDK 러너가 쥔 `initialize`)뿐이다. resources·prompts·`subscriptions/listen` 은 **처리기가 없는 메서드**다 — 답은 `Method not found` 이거나 그보다 먼저 선 SDK 검사의 오류이고 결과·스트림은 없다. 광고는 두 세대·두 전송 모두 `tools` 하나에 `listChanged: false` 다(핸드셰이크 세대의 `initialize` 에는 SDK 가 빈 `experimental` 을 붙인다 — 아무것도 광고하지 않는 값이다) | Q40 |
+| D73 | A | ① `/mcp` 와 `sillok mcp` 는 MCP 의 **두 세대**를 다 섬긴다 — `initialize` 핸드셰이크 세대(`2024-11-05`–`2025-11-25`)와, 요청마다 `params._meta` 봉투를 싣는 `2026-07-28`. 세대는 SDK 가 가른다(HTTP 는 `MCP-Protocol-Version` 헤더). 앱은 세대를 고르지도 막지도 않는다. ② D42–D46·D67–D69 의 약속은 **두 세대 모두에서** 성립하고, D46 의 대조는 두 세대로 돈다. ③ 섬기는 요청 메서드는 `tools/list`·`tools/call` 과 프로토콜 자체의 `ping`·`server/discover`(그리고 SDK 러너가 쥔 `initialize`)뿐이다. resources·prompts·`subscriptions/listen` 은 **처리기가 없는 메서드**다 — 답은 `Method not found` 이거나 그보다 먼저 선 SDK 검사의 오류이고 결과·스트림은 없다. 광고는 두 세대·두 전송 모두 `tools` 하나에 `listChanged: false` 다 — capabilities 원본이 그것뿐이다 | Q40 |
+
+→ **2026-12-08** (`mcp 2.3.0`): ③ 끝의 괄호 `핸드셰이크 세대의 initialize 에는 SDK 가 빈 experimental 을 붙인다` 를 지웠다.
+2.1.1 은 붙였고 2.3.0 은 뺀다 — HTTP 의 `initialize` 네 판, stdio 의 `initialize`(`2025-11-25`), 두 전송의 `server/discover` 가 모두 위 원본 그대로다(실측).
+검사는 빈 값을 걷어 내고 비교했기 때문에 그 변경을 보지 못했다. 이제 원본을 그대로 비교한다. 같은 검사에 2.1.1 을 덧씌우니 `initialize` 다섯이 `{'experimental': {}}` 로 붉어졌다.
 
 ### 왜 — 잰 것
 
@@ -3800,7 +3804,8 @@ D42–D46 의 `resources·prompts·notifications 를 v1에서 만들지 않는�
 이 부분은 새 규칙이 아니라 그 문장의 제자리 적용이다.
 
 SDK 는 capabilities 를 **등록된 처리기의 유무**로 유도하고, 높은 층(`MCPServer`)은 resources·prompts·`subscriptions/listen`
-처리기를 늘 단다. 끄는 공개 API 가 없다. 그래서 서버를 만든 뒤 **허용 목록 밖의 처리기를 걷어낸다.**
+처리기를 기본으로 단다. resources·prompts 는 끄는 공개 API 가 없다 — `subscriptions/listen` 에는 `mcp 2.3.0` 부터
+`MCPServer(subscriptions=False)` 가 있지만 쓰지 않는다 — 셋을 한 길로 다룬다. 그래서 서버를 만든 뒤 **허용 목록 밖의 처리기를 걷어낸다.**
 허용 목록이라 SDK 가 기본 처리기를 더해도 따라 들어오지 않는다. SDK 의 비공개 사전을 만지므로
 SDK 를 올려 그 자리가 바뀌면 깨질 수 있다 — 광고와 `Method not found` 를 두 세대·두 전송에서 대조하는 검사가 운다.
 SDK 가 아는 세대 목록이 이 결정이 이름 붙인 목록과 같은지도 검사가 대조한다. 새 세대는 SDK 가 헤더 하나로
