@@ -498,78 +498,174 @@ def test_the_table_covers_every_code_every_tool_can_emit(client):
 # EMITS 는 손으로 쓴 선언이다. 위 완결성 검사는 표가 EMITS 를 덮는지만 보므로, **EMITS 와 표를 함께
 # 줄이거나**(get_event 의 NOT_FOUND) **Service 에 새 오류 경로를 더해도**(search_events 의 NotFound)
 # 초록이었다 (2026-12-08 리뷰 실측). 그래서 같은 집합을 코드에서 한 번 더 유도해 둘을 맞춘다.
+#
+# 출발점은 **MCP 도구 함수**다 — 이름이 같은 Service 함수에서 출발하면 도구가 다른 함수를 부르게
+# 바뀌어도 초록이었다. 그리고 `sillok` 의 **모든 모듈**을 걷는다 — `service.py` 만 읽으면 `api` 의
+# 길이 유도 밖에 섰다 (둘 다 2회차 리뷰 실측).
 
-SERVICE_PY = Path(service.__file__)
+SRC_DIR = Path(service.__file__).parent
+# 문자열로 이름을 찾아 부르는 길. 정적 걸음이 따라가지 못하므로 소스에 없음을 잠근다.
+_DYNAMIC = {"globals", "locals", "vars", "eval", "exec", "__import__", "import_module"}
 
 
-def _contract_exceptions() -> dict[str, str]:
-    """`service.py` 의 예외 클래스 → 코드. 매핑은 `api.classify` 하나뿐이다 (D46) — 여기서 다시 쓰지 않는다."""
-    tree = ast.parse(SERVICE_PY.read_text(encoding="utf-8"))
-    message = sorted(api.NOT_FOUND_MESSAGES)[0]  # NotFound 는 계약 밖 문구를 로그에 남긴다 — 계약 안의 것을 준다
+@dataclass(frozen=True)
+class _Module:
+    defs: dict[str, ast.AST]  # 모듈 수준 이름 → 걸을 노드 (함수·클래스·대입)
+    imports: dict[str, tuple[str, str | None]]  # 지역 이름 → (모듈, None=모듈 자체 | 그 모듈의 이름)
+    contract: dict[str, str]  # 모듈 수준 이름 → 그 이름이 묶인 계약 예외의 코드 (별칭·하위 클래스 포함)
+
+
+def _contract_codes(module: Any) -> dict[str, str]:
+    """모듈 수준 이름 중 `sillok` 이 정의한 예외 클래스에 묶인 것 → 코드. 별칭(`_Gone = NotFound`)도 든다.
+
+    매핑은 `api.classify` 하나뿐이다 (D46) — 여기서 다시 쓰지 않는다. INTERNAL 로 접히는 것은 계약 예외가 아니다.
+    """
+    message = sorted(api.NOT_FOUND_MESSAGES)[0]  # NotFound 는 계약 밖 문구를 INTERNAL 로 접는다 — 계약 안의 것을 준다
     out = {}
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef):
-            cls = getattr(service, node.name)
-            if isinstance(cls, type) and issubclass(cls, Exception):
-                out[node.name] = api.classify(cls(message))[0]
+    for name, value in vars(module).items():
+        if isinstance(value, type) and issubclass(value, Exception) and value.__module__.startswith("sillok."):
+            code = api.classify(value(message))[0]
+            if code != "INTERNAL":
+                out[name] = code
     return out
 
 
-def raisable_codes(entry: str) -> set[str]:
-    """Service 함수 `entry` 가 닿는 함수들이 `raise` 하는 계약 예외의 코드. DB 에 닿으면(`connect`) INTERNAL.
+def _modules() -> dict[str, _Module]:
+    out = {}
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        defs: dict[str, ast.AST] = {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defs[node.name] = node
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    if isinstance(target, ast.Name):
+                        defs[target.id] = node
+        imports: dict[str, tuple[str, str | None]] = {}
+        # 함수 안의 import 도 센다 (api 의 `from . import mcp_server as mcp_tools`). 넓게 잡는 쪽이다.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                for alias in node.names:
+                    local = alias.asname or alias.name
+                    imports[local] = (alias.name, None) if node.module is None else (node.module, alias.name)
+        if path.stem == "__init__":
+            contract = {}
+        else:
+            contract = _contract_codes(__import__(f"sillok.{path.stem}", fromlist=["_"]))
+        out[path.stem] = _Module(defs, imports, contract)
+    return out
 
-    같은 모듈의 **이름 참조를 전부** 따라간다 — 호출이 아니어도 넘겨진 함수일 수 있다. 넓게 잡으면
-    붉어질 뿐 조용히 빠지지 않는다. 다른 모듈은 따라가지 않으므로, 계약 예외를 `service.py` 밖에서
-    던지지 않는다는 것을 아래 검사가 함께 잠근다.
+
+def _tool_functions() -> dict[str, ast.AST]:
+    """`mcp_server` 의 `@mcp.tool(name=...)` 함수들. 이름은 데코레이터의 `name=` 이다."""
+    tree = ast.parse((SRC_DIR / "mcp_server.py").read_text(encoding="utf-8"))
+    out = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            for deco in node.decorator_list:
+                if isinstance(deco, ast.Call) and getattr(deco.func, "attr", None) == "tool":
+                    names = [k.value.value for k in deco.keywords if k.arg == "name"]
+                    assert len(names) == 1, f"도구 이름이 데코레이터에 없다: {node.name}"
+                    out[names[0]] = node
+    return out
+
+
+def _catching(node: ast.AST) -> set[int]:
+    """예외를 **잡는** 자리의 노드 — `except X` 의 X, `isinstance(e, X)`·`issubclass(e, X)` 의 X.
+
+    여기서 계약 예외를 참조하는 것은 그 코드를 내는 길이 아니다 (`api.classify` 가 넷을 다 참조한다).
     """
-    tree = ast.parse(SERVICE_PY.read_text(encoding="utf-8"))
-    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    codes_of = _contract_exceptions()
-    seen, stack, codes = set(), [entry], set()
+    out: set[int] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.ExceptHandler) and sub.type is not None:
+            out |= {id(n) for n in ast.walk(sub.type)}
+        elif (
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Name)
+            and sub.func.id in {"isinstance", "issubclass"}
+            and len(sub.args) == 2
+        ):
+            out |= {id(n) for n in ast.walk(sub.args[1])}
+    return out
+
+
+def raisable_codes(tool: str) -> set[str]:
+    """MCP 도구 `tool` 이 닿는 코드가 낼 수 있는 계약 예외의 코드. DB 에 닿으면(`service.connect`) INTERNAL.
+
+    - 이름 참조를 **전부** 따라간다 — 호출이 아니어도 넘겨진 함수일 수 있다. 클래스를 참조하면 그 본문
+      (메서드) 전체를, 모듈 수준 대입을 참조하면 그 오른쪽을 걷는다. `모듈.이름` 은 그 모듈로 건너간다
+    - 계약 예외는 `raise` 가 아니라 **참조**를 센다 — 변수에 담았다 던지기·별칭·팩토리에 넘기기가 다 든다.
+      잡는 자리(`except`·`isinstance`)의 참조만 뺀다
+    - 공통 관문 `_Server` (선언 밖 인자 거절, D69) 도 출발점이다
+
+    넓게 잡으면 붉어질 뿐 조용히 빠지지 않는다. 문자열로 이름을 찾는 길은 따라가지 못하므로
+    아래 검사가 그 길이 없음을 잠근다.
+    """
+    modules = _modules()
+    stack: list[tuple[str, ast.AST]] = [
+        ("mcp_server", _tool_functions()[tool]),
+        ("mcp_server", modules["mcp_server"].defs["_Server"]),
+    ]
+    seen: set[tuple[str, str]] = set()
+    codes: set[str] = set()
     while stack:
-        name = stack.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        for node in ast.walk(funcs[name]):
-            if isinstance(node, ast.Raise) and node.exc is not None:
-                target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-                if isinstance(target, ast.Name) and target.id in codes_of:
-                    codes.add(codes_of[target.id])
-            elif isinstance(node, ast.Name) and node.id in funcs:
-                stack.append(node.id)
-    if "connect" in seen:
+        mod_name, node = stack.pop()
+        mod = modules[mod_name]
+        catching = _catching(node)
+        for sub in ast.walk(node):
+            ref = None
+            if isinstance(sub, ast.Name):
+                if sub.id in mod.defs or sub.id in mod.contract:
+                    ref = (mod_name, sub.id)
+                elif sub.id in mod.imports and mod.imports[sub.id][1] is not None:
+                    ref = mod.imports[sub.id]
+            elif isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name):
+                imported = mod.imports.get(sub.value.id)
+                if imported and imported[1] is None:
+                    ref = (imported[0], sub.attr)
+            if ref is None or ref[0] not in modules:
+                continue
+            target = modules[ref[0]]
+            if ref[1] in target.contract and id(sub) not in catching:
+                codes.add(target.contract[ref[1]])
+            if ref[1] in target.defs and ref not in seen:
+                seen.add(ref)
+                stack.append((ref[0], target.defs[ref[1]]))
+    if ("service", "connect") in seen:
         codes.add("INTERNAL")
     return codes
 
 
 def test_raisable_codes_reads_the_code():
     """유도기가 공허하지 않음을 먼저 본다 — 아무것도 못 읽으면 아래 대조가 `{} == {}` 가 될 수 있다."""
+    assert set(_tool_functions()) == set(EMITS)
+    assert set(_modules()["service"].contract) >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked"}
     assert raisable_codes("save_doc") == {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL"}
-    assert "connect" in {n.name for n in ast.parse(SERVICE_PY.read_text(encoding="utf-8")).body
-                         if isinstance(n, ast.FunctionDef)}
 
 
-def test_emits_is_what_the_service_can_raise():
-    """도구마다 EMITS == 그 Service 함수가 닿는 `raise` 에서 유도한 코드 (도구 이름 == Service 함수 이름)."""
+def test_emits_is_what_the_tools_can_raise():
+    """도구마다 EMITS == 그 MCP 도구 함수가 닿는 코드에서 유도한 것."""
     derived = {tool: raisable_codes(tool) for tool in EMITS}
     assert derived == EMITS, {t: (sorted(derived[t]), sorted(EMITS[t])) for t in EMITS if derived[t] != EMITS[t]}
 
 
-def test_contract_exceptions_are_raised_only_in_the_service():
-    """유도기는 `service.py` 만 읽는다. 다른 모듈이 계약 예외를 던지기 시작하면 그 길이 유도 밖에 선다."""
-    names = {name for name, code in _contract_exceptions().items() if code != "INTERNAL"}
-    assert names >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked"}
+def test_nothing_finds_a_function_by_string():
+    """유도는 이름 참조를 따라가는 정적 걸음이다. `globals()["f"]()`·`getattr(m, name)` 은 그 밖에 선다."""
     offenders = []
-    for path in SERVICE_PY.parent.glob("*.py"):
-        if path == SERVICE_PY:
-            continue
+    for path in sorted(SRC_DIR.glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Raise) and node.exc is not None:
-                target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-                label = getattr(target, "id", None) or getattr(target, "attr", None)
-                if label in names:
-                    offenders.append(f"{path.name}:{node.lineno} {label}")
+            if isinstance(node, ast.Name) and node.id in _DYNAMIC:
+                offenders.append(f"{path.name}:{node.lineno} {node.id}")
+            elif isinstance(node, ast.Attribute) and node.attr in _DYNAMIC:
+                offenders.append(f"{path.name}:{node.lineno} .{node.attr}")
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in {"getattr", "setattr"}
+                and not (len(node.args) >= 2 and isinstance(node.args[1], ast.Constant))
+            ):
+                offenders.append(f"{path.name}:{node.lineno} {node.func.id} (이름이 상수가 아니다)")
     assert offenders == [], offenders
 
 
