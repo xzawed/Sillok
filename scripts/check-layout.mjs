@@ -631,8 +631,9 @@ const textish = all.filter(
   (p) =>
     !RETIRED_HOLDERS.has(p) &&
     !RUNBOOK_ARTIFACTS(p) &&
-    // `.gitignore` 의 주석도 사실을 말한다 — 거기 남은 `(D11)` 을 확장자 정규식이 비켜 갔다 (리뷰 실측).
-    /\.(md|py|mjs|yml|yaml|toml|example|sql)$|(^|\/)(Dockerfile|\.gitignore|\.dockerignore)$/.test(p)
+    // `.gitignore`·`.gitattributes` 의 주석도 사실을 말한다 — 거기 남은 `(D11)`·낡은 미래형을
+    // 확장자 정규식이 비켜 갔다 (리뷰 1·2차 실측).
+    /\.(md|py|mjs|yml|yaml|toml|example|sql)$|(^|\/)(Dockerfile|\.gitignore|\.gitattributes|\.dockerignore)$/.test(p)
 )
 for (const p of textish) {
   // 문서에서는 폐기된 문구를 **인용**할 수 있어야 한다 — 왜 폐기했는지 적으려면 그 말을 써야 한다.
@@ -648,8 +649,10 @@ for (const p of textish) {
 
 // 8b. 검사 8 의 지시어를 코드 파일에서도 본다 (감사 F119).
 //     주석·docstring 도 머지 뒤에 남아 읽힌다 — tests 에 `이 PR 이 없애려는`·`이 변경이 없앤` 이 있었다 (리뷰 실측).
-//     코드에는 지울 코드 스팬이 없어 조사 `이` 뒤에 동사가 오는 자리가 어간과 겹친다 —
+//     코드에는 지울 코드 스팬이 없어 조사 `이` 뒤의 낱말이 어간과 겹친다 —
 //     `up` 이 커밋된 설정 · 그 사이 커밋된 (2026-12-09 실측). 어간 바로 뒤가 `되`·`된` 이면 지시어가 아니다.
+//     남은 거짓 양성은 검사 8 과 같은 부류다 — 조사 `이` 뒤에 명사가 오는 자리(`DSN 이 변경 없이`·`main 이 브랜치`)와
+//     줄어든 꼴(`커밋돼`)은 운다(리뷰 2차 실측). 그때는 조사를 바꿔 고쳐 쓴다(`DSN 은`). 공백 둘·줄 나눔은 못 본다.
 const DEICTIC_IN_CODE = DEICTIC.map((d) => new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![되된])'))
 for (const p of textish.filter((q) => !q.endsWith('.md'))) {
   const s = readFileSync(join(ROOT, p), 'utf8')

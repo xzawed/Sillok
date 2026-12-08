@@ -160,7 +160,13 @@ def test_each_command_takes_exactly_the_flags_d19_lists():
     D19 는 위치 인자와 최상위 플래그를 하나도 적지 않는다 — 그래서 최상위 `""` 의 기대는 빈 집합이다.
     """
     documented = documented_flags(d19_block(ADR.read_text(encoding="utf-8")))
-    assert implemented_flags(cli._build_parser()) == {**documented, "": set()}
+    parser = cli._build_parser()
+    assert implemented_flags(parser) == {**documented, "": set()}
+    # 약어를 받으면 `--proj` 도 표면이다 — 하위 파서는 이 값을 물려받지 않으므로 하나하나 본다 (리뷰 실측).
+    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    assert {name: sub.allow_abbrev for name, sub in {"": parser, **subparsers.choices}.items()} == {
+        name: False for name in ["", *subparsers.choices]
+    }
 
 
 # --- 봉투 예시의 문구 ↔ 코드 (F059) ----------------------------------------------
@@ -256,56 +262,87 @@ def test_envelope_examples_quote_what_the_code_says():
 
 
 # --- 환경변수 이름 ↔ ADR (F016) ------------------------------------------------
-# 감사가 찾은 것은 `SILLOK_BASE` 였지만 부류는 "문서에 없는 환경변수" 다. 그래서 둘을 본다.
+# 감사가 찾은 것은 `SILLOK_BASE` 였지만 부류는 "문서에 없는 환경변수" 다. 그래서 셋을 본다.
 #   1. 운영 파일에 나오는 `SILLOK_*` 이름 — D16 이 앱 변수에 준 접두라, 새 이름이 D16 의 일부처럼 보인다.
-#   2. 스크립트가 읽는 환경변수 — 접두와 무관하게. `SMOKE_BASE` 로 이름만 바꾸면 1 은 못 본다(리뷰 실측).
-# 둘 다 ADR 의 **표 행**에 있어야 한다. 산문의 이력 문장(`SILLOK_BASE 는 뺐다`)이 면죄부가 되면 안 된다(리뷰 실측).
-# 한계: 결정 요약 표의 칸도 표 행이다(`SILLOK_EVIDENCE_STRICT` 는 D74 행에만 있다). 그 칸에 "뺐다" 를 적으면 통과한다 —
-# 표 행은 결정이므로 그 문장을 쓰는 사람은 이름을 이미 의식한 것이다. 산문 개정 한 줄이 우연히 덮는 길만 막는다.
-# `src/` 가 읽는 이름은 `config.py` 하나가 읽고 tests/test_config.py 가 D16 의 여섯으로 잠근다.
+#   2. 스크립트(`.mjs`)가 읽는 환경변수 — 접두와 무관하게. `SMOKE_BASE` 로 이름만 바꾸면 1 은 못 본다(리뷰 실측).
+#   3. `src/` 의 파이썬은 `config.py` 만 환경을 읽는다 — 다른 모듈의 `os.getenv` 는 D16 표를 비켜 간다(리뷰 실측).
+#
+# "문서에 있다" 는 ADR 의 **환경변수 표**(머리가 `| 이름 | 기본값 |`)의 첫 칸이거나, 표 행 안의 `이름=값` 꼴이다.
+# 어디든 나오기만 하면 세던 처음 판은 산문의 이력 문장(`SILLOK_BASE 는 뺐다`), 버린 안의 표(D67 의
+# `SILLOK_ALLOWED_HOSTS`), 에러 코드 표(`NOT_FOUND`)를 다 문서로 셌다 (리뷰 1·2차 실측).
+# 남은 한계: 표 행의 `이름=값` 꼴은 어느 표든 센다 — `SILLOK_EVIDENCE_STRICT=1` 이 D74 결정 행에만 있어서다.
 
 _NAME = re.compile(r"\bSILLOK_[A-Z0-9_]*[A-Z0-9]\b")
-_ENV_NAME = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
-# `process` 를 만지는 모든 꼴. 아래 넷 밖의 꼴은 이름을 알 수 없으므로 멈춘다.
-_PROCESS = re.compile(
-    r"process\.env\b|process\s*\[|from\s+['\"](?:node:)?process['\"]|require\(\s*['\"](?:node:)?process['\"]\s*\)"
-)
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+_ENV_TABLE_HEAD = re.compile(r"\|\s*이름\s*\|\s*기본값\s*\|")
 
 
-def adr_table_names(adr_text: str) -> set[str]:
-    """ADR 의 표 행(`|` 로 시작하는 줄)에 적힌 환경변수 꼴의 이름."""
-    return {
-        name
-        for line in adr_text.splitlines()
-        if line.lstrip().startswith("|")
-        for name in _ENV_NAME.findall(line)
-    }
+def documented_env_names(adr_text: str) -> set[str]:
+    """ADR 이 환경변수로 적은 이름 — 환경변수 표의 첫 칸, 그리고 표 행 안의 `` `이름=값` ``."""
+    names: set[str] = set()
+    in_env_table = False
+    for line in adr_text.splitlines():
+        row = line.strip()
+        if not row.startswith("|"):
+            in_env_table = False
+            continue
+        if _ENV_TABLE_HEAD.match(row):
+            in_env_table = True
+            continue
+        first = re.match(r"\|\s*`([^`]+)`\s*\|", row)
+        if in_env_table and first and _ENV_NAME.fullmatch(first.group(1)):
+            names.add(first.group(1))
+        names |= {n for n in re.findall(r"`([A-Z][A-Z0-9_]*)=", row) if _ENV_NAME.fullmatch(n)}
+    return names
 
 
 def script_env_reads(text: str) -> set[str]:
-    """`.mjs` 가 읽는 환경변수 이름. 아는 꼴은 넷이다.
+    """`.mjs` 가 읽는 환경변수 이름. **`process` 가 나오는 모든 자리**를 본다.
 
-    `...process.env`(자식에게 통째로 넘김 — 이름을 읽지 않는다) · `process.env.NAME` ·
-    `process.env['NAME']` · `process.env[상수]`(같은 파일의 `const 상수 = 'NAME'`). 그 밖은 멈춘다 —
-    `process['env']`·`from 'process'`·구조 분해는 이름을 감춘다.
+    아는 꼴: `process.<env 아닌 속성>`(환경이 아니다) · `process.env.NAME` · `process.env['NAME']` ·
+    `process.env[상수]`(같은 파일의 `const 상수 = 'NAME'`) · `...process.env`(자식에게 통째로 넘김 — 뒤에 `.`·`[` 가
+    오면 펼침이 아니라 읽기다). 그 밖은 멈춘다 — `process['env']`·`process?.env`·`process .env`·
+    `const { env } = process`·`import('node:process')`·`globalThis['process']`·구조 분해는 이름을 감춘다(리뷰 2차 실측).
+    산문 주석의 `process` 도 멈춘다 — 지금 스크립트에는 하나도 없고, 생기면 그 자리에서 고쳐 쓴다.
     """
     constants = dict(re.findall(r"\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*['\"]([A-Z][A-Z0-9_]*)['\"]", text))
     names: set[str] = set()
-    for match in _PROCESS.finditer(text):
-        if match.group(0) != "process.env":
-            raise ValueError(f"process 를 모르는 꼴로 쓴다: {match.group(0)!r}")
-        if text[max(0, match.start() - 3) : match.start()] == "...":
-            continue
+    for match in re.finditer(r"(?<![\w$])process\b", text):
         after = text[match.end() :]
-        if found := re.match(r"\.([A-Za-z_$][\w$]*)", after):
+        if not after.startswith(".env"):
+            if re.match(r"\.(?!env\b)[A-Za-z_$][\w$]*", after):
+                continue  # process.exit·argv·platform … — 환경이 아니다
+            raise ValueError(f"process 를 모르는 꼴로 쓴다: {text[match.start() : match.end() + 20]!r}")
+        if re.match(r"\.env[\w$]", after):
+            raise ValueError(f"process 를 모르는 꼴로 쓴다: {text[match.start() : match.end() + 20]!r}")
+        rest = after[len(".env") :]
+        if found := re.match(r"\.([A-Za-z_$][\w$]*)", rest):
             names.add(found.group(1))
-        elif found := re.match(r"\[\s*['\"]([^'\"]+)['\"]\s*\]", after):
+        elif found := re.match(r"\[\s*['\"]([^'\"]+)['\"]\s*\]", rest):
             names.add(found.group(1))
-        elif (found := re.match(r"\[\s*([A-Za-z_$][\w$]*)\s*\]", after)) and found.group(1) in constants:
+        elif (found := re.match(r"\[\s*([A-Za-z_$][\w$]*)\s*\]", rest)) and found.group(1) in constants:
             names.add(constants[found.group(1)])
+        elif text[max(0, match.start() - 3) : match.start()] == "..." and not re.match(r"\s*[.\[?]", rest):
+            continue  # 펼침 — 이름을 읽지 않는다
         else:
-            raise ValueError(f"process.env 를 모르는 꼴로 읽는다: {after[:30]!r}")
+            raise ValueError(f"process.env 를 모르는 꼴로 읽는다: {text[match.start() : match.end() + 30]!r}")
     return names
+
+
+_PY_ENV = {"environ", "environb", "getenv", "getenvb"}
+
+
+def python_env_uses(source: str) -> list[int]:
+    """파이썬 소스가 환경을 읽는 자리(줄 번호). 주석·문자열은 보지 않는다 — 구문 나무로 센다."""
+    lines: list[int] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr in _PY_ENV:
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Name) and node.id in _PY_ENV:
+            lines.append(node.lineno)
+        elif isinstance(node, ast.ImportFrom) and any(a.name in _PY_ENV for a in node.names):
+            lines.append(node.lineno)
+    return sorted(set(lines))
 
 
 def operational_files(tracked: list[str]) -> list[str]:
@@ -331,20 +368,39 @@ def test_operational_files_leave_out_docs_and_tests():
     assert _NAME.findall("SILLOK_EVIDENCE_' + 'STRICT · SILLOK_BASE || x") == ["SILLOK_BASE"]
 
 
-def test_only_table_rows_name_a_variable():
-    adr = "| `SILLOK_PORT` | `8080` | bind 포트 |\n산문의 `SILLOK_BASE` 는 뺐다.\n  | D74 | `SILLOK_EVIDENCE_STRICT=1` |\n"
-    assert adr_table_names(adr) == {"SILLOK_PORT", "SILLOK_EVIDENCE_STRICT"}
+SAMPLE_ADR = """\
+| 이름 | 기본값 | 역할 |
+|---|---|---|
+| `SILLOK_PORT` | `8080` | bind 포트. `OTHER_NAME` 은 칸 안이라 세지 않는다 |
+
+| 코드 | HTTP |
+|---|---|
+| `NOT_FOUND` | 404 |
+
+| A | B | 버린 이유 |
+|---|---|---|
+| 새 변수 `SILLOK_ALLOWED_HOSTS` | 토큰 | 늘 켜진 목록 |
+| D74 | A | CI 는 `SILLOK_EVIDENCE_STRICT=1` 을 준다 |
+
+산문의 `SILLOK_BASE` 는 뺐다. `PROSE_NAME=1` 도 표 밖이다.
+"""
 
 
-def test_script_env_reads_knows_four_shapes():
+def test_documented_env_names_are_the_env_table_and_assignments_in_rows():
+    assert documented_env_names(SAMPLE_ADR) == {"SILLOK_PORT", "SILLOK_EVIDENCE_STRICT"}
+
+
+def test_script_env_reads_knows_its_shapes():
     text = (
         "const STRICT = 'SILLOK_EVIDENCE_STRICT'\n"
         "const a = process.env.SILLOK_BEARER_TOKEN\n"
         "const b = process.env['SMOKE_BASE']\n"
         "const c = process.env[STRICT] === '1'\n"
         "spawn(x, { env: { ...process.env, LC_ALL: 'C' } })\n"
+        "const d = [...process.env.SPREAD_READ]\n"
+        "if (process.platform === 'win32') process.exit(1)\n"
     )
-    assert script_env_reads(text) == {"SILLOK_BEARER_TOKEN", "SMOKE_BASE", "SILLOK_EVIDENCE_STRICT"}
+    assert script_env_reads(text) == {"SILLOK_BEARER_TOKEN", "SMOKE_BASE", "SILLOK_EVIDENCE_STRICT", "SPREAD_READ"}
 
 
 @pytest.mark.parametrize(
@@ -356,11 +412,31 @@ def test_script_env_reads_knows_four_shapes():
         "const p = require('process')",
         "const { SMOKE_BASE } = process.env",
         "const name = pick()\nconst v = process.env[name]",
+        "const { env } = process",
+        "const { env: e } = process",
+        "const v = process?.env?.X",
+        "const m = await import('node:process')",
+        "const v = globalThis['process'].env.X",
+        "const v = process .env.X",
+        "const v = process.environment",
+        "const v = [...process.env?.X]",  # 펼침 뒤의 `?.` 는 펼침이 아니라 감춘 읽기다 (주입 S15 가 초록이었다)
     ],
 )
 def test_script_env_reads_stops_on_a_shape_it_cannot_name(text):
     with pytest.raises(ValueError, match="모르는 꼴"):
         script_env_reads(text)
+
+
+def test_python_env_uses_reads_the_syntax_tree_not_the_text():
+    source = (
+        "import os\n"
+        "# os.environ 은 주석이다\n"
+        "x = 'os.getenv'\n"
+        "a = os.environ.get('A')\n"
+        "b = os.getenv('B')\n"
+        "from os import environ\n"
+    )
+    assert python_env_uses(source) == [4, 5, 6]
 
 
 def _operational_texts() -> dict[str, str]:
@@ -382,16 +458,26 @@ def _operational_texts() -> dict[str, str]:
 
 
 @needs_repo_docs
-def test_every_environment_name_the_code_uses_is_in_an_adr_table():
+def test_every_environment_name_the_code_uses_is_documented_in_the_adr():
     texts = _operational_texts()
-    documented = adr_table_names(ADR.read_text(encoding="utf-8"))
+    documented = documented_env_names(ADR.read_text(encoding="utf-8"))
+    assert "SILLOK_PORT" in documented, "D16 표도 못 읽었다 — 표 머리가 바뀌었으면 이 검사가 공허하다"
 
     sillok = {name: rel for rel, text in texts.items() for name in _NAME.findall(text)}
     assert "SILLOK_PORT" in sillok, "D16 의 이름도 못 찾았다 — 목록이 비었으면 이 검사가 공허하다"
-    assert {n: r for n, r in sillok.items() if n not in documented} == {}, "ADR 표에 없는 SILLOK_* 이름"
+    assert {n: r for n, r in sillok.items() if n not in documented} == {}, "ADR 에 없는 SILLOK_* 이름"
 
     reads = {name: rel for rel, text in texts.items() if rel.endswith(".mjs") for name in script_env_reads(text)}
     assert "SILLOK_BEARER_TOKEN" in reads, "스모크가 읽는 토큰도 못 찾았다 — 이 검사가 공허하다"
-    assert {n: r for n, r in reads.items() if n not in documented} == {}, "ADR 표에 없는 환경변수를 스크립트가 읽는다"
+    assert {n: r for n, r in reads.items() if n not in documented} == {}, "ADR 에 없는 환경변수를 스크립트가 읽는다"
 
 
+def test_only_config_reads_the_environment_in_src():
+    """D16 표의 이름은 `config.load` 하나가 읽는다(tests/test_config.py 가 그 여섯을 잠근다). 다른 모듈이 환경을 읽으면
+    그 이름은 표를 비켜 간다 — `search.py` 에 `os.getenv` 를 넣어도 초록이던 길이다 (2026-12-09 리뷰 실측)."""
+    uses = {
+        path.name: python_env_uses(path.read_text(encoding="utf-8"))
+        for path in sorted(SRC.glob("*.py"))
+    }
+    assert uses.get("config.py"), "config.py 가 환경을 읽는 자리도 못 찾았다 — 이 검사가 공허하다"
+    assert {name: lines for name, lines in uses.items() if lines and name != "config.py"} == {}

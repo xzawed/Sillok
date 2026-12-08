@@ -2,8 +2,7 @@
 scripts/*.mjs text eol=lf
 
 # 컨테이너 안으로 들어가거나 컨테이너가 읽는 것도 LF 로 고정한다.
-# Windows 에서 CRLF 로 체크아웃되면 리눅스 쪽에서 조용히 깨진다 —
-# 3단계에서 api 이미지와 엔트리포인트가 붙으면 시뱅이 첫 희생자가 된다.
+# Windows 에서 CRLF 로 체크아웃되면 리눅스 쪽에서 조용히 깨진다.
 *.py            text eol=lf
 *.sql           text eol=lf
 *.yml           text eol=lf

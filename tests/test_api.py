@@ -398,19 +398,42 @@ def test_every_connect_passes_the_one_timeout(monkeypatch, site):
     assert seen.get("connect_timeout") == 7
 
 
-def test_the_timeout_argument_beats_the_one_in_the_dsn():
-    """D16 이 적은 앞섬이다 — 인자가 DSN 의 값을 덮는다. psycopg 가 이것을 바꾸면 문장이 거짓이 된다.
+def test_the_timeout_argument_beats_the_dsn_and_pgconnect_timeout(monkeypatch):
+    """D16 이 적은 앞섬이다 — 인자가 DSN 의 값과 `PGCONNECT_TIMEOUT` 을 둘 다 덮는다.
 
-    `PGCONNECT_TIMEOUT` 에 대한 앞섬은 libpq 의 것이라 여기서 재지 않는다 — D16 이 날짜를 붙여 적은 실측이다.
+    타임아웃을 집행하는 것은 libpq 가 아니라 psycopg 다(`timeout_from_conninfo`, 리뷰 2차 실측) —
+    그 함수가 인자를 먼저, 환경을 나중에 본다. psycopg 가 이것을 바꾸면 D16 의 문장이 거짓이 된다.
     """
-    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo, timeout_from_conninfo
 
     from sillok import migrations
 
     ours = migrations.CONNECT_TIMEOUT_SECONDS
-    for dsn in ("postgresql://u@h/d?connect_timeout=2", "host=h dbname=d connect_timeout=2"):
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "2")
+    # 대조: 인자가 없으면 환경이 읽힌다 — 이것이 2 가 아니면 아래 비교가 공허하다.
+    assert timeout_from_conninfo(conninfo_to_dict("host=h dbname=d")) == 2
+    for dsn in ("postgresql://u@h/d?connect_timeout=2", "host=h dbname=d connect_timeout=2", "host=h dbname=d"):
         merged = conninfo_to_dict(make_conninfo(dsn, connect_timeout=ours))
         assert merged["connect_timeout"] == str(ours)
+        assert timeout_from_conninfo(merged) == ours
+
+
+def test_get_path_and_query_integers_widen_as_d42_says(monkeypatch):
+    """D42 2 항의 GET 문장이다 — FastAPI 가 경로·질의의 `5.0` 을 정수 `5` 로 넓히고 `true` 는 거절한다.
+
+    프레임워크의 동작을 현재형으로 적었으므로 올리면 거짓이 될 수 있다 — MCP 쪽을 tests/test_mcp.py 가 재는 것과 같은 이유다.
+    """
+    seen = []
+    monkeypatch.setattr(service, "get_event", lambda dsn, event_id, project: seen.append(event_id) or {"id": 1})
+    monkeypatch.setattr(service, "get_file", lambda dsn, project, path, offset, ws: seen.append(offset) or {})
+    client = _client()
+    for url in ("/v1/events/5.0?project=t_api", "/v1/files?project=t_api&path=a.md&offset=5.0"):
+        assert client.get(url).status_code == 200, url
+    assert [(type(v), v) for v in seen] == [(int, 5), (int, 5)]
+    for url in ("/v1/events/true?project=t_api", "/v1/files?project=t_api&path=a.md&offset=true"):
+        r = client.get(url)
+        assert (r.status_code, r.json()["error"]["code"]) == (422, "VALIDATION"), url
+    assert len(seen) == 2  # 거절된 둘은 Service 에 닿지 않았다
 
 
 @pytest.mark.parametrize(

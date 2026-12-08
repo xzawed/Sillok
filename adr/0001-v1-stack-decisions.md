@@ -92,11 +92,13 @@ Docker 클라이언트 설정(`~/.docker/config.json` 의 `proxies`)도 `environ
 `api` 에 넣는다 (2026-09-27 실측).
 코드에서 막지 않는다 — 프록시·CA 가 필요한 망을 깬다.
 
-→ **2026-12-09** (감사 F014): **DB 연결은 주소마다 정해진 시간 안에 포기한다. 그 시간은 이 표 밖이고 환경변수로 바꾸지 못한다.**
+→ **2026-12-09** (감사 F014): **DB 연결은 시도마다 정해진 시간 안에 포기한다. 그 시간은 이 표 밖이고 환경변수로 바꾸지 못한다.**
 원천은 상수 `migrations.CONNECT_TIMEOUT_SECONDS` 하나이고 러너(D17)와 Service 의 연결이 같이 쓴다 — 수는 거기에만 둔다.
 인자로 넘기므로 DSN 의 `connect_timeout` 과 `PG*` 의 `PGCONNECT_TIMEOUT` 보다 앞선다 — 둘 다 `2` 로 주고
 닿지 않는 주소에 붙여도 그 상수만큼 기다렸다 (2026-12-09 실측). 두지 않으면 죽은 호스트 하나가 요청 하나를 130초 잡았다.
-그 시간은 **주소 하나**의 것이다 — DSN 에 호스트를 여럿 적으면 libpq 가 주소마다 다시 걸어, 닿지 않는 셋이면 그 세 배를 기다렸다 (같은 날 실측).
+그 시간은 **연결 시도 하나**의 것이다 — 타임아웃을 집행하는 것은 libpq 가 아니라 psycopg 이고, psycopg 는 DSN 의
+호스트마다, 이름이면 풀린 주소마다 시도를 따로 세운다. 닿지 않는 호스트 셋이면 그 세 배를 기다렸고
+`localhost` 하나도 `::1`·`127.0.0.1` 두 시도다 (같은 날 리뷰 실측). 앞섬은 `tests/test_api.py` 가 psycopg 의 함수로 잰다.
 
 Compose의 `db`는 앱 변수가 아니라 이미지 계약인 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`를 쓴다.
 `api`는 `DATABASE_URL`을 `@db:5432`로, `SILLOK_HOST`를 `0.0.0.0`으로 덮는다 — 그래야 호스트의 `127.0.0.1:8080`에 닿는다.
@@ -185,11 +187,14 @@ sillok mcp
 
 → **2026-12-09** (감사 F015·F017): **위 블록이 명령과 플래그의 전부다.** `migrate`·`mcp` 두 줄을 더했다 — 둘 다 인자가 없다.
 러너에 있던 `--migrations-dir` 은 이 블록 밖의 발명이라 뺐다. 블록과 파서는 `tests/test_documented_surface.py` 가 대조한다.
-**기본값은 플래그가 없을 때의 것이다.** `--port 0`·`--host ''`·`ingest --workspace ''` 가 조용히
-`SILLOK_PORT`·`SILLOK_HOST`·`SILLOK_WORKSPACE` 로 바뀌던 것을 고쳐 거절한다 —
-포트의 정수·범위 판정은 `SILLOK_PORT` 와 같은 함수(`config.parse_port`)이고 호스트·작업 나무는 비어 있으면 안 된다.
-빈 값만은 둘이 다르다 — 위 세 환경변수의 빈 값은 없는 것이고(`.env` 의 빈 줄) 플래그의 빈 값은 준 값이라 거절한다.
-거절은 인자 오류(종료 코드 2)이고 DB 에 닿기 전이다.
+**`serve` 의 기본값은 플래그가 없을 때의 것이다.** `--port 0`·`--host ''` 가 조용히 `SILLOK_PORT`·`SILLOK_HOST` 로
+바뀌던 것을 고쳐 거절한다 — 포트의 정수·범위 판정은 `SILLOK_PORT` 와 같은 함수(`config.parse_port`)이고,
+호스트는 비거나 공백뿐이면 안 된다. 거절은 인자 오류(종료 코드 2)이고 DB 에 닿기 전이다.
+환경변수 쪽은 `config.load` 의 규칙이라 `SILLOK_HOST`·`SILLOK_PORT` 의 빈 값은 없는 것으로 읽는다 — 플래그와 다르다.
+`ingest --workspace` 는 CLI 가 따로 판정하지 않는다 — HTTP 본문의 `workspace` 와 같은 `service.resolve_workspace` 를
+탄다(D20). 그 함수는 빈 값을 없는 것으로 읽는다. D37 때문에 받을 수 있는 나무가 `SILLOK_WORKSPACE` 하나뿐이라
+빈 값과 생략의 결과가 같다. CLI 만 따로 막았더니 두 얼굴이 갈라졌다(리뷰 실측).
+약어(`--proj`·`--po`)는 받지 않는다 — 블록에 적힌 철자만이 표면이다.
 
 **불변식의 정확한 뜻:** DB의 유일한 문은 *Service 함수*지 HTTP가 아니다.
 `MCP와 사람용 UI는 HTTP만 호출한다`는 규칙은 그 둘에 대한 것이고, CLI는 둘 중 어느 쪽도 아니다.
@@ -2048,9 +2053,10 @@ CREATE INDEX IF NOT EXISTS kb_events_tsv ON kb_events USING gin (tsv);
 
 - **DDL 정본은 [data-model.md](../docs/data-model.md) 다. 거기를 먼저 고친다**(D30 선례).
   `002` 는 주석 외에 고치지 않는다 — 이미 테이블이 있는 DB 에서는 조용히 무시된다.
-  `003` 이 같은 이유로 남긴 주석과 짝을 맞춰 `004` 에도 컬럼 순서에 대한 사실을 적는다.
+  `003` 이 같은 이유로 남긴 주석과 짝을 맞춰 `004` 에도 ~~**정본 DDL 과 실제 컬럼 순서가 갈라진다**~~는 사실을 적는다.
   → **2026-12-09** (감사 F065): `kb_events` 는 **갈라지지 않는다** — 정본 DDL 도 `tsv` 가 마지막 컬럼이라
   `ALTER` 가 끝에 붙인 순서와 같다(파서 실측). 갈라지는 것은 `003` 의 `kb_ingest_runs.files_deleted` 다.
+  어느 표가 갈라지는지는 `tests/test_schema_contract.py` 가 잰다.
 - **백필 코드가 없다.** 생성 컬럼이라 `ALTER` 가 기존 행을 전부 채운다(실측).
   Q7의 함정이 이 경로에는 생기지 않는데, 값의 출처가 **행 자신**이고 외부 API 가 아니기 때문이다.
   `save_event` 는 이 컬럼을 쓰지 않는다 — `GENERATED ALWAYS` 는 쓸 수 없다.

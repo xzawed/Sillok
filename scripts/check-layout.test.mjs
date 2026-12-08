@@ -1507,6 +1507,13 @@ const CASES = [
     expect: 'pass',
     mutate: write('tests/_probe_note.py', '# 이름만이면 `up` 이 커밋된 설정으로 돈다 · 그 사이 커밋된 동시 ingest' + NL),
   },
+  {
+    // 검사 11·8b 의 대상은 확장자만이 아니다 — 점 파일의 주석도 사실을 말한다 (리뷰 2차: `.gitattributes` 가 빠져 있었다).
+    id: '110 .gitattributes 주석의 지시어도 운다',
+    expect: 'fail',
+    mentions: ['.gitattributes : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('.gitattributes', '# 이 PR 이 LF 를 고정한다' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**

@@ -437,6 +437,17 @@ def test_the_canonical_ddl_is_what_the_migrations_build():
 
 
 @needs_repo_docs
+def test_column_order_diverges_only_where_the_migrations_say_it_does():
+    """위 대조는 순서를 보지 않는다. 순서에 대한 사실은 주석이 적는다 — `003` 은 갈라진다고(`files_deleted`),
+    `004` 는 `kb_events` 가 갈라지지 않는다고 (감사 F065). 그 둘을 여기서 잰다 — 처음 판의 `004` 주석은
+    `003` 을 베껴 거꾸로 적었는데 잡는 검사가 없었다 (2026-12-09 리뷰 실측)."""
+    canonical = parse_schema(canonical_sql()).tables
+    built = parse_schema(migration_sql()).tables
+    diverged = {name for name in canonical if list(canonical[name]["columns"]) != list(built[name]["columns"])}
+    assert diverged == {"kb_ingest_runs"}
+
+
+@needs_repo_docs
 def test_the_canonical_extensions_are_what_the_migrations_build():
     """정본의 `CREATE EXTENSION` == 마이그레이션의 것. 확장 하나가 빠지면 연산자·타입이 통째로 없다."""
     canonical = parse_schema(canonical_sql()).extensions

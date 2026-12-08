@@ -342,6 +342,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 `POST /v1/ingest`
 
 요청은 CLI 인자와 같다 — `project` 필수, `workspace` 선택. **변경 파일 목록을 받지 않는다** (D30).
+`workspace` 가 빈 문자열이면 없는 것으로 읽는다 — CLI 의 `--workspace ''` 도 같은 함수(`service.resolve_workspace`)를 탄다 (D19·D37).
 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지 구분되지 않아 삭제 판정이 성립하지 않는다.
 
 ```json
@@ -458,7 +459,7 @@ SDK가 도구를 부르기 전에 거절하고, 결과는 `isError` 이며 본�
 HTTP 얼굴의 POST 본문에서는 같은 글자가 `VALIDATION` 이다 — 정수 자리의 bool 도 Service가 거절한다.
 GET 의 경로·질의 값은 FastAPI 가 먼저 읽어 `5.0` 을 `5` 로 넓히고 `true` 는 거절한다 (D42).
 전송 계층의 일이며, HTTP 얼굴에서 FastAPI가 `offset=x`를 먼저 거절하는 것과
-같은 자리다 — 다른 점은 그쪽은 D21이 봉투로 덮고 이쪽은 덮지 못한다는 것뿐이다.
+같은 자리다 — 그쪽은 D21이 봉투로 덮고 이쪽은 덮지 못한다.
 
 ### 결과 (D44)
 

@@ -209,7 +209,8 @@ _SEEN = {
 def test_the_sdk_widens_what_d42_lists_before_the_service_sees_it(
     monkeypatch, client, tool, arguments, seen
 ):
-    """HTTP 얼굴의 Service 는 같은 글자를 `VALIDATION` 으로 거절한다 — 정수 자리의 bool 도 (bool 가드).
+    """HTTP 얼굴은 같은 글자를 `VALIDATION` 으로 거절한다 — POST 본문은 Service 가(정수 자리의 bool 도, bool 가드),
+    `get_event` 의 경로 값 `true` 는 FastAPI 가 먼저 (tests/test_api.py 가 GET 쪽을 잰다).
 
     **값과 형을 함께 본다.** `True == 1` 이라 값만 보면 넓히지 않고 그대로 넘겨도 초록이다.
     """
