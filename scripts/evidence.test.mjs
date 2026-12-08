@@ -4,6 +4,8 @@
 // 왜 있나: 그 판정은 둘이다 — DB 검사가 skip 사유를 남겼는데 PASS 로 적히는 것(Q26)과, 단계가 SKIP 줄을 찍고도
 // 요약이 그것을 지우는 것(감사 F113). 둘 다 **조용해지는** 실패라 통과 출력으로는 살아 있는지 알 수 없다.
 // 2026-12-08 까지 어느 쪽에도 커밋된 주입이 없었다. 판정은 `evidence-lib.mjs` 에 있고 여기서 때린다.
+// 셋째는 CI 의 엄격 모드다 (D74) — CI 에서는 SKIP 줄 하나가 그 단계를 내린다.
+// 그리고 CI 가 이 증거를 **그대로** 부르는지 워크플로를 읽어 본다 (D74). 판정을 삼키는 워크플로는 초록인 채 아무것도 증명하지 않는다.
 //
 // 메타: 판정을 끈 사본을 임포트해 같은 주입이 **통과하는지** 본다. 통과하지 않으면 그 케이스는
 // 다른 이유로 붉었던 것이다 (check-layout.test.mjs 의 META 와 같은 이유).
@@ -19,20 +21,32 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SOURCE = resolve(HERE, 'evidence-lib.mjs')
 
 const lib = await import(pathToFileURL(SOURCE).href)
-const { judge, DB_SKIP_REASON } = lib
+const { judge, DB_SKIP_REASON, STRICT_ENV } = lib
 
 const HARNESS = '게이트 자체 (고장 주입)'
 const step = (name, ok, line, out, extra = {}) => ({ step: { name, ...extra }, ok, line, out })
 const dbStep = (name, ok, line, out) => step(name, ok, line, out, { db: true })
 
+// 여러 케이스가 같이 쓰는 결과들.
+const CLEAN = () => [
+  step(HARNESS, true, '고장 주입 3종 + 메타 1종 전부 기대와 일치', 'OK   00\n\n고장 주입 3종 + 메타 1종 전부 기대와 일치\n'),
+  dbStep('DB 포함 테스트 (D22)', true, '9 passed', '.........\n9 passed\n'),
+]
+const SKIP_CARRIED = () => [
+  step(
+    HARNESS, true,
+    '고장 주입 3종 중 2종 + 메타 1종 기대와 일치 — SKIP 1종 (51): 이 머신에서 주입할 수 없어 돌지 않았다',
+    'SKIP 51 링크\n\n고장 주입 3종 중 2종 + 메타 1종 기대와 일치 — SKIP 1종 (51): 이 머신에서 주입할 수 없어 돌지 않았다\n'
+  ),
+]
+const PYTEST_SKIPPED = () => [dbStep('DB 포함 테스트 (D22)', true, '9 passed, 1 skipped', 'SKIPPED [1] tests/x.py:3: 이 DB 의 기본 정렬이 C\n9 passed, 1 skipped\n')]
+
 // 기대: 판정 뒤 `ok` 와, 내려갔다면 `line` 에 실려야 할 표식.
+// `strict` 는 엄격 모드(D74)다. **케이스는 모드를 늘 명시해서 넘긴다** — 이 파일도 CI 에서는 그 환경 변수가 켜진 채 돈다.
 const CASES = [
   {
     id: '00 대조군 — 깨끗한 결과는 그대로 PASS',
-    results: () => [
-      step(HARNESS, true, '고장 주입 3종 + 메타 1종 전부 기대와 일치', 'OK   00\n\n고장 주입 3종 + 메타 1종 전부 기대와 일치\n'),
-      dbStep('DB 포함 테스트 (D22)', true, '9 passed', '.........\n9 passed\n'),
-    ],
+    results: CLEAN,
     expect: [true, true],
   },
   {
@@ -45,19 +59,13 @@ const CASES = [
   },
   {
     id: '02 요약이 SKIP 을 실으면 PASS',
-    results: () => [
-      step(
-        HARNESS, true,
-        '고장 주입 3종 중 2종 + 메타 1종 기대와 일치 — SKIP 1종 (51): 이 머신에서 주입할 수 없어 돌지 않았다',
-        'SKIP 51 링크\n\n고장 주입 3종 중 2종 + 메타 1종 기대와 일치 — SKIP 1종 (51): 이 머신에서 주입할 수 없어 돌지 않았다\n'
-      ),
-    ],
+    results: SKIP_CARRIED,
     expect: [true],
   },
   {
     // pytest `-rs` 의 사유 줄은 `SKIPPED [n] …` 이다. 그것까지 SKIP 줄로 보면 DB 단계가 늘 붉다.
     id: '03 pytest 의 SKIPPED 줄은 SKIP 줄이 아니다',
-    results: () => [dbStep('DB 포함 테스트 (D22)', true, '9 passed, 1 skipped', 'SKIPPED [1] tests/x.py:3: 이 DB 의 기본 정렬이 C\n9 passed, 1 skipped\n')],
+    results: PYTEST_SKIPPED,
     expect: [true],
   },
   {
@@ -91,19 +99,45 @@ const CASES = [
     results: () => [step(HARNESS, false, '불일치 1건', 'BAD  94\n\n불일치 1건\n')],
     expect: [false],
   },
+  {
+    // CI 는 손(Windows)이 못 돌리는 케이스를 돌리려고 있다. 거기서도 건너뛰면 그 케이스는 어디서도 돌지 않는다 (D74).
+    id: '09 엄격 모드에서는 요약이 SKIP 을 실어도 FAIL (D74)',
+    strict: true,
+    results: SKIP_CARRIED,
+    expect: [false],
+    mark: 'D74',
+  },
+  {
+    id: '10 엄격 모드라도 SKIP 줄이 없으면 PASS',
+    strict: true,
+    results: CLEAN,
+    expect: [true, true],
+  },
+  {
+    // CI 의 DB 단계는 `-rs` 로 사유 줄을 찍는다. 그것을 SKIP 줄로 보면 CI 가 늘 붉다.
+    id: '11 엄격 모드라도 pytest 의 SKIPPED 줄은 SKIP 줄이 아니다',
+    strict: true,
+    results: PYTEST_SKIPPED,
+    expect: [true],
+  },
 ]
 
 // 판정을 하나씩 끈 사본. 치환이 빗나가면 사본이 원본과 같아 메타가 공허해진다 — 그 자체를 실패로 본다.
 const META = [
   {
     id: 'M1 F113 판정을 끄면 01 이 통과한다',
-    disable: (s) => s.replace("/^[ \\t]*SKIP\\b/m.test(r.out || '')", 'false'),
+    disable: (s) => s.replace('&& !/SKIP\\s*\\d/.test(r.line)) {', '&& false) {'),
     case: '01',
   },
   {
     id: 'M2 Q26 판정을 끄면 06 이 통과한다',
     disable: (s) => s.replace('.includes(DB_SKIP_REASON)) {', ".includes('\\u0000꺼짐')) {"),
     case: '06',
+  },
+  {
+    id: 'M9 엄격 판정을 끄면 09 가 통과한다',
+    disable: (s) => s.replace('if (strict) {', 'if (false) {'),
+    case: '09',
   },
 ]
 
@@ -126,7 +160,7 @@ const report = (kind, ok, label, detail = '') => {
   console.log(`${ok ? 'OK  ' : 'BAD '} ${label}${detail}`)
 }
 const check = (judgeFn, c) => {
-  const results = judgeFn(c.results())
+  const results = judgeFn(c.results(), c.strict === true)
   const got = results.map((r) => r.ok)
   let ok = JSON.stringify(got) === JSON.stringify(c.expect)
   if (ok && c.mark) ok = results.some((r) => !r.ok && r.line.includes(c.mark))
@@ -137,6 +171,22 @@ for (const c of CASES) {
   const { ok, got } = check(judge, c)
   report('판정', ok, c.id, `  기대=${JSON.stringify(c.expect)} 실제=${JSON.stringify(got)}`)
 }
+// 엄격 모드의 기본값은 환경 변수다 — evidence.mjs 는 인자를 넘기지 않는다. 손에서는 꺼져 있고 워크플로가 켠다 (D74).
+// `1` 일 때만 켜진다. 기본값이 그 변수를 읽지 않으면 CI 는 켰다고 적고 끈 채로 돈다 — 초록이라 조용하다.
+const envDefault = (judgeFn) => {
+  const saved = process.env[STRICT_ENV]
+  const set = (v) => (v === undefined ? delete process.env[STRICT_ENV] : (process.env[STRICT_ENV] = v))
+  try {
+    const passes = (v) => {
+      set(v)
+      return judgeFn(SKIP_CARRIED()).every((r) => r.ok)
+    }
+    return passes('1') === false && passes(undefined) === true && passes('0') === true
+  } finally {
+    set(saved)
+  }
+}
+report('판정', envDefault(judge), `E1 엄격 모드의 기본값은 ${STRICT_ENV}=1 이다`)
 
 // --- 구조: 판정이 기대는 바깥 사실 ---
 {
@@ -160,6 +210,54 @@ const DBCHECK = readFileSync(resolve(HERE, '..', 'tests', 'dbcheck.py'), 'utf8')
 const reasonMatches = (py, reason) => py.includes(`f"${reason}: `)
 report('구조', reasonMatches(DBCHECK, DB_SKIP_REASON), 'S3 tests/dbcheck.py 의 skip 사유가 DB_SKIP_REASON 으로 시작한다')
 
+// CI 는 이 증거를 **그대로** 불러야 한다 (D74). D56 이 CI 를 버린 이유는 목록이 두 벌로 갈라지는 것이었고,
+// 워크플로가 명령 하나만 부르면 그 이유가 성립하지 않는다. 아래 하나라도 어기면 CI 는 초록인 채 아무것도 증명하지 않거나
+// (명령을 더하거나 바꾸거나, 실패를 삼키거나, 건너뛰거나, 엄격 모드를 끄거나) 권한·공급망 쪽으로 넓어진다.
+// YAML 파서 없이 글자로 본다 — 주석은 지우고 본다. 주석에 금지어를 적어 이유를 설명할 수 있어야 한다.
+// 키는 줄 머리만이 아니라 **어디서든** 찾는다 — 따옴표 키(`'if':`)와 흐름 표기(`- {run: …}`)도 같은 키다.
+// 줄 머리만 보면 그 둘이 지나간다. 아래 메타에 합성 꼴로 잠근다 (8a 의 교훈: 넓힌 그물은 합성 꼴로 잠근다).
+const WORKFLOW_PATH = resolve(HERE, '..', '.github', 'workflows', 'evidence.yml')
+const EVIDENCE_COMMAND = 'node scripts/evidence.mjs'
+const readOrNull = (p) => {
+  try {
+    return readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+const keyValues = (src, name) =>
+  [...src.matchAll(new RegExp(`(?:^|[\\s{,])['"]?${name}['"]?[ \\t]*:(?:[ \\t]+|$)([^,}\\n]*)`, 'gm'))].map((m) => m[1].trim())
+function workflowProblems(text) {
+  if (text === null) return ['워크플로가 없다']
+  const src = text.replace(/\r\n/g, '\n').replace(/(^|[ \t])#.*$/gm, '$1')
+  const problems = []
+  const runs = keyValues(src, 'run')
+  if (runs.length !== 1 || runs[0] !== EVIDENCE_COMMAND) {
+    problems.push(`run: 이 \`${EVIDENCE_COMMAND}\` 하나가 아니다 — ${JSON.stringify(runs)}`)
+  }
+  const strict = keyValues(src, STRICT_ENV)
+  if (!strict.length || strict.some((v) => !/^(['"]?)1\1$/.test(v))) {
+    problems.push(`${STRICT_ENV} 가 '1' 하나로 켜져 있지 않다 — ${JSON.stringify(strict)}`)
+  }
+  if (/continue-on-error/.test(src)) problems.push('continue-on-error 가 있다 — 실패를 삼킨다')
+  if (keyValues(src, 'if').length) problems.push('if: 가 있다 — 작업이나 단계를 건너뛸 수 있다')
+  if (!/^permissions:[ \t]*\n[ \t]+contents:[ \t]*read[ \t]*$/m.test(src) || /:[ \t]*write\b|write-all|read-all/.test(src)) {
+    problems.push('권한이 contents: read 하나가 아니다')
+  }
+  if (!keyValues(src, 'pull_request').length || /pull_request_target/.test(src)) {
+    problems.push('트리거에 pull_request 가 없거나 pull_request_target 이 있다')
+  }
+  const uses = keyValues(src, 'uses').map((u) => u.replace(/^(['"])(.*)\1$/, '$2'))
+  const loose = uses.filter((u) => !/^[\w.-]+\/[\w.\/-]+@[0-9a-f]{40}$/.test(u))
+  if (!uses.length || loose.length) problems.push(`SHA 로 고정되지 않은 액션 — ${loose.join(', ') || '(액션이 하나도 없다)'}`)
+  return problems
+}
+const WORKFLOW = readOrNull(WORKFLOW_PATH)
+{
+  const problems = workflowProblems(WORKFLOW)
+  report('구조', !problems.length, 'S4 워크플로가 증거 명령 하나를 엄격 모드로, 삼키지 않고 부른다 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
+}
+
 // --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
 const original = readFileSync(SOURCE, 'utf8')
 const withCopy = async (text, fn) => {
@@ -180,7 +278,7 @@ for (const m of META) {
   }
   const ok = await withCopy(after, ({ judge: off }) => {
     const c = CASES.find((x) => x.id.startsWith(m.case + ' '))
-    return off(c.results()).every((r) => r.ok)
+    return off(c.results(), c.strict === true).every((r) => r.ok)
   })
   report('메타', ok, m.id, ok ? '' : '\n       판정을 껐는데도 내려간다 — 그 케이스는 다른 이유로 붉었다.')
 }
@@ -215,6 +313,39 @@ for (const [id, inject] of [
   // S3 의 반대 방향. 파이썬 쪽 사유의 글자를 바꾸면 S3 이 울어야 한다.
   const changed = DBCHECK.replace(`f"${DB_SKIP_REASON}: `, 'f"DB 에 붙을 수 없다: ')
   report('메타', changed !== DBCHECK && !reasonMatches(changed, DB_SKIP_REASON), 'M8 dbcheck 의 사유 글자를 바꾸면 S3 이 운다')
+}
+{
+  // E1 의 반대 방향. 기본값이 환경 변수를 읽지 않으면 E1 이 울어야 한다.
+  const after = original.replace(`strict = process.env[STRICT_ENV] === '1'`, 'strict = false')
+  const ok = after !== original && !(await withCopy(after, (copy) => envDefault(copy.judge)))
+  report('메타', ok, 'M10 엄격 모드의 기본값이 환경 변수를 읽지 않으면 E1 이 운다')
+}
+// S4 의 반대 방향. 워크플로를 하나씩 비틀면 S4 가 **그 이유로** 울어야 한다 — 셋째 칸은 문제 문장에 실려야 할 표식이다.
+// 원본은 문제가 0 이라(S4) 생긴 문제는 주입 탓이지만, 표식까지 봐야 엉뚱한 검사가 대신 운 것을 가린다.
+// `b` 가 붙은 것은 줄 머리가 아닌 꼴(따옴표 키·흐름 표기)이다. 마지막은 대조군이다 — 주석의 금지어는 문제가 아니다.
+const W = WORKFLOW ?? ''
+const RUN = `      - run: ${EVIDENCE_COMMAND}`
+const RUNS_ON = '    runs-on:'
+for (const [id, inject, mark] of [
+  ['M11 run: 에 `|| true` 를 붙이면 S4 가 운다', (t) => t.replace(RUN, `${RUN} || true`), 'run:'],
+  ['M12 run: 을 하나 더하면 S4 가 운다', (t) => t.replace(RUN, `${RUN}\n      - run: uv run pytest -q`), 'run:'],
+  ['M12b 흐름 표기로 run: 을 더해도 S4 가 운다', (t) => t.replace(RUN, `${RUN}\n      - {name: x, run: uv run pytest -q}`), 'run:'],
+  ['M13 엄격 모드를 끄면 S4 가 운다', (t) => t.replace(`${STRICT_ENV}: '1'`, `${STRICT_ENV}: '0'`), STRICT_ENV],
+  ['M14 단계에서 엄격 모드를 덮어쓰면 S4 가 운다', (t) => t.replace(RUN, `${RUN}\n        env:\n          ${STRICT_ENV}: ''`), STRICT_ENV],
+  ['M14b 흐름 표기로 덮어써도 S4 가 운다', (t) => t.replace(RUN, `${RUN}\n        env: {${STRICT_ENV}: '0'}`), STRICT_ENV],
+  ['M15 continue-on-error 를 더하면 S4 가 운다', (t) => t.replace(RUNS_ON, `    continue-on-error: true\n${RUNS_ON}`), 'continue-on-error'],
+  ['M16 if: 를 더하면 S4 가 운다', (t) => t.replace(RUNS_ON, `    if: github.event_name == 'push'\n${RUNS_ON}`), 'if:'],
+  ['M16b 따옴표 키 \'if\': 도 S4 가 운다', (t) => t.replace(RUNS_ON, `    'if': false\n${RUNS_ON}`), 'if:'],
+  ['M17 권한을 넓히면 S4 가 운다', (t) => t.replace('  contents: read', '  contents: write'), '권한'],
+  ['M18 액션을 태그로 고정하면 S4 가 운다', (t) => t.replace(/@[0-9a-f]{40}/, '@v7'), 'SHA'],
+  ['M18b 흐름 표기의 액션도 S4 가 본다', (t) => t.replace(RUN, `      - {uses: actions/cache@v4}\n${RUN}`), 'SHA'],
+  ['M19 pull_request_target 으로 바꾸면 S4 가 운다', (t) => t.replace('  pull_request:', '  pull_request_target:'), '트리거'],
+  ['M20 대조군 — 주석에 쓴 금지어는 문제가 아니다', (t) => t.replace(RUN, `      # continue-on-error 도 if: 도 쓰지 않는다\n${RUN}`), null],
+]) {
+  const after = inject(W)
+  const problems = workflowProblems(after)
+  const ok = WORKFLOW !== null && after !== W && (mark === null ? problems.length === 0 : problems.some((p) => p.includes(mark)))
+  report('메타', ok, id, ok ? '' : after === W ? '  주입이 아무것도 바꾸지 못했다' : `  ${JSON.stringify(problems)}`)
 }
 
 console.log(
