@@ -29,7 +29,7 @@ function runStep(step) {
     const line = step.summary(out)
     // 명령이 0 으로 끝나도 **요약을 못 뽑으면 증거가 아니다.** 통과로 적지 않는다.
     if (!line) {
-      return { ok: false, line: '종료 코드 0 이지만 요약 줄을 찾지 못했다 — 증거로 쓸 수 없다' }
+      return { ok: false, line: '종료 코드 0 이지만 요약 줄을 찾지 못했다 — 증거로 쓸 수 없다', out }
     }
     return { ok: true, line, out }
   } catch (e) {
@@ -60,6 +60,13 @@ if (failed.length) {
     if (f.missing) {
       console.error(`  - ${f.step.name}: 도구가 없다. 빠뜨린 채 머지하지 않는다.`)
     }
+  }
+  // 요약 한 줄로는 **어느 케이스가** 깨졌는지 모른다. CI 에서는 다시 돌려 볼 손이 없으므로 그 단계 출력의 끝을 남긴다 (8b 리뷰 N-7).
+  // stderr 로만 낸다 — PR 본문에 붙이는 위 블록은 그대로다.
+  for (const f of failed) {
+    if (!f.out) continue
+    const tail = f.out.trimEnd().split('\n').slice(-40).join('\n')
+    console.error(`\n--- ${f.step.name}: 출력의 끝 40줄 ---\n${tail}`)
   }
   process.exit(1)
 }
