@@ -94,6 +94,14 @@ const SKIP_LINE = /^[ \t]*SKIP\b/m
 
 // 단계들의 결과를 증거로 받을지 판정한다. **받은 배열을 그 자리에서 고친다** — `ok` 를 내리고 `line` 에 이유를 붙인다.
 export function judge(results, strict = process.env[STRICT_ENV] === '1') {
+  // 아래 판정 셋은 모두 단계의 출력(`out`)을 읽는다. 통과한 단계가 출력을 싣지 않으면 셋이 한꺼번에 조용해진다 —
+  // evidence.mjs 의 성공 경로에서 `out` 을 빼니 엄격 모드에서 SKIP 줄이 있어도 PASS 였다 (8b 리뷰 4판 N-2, 실측).
+  for (const r of results) {
+    if (r.ok && typeof r.out !== 'string') {
+      r.ok = false
+      r.line = `${r.line} — 통과한 단계가 출력을 싣지 않았다. 판정이 볼 것이 없다.`
+    }
+  }
   // **요약 줄이 SKIP 을 지우면 증거가 아니다** (감사 F113). evidence.mjs 가 옮기는 것은 마지막 줄 하나라,
   // 단계가 `SKIP …` 줄을 찍고도 요약에 그것을 싣지 않으면 PR 본문에서 건너뛴 케이스가 사라진다 — 실제로 그랬다.
   // 요약에 `SKIP <수>` 가 있는지 본다 — `SKIP` 이라는 글자만 보면 `(SKIPPED 없음)` 같은 다른 말이 통과한다 (리뷰 실측).

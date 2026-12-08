@@ -69,7 +69,8 @@ node scripts/evidence.mjs
 - `docker compose --profile test run --rm test` — DB 검사까지 (D22)
 - `evidence.test.mjs` — 이 목록의 판정 자신이 무는지. DB 검사가 접속 실패로 skip 됐는데 PASS 로 적히는 것(Q26)과,
   단계가 `SKIP` 줄을 찍고도 요약이 그것을 지우는 것을 막는다. 고장 주입 하네스는 건너뛴 케이스를 요약 줄에 싣는다 (감사 F113).
-  워크플로가 이 명령 하나를 그대로 부르는지 — 주석을 뺀 본문이 기대 본문과 글자 그대로 같은지도 본다 (D74)
+  워크플로가 이 명령 하나를 그대로 부르는지 — 주석을 뺀 본문이 기대 본문과 글자 그대로 같은지도 본다 (D74).
+  작업 트리와 index 의 blob 을 둘 다 보므로, 워크플로를 고쳤으면 스테이지한 뒤에 돌린다
 - `smoke.test.mjs` — 10단계 스모크가 무는지 (D53). **스모크 자신은 증거가 아니다** —
   살아 있는 `api` 를 요구하고, 그것은 v1 완료 판정이지 PR 하나의 증거가 아니다
 - `check-index-parity.mjs` — 게이트의 색인 목록과 ingest 의 스캔(`ingest.scan`)이 같은지 (D30).

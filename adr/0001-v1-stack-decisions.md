@@ -3896,8 +3896,9 @@ D56 은 GitHub Actions 를 버리며 `CI 를 더하면 그 둘이 갈라지고, 
 기대 본문과 **글자 그대로 같아야** 하고, 워크플로 파일은 그것 하나여야 한다. 기대 본문의 엄격 모드 이름은
 `evidence-lib.mjs` 의 상수에서 온다. 파서가 줄을 달리 나눌 수 있는 글자(`\r`·NEL·U+2028·U+2029·제어 문자)는
 주석 안에 있어도 문제다 — 주석 안의 NEL 뒤에 단계의 키를 숨기면 글자로는 주석이고 YAML 파서에게는 키였다(리뷰 실측).
-이 검사는 작업 트리를 읽고 GitHub 는 blob 을 읽는다. `.gitattributes` 의 `working-tree-encoding` 이 그 둘을 갈라
-같은 꼴을 체크아웃에서 감췄다(리뷰 실측) — 워크플로까지의 경로에 있는 `.gitattributes` 에 그 속성이 없는 것도 본다.
+작업 트리만 보면 모자란다 — GitHub 는 커밋된 blob 을 읽고, `.gitattributes` 는 체크아웃에서 그 둘을 가른다.
+`working-tree-encoding` 이 글자를 바꾸고 `ident` 가 NEL 을 지워 같은 꼴을 작업 트리에서 감췄다(리뷰 실측).
+그래서 속성을 하나씩 막지 않고 **index 의 blob 에도 같은 검사를 돌린다**. 바이트는 UTF-8 로 엄격히 읽는다.
 `evidence.mjs` 는 lib 의 판정에 인자 하나만 넘기고 환경을 만지지 않는다 — 실수로 그렇게 되는 흔한 철자를 본다.
 처음에는 금지 목록(`run:` 하나·`continue-on-error`·`if:`·권한·SHA)으로 봤는데, 리뷰가 그 그물을 지나가는 꼴을 여럿 찾았다 —
 단계의 `shell`, 단계 env 의 `NODE_OPTIONS`, 증거를 형제 작업으로 옮기기, `working-directory`, 글자 매칭과 YAML 이

@@ -12,7 +12,8 @@
 //
 // 사용: node scripts/evidence.test.mjs
 
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -114,6 +115,14 @@ const CASES = [
     expect: [true, true],
   },
   {
+    // 판정 셋은 모두 단계의 출력을 읽는다. 통과한 단계가 출력을 싣지 않으면 셋이 한꺼번에 조용해진다 (리뷰 4판 N-2).
+    id: '12 통과한 단계가 출력을 싣지 않으면 FAIL',
+    strict: true,
+    results: () => [step(HARNESS, true, '고장 주입 3종 + 메타 1종 전부 기대와 일치', undefined)],
+    expect: [false],
+    mark: '출력을 싣지 않았다',
+  },
+  {
     // CI 의 DB 단계는 `-rs` 로 사유 줄을 찍는다. 그것을 SKIP 줄로 보면 CI 가 늘 붉다.
     id: '11 엄격 모드라도 pytest 의 SKIPPED 줄은 SKIP 줄이 아니다',
     strict: true,
@@ -138,6 +147,11 @@ const META = [
     id: 'M9 엄격 판정을 끄면 09 가 통과한다',
     disable: (s) => s.replace('if (strict) {', 'if (false) {'),
     case: '09',
+  },
+  {
+    id: 'M24 출력 판정을 끄면 12 가 통과한다',
+    disable: (s) => s.replace("if (r.ok && typeof r.out !== 'string') {", 'if (false) {'),
+    case: '12',
   },
 ]
 
@@ -297,30 +311,55 @@ const workflowFiles = (dir = WORKFLOWS_DIR) => {
   }
 }
 const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(['evidence.yml']) ? [] : [`워크플로 파일이 evidence.yml 하나가 아니다 — ${JSON.stringify(files)}`])
-const readOrNull = (p) => {
+// 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
+// BOM 도 지우지 않고 남긴다 — 숨은 글자 검사가 짚는다.
+const strictUtf8 = (buf) => {
   try {
-    return readFileSync(p, 'utf8')
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf)
   } catch {
     return null
   }
 }
-const WORKFLOW = readOrNull(join(WORKFLOWS_DIR, 'evidence.yml'))
+const sourceProblems = (buf) => {
+  if (buf === null) return ['워크플로가 없다']
+  const text = strictUtf8(buf)
+  return text === null ? ['UTF-8 이 아니다 — 파서와 이 검사가 바이트를 다르게 읽을 수 있다'] : workflowProblems(text)
+}
+const readBytesOrNull = (p) => {
+  try {
+    return readFileSync(p)
+  } catch {
+    return null
+  }
+}
+const WORKFLOW_BYTES = readBytesOrNull(join(WORKFLOWS_DIR, 'evidence.yml'))
+const WORKFLOW = WORKFLOW_BYTES && strictUtf8(WORKFLOW_BYTES)
 {
-  const problems = workflowProblems(WORKFLOW)
+  const problems = sourceProblems(WORKFLOW_BYTES)
   report('구조', !problems.length, 'S4 워크플로가 기대 본문과 글자 그대로 같다 — 증거 명령 하나, 엄격 모드 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
   const files = filesProblems(workflowFiles())
   report('구조', !files.length, 'S5 워크플로 파일은 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
 }
-// S4 는 작업 트리의 글자를 읽고 GitHub 는 저장소의 blob 을 읽는다. 둘을 가르는 것이 `.gitattributes` 의 `working-tree-encoding` 이다 —
-// 워크플로에 Latin-1 을 걸고 blob 의 주석에 `Ã`+NEL 과 `shell:` 을 넣으니, 체크아웃은 그것을 `Å` 한 글자로 바꿔 S4 가 초록이었고
-// 같은 blob 을 YAML 파서는 단계의 `shell:` 로 읽었다 (리뷰 3판 B1, 실측). 그래서 워크플로까지의 경로에 있는 `.gitattributes`
-// 어디에도 그 낱말이 없어야 한다. 매크로(`[attr]`)로 감싸도 정의에 그 낱말이 나온다. `text`·`eol` 은 줄 끝만 바꾸고 S4 가 고른다.
-const ATTR_FILES = ['.gitattributes', '.github/.gitattributes', '.github/workflows/.gitattributes']
-const attrProblems = (read) =>
-  ATTR_FILES.filter((f) => /working-tree-encoding/i.test(read(f) ?? '')).map((f) => `${f} 에 working-tree-encoding 이 있다 — 작업 트리와 blob 이 갈라진다`)
+// S4 는 작업 트리를 읽고 GitHub 는 커밋된 blob 을 읽는다. 체크아웃은 `.gitattributes` 로 그 둘을 가를 수 있다 —
+// `working-tree-encoding` 은 blob 의 `Ã`+NEL 을 `Å` 한 글자로 바꿨고(리뷰 3판), `ident` 는 `$Id:…$` 안의 NEL 을 지웠고,
+// `.gitattributes` 자신의 체크아웃을 바꿔 그 속성을 감출 수도 있었다(4판). 모두 S4 는 초록, YAML 파서는 숨긴 키를 읽었다(실측).
+// 속성을 하나씩 막지 않고 **index 의 blob 에 S4 를 똑같이 돌린다** — 체크아웃이 무엇을 하든 GitHub 가 읽는 바이트다.
+// 워크플로를 고치고 스테이지하지 않았으면 여기가 붉다 — `git add` 뒤에 돌린다. git 이 없으면 볼 수 없어 붉다 (PR 은 git 으로 낸다).
+const ROOT_DIR = resolve(HERE, '..')
+const indexBlob = (dir) => {
+  try {
+    return execFileSync('git', ['cat-file', 'blob', ':.github/workflows/evidence.yml'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {
+    return null
+  }
+}
+const blobProblems = (dir) => {
+  const buf = indexBlob(dir)
+  return buf === null ? ['index 에서 워크플로 blob 을 읽지 못했다 — git 저장소에서, 워크플로를 스테이지한 뒤 돌린다'] : sourceProblems(buf)
+}
 {
-  const problems = attrProblems((f) => readOrNull(resolve(HERE, '..', f)))
-  report('구조', !problems.length, 'S7 워크플로의 작업 트리와 blob 을 가르는 속성(working-tree-encoding)이 없다', problems.length ? '  ' + problems.join(', ') : '')
+  const problems = blobProblems(ROOT_DIR)
+  report('구조', !problems.length, 'S7 index 의 워크플로 blob 도 기대 본문과 같다 — GitHub 가 읽는 바이트 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
 }
 
 // --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
@@ -413,6 +452,11 @@ for (const [id, inject, check] of [
     (t) => t.replace('const results = judge(', '{\nconst judge = (r) => r\nconst results = judge(') + '}\n',
     runsUnconditionally,
   ],
+  [
+    'M12i judge 를 다른 모듈에서 들이면 S2 가 운다 (리뷰 4판 W5)',
+    (t) => t.replace("import { STEPS, judge } from './evidence-lib.mjs'", "import { STEPS } from './evidence-lib.mjs'\nimport { judge } from './lax.mjs'"),
+    runsUnconditionally,
+  ],
   // S6 의 세 낱말을 하나씩만 쓰는 꼴 — 낱말 하나를 규칙에서 빼면 그 꼴이 지나간다.
   [
     "M12f `from 'process'` 의 env 로 꺼도 S6 이 운다 (리뷰 3판 W1 — 낱말 env 만 쓴다)",
@@ -466,15 +510,41 @@ for (const [id, inject, expectProblems] of [
 // lib 에서 엄격 모드의 이름을 바꾸고 워크플로를 두면 CI 는 켰다고 적고 끈 채로 돈다. 기대 본문이 그 상수에서 오므로 S4 가 운다.
 report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILLOK_RENAMED_STRICT')).length > 0, 'M20 lib 의 엄격 모드 이름이 바뀌면 S4 가 운다')
 {
-  // S7 의 반대 방향. 리뷰의 꼴(루트에서 워크플로에 Latin-1)과, 매크로로 감싼 꼴과, 워크플로 옆에 둔 꼴이 모두 울어야 한다.
-  const only = (path, text) => (f) => (f === path ? text : null)
-  const cases = [
-    only('.gitattributes', '.github/workflows/evidence.yml working-tree-encoding=ISO-8859-1'),
-    only('.gitattributes', '[attr]latin Working-Tree-Encoding=ISO-8859-1'),
-    only('.github/workflows/.gitattributes', '*.yml working-tree-encoding=ISO-8859-1'),
-  ]
-  const ok = cases.every((read) => attrProblems(read).length > 0) && attrProblems(() => '*.yml text eol=lf').length === 0
-  report('메타', ok, 'M22 .gitattributes 에 working-tree-encoding 을 걸면 S7 이 운다 (리뷰 3판 B1)')
+  // S7 의 반대 방향. 리뷰의 꼴을 임시 저장소에 만든다 — blob 에는 숨긴 키를, 작업 트리에는 깨끗한 본문을 둔다.
+  // 숨은 줄바꿈(NEL)과, UTF-8 이 아닌 바이트(Latin-1 의 0x85) 둘 다 S7 이 그 이유로 울어야 한다. 대조군은 깨끗한 blob 이다.
+  const dir = mkdtempSync(join(tmpdir(), 'sillok-blob-'))
+  const id = 'M22 작업 트리는 깨끗하고 blob 에만 숨긴 키가 있으면 S7 이 운다 (리뷰 3·4판)'
+  try {
+    const file = join(dir, '.github', 'workflows', 'evidence.yml')
+    mkdirSync(dirname(file), { recursive: true })
+    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
+    const stage = (bytes) => {
+      writeFileSync(file, bytes)
+      git('add', '-A')
+      writeFileSync(file, W)
+    }
+    git('init', '-q')
+    stage(W)
+    const clean = blobProblems(dir).length === 0
+    stage(W.replace(RUN, `${RUN} #\u0085        shell: 'true {0}'`))
+    const hidden = blobProblems(dir).some((p) => p.includes('U+0085'))
+    const raw = Buffer.from(W.replace(RUN, `${RUN} #~        shell: 'true {0}'`))
+    raw[raw.indexOf('~')] = 0x85
+    stage(raw)
+    const latin = blobProblems(dir).some((p) => p.includes('UTF-8'))
+    const ok = WORKFLOW !== null && !W.includes('~') && clean && hidden && latin
+    report('메타', ok, id, ok ? '' : `  깨끗함 ${clean} · NEL ${hidden} · Latin-1 ${latin}`)
+  } catch (e) {
+    report('메타', false, id, `  ${e.message}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+{
+  // S4 도 같은 엄격한 읽기를 쓴다 — 작업 트리의 바이트가 UTF-8 이 아니면 U+FFFD 로 바꿔 지나가지 않는다.
+  const raw = Buffer.from(W.replace(RUN, `${RUN} #~        shell: 'true {0}'`))
+  raw[raw.indexOf('~')] = 0x85
+  report('메타', WORKFLOW !== null && sourceProblems(raw).some((p) => p.includes('UTF-8')), 'M23 작업 트리의 바이트가 UTF-8 이 아니면 S4 가 운다')
 }
 {
   // S5 의 반대 방향. 실제 디렉터리를 읽어서 본다 — 목록을 고정해 돌려주게 비틀면 여기가 운다 (리뷰 2판 N7).
