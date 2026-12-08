@@ -1,12 +1,15 @@
 # PR 하나의 증거를 손과 같은 명령으로 돈다 (ADR D74 — D56 의 `CI 를 두지 않는다` 를 개정).
 #
 # 단계와 판정은 scripts/evidence-lib.mjs 의 것이다. 여기에 명령을 더하면 증거의 목록이 두 벌이 된다 —
-# D56 이 CI 를 버린 이유가 바로 그 갈라짐이었다. scripts/evidence.test.mjs 가 이 파일을 읽어
-# run 이 그 명령 하나인지, 실패를 삼키지 않는지(continue-on-error·if 없음), 엄격 모드를 켜는지,
-# 권한이 읽기뿐인지, 액션이 SHA 로 고정됐는지를 본다. 그래서 이 파일은 그 검사와 함께 고친다.
+# D56 이 CI 를 버린 이유가 바로 그 갈라짐이었다.
+# scripts/evidence.test.mjs 가 이 파일에서 주석·빈 줄을 걷어 낸 본문을 자기 기대 본문과 글자 그대로 맞춘다.
+# 그래서 이 파일을 고치면 그 기대 본문도 같은 PR 에서 고친다. 그 PR 의 CI 는 고친 워크플로가 도는 것이라
+# 그 변경 자체의 증거가 되지 못한다 — 손의 증거와 리뷰가 본다 (D74 가 닫지 않는 것).
 #
 # 작업 이름 `evidence` 가 main 룰셋(PRIMARY)의 필수 상태 검사다. 바꾸면 그 검사가 오지 않아 모든 PR 이 막힌다.
-# 비밀은 읽지 않는다 — 키 없는 모드(D2)로 돌고, .env 가 없어도 compose 가 기본값으로 뜬다 (D16).
+# 저장소 비밀(secrets)은 쓰지 않는다 — 키 없는 모드(D2)로 돌고, .env 가 없어도 compose 가 기본값으로 뜬다 (D16).
+# 세 액션은 기본값으로 이 실행의 자동 토큰을 받는다. 그 권한이 아래 contents: read 다.
+# 호스트의 uv 판은 고정하지 않는다 — 손도 고정하지 않는다. 이미지 안의 uv 는 Dockerfile 이 고정한다 (D18).
 
 name: evidence
 
@@ -18,10 +21,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: evidence-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   evidence:

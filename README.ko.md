@@ -295,6 +295,9 @@ stdio 에서는 **stdout 이 프로토콜만 나르고** 기동 로그는 stderr
 node scripts/evidence.mjs   # 변경 하나가 보여야 할 것을 한 명령으로 전부
 ```
 
+GitHub Actions 가 PR 마다 같은 명령을 Ubuntu 에서 돌립니다.
+`main` 은 그것이 통과해야 머지를 받습니다 (ADR D74).
+
 | 명령 | 무엇을 보는가 |
 |---|---|
 | `node scripts/check-layout.mjs` | 문서 게이트. 코드·설정도 읽는다 — Q 게이트, `pg_trgm` 금지, 폐기 문구, 비밀 — 코드만 바꿔도 실패할 수 있다 |
@@ -391,6 +394,7 @@ Compose 는 `ports` 와 `volumes` 를 바꿔치지 않고 **이어 붙이므로*
 | `src/sillok/api.py` | HTTP 어댑터 — 공통 봉투, 루프백 Host 게이트, Bearer 게이트. SQL을 갖지 않는다 |
 | `src/sillok/cli.py` | `sillok migrate` · `sillok serve` · `sillok ingest` · `sillok mcp` |
 | `scripts/` | 문서 게이트, 그 게이트의 고장 주입, 증거 수집기, 색인 목록 대조, 10단계 스모크와 그 고장 주입 |
+| `.github/workflows/evidence.yml` | CI. 증거 수집기 하나만 돈다 |
 | `tests/` | pytest |
 
 ## 라이선스

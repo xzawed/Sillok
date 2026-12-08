@@ -297,6 +297,9 @@ The design documents are written in Korean.
 node scripts/evidence.mjs   # runs everything a change must show, in one command
 ```
 
+GitHub Actions runs the same command on Ubuntu for every pull request.
+`main` requires it to pass before a merge (ADR D74).
+
 | Command | What it checks |
 |---|---|
 | `node scripts/check-layout.mjs` | The documentation gate. It reads code and config too — the Q gate, the `pg_trgm` ban, retired phrases, secrets — so a code-only change can fail it |
@@ -392,6 +395,7 @@ The runbook blocks then follow that stack — see [docs/operations.md](docs/oper
 | `src/sillok/api.py` | The HTTP adapter — the common envelope, the loopback host gate and the bearer gate. Holds no SQL |
 | `src/sillok/cli.py` | `sillok migrate` · `sillok serve` · `sillok ingest` · `sillok mcp` |
 | `scripts/` | Documentation gate, its fault-injection harness, evidence collector, index-list parity check, stage-10 smoke and its fault injection |
+| `.github/workflows/evidence.yml` | CI. Runs the evidence collector and nothing else |
 | `tests/` | pytest |
 
 ## License
