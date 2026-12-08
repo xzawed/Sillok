@@ -29,7 +29,7 @@ function runStep(step) {
     const line = step.summary(out)
     // 명령이 0 으로 끝나도 **요약을 못 뽑으면 증거가 아니다.** 통과로 적지 않는다.
     if (!line) {
-      return { ok: false, line: '종료 코드 0 이지만 요약 줄을 찾지 못했다 — 증거로 쓸 수 없다' }
+      return { ok: false, line: '종료 코드 0 이지만 요약 줄을 찾지 못했다 — 증거로 쓸 수 없다', out }
     }
     return { ok: true, line, out }
   } catch (e) {

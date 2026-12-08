@@ -8,7 +8,8 @@
 #
 # 작업 이름 `evidence` 가 main 룰셋(PRIMARY)의 필수 상태 검사다. 바꾸면 그 검사가 오지 않아 모든 PR 이 막힌다.
 # 저장소 비밀(secrets)은 쓰지 않는다 — 키 없는 모드(D2)로 돌고, .env 가 없어도 compose 가 기본값으로 뜬다 (D16).
-# 세 액션은 기본값으로 이 실행의 자동 토큰을 받는다. 그 권한이 아래 contents: read 다.
+# 세 액션은 기본값으로 이 실행의 자동 토큰을 받는다. 그 권한을 아래 contents: read 로 좁힌다
+# (GitHub 가 늘 더하는 metadata: read 는 남는다).
 # 호스트의 uv 판은 고정하지 않는다 — 손도 고정하지 않는다. 이미지 안의 uv 는 Dockerfile 이 고정한다 (D18).
 
 name: evidence

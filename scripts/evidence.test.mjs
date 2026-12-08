@@ -198,15 +198,24 @@ report('판정', envDefault(judge), `E1 엄격 모드의 기본값은 ${STRICT_E
 // 같은 회귀다 — 재검토가 `if (…argv…) process.exit(0)` 한 줄로 글자만 보던 이 검사를 통과시켰다.
 // 그래서 실행 줄이 줄 머리에 있고, 그 앞에 `process.exit` 가 없고, 파일 어디에도 실행 판별 재료(`process.argv`·`import.meta.main`)가 없어야 한다.
 // 실행 줄은 **그 꼴 그대로**다 — `judge` 에 둘째 인자를 넘기면 엄격 모드의 기본값(환경 변수)을 덮어써 CI 가 켠 것을 끌 수 있다 (8b 리뷰 N-2).
+// 그 `judge` 는 lib 의 것이어야 한다 — 별칭으로 들이고 같은 이름의 항등 함수를 두면 엄격 모드·F113·Q26 이 한꺼번에 꺼진다 (리뷰 2판 N-2).
+// 들이는 줄을 그 꼴로 고정하면 같은 이름을 다시 선언할 수 없다 — 모듈 최상위에서는 SyntaxError 다.
+// 이 둘과 아래 S6 은 **실수**를 잡는 글자 검사다. 이 파일을 일부러 비트는 PR 은 비튼 사본으로 자기 증거를 낸다 — 그 잠금은 리뷰다 (D74).
 const RUNNER = readFileSync(resolve(HERE, 'evidence.mjs'), 'utf8')
 const RUN_LINE = /^const results = judge\(STEPS\.map\(\(step\) => \(\{ step, \.\.\.runStep\(step\) \}\)\)\)$/m
+const LIB_IMPORT = /^import \{ STEPS, judge \} from '\.\/evidence-lib\.mjs'$/m
 const runsUnconditionally = (src) => {
   const at = src.search(RUN_LINE)
-  return at >= 0 && !/process\.argv|import\.meta\.main/.test(src) && !/process\.exit/.test(src.slice(0, at))
+  return (
+    at >= 0 &&
+    LIB_IMPORT.test(src) &&
+    !/process\.argv|import\.meta\.main/.test(src) &&
+    !/process\.exit/.test(src.slice(0, at))
+  )
 }
-report('구조', runsUnconditionally(RUNNER), 'S2 evidence.mjs 가 단계를 조건 없이, 판정에 인자 하나로 돌린다')
+report('구조', runsUnconditionally(RUNNER), 'S2 evidence.mjs 가 단계를 조건 없이, lib 의 판정에 인자 하나로 돌린다')
 // 같은 이유로 evidence.mjs 는 환경을 만지지 않는다 — 엄격 모드의 스위치는 워크플로가 준 환경 변수 하나다 (D74).
-const leavesStrictAlone = (src) => !/process\.env|STRICT_ENV/.test(src)
+const leavesStrictAlone = (src) => !/process\.env|node:process|STRICT_ENV/.test(src)
 report('구조', leavesStrictAlone(RUNNER), 'S6 evidence.mjs 가 환경(엄격 모드의 스위치)을 건드리지 않는다')
 // Q26 판정은 pytest 가 찍는 사유의 **글자**에 기댄다. 그 사유는 파이썬(`tests/dbcheck.py`)이 만들고 판정은 여기 있다 —
 // 한쪽만 바꾸면 판정이 붉어지지 않고 조용해진다. `scripts/` 는 test 컨테이너에 없어 파이썬 쪽에서는 잠글 수 없다.
@@ -221,9 +230,13 @@ report('구조', reasonMatches(DBCHECK, DB_SKIP_REASON), 'S3 tests/dbcheck.py �
 // 리뷰가 그 그물을 지나가는 꼴을 여럿 찾았다 — `shell: 'true {0}'`, 단계 env 의 `NODE_OPTIONS`, `needs:`, 증거를 형제 작업으로 옮기기,
 // `working-directory`, 그리고 글자 매칭과 YAML 파서가 갈라지는 따옴표·이스케이프 키 (8b 리뷰 B-1, 전부 실측).
 // YAML 이 뜻을 바꾸는 길은 셀 수 없다. 그래서 **주석·빈 줄·줄 끝 공백을 걷어 낸 본문이 아래 기대 본문과 글자 그대로 같아야 한다.**
-// 걷어 내는 것은 줄의 `#`(앞이 줄 머리나 공백) 뒤뿐이다 — 기대 본문에는 따옴표 안의 `#` 가 없으므로, 뜻을 바꾸는 편집은
-// 반드시 남는 글자를 바꾼다. 워크플로를 바꾸려면 이 기대 본문도 같은 PR 에서 바꾼다 — 리뷰가 보는 자리다.
-// 명령과 엄격 모드의 이름은 상수에서 끼운다 — lib 에서 이름을 바꾸고 워크플로를 두면 여기가 운다.
+// 걷어 내는 것은 줄의 `#`(앞이 줄 머리나 공백) 뒤뿐이다 — YAML 도 `#` 앞에 공백이 없으면 주석으로 보지 않는다(`false#x` 는 값이다).
+// 기대 본문에는 따옴표 안의 `#` 가 없으므로, 뜻을 바꾸는 편집은 남는 글자를 바꾼다 — **줄을 `\n` 으로만 나눌 때의 이야기다.**
+// YAML 1.1 파서는 `\r`·NEL(U+0085)·U+2028·U+2029 도 줄바꿈으로 본다. 주석 안에 NEL 하나를 넣고 그 뒤에 `shell:` 을 쓰면
+// 이 검사는 주석으로 지우고 파서는 단계의 키로 읽었다 (리뷰 2판 B1, PyYAML·YamlDotNet 실측). 그래서 CRLF 를 고른 뒤
+// 남은 제어 문자·그 줄바꿈·BOM 은 그 자체로 문제다 — 이 파일은 그런 글자를 쓸 일이 없다.
+// 워크플로를 바꾸려면 이 기대 본문도 같은 PR 에서 바꾼다 — 리뷰가 보는 자리다.
+// 엄격 모드의 이름은 lib 상수에서 끼운다 — lib 에서 이름을 바꾸고 워크플로를 두면 여기가 운다.
 const WORKFLOWS_DIR = resolve(HERE, '..', '.github', 'workflows')
 const EVIDENCE_COMMAND = 'node scripts/evidence.mjs'
 const expectedWorkflow = (strictEnv) =>
@@ -259,8 +272,11 @@ const bare = (text) =>
     .map((l) => l.replace(/(^|[ \t])#.*$/, '$1').replace(/[ \t]+$/, ''))
     .filter((l) => l !== '')
     .join('\n')
+const HIDDEN_BREAK = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\uFEFF]/
 function workflowProblems(text, expected = expectedWorkflow(STRICT_ENV)) {
   if (text === null) return ['워크플로가 없다']
+  const hidden = text.replace(/\r\n/g, '\n').match(HIDDEN_BREAK)
+  if (hidden) return [`보이지 않는 줄바꿈·제어 문자 U+${hidden[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} 가 있다 — 파서는 줄을 다르게 나눌 수 있다`]
   const got = bare(text).split('\n')
   const want = expected.split('\n')
   for (let i = 0; i < Math.max(got.length, want.length); i++) {
@@ -269,9 +285,9 @@ function workflowProblems(text, expected = expectedWorkflow(STRICT_ENV)) {
   return []
 }
 // 워크플로는 이 파일 하나다. 다른 파일에 같은 이름(`evidence`)의 작업이 생기면 필수 검사가 어느 쪽 결과를 볼지 이 검사가 장담할 수 없다.
-const workflowFiles = () => {
+const workflowFiles = (dir = WORKFLOWS_DIR) => {
   try {
-    return readdirSync(WORKFLOWS_DIR).sort()
+    return readdirSync(dir).sort()
   } catch {
     return []
   }
@@ -362,6 +378,16 @@ for (const [id, inject, check] of [
     (t) => t.replace('const results = judge(', "process.env.SILLOK_EVIDENCE_STRICT = '0'\nconst results = judge("),
     leavesStrictAlone,
   ],
+  [
+    'M12b node:process 의 env 로 꺼도 S6 이 운다 (리뷰 2판 V1)',
+    (t) => t.replace("import { STEPS, judge }", "import { env } from 'node:process'\nimport { STEPS, judge }").replace('const results = judge(', "env.SILLOK_EVIDENCE_STRICT = '0'\nconst results = judge("),
+    leavesStrictAlone,
+  ],
+  [
+    'M12c lib 의 판정을 별칭으로 들이고 항등 함수로 가리면 S2 가 운다 (리뷰 2판 V2)',
+    (t) => t.replace("import { STEPS, judge } from './evidence-lib.mjs'", "import { STEPS, judge as libJudge } from './evidence-lib.mjs'\nconst judge = (r) => r"),
+    runsUnconditionally,
+  ],
 ]) {
   const after = inject(RUNNER)
   report('메타', after !== RUNNER && !check(after), id)
@@ -376,6 +402,8 @@ for (const [id, inject, expectProblems] of [
   ['M15 증거를 형제 작업으로 옮기면 S4 가 운다 (B4)', (t) => t.replace(`\n${RUN}`, '') + `  real:\n    runs-on: ubuntu-24.04\n    steps:\n${RUN}\n`, true],
   ['M16 흐름 표기의 따옴표 안 ` #` 뒤에 숨긴 if 도 S4 가 운다 (B6)', (t) => t.replace(RUN, `      - {name: " #", if: false}\n${RUN}`), true],
   ['M17 엄격 모드 값을 바꾸면 S4 가 운다', (t) => t.replace(`${STRICT_ENV}: '1'`, `${STRICT_ENV}: '0'`), true],
+  ['M17b 주석 안의 NEL 뒤에 숨긴 shell 도 S4 가 운다 (리뷰 2판 B1)', (t) => t.replace(RUN, `${RUN} #\u0085        shell: 'true {0}'`), true],
+  ['M17c 공백 없는 # 는 주석이 아니다 — 값에 붙이면 S4 가 운다 (리뷰 2판 N1)', (t) => t.replace('persist-credentials: false', 'persist-credentials: false#x'), true],
   ['M18 대조군 — 주석만 바꾸면 문제가 아니다', (t) => t.replace(RUN, `      # 주석은 걷어 내고 본다 — continue-on-error 도 if: 도 쓰지 않는다\n${RUN}`).replace(' # v7.0.1', ' # v7.0.1 (고정)'), false],
   ['M19 대조군 — CRLF 로 체크아웃돼도 문제가 아니다', (t) => t.replace(/\n/g, '\r\n'), false],
 ]) {
@@ -386,7 +414,20 @@ for (const [id, inject, expectProblems] of [
 }
 // lib 에서 엄격 모드의 이름을 바꾸고 워크플로를 두면 CI 는 켰다고 적고 끈 채로 돈다. 기대 본문이 그 상수에서 오므로 S4 가 운다.
 report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILLOK_RENAMED_STRICT')).length > 0, 'M20 lib 의 엄격 모드 이름이 바뀌면 S4 가 운다')
-report('메타', filesProblems(['evidence.yml', 'other.yaml']).length > 0 && filesProblems([]).length > 0, 'M21 워크플로가 하나 더 있거나 없으면 S5 가 운다')
+{
+  // S5 의 반대 방향. 실제 디렉터리를 읽어서 본다 — 목록을 고정해 돌려주게 비틀면 여기가 운다 (리뷰 2판 N7).
+  const dir = mkdtempSync(join(tmpdir(), 'sillok-workflows-'))
+  try {
+    writeFileSync(join(dir, 'evidence.yml'), W)
+    const one = filesProblems(workflowFiles(dir)).length === 0
+    writeFileSync(join(dir, 'other.yaml'), W)
+    const two = filesProblems(workflowFiles(dir)).length > 0
+    const none = filesProblems(workflowFiles(join(dir, 'missing'))).length > 0
+    report('메타', one && two && none, 'M21 워크플로가 하나 더 있거나 없으면 S5 가 운다', one && two && none ? '' : `  하나 ${one} · 둘 ${two} · 없음 ${none}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 console.log(
   failures === 0
