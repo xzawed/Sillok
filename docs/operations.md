@@ -50,8 +50,8 @@ mkdir -p "$(dirname "$DUMP")"
 docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events > "$DUMP"
 ```
 
-`--data-only`인 이유는 스키마의 정본이 `migrations/`이기 때문이다.
-DDL을 함께 뜨면 그 사본이 마이그레이션과 갈라진다.
+`--data-only`인 이유는 스키마를 마이그레이션이 세우기 때문이다 — 정본 DDL은 [data-model.md](data-model.md)다 (D17).
+DDL을 함께 뜨면 그 사본이 정본·마이그레이션과 갈라진다.
 
 ## 복원
 

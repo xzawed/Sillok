@@ -130,7 +130,7 @@ done
 { "ok": true, "data": { "id": 4 } }
 ```
 
-성공이든 실패든 **본문은 언제나 같은 봉투**입니다.
+성공이든 실패든 **앱이 보내는 `/v1` 본문은 언제나 같은 봉투**입니다.
 프레임워크 기본 응답이 새어 나오지 않습니다.
 
 ### 반복은 모듈까지 갈라서 센다
@@ -181,7 +181,9 @@ docker compose exec api sillok ingest --project sillok
 그 셋이 없는 나무를 색인하면 run 이 `failed` 로 끝나고 본 파일이 없습니다.
 
 검색과 `get_file`과 통계가 모두 같은 라벨을 받습니다.
-색인하지 않은 라벨을 물으면 빈 결과가 돌아오고, 그것이 올바른 답입니다.
+색인하지 않은 라벨로 검색하거나 세면 빈 결과가 돌아오고,
+그것이 올바른 답입니다.
+`get_file`은 경로 하나를 지목하므로 대신 `NOT_FOUND`로 답합니다.
 
 ### 검색은 행을 돌려준다
 
@@ -220,8 +222,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 [1]과 [2]가 도는 부분이고, [3]은 그것에 닿는 길입니다 —
 JSON API 와 MCP 도구 여덟입니다.
 
-- **DB 에 말을 거는 코드는 Service 뿐입니다.** MCP와 사람용 UI는 HTTP API를 통해야 하고,
-  CLI는 같은 함수를 인프로세스로 부릅니다.
+- **DB 에 말을 거는 코드는 Service 뿐입니다.** 사람용 UI는 HTTP API를 거치고,
+  MCP 도구와 CLI는 같은 함수를 인프로세스로 부릅니다.
   금지되는 것은 어디서든 **두 번째 SQL 계층**이 생기는 것입니다.
 - **임베딩은 설계상 선택입니다.** `OPENAI_API_KEY`가 없으면 `embedding`은 NULL이고
   문서 검색은 키워드 대조만 씁니다. 이벤트 검색은 키가 있어도 키워드만입니다 —
@@ -295,8 +297,9 @@ node scripts/evidence.mjs   # 변경 하나가 보여야 할 것을 한 명령�
 
 | 명령 | 무엇을 보는가 |
 |---|---|
-| `node scripts/check-layout.mjs` | 문서 게이트. 코드와 무관하다 |
+| `node scripts/check-layout.mjs` | 문서 게이트. 코드·설정도 읽는다 — Q 게이트, `pg_trgm` 금지, 폐기 문구, 비밀 — 코드만 바꿔도 실패할 수 있다 |
 | `node scripts/check-layout.test.mjs` | **그 게이트가 실제로 무는지.** 저장소를 임시로 복사해 복사본에 고장을 주입한다 |
+| `node scripts/check-index-parity.mjs` | 게이트의 색인 목록과 ingest 의 스캔이 집는 것이 같은지. `test` 이미지에서 돌고 DB 에 아무것도 쓰지 않는다 |
 | `uv run pytest -q` | 호스트 테스트. DB 검사는 skip된다 |
 | `docker compose --profile test run --rm test` | DB 검사까지 전부. `5432`는 닫힌 채로 돈다 |
 
@@ -327,7 +330,8 @@ docker compose build \
 services:
   api:
     build:
-      # 지금 주소를 직접 조회해서 넣는다. 203.0.113.10 은 문서용 자리표시자이지 실제 호스트가 아니다.
+      # 지금 주소를 직접 조회해서 넣는다.
+      # 203.0.113.10 은 문서용 자리표시자이지 실제 호스트가 아니다.
       extra_hosts: ["files.pythonhosted.org:203.0.113.10"]
   test:
     build:
@@ -359,7 +363,8 @@ docker compose -p other-repo \
   up -d --wait
 ```
 
-`!override` 가 무게를 지고 있습니다. Compose 는 `ports` 와 `volumes` 를 바꿔치지 않고 **이어 붙이므로**,
+`!override` 가 무게를 지고 있습니다.
+Compose 는 `ports` 와 `volumes` 를 바꿔치지 않고 **이어 붙이므로**,
 없으면 커밋된 `127.0.0.1:8080` 이 살아남아 포트가 이미 잡혀 있습니다.
 
 `-f` 를 하나라도 명시하면 `compose.override.yml` 의 자동 로드도 꺼집니다.
@@ -385,7 +390,7 @@ docker compose -p other-repo \
 | `src/sillok/service.py` | DB를 만지는 유일한 문. 검증은 DDL 제약이 아니라 여기 있다 |
 | `src/sillok/api.py` | HTTP 어댑터 — 공통 봉투, 루프백 Host 게이트, Bearer 게이트. SQL을 갖지 않는다 |
 | `src/sillok/cli.py` | `sillok migrate` · `sillok serve` · `sillok ingest` · `sillok mcp` |
-| `scripts/` | 문서 게이트, 그 게이트의 고장 주입, 증거 수집기, 10단계 스모크 |
+| `scripts/` | 문서 게이트, 그 게이트의 고장 주입, 증거 수집기, 색인 목록 대조, 10단계 스모크와 그 고장 주입 |
 | `tests/` | pytest |
 
 ## 라이선스

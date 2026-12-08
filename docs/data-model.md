@@ -96,6 +96,7 @@ CREATE TABLE kb_events (
   occurred_at       timestamptz NOT NULL,
   resolved_at       timestamptz,
   source            text NOT NULL DEFAULT 'agent',
+  -- manual | github_issue | markdown | agent  (서비스가 거절한다. CHECK 없음 D25)
   related_doc_path  text,          -- 200자 이하 (D68)
   payload           jsonb NOT NULL DEFAULT '{}'::jsonb,
   embedding         vector(1536),  -- text-embedding-3-small, summary만. v1 은 채우지 않는다 (D34)

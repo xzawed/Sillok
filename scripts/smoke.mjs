@@ -4,8 +4,8 @@
 // §7 이 정한 셋을 그 순서로 본다 — 필수 필드 없는 이벤트 거절 · ingest 후 검색 · stats.
 // 여기서 항목을 늘리지 않는다. 늘리려면 §7 을 먼저 고친다 (D53).
 //
-// **HTTP 만 쓴다.** CLI 경로는 §9 판정 블록의 `compose exec api sillok ingest` 와
-// `check-index-parity.mjs` 가 이미 태운다. 스모크가 보는 것은 *배포된 서비스가 도는가* 다.
+// **HTTP 만 쓴다.** CLI 경로는 §9 판정 블록의 `compose exec api sillok ingest` 가 이미 태운다
+// (`check-index-parity.mjs` 는 스캔 목록만 대조한다 — CLI 를 지나지 않는다). 스모크가 보는 것은 *배포된 서비스가 도는가* 다.
 //
 // **`curl -sf` 로는 첫 항목을 볼 수 없다** — 거절을 기대하는데 그 옵션은 4xx 에서 죽는다.
 // 그래서 상태코드와 봉투를 함께 판정하는 이 스크립트가 있다 (D53).

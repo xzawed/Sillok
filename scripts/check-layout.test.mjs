@@ -520,6 +520,30 @@ const CASES = [
         t.replace('License-Apache--2.0-blue', 'License-MIT-yellow')
       ),
   },
+  // 2026-12-08 문서 불일치 일괄 (감사 로드맵 7단계). 바늘마다 케이스 하나 — 25i·25j 와 같은 이유다.
+  // 주입은 **고친 자리에 옛 문장을 그대로 되돌린다.** 바늘이 옛 문장과 글자가 다르면 되돌려도
+  // 검사가 물지 않아 이 케이스가 불일치로 붉어진다. 메타는 M3 가 덮는다 — 검사 11 의 새 항목이다.
+  ...[
+    ['25k', 'docs/service-and-mcp.md', '사람용 UI는 이 HTTP API만 호출하고, MCP 도구는 같은 Service 함수를 인프로세스로 부른다 (D45·D46).', 'MCP와 사람용 UI는 이 HTTP API만 호출한다.', 'MCP와 사람용 UI는 이 HTTP API만 호출한다'],
+    ['25l', 'CLAUDE.md', '사람용 UI는 HTTP API만 부르고 MCP 도구는 Service 함수를 인프로세스로 부른다 (D45·D46).', '둘 다 Service의 HTTP API만 호출하고,', '둘 다 Service의 HTTP API만 호출하고'],
+    ['25m', 'README.md', 'Searching or counting a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result'],
+    ['25n', 'README.ko.md', '색인하지 않은 라벨로 검색하거나 세면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가'],
+    ['25o', 'README.md', 'The documentation gate. It reads code and config too — the Q gate, the `pg_trgm` ban, retired phrases, secrets — so a code-only change can fail it', 'The documentation gate. Independent of the code', 'documentation gate. Independent of the code'],
+    ['25p', 'README.ko.md', '문서 게이트. 코드·설정도 읽는다 — Q 게이트, `pg_trgm` 금지, 폐기 문구, 비밀 — 코드만 바꿔도 실패할 수 있다', '문서 게이트. 코드와 무관하다', '문서 게이트. 코드와 무관하다'],
+    ['25q', 'docs/service-and-mcp.md', '17 KiB 이하는 두 자리 모두 봉투였다.', '(큰 헤더 자체는 여기 해당하지 않는다 — 64KB 헤더도 봉투로 응답하는 것을 실측했다.)', '64KB 헤더도 봉투로'],
+    ['25r', 'docker-compose.yml', '생략하면 Dockerfile 의 마지막 스테이지가 구워진다', '생략하면 마지막 스테이지(test)가 구워진다', '마지막 스테이지(test)'],
+    ['25s', 'adr/0001-v1-stack-decisions.md', '그 자동화는 Q25 가 제안한 표면이고', '그 자동화는 D25 가 제안한 표면이고', 'D25 가 제안한'],
+    ['25t', 'docs/open-questions.md', '해결됐어도 지우지 않는다 ([plan.md](plan.md) §7)', '해결됐어도 지우지 않는다 (D22)', '해결됐어도 지우지 않는다 (D22)'],
+    ['25v', 'docs/spec.md', '사람용 UI는 HTTP만 호출하고, MCP 도구는 [2] 함수를 인프로세스로 부른다 (D45·D46).', 'MCP와 사람용 UI는 HTTP만 호출한다.', 'MCP와 사람용 UI는 HTTP만 호출한다'],
+    ['25w', 'README.md', '  A human UI goes through the HTTP API;', '  MCP and any human UI must go through the HTTP API;', 'MCP and any human UI must go through the HTTP API'],
+    ['25x', 'README.ko.md', '사람용 UI는 HTTP API를 거치고,', 'MCP와 사람용 UI는 HTTP API를 통해야 하고,', 'MCP와 사람용 UI는 HTTP API를 통해야'],
+    ['25u', 'CLAUDE.md', '409(D32 동시 ingest · D38 `base_hash` 불일치)', '409(D32: 같은 project 의 동시 ingest)', '409(D32: 같은 project 의 동시 ingest)'],
+  ].map(([id, rel, now, before, needle]) => ({
+    id: `${id} 7단계가 고친 ${rel} 의 옛 문장이 되살아나면 운다`,
+    expect: 'fail',
+    mentions: ['폐기된 문구', needle],
+    mutate: (dir) => edit(dir, rel, (t) => t.replace(now, before)),
+  })),
   {
     // 2026-09-06 감사가 고친 넷의 **대조군**. 넷 다 문맥에 따라 참이 되므로 RETIRED 에 넣지 않았다.
     // 그래서 이 넷은 통과해야 한다 — 누가 다시 등록하면 여기가 붉어져 거짓 양성을 드러낸다.
