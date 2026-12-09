@@ -216,12 +216,19 @@ docker compose exec api sillok ingest --project <name>
 ## `search_docs` 가 `INTERNAL` 일 때
 
 키가 있으면 `search_docs` 는 질의마다 임베딩 제공자를 부르고, 그 호출이 실패하면 **키워드로 갈음하지 않고** `INTERNAL` 이다
-(D33). 응답은 고정 문구뿐이라 원인은 로그에만 있다. **현황과 헬스체크는 그 고장을 보지 못한다** —
-`/v1/status` 는 제공자를 부르지 않으므로 키가 죽어도 초록이다.
+(D33). 응답은 고정 문구뿐이라 원인은 로그에만 있다. **헬스체크는 그 고장을 보지 못한다** —
+`/v1/status` 는 제공자를 부르지 않으므로 키가 죽어도 초록이다. 현황에 드러나는 것은 ingest 뒤의
+`chunks_without_embedding` 이 0 이 아니게 되는 것 하나다.
 
-- 로그에서 `처리되지 않은 예외: POST /v1/search/docs` 줄과 그 아래 예외를 찾는다 — `docker compose logs api`.
-  MCP 로 부른 것은 `MCP 도구에서 처리되지 않은 예외` 줄이다
-- 키를 고치거나, 비우고 `api` 를 다시 올린다 — 빈 키는 D2 의 키워드 모드이고 `search_docs` 가 키워드 팔로만 돈다
+- HTTP 로 부른 것은 `docker compose logs api` 에서 `처리되지 않은 예외: POST /v1/search/docs` 줄과 그 아래 예외를 찾는다.
+  `POST /mcp` 로 부른 것은 같은 자리의 `MCP 도구에서 처리되지 않은 예외` 줄이다
+- stdio(`sillok mcp`)는 별도 프로세스라 그 줄이 `api` 로그가 아니라 그 프로세스의 stderr,
+  곧 MCP 클라이언트가 보여 주는 서버 로그로 간다
+- 같은 키로 도는 ingest 는 백필 실패를 `partial` 로 남긴다 (D31) — `sillok ingest` 의 stderr 마지막 줄과 종료 코드 1,
+  또는 `kb_ingest_runs.error`. 키가 죽었는지 가르는 다른 길이다
+- 키를 고치거나 비운 뒤 `docker compose up -d --wait` 로 `api` 를 다시 만든다 — `docker compose restart api` 는
+  `.env` 를 다시 읽지 않아 옛 키로 돈다. stdio 세션도 다시 연다.
+  빈 키는 D2 의 키워드 모드이고 `search_docs` 가 키워드 팔로만 돈다
 - `search_events` 와 `event_stats` 는 이 고장과 무관하다 — 이벤트는 임베딩하지 않는다 (D34)
 
 ## 마이그레이션이 실패할 때

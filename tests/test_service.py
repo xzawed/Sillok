@@ -195,7 +195,7 @@ def test_event_stats_text_is_bounded_by_the_field_caps_and_the_row_limits(clean_
 
     문자열 값은 `by_module` 의 키 `BY_MODULE_LIMIT` 개와 `repeat_causes` 의 `module`·`root_cause` `REPEAT_LIMIT` 쌍이
     전부다. 천장(D68)을 꽉 채운 반복을 한도보다 많이 넣고, 그 상한에 **넘지 않고 닿는지** 잰다 —
-    한도나 천장이 바뀌면 여기가 붉고, 그 문장도 함께 고쳐야 한다.
+    한도를 어기면(자르지 않으면) 여기가 붉다. 천장 자체는 `tests/test_input_bounds.py` 가 잠근다.
     """
     n = max(service.BY_MODULE_LIMIT, service.REPEAT_LIMIT) + 2
     for i in range(n):

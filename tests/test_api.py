@@ -492,20 +492,25 @@ def test_trailing_slash_does_not_redirect(path):
     assert r.json()["ok"] is False
 
 
-def test_duplicate_authorization_headers_are_rejected():
-    """Headers.get 은 첫 번째만 본다.
+@pytest.mark.parametrize("path", ["/v1/nope", "/mcp"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        ("Bearer secret-token", "Bearer wrong"),
+        ("Bearer wrong", "Bearer secret-token"),
+        ("Bearer secret-token", "Bearer secret-token"),
+    ],
+    ids=["right-first", "right-last", "both-right"],
+)
+def test_duplicate_authorization_headers_are_rejected(path, values):
+    """둘 이상이면 하나가 맞아도 `UNAUTHORIZED` 다 (D16, 감사 F121).
 
-    맞는 토큰 뒤에 아무 값이나 덧붙인 요청이 통과하면 안 된다.
+    `Headers.get` 은 첫 번째만 보고 마지막만 보는 구현도 있다 — 맞는 토큰의 자리를 바꿔 둘 다 막는다.
+    한 순서만 보던 동안 마지막 헤더만 보게 바꿔도 호스트 검사 전체가 초록이었다 (2026-12-09 리뷰 주입).
     """
     app = api.create_app(_config(bearer_token="secret-token"))
     client = TestClient(app, raise_server_exceptions=False)
-    r = client.get(
-        "/v1/nope",
-        headers=[
-            ("authorization", "Bearer secret-token"),
-            ("authorization", "Bearer wrong"),
-        ],
-    )
+    r = client.request("POST" if path == "/mcp" else "GET", path, headers=[("authorization", v) for v in values])
     assert r.status_code == 401
     assert r.json()["error"]["code"] == "UNAUTHORIZED"
 
