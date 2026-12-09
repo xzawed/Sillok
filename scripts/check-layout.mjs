@@ -1426,31 +1426,59 @@ if (existsSync(join(ROOT, adrPath))) {
     const rows = body.filter((l) => l.startsWith('|') && l.endsWith('|'))
     return rows.length >= 3 && rows.some((l) => /^\|[\s:|-]+\|$/.test(l))
   }
+  // D62 의 세 문장 — 경계·면제·나머지 — 은 **렌더되는 본문**에서만 읽는다: 펜스·HTML 주석 블록·줄 안 주석 밖.
+  // 셋 다 ADR 에 하나이고 D62 절 안이어야 한다. 첫 일치를 잡던 동안 주석 속 경계가 진짜 경계를 가로챘고, 펜스 속
+  // `### D62 …` 미끼가 절의 범위를 옮겼다 (2026-12-09 재리뷰 주입).
   const adrLines = adr.split('\n').map((l) => l.replace(/\r$/, ''))
-  const adrFenced = fencedLines(adrLines)
-  const d62From = adrLines.findIndex((l) => /^### D62 /.test(l))
-  const d62To = d62From < 0 ? -1 : adrLines.findIndex((l, i) => i > d62From && /^#{2,3} /.test(l))
+  const adrBlocks = scanBlocks(adrLines)
+  const rendered = (i) => (adrBlocks.fence[i] || adrBlocks.html[i] === 2 ? '' : adrLines[i].replace(/<!--.*?-->/g, ''))
+  const d62From = adrLines.findIndex((_, i) => /^### D62 /.test(rendered(i)))
+  const d62To = d62From < 0 ? -1 : adrLines.findIndex((_, i) => i > d62From && /^#{2,3} /.test(rendered(i)))
   const inD62 = (i) => d62From >= 0 && i > d62From && (d62To < 0 || i < d62To)
+  const sentence = (what, test) => {
+    const at = adrLines.flatMap((_, i) => (test(rendered(i)) ? [i] : []))
+    if (at.length === 1 && inD62(at[0])) return rendered(at[0])
+    fail(`${adrPath} : D62 의 ${what} 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 ${at.length}개를 찾았다 (D62)`)
+    return null
+  }
+  const BOUND = /\*\*면제는 D(\d+) 앞의 절만 될 수 있다\*\*/
   const EXEMPT_LINE = /^\s*면제는 정확히 (\S+?)이?다:(.*)$/
-  const exemptAt = adrLines.flatMap((l, i) => (!adrFenced[i] && EXEMPT_LINE.test(l) ? [i] : []))
-  const KO_COUNT = { 하나: 1, 둘: 2, 셋: 3, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
+  const REST_LINE = /^\s*나머지\((.*)\)는 이미 표를 갖고 있다/
+  const KO_COUNT = { 영: 0, 하나: 1, 둘: 2, 셋: 3, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
   let exempt = new Set()
-  if (exemptAt.length !== 1 || !inD62(exemptAt[0])) {
-    fail(`${adrPath} : D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 펜스 밖에서 ${exemptAt.length}개를 찾았다 (D62)`)
+  if (d62From < 0) {
+    fail(`${adrPath} : D62 절(\`### D62 …\`)을 찾지 못했다 — 면제 목록을 읽을 수 없다 (D62)`)
   } else {
-    const [, word, rest] = EXEMPT_LINE.exec(adrLines[exemptAt[0]])
-    const names = [...rest.matchAll(/`## (D\d+)`/g)].map((m) => m[1])
-    exempt = new Set(names)
-    if (KO_COUNT[word] !== names.length) fail(`${adrPath} : D62 의 면제 수(${word})와 이름 수(${names.length})가 다르다 (D62)`)
-    const bound = adrLines
-      .map((l, i) => inD62(i) && !adrFenced[i] && /\*\*면제는 D(\d+) 앞의 절만 될 수 있다\*\*/.exec(l))
-      .find(Boolean)
-    if (!bound) fail(`${adrPath} : D62 에 면제의 경계(**면제는 Dnn 앞의 절만 될 수 있다**)가 없다 (D62)`)
+    const boundText = sentence('경계', (l) => BOUND.test(outsideSpans(l)))
+    const exemptText = sentence('면제', (l) => EXEMPT_LINE.test(l))
+    const restText = sentence('나머지', (l) => REST_LINE.test(l))
+    const bound = boundText && Number(BOUND.exec(outsideSpans(boundText))[1])
     const heads = new Set(dHeads.map((h) => h[1]))
-    for (const name of names) {
-      if (!heads.has(name)) fail(`${adrPath} : 면제 ${name} 에 해당하는 ## 절이 없다 (D62)`)
-      else if (bound && Number(name.slice(1)) >= Number(bound[1])) {
-        fail(`${adrPath} : 면제 ${name} 는 D${bound[1]} 앞의 절이 아니다 — 규칙 안의 결정은 표를 갖는다 (D62)`)
+    if (exemptText) {
+      const [, word, list] = EXEMPT_LINE.exec(exemptText)
+      const names = [...list.matchAll(/`## (D\d+)`/g)].map((m) => m[1])
+      exempt = new Set(names)
+      if (exempt.size !== names.length) fail(`${adrPath} : D62 의 면제에 같은 이름이 두 번 있다 (D62)`)
+      if (KO_COUNT[word] !== names.length) fail(`${adrPath} : D62 의 면제 수(${word})와 이름 수(${names.length})가 다르다 (D62)`)
+      for (const name of names) {
+        if (!heads.has(name)) fail(`${adrPath} : 면제 ${name} 에 해당하는 ## 절이 없다 (D62)`)
+        else if (bound && Number(name.slice(1)) >= bound) {
+          fail(`${adrPath} : 면제 ${name} 는 D${bound} 앞의 절이 아니다 — 규칙 안의 결정은 표를 갖는다 (D62)`)
+        }
+      }
+    }
+    // 경계 앞의 절은 면제와 나머지에 하나씩 정확히 나뉜다 — `나머지는 이미 표를 갖고 있다` 가 검사되는 자리다.
+    // 이것이 없던 동안 나머지에 든 절을 면제로 옮겨도(수만 고치면) 두 문장이 거짓인 채 초록이었다.
+    if (exemptText && restText && bound) {
+      const rest = new Set([...REST_LINE.exec(restText)[1].matchAll(/`## (D\d+)(?:[–-]D\d+)?`/g)].map((m) => m[1]))
+      for (const name of rest) {
+        if (exempt.has(name)) fail(`${adrPath} : D62 의 면제와 나머지에 같은 절 ${name} 이 있다 (D62)`)
+        if (!heads.has(name)) fail(`${adrPath} : D62 의 나머지 ${name} 에 해당하는 ## 절이 없다 (D62)`)
+      }
+      for (const name of heads) {
+        if (Number(name.slice(1)) < bound && !exempt.has(name) && !rest.has(name)) {
+          fail(`${adrPath} : D${bound} 앞의 절 ${name} 이 D62 의 면제에도 나머지에도 없다 (D62)`)
+        }
       }
     }
   }
