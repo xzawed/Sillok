@@ -799,6 +799,10 @@ for (const p of md) {
 //     감사에서 3위 부류였던 "수리 미전파" — 정본을 고치고 사본에 옛 문장을 남기는 것이다.
 //     검사 6(구 파일명)과 같은 방식이다. 문구를 바꿔 고쳤으면 옛 문구를 여기 등록한다.
 const RETIRED = [
+  // 검사 19 는 모든 `## Dnn` 절을 보고 D62 의 면제만 뺀다 — `D30 이후만 본다` 는 옛 동작이다 (감사 F032)
+  ['이후의 절만 보고', '검사 19 는 모든 ## Dnn 절을 보고 D62 의 면제만 뺀다'],
+  ['—  이후의 절이 ', '검사 19 는 모든 ## Dnn 절을 보고 D62 의 면제만 뺀다'],
+  ['D16–D29 가 그 안에 있고', 'D62 의 면제는 D26–D29 넷이다'],
   ['키가 있으면 벡터 팔만 남은', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 D33이 지정한', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 search_docs 는 필터가 집합을', 'D65 의 조건은 키가 아니라 문서 벡터다'],
@@ -1350,8 +1354,10 @@ function frontMatterOf(p) {
 
 // D63. 대상은 **헤더 인용 블록 다음부터 끝까지**이고 D30 의 정규화를 쓴다 —
 // 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
+// **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
+// 여기서는 다르다고 했다 (감사 F081).
 function skillBodyDigest(text) {
-  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
   // 시작과 이어짐을 같은 기준으로 본다. `>` 만 있는 줄로 시작해도 헤더는 헤더다.
   let i = lines.findIndex((l) => l.startsWith('>'))
   if (i < 0) return ''
@@ -1363,7 +1369,9 @@ function skillBodyDigest(text) {
 // 18. `status` 의 생애가 증거를 갖는가 (D61).
 //     `superseded` 와 `stale` 은 **왜 그런지**를 front matter 로 남긴다.
 //     이 둘은 **DB 로 가지 않는다** — ingest 는 D29 의 네 필드만 읽는다. 여기서만 검사한다.
-const TODAY = new Date().toISOString().slice(0, 10)
+// '오늘' 은 **어느 시간대의 오늘도 넘지 않는 날짜** — UTC+14 의 날짜다 (D61, 감사 F080).
+// UTC 날짜였을 때 KST 00–09시에 그날 날짜로 쓴 stale_since 가 거절됐다. 손과 CI(UTC)가 같은 답을 낸다.
+const TODAY = new Date(Date.now() + 14 * 3600 * 1000).toISOString().slice(0, 10)
 for (const p of indexed) {
   if (isRootReadme(p)) continue
   const fm = frontMatterOf(p)
@@ -1388,39 +1396,167 @@ for (const p of indexed) {
   }
 }
 
-// 19. D30 이후의 결정이 선택지 표를 갖는가 (D62).
-//     D1–D15 의 선택지는 복원 불가다. 되풀이를 막는 것이 이 검사이고,
+// 19. 결정이 선택지 표를 갖는가 (D62).
+//     D1–D15 의 선택지는 복원 불가다(그 절은 `## Dnn` 제목이 없다). 되풀이를 막는 것이 이 검사이고,
 //     규칙보다 앞선 넷은 **이름으로** 면제한다 — 조용히 건너뛰지 않는다.
-// 면제(D26–D29)는 `n < 30` 이 이미 걸러낸다. 목록을 코드에 또 두면 아무 일도 하지 않는
-// 줄이 하나 늘 뿐이다 — **이름은 D62 가 ADR 에 적어 두었다** (Grok 재검토).
+// 면제 목록은 **D62 의 그 문장에서 읽는다** — 코드에 사본을 두지 않는다. 예전에는 `n < 30` 이 D30 앞을
+// 전부 건너뛰어, D62 가 `이미 표를 갖고 있다` 고 적은 D16–D25 의 표를 지워도 초록이었다 (감사 F032).
+// 그 문장은 ADR 에 **하나**이고 D62 절 안(펜스 밖)이어야 한다. 첫 일치를 잡던 동안 펜스 속 사본이나 더한 같은 꼴의
+// 문장이 목록을 가로챘고, 규칙 안의 절(D53)·없는 절을 면제에 더해도 초록이었다 (2026-12-09 리뷰 주입). 그래서 적힌 수와
+// 이름 수, 이름마다 있는 절인지와 D62 가 적은 경계 앞인지, 면제된 절에 표가 생겼는지(낡은 면제)도 본다.
 const adrPath = 'adr/0001-v1-stack-decisions.md'
 if (existsSync(join(ROOT, adrPath))) {
   const adr = readFileSync(join(ROOT, adrPath), 'utf8')
-  // `## D30`, `## D35–D38` 처럼 묶인 제목도 한 절로 센다.
-  const dHeads = [...adr.matchAll(/^## (D\d+)(?:[–-]D\d+)?\b[^\n]*$/gm)]
+  // **세 문장도, 절 제목도, 표도 한 벌의 렌더 본문에서 읽는다.** 펜스·HTML 블록은 지우고, 문단 안의 주석(`<!-- -->`)과
+  // 처리 지시(`<? ?>`)는 줄을 건너도 지운다 — 인라인 HTML 은 문단을 넘지 못한다. 코드 스팬 안의 `<!--` 는 글자다. 날 텍스트로 보던 동안 `### D53 선택지` 와 표를 주석·펜스로 감싸도 초록이었고, 여러 줄 주석
+  // 속 문장이 진짜 문장을 가로챘다 (2026-12-10 재리뷰 주입). 틀려도 문장·표를 못 보는 쪽(경보)으로만 틀린다.
+  const adrLines = adr.split('\n').map((l) => l.replace(/\r$/, ''))
+  const adrBlocks = scanBlocks(adrLines)
+  const rlines = adrLines.map((l, i) => (adrBlocks.fence[i] || adrBlocks.html[i] ? '' : l))
+  // 문단(빈 줄·새 블록 줄에서 끊긴다)마다 주석·처리 지시를 지운다 — 닫는 짝이 **같은 문단 안**에 있을 때만.
+  // 짝이 없으면 글자로 그려지고 다음 항목으로 넘어가지 않는다 (GitHub 렌더, 57zp).
+  for (let i = 0; i < rlines.length; ) {
+    if (rlines[i].trim() === '') {
+      i += 1
+      continue
+    }
+    let j = i + 1
+    while (j < rlines.length && rlines[j].trim() !== '' && !isBlockStart(rlines[j])) j += 1
+    let k = i
+    let pos = 0
+    while (k < j) {
+      const line = rlines[k]
+      const spans = codeSpans(line)
+      const re = /<!--|<\?/g
+      re.lastIndex = pos
+      let m
+      while ((m = re.exec(line)) && spans.some(([x, y]) => m.index >= x && m.index < y));
+      if (!m) {
+        k += 1
+        pos = 0
+        continue
+      }
+      const closer = m[0] === '<!--' ? '-->' : '?>'
+      let k2 = k
+      let c = line.indexOf(closer, m.index + m[0].length)
+      while (c < 0 && ++k2 < j) c = rlines[k2].indexOf(closer)
+      if (c < 0) {
+        pos = m.index + 1   // 짝이 없다 — 글자다
+        continue
+      }
+      if (k2 === k) {
+        rlines[k] = line.slice(0, m.index) + line.slice(c + closer.length)
+        pos = m.index
+      } else {
+        rlines[k] = line.slice(0, m.index)
+        for (let x = k + 1; x < k2; x++) rlines[x] = ''
+        rlines[k2] = rlines[k2].slice(c + closer.length)
+        k = k2
+        pos = 0
+      }
+    }
+    i = j
+  }
+  // `## D30`, `## D35–D38` 처럼 묶인 제목도 한 절로 센다. 이름은 앞 번호, 표지는 제목에 적힌 그대로다.
+  // 앞 공백 세 칸까지는 GitHub 이 h2 로 그린다 — ` ## D76` 도 절이다 (재리뷰 주입).
+  const dHeads = rlines.flatMap((l, i) => {
+    const m = /^ {0,3}## (D(\d+)(?:[–-]D\d+)?)\b/.exec(l)
+    return m ? [{ i, label: m[1], name: `D${m[2]}` }] : []
+  })
   // 끝은 **아무 `##`** 이다. D 제목만 보면 마지막 절이 뒤의 다른 장까지 삼킨다.
-  const allHeads = [...adr.matchAll(/^## [^\n]*$/gm)].map((m) => m.index)
+  const allHeads = rlines.flatMap((l, i) => (/^ {0,3}## /.test(l) ? [i] : []))
+  // 면제와 표는 이름으로 절을 가린다 — 같은 번호의 절이 둘이면 둘째가 첫째의 면제를 얻는다 (재리뷰 주입).
+  const named = new Map()
+  for (const h of dHeads) {
+    if (named.has(h.name)) fail(`${adrPath} : ## ${h.name} 절이 둘이다 — 면제와 표 검사가 이름으로 절을 가린다 (D62)`)
+    else named.set(h.name, h.label)
+  }
+  const labels = new Set(dHeads.map((h) => h.label))
   // 제목은 `선택지`/`버린 안` **자체**여야 한다. `잃어버린 선택지` 같은 서술 제목이
   // 규칙을 만족시키면 **그 규칙을 정의한 절이 공허하게 통과한다** — 실제로 그랬다.
   // 제목만으로도 부족하다. D62 는 `표를 갖는다` 이지 `제목을 갖는다` 가 아닌데,
   // **표의 행을 전부 지워도 초록이었다** (2026-09-05 주입으로 확인). 몸통을 센다 —
   // 구분줄 하나와 데이터 행 하나가 있어야 하므로 헤더까지 최소 셋이다.
-  const OPTIONS_HEAD = /^### (?:D\S*\s+)?(선택지|버린 안)\s*$/m
-  const hasOptionsTable = (section) => {
-    const at = section.search(OPTIONS_HEAD)
+  const OPTIONS_HEAD = /^ {0,3}### (?:D\S*\s+)?(선택지|버린 안)\s*$/
+  const hasOptionsTable = (from, to) => {
+    const at = rlines.slice(from, to).findIndex((l) => OPTIONS_HEAD.test(l))
     if (at < 0) return false
-    const after = section.slice(at).split(/\r?\n/).slice(1).map((l) => l.trimEnd())
-    const stop = after.findIndex((l) => /^#{2,3} /.test(l))
+    const after = rlines.slice(from + at + 1, to).map((l) => l.trimEnd())
+    const stop = after.findIndex((l) => /^ {0,3}#{2,3} /.test(l))
     const body = stop < 0 ? after : after.slice(0, stop)
     const rows = body.filter((l) => l.startsWith('|') && l.endsWith('|'))
     return rows.length >= 3 && rows.some((l) => /^\|[\s:|-]+\|$/.test(l))
   }
+  // D62 의 세 문장 — 경계·면제·나머지 — 은 렌더 본문의 **코드 스팬 밖**에서 센다. 줄 머리가 아니어도 센다 —
+  // 목록 항목·인용 안의 둘째 문장도 둘째다 (재리뷰 주입). 셋 다 ADR 에 하나이고 D62 절 안이어야 한다.
+  const d62From = rlines.findIndex((l) => /^ {0,3}### D62 /.test(l))
+  const d62To = d62From < 0 ? -1 : rlines.findIndex((l, i) => i > d62From && /^ {0,3}#{2,3} /.test(l))
+  const inD62 = (i) => d62From >= 0 && i > d62From && (d62To < 0 || i < d62To)
+  const sentence = (what, re) => {
+    const at = rlines.flatMap((l, i) => (re.test(outsideSpans(l)) ? [i] : []))
+    if (at.length === 1 && inD62(at[0])) return rlines[at[0]]
+    fail(`${adrPath} : D62 의 ${what} 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 ${at.length}개를 찾았다 (D62)`)
+    return null
+  }
+  const BOUND = /\*\*면제는 D(\d+) 앞의 절만 될 수 있다\*\*/
+  const EXEMPT_LINE = /면제는 정확히 (\S+?)이?다:(.*)$/
+  const REST_LINE = /나머지\((.*)\)는 이미 표를 갖고 있다/
+  const KO_COUNT = { 영: 0, 하나: 1, 둘: 2, 셋: 3, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
+  // 목록의 한 이름은 `## D26` 이나 `## D16–D20` — 절 제목에 적힌 표지와 **그대로** 같아야 한다.
+  // 범위의 끝을 보지 않던 동안 나머지를 `## D23–D29` 로 적어 면제와 겹쳐도 몰랐다 (재리뷰 주입).
+  const ITEM = /`## (D(\d+)(?:[–-]D\d+)?)`/g
+  const listed = (what, text) => {
+    const items = [...text.matchAll(ITEM)].map((m) => ({ label: m[1], name: `D${m[2]}` }))
+    if (new Set(items.map((x) => x.name)).size !== items.length) fail(`${adrPath} : D62 의 ${what}에 같은 이름이 두 번 있다 (D62)`)
+    for (const x of items) {
+      if (!labels.has(x.label)) fail(`${adrPath} : ${what === '면제' ? '면제' : 'D62 의 나머지'} ${x.label} 에 해당하는 ## 절이 없다 (D62)`)
+    }
+    return items
+  }
+  let exempt = new Set()
+  if (d62From < 0) {
+    fail(`${adrPath} : D62 절(\`### D62 …\`)을 찾지 못했다 — 면제 목록을 읽을 수 없다 (D62)`)
+  } else {
+    const boundText = sentence('경계', BOUND)
+    const exemptText = sentence('면제', EXEMPT_LINE)
+    const restText = sentence('나머지', REST_LINE)
+    // 0 도 경계다 — 참·거짓으로 읽던 동안 `D0` 이 경계 검사와 나뉨 검사를 통째로 껐다 (재리뷰 주입)
+    const bm = boundText === null ? null : BOUND.exec(outsideSpans(boundText))
+    const bound = bm ? Number(bm[1]) : null
+    if (exemptText !== null) {
+      const [, word, list] = EXEMPT_LINE.exec(exemptText)
+      const names = listed('면제', list)
+      exempt = new Set(names.map((x) => x.name))
+      if (KO_COUNT[word] !== names.length) fail(`${adrPath} : D62 의 면제 수(${word})와 이름 수(${names.length})가 다르다 (D62)`)
+      for (const x of names) {
+        if (bound !== null && labels.has(x.label) && Number(x.name.slice(1)) >= bound) {
+          fail(`${adrPath} : 면제 ${x.name} 는 D${bound} 앞의 절이 아니다 — 규칙 안의 결정은 표를 갖는다 (D62)`)
+        }
+      }
+    }
+    // 경계 앞의 절은 면제와 나머지에 하나씩 정확히 나뉜다 — `나머지는 이미 표를 갖고 있다` 가 검사되는 자리다.
+    // 이것이 없던 동안 나머지에 든 절을 면제로 옮겨도(수만 고치면) 두 문장이 거짓인 채 초록이었다.
+    if (exemptText !== null && restText !== null && bound !== null) {
+      const restItems = listed('나머지', REST_LINE.exec(restText)[1])
+      const rest = new Set(restItems.map((x) => x.name))
+      for (const x of restItems) {
+        if (exempt.has(x.name)) fail(`${adrPath} : D62 의 면제와 나머지에 같은 절 ${x.name} 이 있다 (D62)`)
+        if (Number(x.name.slice(1)) >= bound) fail(`${adrPath} : 나머지 ${x.name} 는 D${bound} 앞의 절이 아니다 (D62)`)
+      }
+      for (const name of named.keys()) {
+        if (Number(name.slice(1)) < bound && !exempt.has(name) && !rest.has(name)) {
+          fail(`${adrPath} : D${bound} 앞의 절 ${name} 이 D62 의 면제에도 나머지에도 없다 (D62)`)
+        }
+      }
+    }
+  }
   for (const head of dHeads) {
-    const n = Number(head[1].slice(1))
-    if (n < 30) continue
-    const end = allHeads.find((at) => at > head.index) ?? adr.length
-    if (!hasOptionsTable(adr.slice(head.index, end))) {
-      fail(`${adrPath} : ## ${head[1]} 절에 선택지(또는 버린 안) 표가 없다 (D62)`)
+    const end = allHeads.find((at) => at > head.i) ?? rlines.length
+    const has = hasOptionsTable(head.i, end)
+    if (exempt.has(head.name)) {
+      if (has) fail(`${adrPath} : 면제된 ## ${head.name} 에 표가 있다 — 면제가 낡았다, D62 의 목록에서 뺀다 (D62)`)
+    } else if (!has) {
+      fail(`${adrPath} : ## ${head.name} 절에 선택지(또는 버린 안) 표가 없다 (D62)`)
     }
   }
 }
