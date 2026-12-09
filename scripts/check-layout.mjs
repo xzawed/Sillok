@@ -336,7 +336,7 @@ const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
 const cellCount = (l) => {
   let t = l.trim()
   if (t.startsWith('|')) t = t.slice(1)
-  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1)
+  if (t.endsWith('|')) t = t.slice(0, -1)   // 끝이 이스케이프한 `\|` 여도 떼어 낸 몫은 칸을 가르지 않는다
   return t.split(/(?<!\\)\|/).length
 }
 // 컨테이너 — `{ kind: 'list', offset }` 이면 그만큼 들여 쓴 줄이, `{ kind: 'quote' }` 이면 `>` 로 시작한 줄이 그 안이다.
@@ -448,6 +448,12 @@ function scanBlocks(lines, start = 0) {
         continue
       }
     } else if (inPara && !isBlockStart(line)) {
+      if (tableHead(i, line, pc)) {
+        inPara = false   // 게으른 이음 줄도 문단의 마지막 줄이라 표 머리가 된다 — 구분 줄은 그 컨테이너 안이다 (129z)
+        pc = null
+        table = true
+        continue
+      }
       para[i] = true   // 게으른 이음 줄
       continue
     }
