@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -195,6 +196,10 @@ def normalize_project(raw: object) -> str:
         raise ValidationFailed(f"project longer than {PROJECT_MAX}")
     if any(ch.isspace() for ch in project) or any(bad in project for bad in _PROJECT_FORBIDDEN):
         raise ValidationFailed("project must not contain whitespace, slash or NUL")
+    # D75. 공백이 아닌 제어문자(Cc)는 위를 지나 저장됐다 — 보이지 않거나 터미널을 움직이는 라벨이다.
+    # 공백인 것과 NUL 은 위에서 옛 문구로 먼저 걸린다. 그 문구를 넓히지 않는다. Cf 는 받는다 (D68).
+    if any(unicodedata.category(ch) == "Cc" for ch in project):
+        raise ValidationFailed("project must not contain control characters")
     # NUL 은 위에서 D25 의 문구로 이미 걸렸다. 여기는 서로게이트를 받으러 온다 —
     # `_PROJECT_FORBIDDEN` 만 있던 동안 `project` 는 그 길로 500 을 냈다.
     require_text(project, "project")
@@ -1614,16 +1619,30 @@ def _unified_diff(path: str, current: str | None, proposed: str) -> str:
     """현재 파일과 제안 본문의 unified diff. 같으면 빈 문자열이다 (D38).
 
     파일이 없으면 `/dev/null` 에서의 추가다 (D41). **새 문서 제안이 아니다** — 행은 있어야 한다.
+
+    **`git apply` 가 받는 꼴이다** (감사 F078). 줄은 LF 로만 끊고, 끝 개행이 없는 마지막 줄 뒤에는
+    `\\ No newline at end of file` 를 붙인다 — 둘 다 없으면 git 이 `corrupt patch` 로 거절했다.
     """
-    before = current.splitlines(keepends=True) if current is not None else []
-    return "".join(
-        difflib.unified_diff(
-            before,
-            proposed.splitlines(keepends=True),
-            fromfile=f"a/{path}" if current is not None else "/dev/null",
-            tofile=f"b/{path}",
-        )
+    lines = difflib.unified_diff(
+        _lf_lines(current) if current is not None else [],
+        _lf_lines(proposed),
+        fromfile=f"a/{path}" if current is not None else "/dev/null",
+        tofile=f"b/{path}",
     )
+    return "".join(
+        line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
+        for line in lines
+    )
+
+
+def _lf_lines(text: str) -> list[str]:
+    """LF 로만 끊은 줄, 끝 개행을 붙인 채로.
+
+    `str.splitlines` 를 쓰지 않는다 — VT·FF·FS·GS·RS·NEL·U+2028·U+2029 에서도 끊어서,
+    git 이 한 줄로 읽는 것을 여러 줄로 내보냈다. 그러면 diff 가 적용되지 않는다.
+    """
+    parts = text.split("\n")
+    return [f"{part}\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
 
 
 def save_doc(dsn: str, body: dict[str, Any], workspace: str) -> dict[str, Any]:

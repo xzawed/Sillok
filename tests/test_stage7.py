@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+
 import pytest
 
 from sillok import service
@@ -118,6 +121,56 @@ def test_missing_file_diffs_from_dev_null():
 def test_trailing_newline_only_change_is_still_a_diff():
     """줄 끝만 달라도 다른 본문이다. 여기서 접으면 제안이 조용히 사라진다."""
     assert service._unified_diff("docs/a.md", "본문\n", "본문") != ""
+
+
+_GIT = shutil.which("git")
+
+
+def _apply(tmp_path, current, proposed):
+    """`_unified_diff` 의 출력을 진짜 `git apply` 에 먹여 결과 바이트를 돌려준다.
+
+    "unified diff 다"(D38) 는 글자 모양이 아니라 **적용된다**는 주장이다. 모양만 보던 검사는
+    끝 개행 없는 줄을 그대로 통과시켰다 — git 은 그것을 `corrupt patch` 로 거절한다 (감사 F078).
+    """
+    target = tmp_path / "docs" / "a.md"
+    target.parent.mkdir()
+    if current is not None:
+        target.write_bytes(current.encode("utf-8"))
+    (tmp_path / "p.diff").write_bytes(
+        service._unified_diff("docs/a.md", current, proposed).encode("utf-8")
+    )
+    done = subprocess.run(
+        [_GIT, "-c", "core.autocrlf=false", "apply", "p.diff"],
+        cwd=tmp_path,
+        capture_output=True,
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    return target.read_bytes()
+
+
+@pytest.mark.skipif(_GIT is None, reason="git 이 없다 — diff 를 적용해 볼 도구가 없다")
+@pytest.mark.parametrize(
+    ("current", "proposed"),
+    [
+        ("옛 줄\n", "새 줄\n"),  # 대조군 — 끝 개행이 양쪽에 있다
+        ("a\nb", "a\nc\n"),  # 현재 쪽에 끝 개행이 없다
+        ("a\nb\n", "a\nb"),  # 제안 쪽에 끝 개행이 없다
+        ("x\ny", "x\nz"),  # 양쪽 다 없다
+        ("본문\n", "본문"),  # 끝 개행만 빠진다
+        ("본문", "본문\n"),  # 끝 개행만 생긴다
+        (None, "새 본문"),  # 파일이 없다 (D41) — /dev/null 에서
+        ("", "첫 줄\n"),  # 있지만 비었다
+        ("a\n", ""),  # 비운다 — 파일은 남는다
+        ("a", ""),  # 끝 개행 없는 줄을 비운다
+        # git 의 줄은 LF 로만 끝난다. `str.splitlines` 는 VT·FF·FS·GS·RS·NEL·U+2028·U+2029 에서도 끊는다.
+        ("a b\nc\n", "a b\nd\n"),
+        ("a\x0cb\nc\n", "a\x0cb\nd\n"),
+        ("a\x85b\nc", "a\x85b\nd"),
+        ("a\x1cb\x1dc\x1ed\x0be f\n", "a\x1cb\x1dc\x1ed\x0be g\n"),
+    ],
+)
+def test_the_diff_applies_with_git(tmp_path, current, proposed):
+    assert _apply(tmp_path, current, proposed) == proposed.encode("utf-8")
 
 
 # --- D37 workspace 거절 -------------------------------------------------------

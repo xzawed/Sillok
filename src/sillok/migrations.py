@@ -167,7 +167,9 @@ def discover(directory: Path | None = None) -> list[Migration]:
     """버전 오름차순으로 마이그레이션을 찾는다.
 
     파일명이 규약에 안 맞으면 조용히 건너뛰지 않고 실패한다 — 조용한 누락은
-    "적용됐다" 는 잘못된 확신을 만든다.
+    "적용됐다" 는 잘못된 확신을 만든다. **접미사도 규약이다** — `.SQL`·`.psql` 을 먼저 걸러
+    건너뛰던 때는 그 파일이 규약 검사에 닿지도 않았다 (감사 F064).
+    이름으로 빼는 것은 둘뿐이다: 디렉터리와 숨은 파일(`.DS_Store` 같은 운영체제 부산물).
     """
     directory = directory or DEFAULT_MIGRATIONS_DIR
     if not directory.is_dir():
@@ -175,7 +177,7 @@ def discover(directory: Path | None = None) -> list[Migration]:
 
     found: dict[int, Migration] = {}
     for path in sorted(directory.iterdir()):
-        if path.is_dir() or path.suffix != ".sql":
+        if path.is_dir() or path.name.startswith("."):
             continue
         match = _NAME.match(path.name)
         if match is None:
