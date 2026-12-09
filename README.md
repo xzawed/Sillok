@@ -573,7 +573,9 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 {"ok":true,"data":{"documents":0,"chunks":0,"events":4,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
 ```
 
-A label nobody wrote to returns the same zeros, not `NOT_FOUND` — a count over an empty set is zero.
+Searching or counting a label you never indexed returns an empty result,
+and that is the correct answer — here, the same zeros rather than `NOT_FOUND`.
+`get_file` names one path, so it answers `NOT_FOUND` instead.
 `zero_hit_queries` comes from the search log; the two search tools write one row per query.
 
 ## How it works
@@ -593,7 +595,7 @@ flowchart LR
     stdio["MCP · stdio<br/>sillok mcp"]
     cli["CLI<br/>sillok ingest · migrate"]
     svc[["Service functions<br/>every query"]]
-    mig["Migration runner<br/>schema only, before bind"]
+    mig["Migration runner<br/>at serve and mcp start,<br/>or sillok migrate"]
   end
   db[("PostgreSQL 16 + pgvector<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
   tree[/"Git working tree<br/>read-only at /workspace"/]
@@ -606,7 +608,7 @@ flowchart LR
   mcp --> svc
   stdio --> svc
   cli --> svc
-  cli --> mig
+  cli -- "migrate" --> mig
   svc -- "SQL" --> db
   mig -- "DDL" --> db
   svc -. "reads docs/** · adr/** · README*" .-> tree

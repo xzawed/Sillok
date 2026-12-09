@@ -150,7 +150,7 @@ Postgres는 Compose 내부 네트워크에 남으므로 그 바깥에서는 DB�
 docker compose exec api sillok ingest --project sillok
 ```
 
-요약 한 줄 — run id, 상태(`ok`·`partial`·`failed`), 본·바뀐·지운 파일 수 — 을 찍고,
+요약 한 줄을 찍습니다 — run id, 상태(`ok`·`partial`·`failed`), 본·바뀐·지운 파일 수입니다.
 run이 `ok`일 때만 종료 코드 `0`으로 끝납니다.
 `--project`는 디렉터리가 아니라 **원장의 라벨**입니다.
 색인하는 경로는 언제나 셋입니다: `docs/**`, 루트 `README*`, `adr/**`.
@@ -278,7 +278,7 @@ curl -s http://127.0.0.1:8080/mcp \
 
 ```mermaid
 flowchart TD
-  start(["남길 만한 글"]) --> q1{{"1 · 이 글이 없어도 내일<br/>구현·운영 방법이 달라지는가?"}}
+  start(["남길 만한 글"]) --> q1{{"1 · 이 글이 없으면 내일의<br/>구현·운영 방법이 달라지는가?"}}
   q1 -- 예 --> git["Git 후보"]
   q1 -- 아니오 --> ev["이벤트 후보"]
   git --> q2{{"2 · 날짜·시도·성공실패가<br/>본문의 핵심인가?"}}
@@ -286,7 +286,7 @@ flowchart TD
   q2 -- 아니오 --> q3{{"3 · 이미 Git에 같은 주제의<br/>현재 문서가 있는가?"}}
   q3 -- "사건이다" --> ev
   q3 -- "규칙을 바꾼다" --> edit["기존 Git 문서를 수정<br/>save_doc → 제안<br/>새 파일 남발 금지"]
-  ev --> q4{{"4 · 이벤트인데<br/>필수 필드가 빠졌는가?"}}
+  ev --> q4{{"4 · 필수 필드가<br/>빠졌는가?"}}
   q4 -- 예 --> fill["저장하지 말고 필드를 채운다"]
   q4 -- 아니오 --> save["save_event"]
   save --> q5{{"5 · 같은 project+module<br/>+root_cause 이벤트가<br/>2회 이상인가?"}}
@@ -496,7 +496,7 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 `OPENAI_API_KEY`가 없는 설치는 키워드로 순위를 매깁니다 — 이 예제가 그렇습니다.
 `score`는 유사도가 아니며 이 응답 안에서만 비교되고, 키가 있으면 달라집니다.
 `excerpt`는 페이지 폭 때문에 여기서 줄인 것이고 `…`도 서비스가 아니라 이 페이지가 붙였습니다.
-키워드 인덱스가 보는 텍스트 — heading 경로로 시작합니다 — 에서 잘라 내고,
+키워드 인덱스가 보는 텍스트에서 잘라 내는데, 그 텍스트는 heading 경로로 시작합니다.
 서비스는 800자에서 자릅니다. `commit_sha`는 v1 내내 빈 문자열입니다.
 
 ### 파일의 창 읽기
@@ -575,7 +575,9 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 {"ok":true,"data":{"documents":0,"chunks":0,"events":4,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
 ```
 
-아무도 쓰지 않은 라벨도 `NOT_FOUND`가 아니라 같은 0을 돌려줍니다 — 빈 집합을 세면 0입니다.
+색인하지 않은 라벨로 검색하거나 세면 빈 결과가 돌아오고,
+그것이 올바른 답입니다 — 여기서는 `NOT_FOUND`가 아니라 같은 0입니다.
+`get_file`은 경로 하나를 지목하므로 대신 `NOT_FOUND`로 답합니다.
 `zero_hit_queries`는 검색 로그에서 옵니다. 검색 도구 둘이 질의마다 한 행을 남깁니다.
 
 ## 동작 방식
@@ -595,7 +597,7 @@ flowchart LR
     stdio["MCP · stdio<br/>sillok mcp"]
     cli["CLI<br/>sillok ingest · migrate"]
     svc[["Service 함수<br/>모든 질의"]]
-    mig["마이그레이션 러너<br/>스키마만, bind 전"]
+    mig["마이그레이션 러너<br/>serve·mcp 기동 때,<br/>또는 sillok migrate"]
   end
   db[("PostgreSQL 16 + pgvector<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
   tree[/"Git 작업 나무<br/>/workspace에 읽기 전용"/]
@@ -608,7 +610,7 @@ flowchart LR
   mcp --> svc
   stdio --> svc
   cli --> svc
-  cli --> mig
+  cli -- "migrate" --> mig
   svc -- "SQL" --> db
   mig -- "DDL" --> db
   svc -. "docs/** · adr/** · README* 읽기" .-> tree
@@ -640,7 +642,7 @@ flowchart LR
 ```
 
 커밋된 Compose 파일은 `5432`를 게시하지 않습니다.
-`serve`는 bind 하기 전에 마이그레이션을 전부 다시 돌립니다 — 하나하나가 멱등입니다 —
+`serve`는 bind하기 전에 마이그레이션을 전부 다시 돌립니다 — 하나하나가 멱등입니다 —
 그래서 새 볼륨도 스키마를 갖춘 채로 뜹니다.
 
 ### 요청 경로
