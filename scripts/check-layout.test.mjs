@@ -101,9 +101,13 @@ function secretsIn(dir, rel = '') {
 
 // 케이스가 `now` 를 주면 게이트를 **고정한 시계**로 돌린다 (검사 18 의 '오늘', 감사 F080).
 // 게이트에 시험용 환경 변수를 두지 않으려고 바깥에서 `Date` 를 바꿔 끼운다 — 게이트는 그것을 모른다.
+// 본문은 인코딩한다 — 날것의 `?` 는 URL 의 search 로 갈라져 pathname 만 읽는 로더에서 깨진다 (2026-12-09 리뷰).
 const FAKE_CLOCK =
-  'data:text/javascript,const F=Date.parse(process.env.SILLOK_HARNESS_NOW);const R=Date;' +
-  'globalThis.Date=class extends R{constructor(...a){a.length?super(...a):super(F)}static now(){return F}};'
+  'data:text/javascript,' +
+  encodeURIComponent(
+    'const F=Date.parse(process.env.SILLOK_HARNESS_NOW);const R=Date;' +
+      'globalThis.Date=class extends R{constructor(...a){a.length?super(...a):super(F)}static now(){return F}};',
+  )
 
 function run(dir, now) {
   try {
@@ -1312,6 +1316,85 @@ const CASES = [
     mentions: ['## D29 절에 선택지'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(' · `## D29`.', '.')),
+  },
+  // 57d–57j — 면제 문장 자체를 고쳐 검사를 느슨하게 하는 길 (2026-12-09 리뷰 주입 P1·P2·P3·R3 와 낡은 면제).
+  {
+    id: '57d 규칙 안의 절(D30 이후)을 면제에 더하면 수를 맞춰도 운다',
+    expect: 'fail',
+    mentions: ['면제 D53 는 D30 앞의 절이 아니다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace(' · `## D29`.', ' · `## D29` · `## D53`.')
+          .replace('면제는 정확히 넷이다', '면제는 정확히 다섯이다')
+          .replace('### D53 선택지', '### D53 고른 것'),
+      ),
+  },
+  {
+    id: '57e 없는 절을 면제에 더하면 운다',
+    expect: 'fail',
+    mentions: ['면제 D15 에 해당하는 ## 절이 없다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(' · `## D29`.', ' · `## D29` · `## D15`.').replace('면제는 정확히 넷이다', '면제는 정확히 다섯이다'),
+      ),
+  },
+  {
+    id: '57f 면제 문장이 둘이면 운다 — 뒤에 더한 같은 꼴이 목록을 가로채지 못한다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다'],
+    mutate: append('adr/0001-v1-stack-decisions.md', NL + '면제는 정확히 하나다: `## D53`' + NL),
+  },
+  {
+    // 펜스 속 문장은 세지 않는다 — 앞에 둔 사본이 첫 일치로 목록을 가로채던 길이다. D53 은 면제가 아니니 운다
+    id: '57g 펜스 안의 면제 문장은 목록이 아니라 그 이름의 절이 운다',
+    expect: 'fail',
+    mentions: ['## D53 절에 선택지'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace('### D21 선택지', '```text' + NL + '면제는 정확히 하나다: `## D53`' + NL + '```' + NL + NL + '### D21 선택지')
+          .replace('### D53 선택지', '### D53 고른 것'),
+      ),
+  },
+  {
+    id: '57h 적힌 수와 이름 수가 다르면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 수(셋)와 이름 수(4)가 다르다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('면제는 정확히 넷이다', '면제는 정확히 셋이다')),
+  },
+  {
+    id: '57i 면제된 절에 표가 생기면 면제가 낡았다고 운다',
+    expect: 'fail',
+    mentions: ['면제된 ## D26 에 표가 있다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(
+          '## D26 — 저장소를 공개한다 (2026-08-31 확정)',
+          '## D26 — 저장소를 공개한다 (2026-08-31 확정)' + NL + NL + '### D26 선택지' + NL + NL + '| 안 | 판정 |' + NL +
+            '|---|---|' + NL + '| 가 | 버림 |' + NL,
+        ),
+      ),
+  },
+  {
+    id: '57k 면제 문장을 D62 밖으로 옮기면 운다 — 그 문장은 D62 가 소유한다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 펜스 밖에서 1개를'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => {
+        const line = '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.'
+        return t.replace(line, '') + NL + line.trim() + NL
+      }),
+  },
+  {
+    id: '57j D62 에서 면제의 경계 문장이 사라지면 운다',
+    expect: 'fail',
+    mentions: ['D62 에 면제의 경계'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('**면제는 D30 앞의 절만 될 수 있다**', '면제는 규칙 앞의 절만이다'),
+      ),
   },
   {
     // **검사 19 가 자기를 정의한 절에서 공허하게 참이었다** (Grok 적대 리뷰).

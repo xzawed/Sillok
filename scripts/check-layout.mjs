@@ -799,6 +799,10 @@ for (const p of md) {
 //     감사에서 3위 부류였던 "수리 미전파" — 정본을 고치고 사본에 옛 문장을 남기는 것이다.
 //     검사 6(구 파일명)과 같은 방식이다. 문구를 바꿔 고쳤으면 옛 문구를 여기 등록한다.
 const RETIRED = [
+  // 검사 19 는 모든 `## Dnn` 절을 보고 D62 의 면제만 뺀다 — `D30 이후만 본다` 는 옛 동작이다 (감사 F032)
+  ['이후의 절만 보고', '검사 19 는 모든 ## Dnn 절을 보고 D62 의 면제만 뺀다'],
+  ['—  이후의 절이 ', '검사 19 는 모든 ## Dnn 절을 보고 D62 의 면제만 뺀다'],
+  ['D16–D29 가 그 안에 있고', 'D62 의 면제는 D26–D29 넷이다'],
   ['키가 있으면 벡터 팔만 남은', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 D33이 지정한', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 search_docs 는 필터가 집합을', 'D65 의 조건은 키가 아니라 문서 벡터다'],
@@ -1397,7 +1401,9 @@ for (const p of indexed) {
 //     규칙보다 앞선 넷은 **이름으로** 면제한다 — 조용히 건너뛰지 않는다.
 // 면제 목록은 **D62 의 그 문장에서 읽는다** — 코드에 사본을 두지 않는다. 예전에는 `n < 30` 이 D30 앞을
 // 전부 건너뛰어, D62 가 `이미 표를 갖고 있다` 고 적은 D16–D25 의 표를 지워도 초록이었다 (감사 F032).
-// 그 문장을 못 찾으면 면제가 비고, 표가 없는 넷이 울어 드러난다.
+// 그 문장은 ADR 에 **하나**이고 D62 절 안(펜스 밖)이어야 한다. 첫 일치를 잡던 동안 펜스 속 사본이나 더한 같은 꼴의
+// 문장이 목록을 가로챘고, 규칙 안의 절(D53)·없는 절을 면제에 더해도 초록이었다 (2026-12-09 리뷰 주입). 그래서 적힌 수와
+// 이름 수, 이름마다 있는 절인지와 D62 가 적은 경계 앞인지, 면제된 절에 표가 생겼는지(낡은 면제)도 본다.
 const adrPath = 'adr/0001-v1-stack-decisions.md'
 if (existsSync(join(ROOT, adrPath))) {
   const adr = readFileSync(join(ROOT, adrPath), 'utf8')
@@ -1420,12 +1426,40 @@ if (existsSync(join(ROOT, adrPath))) {
     const rows = body.filter((l) => l.startsWith('|') && l.endsWith('|'))
     return rows.length >= 3 && rows.some((l) => /^\|[\s:|-]+\|$/.test(l))
   }
-  const exemptLine = /^\s*면제는 정확히 [^:\n]*:([^\n]*)$/m.exec(adr)
-  const exempt = new Set(exemptLine ? [...exemptLine[1].matchAll(/`## (D\d+)`/g)].map((m) => m[1]) : [])
+  const adrLines = adr.split('\n').map((l) => l.replace(/\r$/, ''))
+  const adrFenced = fencedLines(adrLines)
+  const d62From = adrLines.findIndex((l) => /^### D62 /.test(l))
+  const d62To = d62From < 0 ? -1 : adrLines.findIndex((l, i) => i > d62From && /^#{2,3} /.test(l))
+  const inD62 = (i) => d62From >= 0 && i > d62From && (d62To < 0 || i < d62To)
+  const EXEMPT_LINE = /^\s*면제는 정확히 (\S+?)이?다:(.*)$/
+  const exemptAt = adrLines.flatMap((l, i) => (!adrFenced[i] && EXEMPT_LINE.test(l) ? [i] : []))
+  const KO_COUNT = { 하나: 1, 둘: 2, 셋: 3, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
+  let exempt = new Set()
+  if (exemptAt.length !== 1 || !inD62(exemptAt[0])) {
+    fail(`${adrPath} : D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 펜스 밖에서 ${exemptAt.length}개를 찾았다 (D62)`)
+  } else {
+    const [, word, rest] = EXEMPT_LINE.exec(adrLines[exemptAt[0]])
+    const names = [...rest.matchAll(/`## (D\d+)`/g)].map((m) => m[1])
+    exempt = new Set(names)
+    if (KO_COUNT[word] !== names.length) fail(`${adrPath} : D62 의 면제 수(${word})와 이름 수(${names.length})가 다르다 (D62)`)
+    const bound = adrLines
+      .map((l, i) => inD62(i) && !adrFenced[i] && /\*\*면제는 D(\d+) 앞의 절만 될 수 있다\*\*/.exec(l))
+      .find(Boolean)
+    if (!bound) fail(`${adrPath} : D62 에 면제의 경계(**면제는 Dnn 앞의 절만 될 수 있다**)가 없다 (D62)`)
+    const heads = new Set(dHeads.map((h) => h[1]))
+    for (const name of names) {
+      if (!heads.has(name)) fail(`${adrPath} : 면제 ${name} 에 해당하는 ## 절이 없다 (D62)`)
+      else if (bound && Number(name.slice(1)) >= Number(bound[1])) {
+        fail(`${adrPath} : 면제 ${name} 는 D${bound[1]} 앞의 절이 아니다 — 규칙 안의 결정은 표를 갖는다 (D62)`)
+      }
+    }
+  }
   for (const head of dHeads) {
-    if (exempt.has(head[1])) continue
     const end = allHeads.find((at) => at > head.index) ?? adr.length
-    if (!hasOptionsTable(adr.slice(head.index, end))) {
+    const has = hasOptionsTable(adr.slice(head.index, end))
+    if (exempt.has(head[1])) {
+      if (has) fail(`${adrPath} : 면제된 ## ${head[1]} 에 표가 있다 — 면제가 낡았다, D62 의 목록에서 뺀다 (D62)`)
+    } else if (!has) {
       fail(`${adrPath} : ## ${head[1]} 절에 선택지(또는 버린 안) 표가 없다 (D62)`)
     }
   }
