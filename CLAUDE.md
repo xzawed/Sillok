@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **문서가 먼저이고 코드가 따라온다.** 문서 자체가 계약이다.
 [docs/plan.md](docs/plan.md) §7의 **1–10단계가 전부 구현돼 있다.**
-(진행 상태 정본은 §7·§9다. 아래는 미러다.)
+(진행 상태 정본은 `plan.md` §7·§9다. 아래는 미러다.)
 있는 것: `docker-compose.yml`+`Dockerfile`(db+api), `migrations/*.sql`,
 `src/sillok/`(config · migrations 러너 · api · ingest·search 규칙 · workspace 걸음 ·
 MCP 도구 표면 · 질의 원장 기록 · CLI `migrate`/`serve`/`ingest`/`mcp`), `tests/`.
@@ -45,7 +45,7 @@ Q절의 Q41까지 D74가 닫았다.
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
 **단계를 막는 Q는 하나도 남지 않았다** — 작업 순서 1–10단계를 이제 검증할 수 있다.
-계약이 다 있다는 뜻이고 그 열 단계의 구현도 끝났다 (진행 상태 정본은 §7·§9다).
+계약이 다 있다는 뜻이고 그 열 단계의 구현도 끝났다 (진행 상태 정본은 `plan.md` §7·§9다).
 
 **아래 셋은 이력이 아니라 지금 도는 규칙이라 미러로 남긴다.**
 
@@ -189,7 +189,7 @@ DB 검사까지 돌리려면 `docker compose --profile test run --rm test` (D22,
 
 문서 게이트다. 문서를 옮기거나 링크를 고친 뒤 반드시 돌린다.
 D9 색인 대상 목록, 색인되면 안 되는 파일, front matter taxonomy(루트 `README*`는 **없어야** 한다, D29),
-링크 해석, 진입점 도달성, 구 파일명 잔존,
+링크 해석(`#조각` 포함), 맨 `§N`(대상을 링크·코드 스팬 파일 이름·`Dnn`·`아래` 로 밝힌다), 진입점 도달성, 구 파일명 잔존,
 존재하지 않는 `Q` 번호 참조, 머지 후 의미를 잃는 지시어(`이 PR` 등), 닫히지 않은 코드 펜스,
 산문에 박힌 테스트 수치, 폐기된 문구,
 **Q 게이트**(단계를 막는 Q가 열려 있는데 그 단계의 라우트·CLI·MCP가 `src/`에 있는가)를

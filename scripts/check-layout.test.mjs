@@ -25,6 +25,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SKIP = new Set(['.git', '.venv', 'venv', 'node_modules', '__pycache__', '.pytest_cache'])
 const NL = String.fromCharCode(10)   // 백슬래시 리터럴을 앵커로 쓰지 않기 위한 상수
 const F3 = '`'.repeat(3)
+const BS = String.fromCharCode(92)   // 역슬래시 — 이스케이프 주입용 (NL 과 같은 까닭)
 const F4 = '`'.repeat(4)
 // 지금 저장소가 말하는 단계. 박아 두면 단계가 늘 때마다 여기가 낡아 주입이 헛돈다
 // (실제로 D35–D38 때 그렇게 됐다). 값이 아니라 **다르게 만드는 것**이 주입의 요점이다.
@@ -126,6 +127,8 @@ const edit = (dir, rel, fn) => {
 }
 const append = (rel, text) => (dir) => edit(dir, rel, (s) => s + text)
 const prepend = (rel, text) => (dir) => edit(dir, rel, (s) => text + s)
+// 파일 안의 `](#조각)` 을 바깥 주소로 돌린다 — 검사 23 이 그 파일의 헤딩을 보지 않게 (케이스 32·33).
+const outwardFragments = (rel) => (dir) => edit(dir, rel, (s) => s.split('](#').join('](https://example.invalid/#'))
 const write = (rel, text) => (dir) => writeFileSync(join(dir, rel), text, 'utf8')
 const remove = (...rels) => (dir) => {
   for (const rel of rels) rmSync(join(dir, rel), { recursive: true, force: true })
@@ -147,6 +150,13 @@ const CASES = [
     expect: 'fail',
     mentions: ['지시어', '이 PR'],
     mutate: append('docs/spec.md', '\n이 PR은 세 층 구조를 확정했다.\n'),
+  },
+  {
+    // stripCode 가 코드 스팬을 백틱 하나짜리 정규식으로 지우던 때는 이스케이프한 백틱 사이도 스팬으로 지웠다 (2026-12-09 재리뷰).
+    id: '01b 이스케이프한 백틱 사이의 지시어도 잡는다',
+    expect: 'fail',
+    mentions: ['지시어', '이 PR'],
+    mutate: append('docs/spec.md', NL + BS + '`이 PR' + BS + '` 로 고쳤다.' + NL),
   },
   {
     id: '02 조사 변형 "이 변경은"',
@@ -416,6 +426,13 @@ const CASES = [
     id: '23 백틱 안 수치는 이력이므로 잡지 않는다',
     expect: 'pass',
     mutate: append('docs/spec.md', '\n당시 수치는 `42 passed, 7 skipped` 였다.\n'),
+  },
+  {
+    // 백틱 둘로 연 스팬(`` ` ``)을 백틱 하나짜리 정규식으로 지우면 스팬 사이의 산문까지 지워졌다 (2026-12-09 재리뷰).
+    id: '23h 백틱 여럿으로 연 스팬 사이의 산문 수치도 잡는다',
+    expect: 'fail',
+    mentions: ['테스트 수치'],
+    mutate: append('docs/spec.md', NL + '`` ` `` 검사 결과는 42 passed 였다 `x`.' + NL),
   },
   {
     id: '23b 산문 속 "N skipped" (passed 없이)',
@@ -805,15 +822,25 @@ const CASES = [
   },
   // 아래 둘은 **한 번에 하나씩만** 어긋나게 한다. 둘을 겹치면 어느 쪽 때문에
   // 통과했는지 고립되지 않아 한쪽 규칙이 느슨해져도 초록불이 유지된다.
+  // GitHub 은 이 덩어리를 front matter 가 아니라 **수평선 + setext 헤딩**으로 렌더한다 — 그러면 검사 23 이
+  // README 의 조각을 모르는 꼴로 운다. 그 울음은 이 케이스가 잠그는 것이 아니므로 README 의 조각 링크를
+  // 바깥 주소로 돌려(검사 23 은 바깥 링크를 보지 않는다) **통과 대조군**으로 둔다. `fail` + `absent` 로 두면
+  // 다른 검사가 잘못 울어도 초록이다 (2026-12-09 리뷰).
   {
     id: '32 빈 첫 줄이 앞서면 front matter 가 아니다 (GitHub 도 그렇다)',
     expect: 'pass',
-    mutate: prepend('README.md', '\n' + FM),
+    mutate: (dir) => {
+      prepend('README.md', '\n' + FM)(dir)
+      outwardFragments('README.md')(dir)
+    },
   },
   {
     id: '33 네 줄표는 front matter 가 아니다 (GitHub 도 그렇다)',
     expect: 'pass',
-    mutate: prepend('README.md', FM.replace('---\n', '----\n')),
+    mutate: (dir) => {
+      prepend('README.md', FM.replace('---\n', '----\n'))(dir)
+      outwardFragments('README.md')(dir)
+    },
   },
 
   // --- 주입이 없던 검사들. 통과 출력만 보고 살아 있다고 믿던 자리다 ---
@@ -1404,7 +1431,7 @@ const CASES = [
     id: '103b 첫 칸을 본다는 참인 문장은 물지 않는다',
     expect: 'pass',
     mutate: (dir) => {
-      edit(dir, 'docs/conventions.md', (t) => t + NL + '검사 14 는 §7 표의 첫 칸을 본다.' + NL)
+      edit(dir, 'docs/conventions.md', (t) => t + NL + '검사 14 는 `plan.md` §7 표의 첫 칸을 본다.' + NL)
       write('tests/_probe_note.py', '# 표 파서는 각 행의 첫 칸을 본다' + NL)(dir)
     },
   },
@@ -1614,6 +1641,603 @@ const CASES = [
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace('## 결정 트리', '## 판단 트리')),
   },
+
+  // 검사 23. 링크의 `#조각` 이 그 파일의 헤딩 앵커를 가리키는가 (감사 F045, 2026-12-09).
+  // 앵커 규칙은 GitHub 이 렌더한 이 저장소의 헤딩 460개와 맞춰 봤다 — 대조군의 앵커도 그 렌더에서 옮겼다.
+  {
+    id: '119 같은 파일의 없는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/spec.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '[없는 절](#없는-절)' + NL),
+  },
+  {
+    id: '119b 다른 파일의 없는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/plan.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '[없는 절](plan.md#없는-절)' + NL),
+  },
+  {
+    // 대조군. 괄호·백틱·줄표가 든 헤딩의 앵커는 GitHub 렌더 그대로다 — 줄표가 빠진 자리에 `--` 가 남는다.
+    // 같은 제목의 둘째는 `-1` 이다(ADR 의 `조용히 틀리는 자리`). 퍼센트 인코딩한 조각도 같은 앵커다.
+    id: '120 GitHub 이 만든 앵커를 가리키는 조각은 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL +
+        '[a](plan.md#7-작업-순서-이-순서를-어기지-말-것) ' +
+        '[b](../adr/0001-v1-stack-decisions.md#conflict에-v1-발신자가-없었다--d32-가-만들었다) ' +
+        '[c](../adr/0001-v1-stack-decisions.md#조용히-틀리는-자리-1) ' +
+        '[d](plan.md#' + encodeURIComponent('우선순위') + ') ' +
+        '[e](#세-층)' +
+        NL
+    ),
+  },
+  {
+    // 같은 제목이 하나뿐이면 `-1` 앵커는 없다.
+    id: '120b 하나뿐인 제목의 -1 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #우선순위-1 — docs/plan.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '[a](plan.md#우선순위-1)' + NL),
+  },
+  {
+    // 펜스 안의 `##` 는 헤딩이 아니다 — GitHub 이 앵커를 만들지 않는다.
+    id: '121 펜스 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #펜스-안-절 — docs/spec.md 의 헤딩 앵커에 없다'],
+    mutate: append(
+      'docs/spec.md',
+      NL + F3 + 'text' + NL + '## 펜스 안 절' + NL + F3 + NL + NL + '[a](#펜스-안-절)' + NL
+    ),
+  },
+  {
+    // 감사 F097 처럼 헤딩을 고쳐 쓰면 앵커가 바뀐다 — 그 앵커를 가리키던 링크가 울어야 한다.
+    id: '122 헤딩 이름을 바꾸면 그 앵커를 가리키던 조각이 운다',
+    expect: 'fail',
+    mentions: ['adr/0001-v1-stack-decisions.md : 끊긴 조각 #d16d20-선택지'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D16–D20 선택지', '### D16–D20 고른 것')),
+  },
+  {
+    id: '123 .md 가 아닌 대상의 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 ../pyproject.toml#L1 — .md 가 아닌 대상의 조각은 확인할 수 없다'],
+    mutate: append('docs/spec.md', NL + '[a](../pyproject.toml#L1)' + NL),
+  },
+  // 모르는 꼴에서 멈춘다. 아래 헤딩들은 GitHub 이 **렌더한 글자**로 앵커를 만들어 원문으로 계산한 앵커와 다르다
+  // (2026-12-09 GitHub 렌더로 확인: `_강조_` → `강조`, 링크 → 링크 글, `:tada:` → 그림 문자, 태그·엔티티는 풀린다).
+  // setext 와 인용 안의 헤딩은 줄 머리의 `#` 를 보는 파서가 보지 못한다. 그런 헤딩이 든 파일을 가리키는 조각은
+  // 확인할 수 없다 — 가리키는 헤딩이 멀쩡해도 운다. 같은 앵커의 `-N` 번호를 셀 수 없기 때문이다.
+  ...[
+    ['124', '_강조_ 절', '## _강조_ 절'],
+    ['124b', '[링크](plan.md) 가 든 절', '## [링크](plan.md) 가 든 절'],
+    ['124c', '<b>굵은</b> 절', '## <b>굵은</b> 절'],
+    ['124d', '&amp; 절', '## &amp; 절'],
+    ['124e', ':tada: 절', '## :tada: 절'],
+    ['124f', '새 절', '새 절' + NL + '---'],
+    ['124g', '> ## 인용 절', '> ## 인용 절'],
+    // 아래 넷은 2026-12-09 리뷰가 찾았다 — GitHub 렌더로 확인했다.
+    ['124h', '- ## 목록 절', '- ## 목록 절'],
+    ['124i', '<h2>날 h2</h2>', '<h2>날 h2</h2>'],
+    // `2.` 는 문단을 끊지 못해(1 로 시작하는 번호 목록만 끊는다) 앞 줄과 한 문단이 되고, 밑줄이 그 문단을 헤딩으로 만든다.
+    ['124j', 'text 2. 항목', 'text' + NL + '2. 항목' + NL + '---'],
+    // 역슬래시로 이스케이프한 백틱은 코드 스팬을 열지 않는다 — `<b>` 가 스팬 밖의 태그다.
+    ['124k', 'a ' + BS + '`<b>' + BS + '` c', '## a ' + BS + '`<b>' + BS + '` c'],
+  ].map(([id, shown, block]) => ({
+    id: `${id} 앵커를 계산할 줄 모르는 헤딩("${shown}")이 든 파일의 조각은 운다`,
+    expect: 'fail',
+    mentions: [`docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "${shown}" 은 앵커를 계산할 줄 모르는 꼴이다`],
+    mutate: append('docs/spec.md', NL + block + NL + NL + '[a](#세-층)' + NL),
+  })),
+  {
+    // 124 의 대조군. 코드 스팬 안의 `<`·`&`·`_` 는 글자 그대로 렌더돼 원문 앵커와 같다 — 모르는 꼴이 아니다.
+    id: '125 코드 스팬 안의 꼴은 모르는 꼴이 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '## `<br/>` 과 `a_b_` 와 `&amp;` 절' + NL + NL + '[a](#br-과-a_b_-와-amp-절)' + NL
+    ),
+  },
+  {
+    id: '126 조각의 퍼센트 인코딩이 깨지면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 #%E0%A4%A — 퍼센트 인코딩을 풀 수 없다'],
+    mutate: append('docs/spec.md', NL + '[a](#%E0%A4%A)' + NL),
+  },
+  // 127–129 는 2026-12-09 리뷰가 찾은 앵커 차이다. 정답은 GitHub 렌더(markdown API)로 확인한 앵커다.
+  {
+    // 코드 스팬 안쪽 양끝의 공백은 하나씩 빠지고(CommonMark), Alphabetic 기호(Ⓐ)는 남는다.
+    id: '127 GitHub 이 렌더한 글자로 만든 앵커를 가리키는 조각은 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '## 셋 ` x ` 넷' + NL + NL + '## 둘 `` `y` `` 다' + NL + NL + '## Ⓐ 원 글자' + NL + NL +
+        '[a](#셋-x-넷) [b](#둘-y-다) [c](#ⓐ-원-글자)' + NL
+    ),
+  },
+  {
+    id: '127b 코드 스팬 안쪽 공백을 남긴 앵커는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #셋--x--넷'],
+    mutate: append('docs/spec.md', NL + '## 셋 ` x ` 넷' + NL + NL + '[a](#셋--x--넷)' + NL),
+  },
+  {
+    id: '127c Alphabetic 기호를 지운 앵커는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #-원-글자'],
+    mutate: append('docs/spec.md', NL + '## Ⓐ 원 글자' + NL + NL + '[a](#-원-글자)' + NL),
+  },
+  {
+    // `-N` 은 이미 쓰인 앵커를 건너뛴다 — `a-1` 이 먼저 있으면 둘째 `a` 는 `a-2` 다.
+    id: '128 이미 쓰인 앵커를 피해 매긴 -N 조각은 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '## a-1' + NL + NL + '## a' + NL + NL + '## a' + NL + NL + '## A' + NL + NL +
+        '[a](#a-1) [b](#a) [c](#a-2) [d](#a-3)' + NL
+    ),
+  },
+  {
+    // HTML 주석·HTML 블록 안의 `##` 는 마크다운이 아니다 — GitHub 은 헤딩을 만들지 않는다.
+    id: '129 HTML 주석 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #숨은-절'],
+    mutate: append('docs/spec.md', NL + '<!--' + NL + '## 숨은 절' + NL + '-->' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: '129b HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #블록-절'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '## 블록 절' + NL + '</div>' + NL + NL + '[a](#블록-절)' + NL),
+  },
+  // 129d–129p 는 2026-12-09 재리뷰·3차 리뷰가 찾았다 — GitHub 렌더로 확인했다.
+  // 목록·인용은 한 겹까지 모델링한다 — 목록 항목에서 열린 HTML 블록은 그 항목 안의 줄을 숨긴다.
+  {
+    id: '129d 목록 항목에서 열린 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #목록-블록-절'],
+    mutate: append('docs/spec.md', NL + '- <div>' + NL + '  ## 목록 블록 절' + NL + '  </div>' + NL + NL + '[a](#목록-블록-절)' + NL),
+  },
+  {
+    id: '129e 번호 목록 항목에서 열린 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #번호-목록-블록-절'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. <details>' + NL + '   ## 번호 목록 블록 절' + NL + '   </details>' + NL + NL + '[a](#번호-목록-블록-절)' + NL
+    ),
+  },
+  {
+    // 목록·인용 문단을 컨테이너 밖(들여쓰기가 모자라거나 `>` 가 없는 줄)의 7 꼴 태그 줄이 끊는다 — 그 뒤 헤딩이 숨는다.
+    // 컨테이너를 모르던 판은 이음 줄로 켜진 문단만 보고 태그 줄을 문단으로 읽었다 (3차 리뷰 A).
+    id: '129n 목록·인용 문단 뒤 0열의 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['끊긴 조각 #숨은가', '끊긴 조각 #숨은나', '끊긴 조각 #숨은다'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- 항목' + NL + '  이어짐' + NL + '<span>' + NL + '## 숨은가' + NL + NL +
+        '- 항목나' + NL + '이어짐' + NL + '<span>' + NL + '## 숨은나' + NL + NL +
+        '> 인용' + NL + '이어짐' + NL + '<span>' + NL + '## 숨은다' + NL + NL +
+        '[a](#숨은가) [b](#숨은나) [c](#숨은다)' + NL
+    ),
+  },
+  {
+    // 대조군 (3차 리뷰 S04–S08·S10·S19). 목록 항목 안의 태그 줄은 문단을 잇고, 목록·인용 문단 뒤 0열의 `---` 는 수평선이고,
+    // 목록 밖 4칸 들여 쓴 태그는 코드이고, 한 줄로 닫힌 주석·`<br>` 항목 뒤 0열의 헤딩은 헤딩이고,
+    // 표가 아닌 `|` 로 시작한 줄은 문단이다.
+    id: '129o 컨테이너를 넘나드는 멀쩡한 꼴은 헤딩을 숨기지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단 시작' + NL + NL + '    <div>예시</div>' + NL + NL +
+        '1. 설치' + NL + '   <img src="a">' + NL + '## 그림 뒤' + NL + NL +
+        '- 항목' + NL + '  이어짐' + NL + '---' + NL + NL +
+        '> 인용' + NL + '이어짐' + NL + '---' + NL + NL +
+        '- <!-- 주석 -->' + NL + NL + '## 주석 뒤' + NL + NL +
+        '- <br>' + NL + '## br 뒤' + NL + NL +
+        '|a| 는 절댓값' + NL + '<span>' + NL + '## 파이프 뒤' + NL + NL +
+        '[a](#그림-뒤) [b](#주석-뒤) [c](#br-뒤) [d](#파이프-뒤) [e](#세-층)' + NL
+    ),
+  },
+  // 129q–129u 는 2026-12-09 4차 리뷰가 찾았다 — GitHub 렌더로 확인했다. 표의 행 뒤 태그 줄은 HTML 블록을 연다.
+  {
+    // 문단의 마지막 줄이 표 머리가 된다 — 표를 문단 이음 줄로 읽던 판(a13fff1–d084e95)은 표 뒤 태그 줄이 연 HTML 블록을
+    // 놓쳤다. 937373e 에서는 잡혔던 회귀다 (4차 리뷰 U05).
+    id: '129q 문단을 끊고 들어온 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #표-뒤둘'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단 앞' + NL + '| a | b |' + NL + '|---|---|' + NL + '| c | d |' + NL + '<span>' + NL + '## 표 뒤둘' + NL + NL +
+        '[a](#표-뒤둘)' + NL
+    ),
+  },
+  {
+    id: '129r 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #표-뒤셋'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '| a |' + NL + '|---|' + NL + '| b |' + NL + '<span>' + NL + '## 표 뒤셋' + NL + NL + '[a](#표-뒤셋)' + NL
+    ),
+  },
+  {
+    // 목록 맥락에서 빈 줄 뒤 깊이 들여 쓴 태그 줄은 그 항목 안의 HTML 블록이다 — 모델링하지 않으므로 모르는 꼴이다.
+    id: '129s 목록 맥락의 깊이 들여 쓴 HTML 블록이 든 파일의 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "<div>" 은 앵커를 계산할 줄 모르는 꼴이다'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '    <div>' + NL + '  ## 숨은라' + NL + NL + '[a](#세-층)' + NL),
+  },
+  {
+    // 목록 항목의 들여쓰기 폭은 표지 뒤 공백까지 센다 — `-   항목` 은 네 칸이다. 두 칸 들여 쓴 태그 줄은 항목 밖이다.
+    id: '129t 표지 뒤 공백이 넓은 항목 밖의 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #넓은-표지'],
+    mutate: append('docs/spec.md', NL + '-   항목' + NL + '  <span>' + NL + '## 넓은 표지' + NL + NL + '[a](#넓은-표지)' + NL),
+  },
+  {
+    // 대조군 (4차 리뷰 L). 목록 항목 문단을 잇는 깊이 들여 쓴 태그 줄은 HTML 블록이 아니다 — 모르는 꼴이 아니다.
+    id: '129u 목록 문단을 잇는 깊이 들여 쓴 태그 줄은 모르는 꼴이 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. 설치' + NL + '   - 화면:' + NL + '     <img src="a.png">' + NL + NL + '1. 항목' + NL + '    <br>' + NL + NL +
+        '## 그림 뒤둘' + NL + NL + '[a](#그림-뒤둘) [b](#세-층)' + NL
+    ),
+  },
+  // 129v–129y 는 2026-12-09 5차 리뷰가 찾았다 — GitHub 렌더로 확인했다. GFM 표는 머리 줄에 `|` 를 요구하지 않고,
+  // 머리 줄과 구분 줄의 칸 수가 같아야 하며, 구분 줄이 머리 줄의 컨테이너 안에 있어야 한다.
+  {
+    id: '129v 파이프 없는 머리 줄의 한 칸 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #파이프없음'],
+    mutate: append('docs/spec.md', NL + 'abc' + NL + '---|' + NL + '<span>' + NL + '## 파이프없음' + NL + NL + '[a](#파이프없음)' + NL),
+  },
+  {
+    // 항목 둘째 줄이 머리면 문단 갈래가, 항목 첫 줄이 머리면 목록 갈래가 가른다 — 둘 다 본다.
+    id: '129w 목록 항목 안의 한 칸 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #목록-한칸', 'docs/spec.md : 끊긴 조각 #항목-첫줄'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- 항목' + NL + '  abc' + NL + '  ---|' + NL + '  <span>' + NL + '  ## 목록 한칸' + NL + NL +
+        '- abc' + NL + '  ---|' + NL + '  <span>' + NL + '  ## 항목 첫줄' + NL + NL + '[a](#목록-한칸) [b](#항목-첫줄)' + NL
+    ),
+  },
+  {
+    // 목록 항목 줄은 표 머리가 아니다 — 0열 구분 줄은 그 항목 문단의 게으른 이음 줄이다. 목록 맥락이 남아 있어야
+    // 깊이 들여 쓴 태그 줄을 모르는 꼴로 센다 (d084e95 에서 생긴 회귀).
+    id: '129x 표 머리처럼 보이는 목록 항목 뒤 깊이 들여 쓴 HTML 블록이 든 파일의 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "<div>" 은 앵커를 계산할 줄 모르는 꼴이다'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- a | b' + NL + '|---|---|' + NL + NL + '    <div>' + NL + '  ## 숨은목표' + NL + NL + '[a](#세-층)' + NL
+    ),
+  },
+  {
+    // 대조군. 칸 수가 다르면 표가 아니다(코드 스팬 안의 `|` 도 칸을 가른다). 목록 문단 뒤 0열 구분 줄은 게으른
+    // 이음 줄이다. 문단을 끊는 헤딩 줄은 표 머리가 아니다. 넷 다 GitHub 에서 뒤 헤딩이 보인다.
+    id: '129y 칸 수가 다르거나 컨테이너 밖이거나 헤딩인 줄은 표 머리가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단' + NL + 'a | b | c' + NL + '|---|' + NL + '<span>' + NL + '## 셀수 뒤둘' + NL + NL +
+        '- 항목' + NL + '  a | b' + NL + '|---|---|' + NL + '  <span>' + NL + '  ## 목록 지연' + NL + NL +
+        '문단' + NL + 'a | b' + NL + '|---|---|---|' + NL + '<span>' + NL + '## 셀수 셋' + NL + NL +
+        '문단' + NL + '`a|b`' + NL + '---|' + NL + '<span>' + NL + '## 스팬 파이프' + NL + NL +
+        '문단' + NL + '# 헤딩 | x' + NL + '|---|---|' + NL + '<span>' + NL + '## 머리뒤' + NL + NL +
+        '[a](#셀수-뒤둘) [b](#목록-지연) [c](#셀수-셋) [d](#스팬-파이프) [e](#머리뒤)' + NL
+    ),
+  },
+  // 129z–129zc 는 2026-12-09 6차 리뷰가 찾았다 — GitHub 렌더로 확인했다.
+  {
+    // 게으른 이음 줄도 문단의 마지막 줄이라 표 머리가 된다 — 구분 줄이 그 문단의 컨테이너 안이면 항목 안의 표다.
+    id: '129z 게으른 이음 줄을 머리로 삼은 항목 안 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #지연-머리'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- 항목' + NL + 'a | b' + NL + '  |---|---|' + NL + '  <span>' + NL + '  ## 지연 머리' + NL + NL + '[a](#지연-머리)' + NL
+    ),
+  },
+  {
+    // 이스케이프한 `|` 는 칸을 가르지 않는다 — `a \| b` 는 한 칸이라 `---|` 와 칸 수가 같다.
+    id: '129zb 이스케이프한 파이프가 든 한 칸 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #이스케이프-칸'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단' + NL + 'a ' + BS + '| b' + NL + '---|' + NL + '<span>' + NL + '## 이스케이프 칸' + NL + NL + '[a](#이스케이프-칸)' + NL
+    ),
+  },
+  {
+    // 구분 줄 앞의 `|` 는 칸이 아니다 — `|---` 는 한 칸이다.
+    id: '129zc 앞 파이프 구분 줄의 한 칸 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #앞파이프'],
+    mutate: append('docs/spec.md', NL + 'abc' + NL + '|---' + NL + '<span>' + NL + '## 앞파이프' + NL + NL + '[a](#앞파이프)' + NL),
+  },
+  // 두 겹 이상의 컨테이너는 모델링하지 않는다 — 그 안에서 열린 HTML 블록은 모르는 꼴이다.
+  ...[
+    ['129p', '- > <div>', '- > <div>' + NL + '  > ## 중첩 절'],
+    // 목록·인용 안의 setext 도 헤딩이다.
+    ['129f', '- 목중복', '- 목중복' + NL + '  ---'],
+    ['129g', '> 인용 제목', '> 인용 제목' + NL + '> ---'],
+    // `<b>` 로 시작하는 줄은 HTML 블록이 아니라 문단이다 — 그 아래 밑줄은 setext 다.
+    ['129h', '<b>굵은</b> 제목', '<b>굵은</b> 제목' + NL + '---'],
+  ].map(([id, shown, block]) => ({
+    id: `${id} 앵커를 계산할 줄 모르는 꼴("${shown}")이 든 파일의 조각은 운다`,
+    expect: 'fail',
+    mentions: [`docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "${shown}" 은 앵커를 계산할 줄 모르는 꼴이다`],
+    mutate: append('docs/spec.md', NL + block + NL + NL + '[a](#세-층)' + NL),
+  })),
+  {
+    // GitHub(cmark-gfm)의 블록 태그 목록에는 `source` 가 있다 — 문단을 끊고 HTML 블록을 연다.
+    id: '129i source 태그 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #소스-절'],
+    mutate: append('docs/spec.md', NL + '문단' + NL + '<source src="a">' + NL + '## 소스 절' + NL + NL + '[a](#소스-절)' + NL),
+  },
+  {
+    // 대조군. 7 꼴 태그 줄(`<search>`·`<span>`)은 문단을 끊지 못한다 — 문단이 들여 쓴 줄로 이어졌어도,
+    // `<b>` 로 시작했어도 그렇다. 그 뒤 `##` 는 헤딩이다. `- 항목` 아래 `---` 는 수평선이다.
+    id: '129j 문단 안의 태그 줄과 목록 뒤 수평선은 헤딩을 숨기지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단' + NL + '<search>' + NL + '## 검색 절' + NL + NL +
+        '문단' + NL + '    이음 줄' + NL + '<span>' + NL + '## 스팬 절' + NL + NL +
+        '<b>굵게</b> 시작 문장' + NL + '<span>' + NL + '## 헤딩가' + NL + NL +
+        '- 항목' + NL + '---' + NL + NL +
+        '[a](#검색-절) [b](#스팬-절) [c](#헤딩가)' + NL
+    ),
+  },
+  {
+    // 대조군. HTML 블록 안의 펜스 줄은 펜스가 아니다 — 빈 줄에서 블록이 끝나면 그 뒤 `##` 는 헤딩이다.
+    id: '129k HTML 블록 안의 펜스 줄은 펜스를 열지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + F3 + NL + NL + '## 펜스 뒤 절' + NL + NL + '[a](#펜스-뒤-절)' + NL),
+  },
+  {
+    // 대조군. 이스케이프한 `\<h2>` 는 글자이고, 주석 안의 `<h2>` 는 렌더되지 않는다 — 날 헤딩 태그가 아니다.
+    id: '129l 글자인 <h2> 와 주석 안의 <h2> 는 모르는 꼴이 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '예시 ' + BS + '<h2> 는 글자다.' + NL + NL + '<!--' + NL + '<h2>주석</h2>' + NL + '-->' + NL + NL + '[a](#세-층)' + NL
+    ),
+  },
+  {
+    // 129b 의 대조군. HTML 블록은 빈 줄에서 끝난다 — 그 뒤의 `##` 는 헤딩이다 (README 의 <details> 가 이 꼴이다).
+    id: '129c 빈 줄로 끝난 HTML 블록 뒤의 헤딩은 헤딩이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + NL + '## 밖 절' + NL + NL + '</div>' + NL + NL + '[a](#밖-절)' + NL),
+  },
+
+  // 검사 24. `§` 참조가 무엇의 절인지 밝히고, 그 절이 있는가 (감사 F045, 2026-12-09).
+  // 맨 `§N` 은 기계로 대상을 가릴 수 없다 — ADR 안의 `§9` 는 plan.md 의 9절도 D33 의 9절도 될 수 있었다.
+  {
+    id: '130 맨 §N 은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '자세한 것은 §7 을 따른다.' + NL),
+  },
+  {
+    // 낱말(`plan`)은 대상이 아니다 — 파일은 링크나 코드 스팬으로 밝힌다.
+    id: '130b 낱말로 가리킨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §9'],
+    mutate: append('docs/spec.md', NL + 'plan §9 를 본다.' + NL),
+  },
+  {
+    id: '131 링크로 밝힌 파일에 그 절이 없으면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '§11 — docs/plan.md 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
+  },
+  {
+    // `§7·§11` 의 둘째는 앞의 대상(plan.md)에서 찾는다 — 맨 § 로 접히면 다른 이유로 운다.
+    id: '131b 이어 쓴 § 는 앞의 대상에서 찾는다',
+    expect: 'fail',
+    mentions: ['§11 — docs/plan.md 에 그런 절이 없다'],
+    absent: ['밝히지 않은 §11'],
+    mutate: append('docs/spec.md', NL + '[plan.md](plan.md) §7·§11 을 따른다.' + NL),
+  },
+  {
+    // 대조군. 밝힌 꼴은 다 통과한다 — 링크 · 코드 스팬(`저장소:경로` 포함) · 결정 번호 · 이어 쓴 꼴 ·
+    // 조사가 붙은 이름 § · 결정 번호 §. 코드 스팬·펜스·링크 글 안의 § 는 참조로 세지 않는다.
+    id: '132 밝힌 § 참조는 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL +
+        '[plan.md](plan.md) §7·§9, `plan.md` §5와 §6, `Sillok:docs/plan.md` §4, D33 §8, D30 §1·D34 §3, ' +
+        '[data-model.md](data-model.md) §인덱스의 표, [ADR](../adr/0001-v1-stack-decisions.md) §D21·§D25 를 본다.' +
+        NL + NL +
+        '`§7` 은 예시다. [§D16 정본](../adr/0001-v1-stack-decisions.md#d16-환경변수-계약)' +
+        NL + NL + F3 + 'text' + NL + '§7 을 따른다' + NL + F3 + NL
+    ),
+  },
+  {
+    // 132 의 대조군 하나 더. 백틱 둘로 연 코드 스팬은 안에 백틱을 품을 수 있다 — 같은 길이의 백틱 줄이 닫는다
+    // (CommonMark). 백틱 하나짜리만 스팬으로 보던 판은 안의 `§99` 를 `plan.md` 의 절 참조로 읽고 울었다
+    // (2026-12-09 conventions.md 의 설명문이 실제로 그렇게 걸렸다).
+    id: '132b 백틱 여럿으로 연 코드 스팬 안의 § 는 참조로 세지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '예시 `` `plan.md` §99 `` 와 ``` ``D30`` §99 ``` 는 참조가 아니다.' + NL),
+  },
+  {
+    id: '133 결정 번호에 그 절이 없으면 운다',
+    expect: 'fail',
+    mentions: ['§8 — ADR D30 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + 'D30 §8 을 따른다.' + NL),
+  },
+  {
+    id: '133b 없는 결정 번호의 § 는 운다',
+    expect: 'fail',
+    mentions: ['D999 §1 — ADR 에 D999 절이 없다'],
+    mutate: append('docs/spec.md', NL + 'D999 §1 을 따른다.' + NL),
+  },
+  {
+    id: '134 코드 스팬의 파일을 찾지 못하면 운다',
+    expect: 'fail',
+    mentions: ['`없는파일.md` §1 — 그 이름의 .md 를 하나로 찾지 못했다'],
+    mutate: append('docs/spec.md', NL + '`없는파일.md` §1 을 따른다.' + NL),
+  },
+  {
+    // 9단계가 plan.md 의 절을 옮기면 그 번호를 가리키던 사본이 다 울어야 한다 — 이 검사의 쓸모다.
+    id: '135 plan.md 의 절 번호가 바뀌면 그것을 가리키던 § 가 운다',
+    expect: 'fail',
+    mentions: ['§9 — docs/plan.md 에 그런 절이 없다'],
+    mutate: (dir) => edit(dir, 'docs/plan.md', (t) => t.replace('## 9. v1 완료 조건', '## 11. v1 완료 조건')),
+  },
+  {
+    id: '136 이름으로 가리킨 절의 제목이 바뀌면 운다',
+    expect: 'fail',
+    mentions: ['§인덱스 — docs/data-model.md 에 그런 절이 없다'],
+    mutate: (dir) => edit(dir, 'docs/data-model.md', (t) => t.replace(NL + '## 인덱스', NL + '## 색인 목록')),
+  },
+  {
+    // `아래 §N` 은 같은 절 안의 뒤쪽에서만 찾는다. D30 의 6절이 사라졌는데 뒤의 D33 6절이 대신 맞으면 안 된다.
+    id: '137 아래 §N 은 같은 절을 넘어 찾지 않는다',
+    expect: 'fail',
+    mentions: ['아래 §6 — 이 줄 뒤 같은 절 안에 그런 절이 없다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### 6. 응답과 카운터', '### 응답과 카운터')),
+  },
+  {
+    // 137 은 `###` 안의 줄이다. 결정 머리말(`##`) 바로 아래 줄은 형제 결정의 **하위 절**까지 내려가면 안 된다 —
+    // D31 에는 6절이 없는데 D33 의 `### 6.` 이 맞아 통과했다 (2026-12-09 리뷰).
+    id: '137b 결정 머리말 아래의 아래 §N 은 다른 결정의 하위 절에서 찾지 않는다',
+    expect: 'fail',
+    mentions: ['아래 §6 — 이 줄 뒤 같은 절 안에 그런 절이 없다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(
+          '## D31 — 백필은 `sillok ingest` 의 마지막 패스다 (2026-09-01 확정)',
+          '## D31 — 백필은 `sillok ingest` 의 마지막 패스다 (2026-09-01 확정)' + NL + NL + '자세한 것은 아래 §6 을 본다.'
+        )
+      ),
+  },
+  {
+    // 137b 의 대조군. 결정 머리말 아래 줄의 `아래 §N` 은 **그 결정 자신의** 하위 절에서 찾는다 — D30 에는 6절이 있다.
+    id: '137c 결정 머리말 아래의 아래 §N 은 자기 하위 절에 맞는다',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(
+          '## D30 — ingest 의 결정론(확장자 · 해시 · `commit_sha` · 삭제 · 청크) (2026-09-01 확정)',
+          '## D30 — ingest 의 결정론(확장자 · 해시 · `commit_sha` · 삭제 · 청크) (2026-09-01 확정)' + NL + NL + '자세한 것은 아래 §6 을 본다.'
+        )
+      ),
+  },
+  {
+    // `&sect;` 도 § 로 렌더된다 (GitHub 렌더로 확인).
+    id: '138b 엔티티로 쓴 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '&sect;7 을 본다.' + NL),
+  },
+  {
+    // 숫자 엔티티는 0 을 앞에 붙여도, x 를 대문자로 써도 § 다 (3차 리뷰 D).
+    id: '138c 0 을 붙인 숫자 엔티티로 쓴 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '&#x00A7;7 을 본다.' + NL),
+  },
+  {
+    // 대조군. 이스케이프한 `\&sect;` 는 엔티티가 아니라 글자다.
+    id: '138d 이스케이프한 엔티티는 § 가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '예시 ' + BS + '&sect;7 은 글자다.' + NL),
+  },
+  {
+    // 역슬래시로 이스케이프한 백틱은 코드 스팬을 열지 않는다 — 그 사이의 § 는 산문이다.
+    id: '138 이스케이프한 백틱 사이의 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + BS + '` 맨 §7 ' + BS + '`' + NL),
+  },
+  {
+    // 파일로 밝힌 절 번호는 그 파일의 `##` 이하 수준에서만 찾는다. ADR 의 `### 9.` 는 D33 의 하위 절이다 —
+    // 파일로 밝혀도 맞으면 이 검사가 없애려던 모호함(맨 §9)이 그대로 돌아온다.
+    id: '139 파일로 밝힌 절 번호는 하위 절에 맞지 않는다',
+    expect: 'fail',
+    mentions: ['§9 — adr/0001-v1-stack-decisions.md 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '[ADR](../adr/0001-v1-stack-decisions.md) §9 를 본다.' + NL),
+  },
+  {
+    // 139 와 같은 까닭이 이름에도 있다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로 여럿이다 (2026-12-09 재리뷰).
+    id: '139b 파일로 밝힌 절 이름이 여러 절에 맞으면 운다',
+    expect: 'fail',
+    mentions: ['adr/0001-v1-stack-decisions.md 에 그 이름으로 시작하는 절이 여럿이다'],
+    mutate: append('docs/spec.md', NL + '[ADR](../adr/0001-v1-stack-decisions.md) §조용히 틀리는 자리 를 본다.' + NL),
+  },
+  {
+    // 대조군. 이름이 다른 절의 앞머리이면(README.ko 의 `## 문서` 와 `### 문서 검색`) 가장 길게 맞는 절이 그 절이다 (3차 리뷰 T01).
+    id: '139c 앞머리로만 겹치는 절 이름은 가장 길게 맞는 절이다',
+    expect: 'pass',
+    // 이름 뒤에 이어 쓴 § 는 대상을 물려받지 않는다 — 이름이 어디서 끝나는지 모른다. 그래서 둘 다 대상을 밝힌다.
+    mutate: append(
+      'docs/spec.md',
+      NL + '[README](../README.ko.md) §문서 검색 을 본다. [README](../README.ko.md) §문서 변경 제안 도 본다.' + NL
+    ),
+  },
+  {
+    // 목록 항목에서 열린 HTML 블록 안의 펜스 줄도 펜스가 아니다 — 블록이 끝난 뒤는 산문이다 (3차 리뷰 C).
+    id: '140e 목록 항목의 HTML 블록 안 펜스 줄 뒤 산문의 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '- <div>' + NL + '  ' + F3 + NL + NL + '맨 §7 을 본다.' + NL),
+  },
+  {
+    // 백틱 펜스의 정보 문자열에는 백틱이 없다 — "```a`b" 는 펜스가 아니라 글이다 (GitHub 렌더로 확인).
+    id: '140c 정보 문자열에 백틱이 든 줄은 펜스를 열지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + F3 + 'a`b' + NL + '맨 §7 을 본다.' + NL),
+  },
+  {
+    // HTML 블록 안의 펜스 줄은 펜스가 아니다 — 블록이 빈 줄에서 끝나면 그 뒤는 산문이다.
+    id: '140d HTML 블록 안의 펜스 줄 뒤 산문의 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + F3 + NL + NL + '맨 §7 을 본다.' + NL),
+  },
+  {
+    // 닫는 펜스는 뒤가 비어야 한다 — `${F3} 끝` 은 펜스 안의 글이다. 그것을 닫는 줄로 보면 그 뒤 산문이 펜스로 숨는다.
+    id: '140 뒤에 글이 붙은 펜스 줄은 닫지 않는다 (검사 24)',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append(
+      'docs/spec.md',
+      NL + F3 + 'text' + NL + F3 + ' 끝' + NL + F3 + NL + '맨 §7 을 본다.' + NL + F3 + 'text' + NL + F3 + ' 끝' + NL + F3 + NL
+    ),
+  },
+  {
+    // 140 과 같은 펜스 규칙을 검사 8 이 쓰는 stripCode 도 따른다.
+    id: '140b 뒤에 글이 붙은 펜스 줄은 닫지 않는다 (검사 10)',
+    expect: 'fail',
+    mentions: ['테스트 수치'],
+    mutate: append(
+      'docs/spec.md',
+      NL + F3 + 'text' + NL + F3 + ' 끝' + NL + F3 + NL + '검사 결과는 42 passed 였다.' + NL + F3 + 'text' + NL + F3 + ' 끝' + NL + F3 + NL
+    ),
+  },
+  {
+    // 링크 글 안의 § 는 그 링크의 대상에서 찾는다 — 조각이 없는 링크면 검사 23 도 보지 않는다.
+    id: '141 링크 글 안의 § 는 그 링크의 대상에서 찾는다',
+    expect: 'fail',
+    mentions: ['§11 — docs/plan.md 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '[§11 절](plan.md) 을 본다.' + NL),
+  },
+  {
+    // 바깥 문서의 절은 확인할 수 없다 — 확인할 수 없는 것은 통과시키지 않는다 (검사 23 의 .md 아닌 조각과 같다).
+    id: '141b 바깥 링크로 밝힌 § 는 운다',
+    expect: 'fail',
+    mentions: ['§3 — 바깥 문서 https://example.invalid/rfc 의 절은 확인할 수 없다'],
+    mutate: append('docs/spec.md', NL + '[RFC](https://example.invalid/rfc) §3 을 본다.' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -1723,6 +2347,26 @@ const META = [
     id: 'M27 검사 22(질문 번호)를 끄면 빠진 영문 질문이 통과한다',
     disable: (s) => s.replace('if (byNumber(drawn.keys()) !== want || byNumber(ids) !== want) {', 'if (false) {'),
     inject: (dir) => edit(dir, 'README.md', (t) => t.replace('q5{{"5 · ', 'q5{{"')),
+  },
+  {
+    id: 'M28 검사 23(끊긴 조각)을 끄면 없는 앵커가 통과한다',
+    disable: (s) => s.replace('if (!h.anchors.has(frag)) fail(', 'if (false) fail('),
+    inject: append('docs/spec.md', NL + '[없는 절](plan.md#없는-절)' + NL),
+  },
+  {
+    id: 'M29 검사 23(모르는 꼴)을 끄면 모르는 헤딩이 든 파일의 조각이 통과한다',
+    disable: (s) => s.replace('if (h.unknown.length) {', 'if (false) {'),
+    inject: append('docs/spec.md', NL + '## _강조_ 절' + NL + NL + '[a](#세-층)' + NL),
+  },
+  {
+    id: 'M30 검사 24(맨 §)를 끄면 맨 § 가 통과한다',
+    disable: (s) => s.replace('for (const b of bareRefs) fail(b)', 'for (const b of []) fail(b)'),
+    inject: append('docs/spec.md', NL + '자세한 것은 §7 을 따른다.' + NL),
+  },
+  {
+    id: 'M31 검사 24(절 해석)를 끄면 없는 절이 통과한다',
+    disable: (s) => s.replace('for (const u of unresolvedRefs) fail(u)', 'for (const u of []) fail(u)'),
+    inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
   },
 
   // **34·35·36·42 에는 메타가 없다.** 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다 —
