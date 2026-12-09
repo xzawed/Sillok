@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src=".github/assets/logo.svg" alt="Sillok logo — a seal over ledger rows" width="96" height="96">
+<img src=".github/assets/logo.svg" alt="Sillok logo — a seal on a ledger" width="96" height="96">
 
 # Sillok · 실록
 
 **A local knowledge ledger for AI agents.**<br>
 Current truth lives in Git. What happened lives in Postgres.
-The agent gets a few rows — never the files.
+The agent gets a few rows, not a pile of files.
 
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -28,7 +28,9 @@ The agent gets a few rows — never the files.
 </div>
 
 <p align="center">
-  <img src=".github/assets/hero.svg" alt="Git holds current truth, PostgreSQL holds the event ledger and the search index, the Knowledge Service is the only door to the database, and an AI agent reaches it through eight MCP tools that return a few rows" width="100%">
+  <img src=".github/assets/hero.svg" width="100%"
+    alt="Git and PostgreSQL sit behind one Knowledge Service, the only door to the database.
+    An AI agent reaches it through eight MCP tools that return a few rows.">
 </p>
 
 > [!NOTE]
@@ -79,7 +81,7 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 | Principle | What it means in practice |
 |---|---|
 | **Rows, not files** | Tools return ranked rows. `get_file` is a 4000-character window into one indexed path, not a dump |
-| **One door to the database** | Only the Service runs SQL. HTTP, MCP and the CLI call the same functions |
+| **One door to the database** | Only the Service queries the database; the migration runner only builds the schema. HTTP, MCP and the CLI call the same functions |
 | **Refuse, don't fill in** | A request missing a required field is rejected and **not stored** |
 | **Counting is SQL** | Statistics are filters plus `COUNT` / `AVG`. Vectors are never used to count |
 | **Works without a key** | No `OPENAI_API_KEY` means keyword search only. That is the designed normal state |
@@ -110,7 +112,7 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 | **Git** | To clone the repository |
 | Port **`127.0.0.1:8080`** free | The only published port |
 | Network during the first build | The image build pulls from PyPI, Docker Hub and `ghcr.io` |
-| `curl` and a POSIX shell for the examples | Git Bash, WSL, macOS, Linux. PowerShell versions are below |
+| `curl` and a POSIX shell for the examples | Git Bash, WSL, macOS, Linux. The quick start also has a PowerShell version below |
 
 The API runs as a non-root user.
 On Linux that means any tree it mounts has to be readable by other users.
@@ -140,7 +142,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 Only `8080` is published.
-Postgres stays on the internal network, so nothing reaches the database except the service itself.
+Postgres stays on the internal Compose network, so nothing outside it reaches the database.
 
 ### 3. Index the documents
 
@@ -281,9 +283,9 @@ flowchart TD
   q1 -- no --> ev["Event candidate"]
   git --> q2{{"2 · Are dates, attempts<br/>and success or failure<br/>the core of it?"}}
   q2 -- yes --> ev
-  q2 -- no --> q3{{"3 · A current Git document<br/>on the topic exists.<br/>Does this…"}}
-  q3 -- "…record an incident" --> ev
-  q3 -- "…change its rule" --> edit["Edit that document<br/>save_doc → a proposal<br/>no new files"]
+  q2 -- no --> q3{{"3 · Is there already a<br/>current Git document<br/>on the topic?"}}
+  q3 -- "it records an incident" --> ev
+  q3 -- "it changes the rule" --> edit["Edit the existing document<br/>save_doc → a proposal<br/>no needless new files"]
   ev --> q4{{"4 · Is a required<br/>field missing?"}}
   q4 -- yes --> fill["Do not save — fill the fields"]
   q4 -- no --> save["save_event"]
@@ -508,10 +510,10 @@ curl -s "http://127.0.0.1:8080/v1/files?project=sillok&path=docs/plan.md"
   "data": {
     "project": "sillok",
     "path": "docs/plan.md",
-    "text": "---\r\ntitle: Sillok 구현 계약\r\ndoc_type: other\r\n…",
+    "text": "---\ntitle: Sillok 구현 계약\ndoc_type: other\n…",
     "offset": 0,
-    "next_offset": 5684,
-    "total_bytes": 17591,
+    "next_offset": 5762,
+    "total_bytes": 17309,
     "truncated": true
   }
 }
@@ -519,7 +521,7 @@ curl -s "http://127.0.0.1:8080/v1/files?project=sillok&path=docs/plan.md"
 
 `text` is shortened here for page width — that `…` is the page's, not the service's.
 It is the file's raw bytes, never normalised:
-this checkout is on Windows, so its lines end in `\r\n`.
+a checkout with CRLF line endings returns `\r\n` here, and larger byte counts.
 `offset`, `next_offset` and `total_bytes` count **bytes**, not characters,
 so a Korean window spans more bytes than it has characters. The numbers follow the file.
 Pass `offset=` the `next_offset` to read on. Only indexed paths open; the index is the allow-list.
@@ -590,7 +592,8 @@ flowchart LR
     mcp["MCP · Streamable HTTP<br/>POST /mcp"]
     stdio["MCP · stdio<br/>sillok mcp"]
     cli["CLI<br/>sillok ingest · migrate"]
-    svc[["Service functions<br/>the only SQL"]]
+    svc[["Service functions<br/>every query"]]
+    mig["Migration runner<br/>schema only, before bind"]
   end
   db[("PostgreSQL 16 + pgvector<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
   tree[/"Git working tree<br/>read-only at /workspace"/]
@@ -603,7 +606,9 @@ flowchart LR
   mcp --> svc
   stdio --> svc
   cli --> svc
+  cli --> mig
   svc -- "SQL" --> db
+  mig -- "DDL" --> db
   svc -. "reads docs/** · adr/** · README*" .-> tree
   svc -. "optional" .-> openai
 ```
@@ -614,7 +619,8 @@ flowchart LR
 | 2 | Knowledge Service (FastAPI) | Search, save, statistics and indexing. The only door to the database |
 | 3 | Access | MCP tools (the agent's hands) · the storage skill (the rule) · the JSON status API |
 
-- **The only code that talks to the database is the Service.**
+- **Only the Service queries the database.**
+  The migration runner beside it only builds the schema.
   A human UI goes through the HTTP API;
   the MCP tools and the CLI call the same functions in-process.
   What is forbidden is a second SQL layer anywhere.
@@ -633,7 +639,8 @@ flowchart LR
   end
 ```
 
-`5432` is never published. `serve` applies pending migrations before it binds,
+The committed Compose file never publishes `5432`.
+Before it binds, `serve` re-runs every migration — each one is idempotent —
 so a fresh volume comes up with the schema in place.
 
 ### Request path
@@ -642,13 +649,13 @@ so a fresh volume comes up with the schema in place.
 sequenceDiagram
   autonumber
   participant A as AI agent
-  participant E as MCP entrance
   participant G as HTTP gates
+  participant E as MCP entrance
   participant S as Service
   participant P as PostgreSQL
-  A->>E: tools/call search_docs
-  E->>G: body cap · Host/Origin or Bearer
-  G->>S: the same function as HTTP
+  A->>G: POST /mcp · tools/call search_docs
+  G->>E: body cap, then Host/Origin or Bearer
+  E->>S: the same function as HTTP
   S->>P: filters · keyword (+ vector)
   P-->>S: ranked rows
   S->>P: one kb_query_logs row
@@ -656,7 +663,7 @@ sequenceDiagram
   E-->>A: the same envelope, as text
 ```
 
-The entrance is `POST /mcp` or stdio. stdio skips the HTTP gates —
+The gates wrap every HTTP path, `/mcp` included. stdio skips them —
 it is the parent process's pipe and carries no token.
 
 ### Indexing
@@ -820,7 +827,7 @@ model to fill in.
 | Rows per document in `search_docs` | 2 — so fewer than `top_k` rows can come back |
 | `excerpt` and event `summary` in results | 800 characters, the last one `…` when clipped |
 | `get_file` window | 4000 characters |
-| `repeat_causes` · `by_module` | 12 entries each; `by_module_omitted` counts what was cut |
+| `repeat_causes` · `by_module` | 12 entries each. `by_module_omitted` counts the `by_module` keys cut; `repeat_causes` has no such counter |
 | Request body | 4 MiB, on every path including `/mcp` |
 | Event `title` · `summary` | 200 · 2000 characters |
 
@@ -849,7 +856,7 @@ Embeddings are optional by design.
 Event search is keywords only either way — v1 does not embed events.
 
 ```bash
-cp -n .env.example .env   # keeps an existing .env; then set OPENAI_API_KEY in it
+[ -f .env ] || cp .env.example .env   # then set OPENAI_API_KEY in .env
 docker compose up -d --wait
 docker compose exec api sillok ingest --project sillok
 ```
@@ -882,7 +889,7 @@ curl -s -H 'Host: example.com' "http://127.0.0.1:8080/v1/status?project=demo"
 With a token configured, a request without it is refused — `/mcp` included:
 
 ```bash
-cp -n .env.example .env   # then set SILLOK_BEARER_TOKEN in .env to a long random value
+[ -f .env ] || cp .env.example .env   # then set SILLOK_BEARER_TOKEN in .env to a long random value
 docker compose up -d --wait
 TOKEN='the same value'
 curl -s "http://127.0.0.1:8080/v1/status?project=demo"
@@ -919,7 +926,7 @@ services:
   api:
     ports: !override
       - "127.0.0.1:8090:8080"
-    volumes: !override
+    volumes:
       - /absolute/path/to/other-repo:/workspace:ro
 ```
 
@@ -928,10 +935,16 @@ docker compose -p other-repo \
   -f /path/to/sillok/docker-compose.yml \
   -f other-repo.override.yml \
   up -d --wait
+docker compose -p other-repo \
+  -f /path/to/sillok/docker-compose.yml \
+  -f other-repo.override.yml \
+  exec api sillok ingest --project other-repo
 ```
 
-`!override` is load-bearing. Compose **appends** to `ports` and `volumes` instead of replacing them,
+`!override` is load-bearing. Compose **appends** a second file's `ports` instead of replacing them,
 so without it the committed `127.0.0.1:8080` survives and the port is already taken.
+`volumes` merge by mount path, so the new tree replaces `/workspace` without it.
+Run the same command with `config` in place of `up -d --wait` to see the merged result first.
 
 Naming any `-f` also turns off the automatic pickup of `compose.override.yml`.
 That file is a machine-local exception, not part of this recipe —
@@ -940,7 +953,7 @@ and naming a path that does not exist makes Compose refuse to start at all.
 
 `-p` gives the stack its own network, volume and database.
 That separation, not the label, is what keeps the two apart.
-Its search, files, statistics and MCP entrance answer for that tree
+Once its ingest run finishes, its search, files, statistics and MCP entrance answer for that tree,
 while the first stack carries on untouched.
 
 To back up or restore that stack, export `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` first.

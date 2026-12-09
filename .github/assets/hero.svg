@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" role="img" aria-labelledby="title desc">
   <title id="title">How Sillok splits knowledge</title>
-  <desc id="desc">Git holds current truth. PostgreSQL holds the event ledger and the search index. The Knowledge Service is the only door to the database, and an AI agent reaches it through eight MCP tools that return a few rows, never whole files.</desc>
+  <desc id="desc">Git holds current truth. PostgreSQL holds the event ledger and the search index. The Knowledge Service is the only door to the database, and an AI agent reaches it through eight MCP tools that return a few rows, never the whole corpus.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0B1120"/>
@@ -112,13 +112,13 @@
       <text x="916" y="320">event_stats</text>
       <text x="1068" y="320">kb_status</text>
     </g>
-    <text x="916" y="368" font-size="13" fill="#94A3B8">a few rows per call — never a whole file</text>
+    <text x="916" y="368" font-size="13" fill="#94A3B8">a few rows per call — never the corpus</text>
 
     <!-- arrows -->
     <path d="M390 166 C 446 166, 440 200, 494 200" fill="none" stroke="#FB923C" stroke-width="2" marker-end="url(#aOrange)"/>
     <text x="444" y="160" font-size="12" fill="#FDBA74" text-anchor="middle">ingest</text>
     <line x1="394" y1="350" x2="494" y2="350" stroke="#60A5FA" stroke-width="2" marker-start="url(#aBlue)" marker-end="url(#aBlue)"/>
-    <text x="444" y="340" font-size="12" fill="#93C5FD" text-anchor="middle">the only SQL</text>
+    <text x="444" y="340" font-size="12" fill="#93C5FD" text-anchor="middle">SQL</text>
     <line x1="888" y1="236" x2="786" y2="236" stroke="#A78BFA" stroke-width="2" marker-end="url(#aViolet)"/>
     <text x="836" y="226" font-size="12" fill="#C4B5FD" text-anchor="middle">tool calls</text>
     <line x1="782" y1="300" x2="884" y2="300" stroke="#34D399" stroke-width="2" marker-end="url(#aGreen)"/>
