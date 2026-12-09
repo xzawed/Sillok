@@ -1532,11 +1532,15 @@ const CASES = [
   },
   {
     // **D30 의 정규화는 홀로 있는 CR 도 LF 로 바꾼다** — 게이트만 CRLF 를 바꾸고 CR 을 남겨,
-    // ingest 가 같다고 보는 본문을 다르다고 했다 (감사 F081). 줄 끝 하나를 CR 로 바꿔도 해시는 그대로여야 한다.
+    // ingest 가 같다고 보는 본문을 다르다고 했다 (감사 F081). 줄 끝을 CR 로 바꿔도 해시는 그대로여야 한다.
+    // `필수:` 뒤 빈 줄까지 둘 다 CR 로 — 하나만 바꾸면 LF 사본(CI)에서 다음 빈 줄의 LF 와 붙어 CRLF 한 쌍이 되어
+    // 줄 하나가 사라진다. Windows(CRLF) 에서만 초록이던 케이스다 (2026-12-10 CI).
     id: '58b SKILL 본문의 홀로 있는 CR 은 LF 와 같은 본문이다',
     expect: 'pass',
     mutate: (dir) =>
-      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace(/^필수:\r?\n/m, '필수:\r')),
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) =>
+        t.replace(/^필수:\r?\n\r?\n/m, '필수:\r\r'),
+      ),
   },
   {
     // **다섯 번 낡은 자리다.** RETIRED 에 D33·D42·D47·D53·D54 세대가 사후 등록돼 있는데,
