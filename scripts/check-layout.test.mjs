@@ -2427,6 +2427,49 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '-     ```bash' + NL + '      echo' + NL),
   },
+  // 142w–142z 는 2026-12-09 확인 리뷰(8336473)가 찾았다 — GitHub 렌더로 확인했다.
+  {
+    // 탭은 다음 4 의 배수 칸까지다 — `- ` 뒤 탭은 두 칸이라 표지 뒤 공백은 세 칸(좁다)이고 펜스는 항목 안이다.
+    id: '142w 표지 뒤 공백과 탭 뒤 펜스가 닫힌 뒤 덜 들여 쓴 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- \t```bash' + NL + NL + '    code' + NL + '    ```' + NL + '  사이 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. `-` 뒤 탭은 세 칸이라 항목 들여쓰기는 넷 — 네 칸 들여 쓴 줄은 펜스 안이다.
+    id: '142x 표지 뒤 탭 하나의 펜스 안 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '-\t```bash' + NL + '    코드 줄 §7' + NL + '    ```' + NL + NL + '## 탭 뒤' + NL + NL + '[a](#탭-뒤)' + NL
+    ),
+  },
+  {
+    // `-` 뒤 탭은 세 칸 — 항목 들여쓰기는 넷이라 두 칸 들여 쓴 글은 항목 밖이고 펜스는 거기서 닫힌다.
+    id: '142xb 표지 뒤 탭 하나의 펜스가 항목과 같이 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-\t```bash' + NL + '  바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. 겹친 표지의 빈 안쪽 항목만 빈 줄에서 끝나고 바깥 항목은 남는다 — 그 뒤 네 칸 줄은 바깥 항목의 펜스다.
+    id: '142y 겹친 빈 표지 뒤 빈 줄 다음 바깥 항목 펜스 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '- -' + NL + NL + '    ```' + NL + '  코드 둘째 §7' + NL + '  ```' + NL + NL + '## 겹 뒤' + NL + NL + '[a](#겹-뒤)' + NL
+    ),
+  },
+  {
+    // 빈 항목을 닫는 것은 바로 뒤 빈 줄 하나다 — 그다음 빈 줄은 바깥 항목을 닫지 않는다. 바깥 항목 펜스는 항목과 같이 닫힌다.
+    id: '142z 빈 항목 뒤 빈 줄 둘 다음 바깥 항목 펜스가 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- a' + NL + NL + '  -' + NL + NL + NL + '  ```' + NL + '  code' + NL + '바깥 글은 이 PR 을 본다.' + NL + '- x' + NL + '  ```' + NL
+    ),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**

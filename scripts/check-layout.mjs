@@ -444,7 +444,11 @@ function scanBlocks(lines, start = 0) {
           // 남은 공백째 내용이 들여 쓴 코드다 — 펜스가 아니다 (142q·142r·142s).
           const after = (m[3] ?? '') + (m[4] ?? '')
           const ws = /^[ \t]*/.exec(after)[0]
-          const width = ws.replace(/\t/g, '    ').length
+          // 탭은 다음 4 의 배수 칸까지다 — 칸은 줄 머리부터 센다. 늘 네 칸으로 세면 `- ` 뒤 탭(두 칸)을 넓다고 본다 (142w·142x)
+          const from = inner + m[1].length + m[2].length
+          let col = from
+          for (const ch of ws) col = ch === '\t' ? col + 4 - (col % 4) : col + 1
+          const width = col - from
           const narrow = after.length > ws.length && width < 5
           inner += m[1].length + m[2].length + (narrow ? width : 1)
           opened.push(inner)
