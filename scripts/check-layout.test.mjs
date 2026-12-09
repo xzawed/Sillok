@@ -2902,6 +2902,173 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + ' -\t```bash' + NL + '    코드 줄 §7' + NL + '    ```' + NL),
   },
+  {
+    id: '143a 맨 위 빈 줄 뒤 네 칸 들여 쓴 줄은 코드라 지시어를 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '문단' + NL + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143b 문단 바로 뒤 네 칸 들여 쓴 줄은 게으른 이음이라 지시어가 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '문단' + NL + '    이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '143c 항목이 0열 문단으로 끝난 뒤의 들여 쓴 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '문단' + NL + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143d 항목 안 빈 줄 뒤 네 칸은 항목의 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '    이 PR 은 항목 문단이다' + NL),
+  },
+  {
+    id: '143e 항목 안 빈 줄 뒤 여섯 칸은 항목 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '      이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143f 넓은 표지 줄과 그 다음 줄은 항목 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '-     첫 코드' + NL + '      이 PR 은 둘째 코드다' + NL),
+  },
+  {
+    id: '143g 빈 줄을 사이에 둔 들여 쓴 줄도 같은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '문단' + NL + NL + '    가' + NL + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143h 들여 쓴 코드 뒤 덜 들여 쓴 줄은 산문이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '문단' + NL + NL + '    코드' + NL + '이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '143i 헤딩 바로 뒤 들여 쓴 줄은 코드다 — 헤딩은 문단이 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '## 머리 143i' + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143j 맨 위의 탭 들여쓰기도 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '문단' + NL + NL + '\t' + '이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143k 항목 안의 탭은 칸으로 센다 — 폭 2 항목 뒤 탭은 두 칸이라 문단이고 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '\t' + '이 PR 은 항목 문단이다' + NL),
+  },
+  {
+    id: '143l 인용 안의 펜스는 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> 이 PR 은 코드다' + NL + '> ```' + NL),
+  },
+  {
+    id: '143m 인용 안 펜스 뒤 > 없는 줄은 인용과 펜스를 닫고 산문이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> 코드' + NL + '이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '143n 인용 안 펜스는 > 없는 빈 줄에서 닫힌다 — 다음 인용의 글은 산문이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> 코드' + NL + NL + '> 이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '143o 인용 안 > 만 있는 줄은 문단을 끝내 그 뒤 들여 쓴 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> 문단' + NL + '>' + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143p 인용 문단 바로 뒤 들여 쓴 줄은 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> 문단' + NL + '>     이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '143q 인용 안 코드 뒤 > 없는 네 칸 줄은 맨 위 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>     코드' + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143r > 뒤 탭은 두 칸뿐이라 코드가 아니고 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '>' + '\t' + '이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '143s 인용 안 > 만 있는 줄은 펜스 안에서는 코드의 빈 줄이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> 코드' + NL + '>' + NL + '> 이 PR 은 코드다' + NL + '> ```' + NL),
+  },
+  {
+    id: '143t 표 바로 뒤 들여 쓴 줄은 코드다 — 표는 문단이 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '| a |' + NL + '|---|' + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143t2 인용 안 표 뒤 들여 쓴 줄은 인용 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> | 가 |' + NL + '> |---|' + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    id: '143t3 인용 안 표 뒤 > 없는 0열 글은 새 문단이라 태그 줄이 블록을 열지 않고 헤딩이 산다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> | 가 |' + NL + '> |---|' + NL + '> | 나 |' + NL + '글' + NL + '<span>' + NL +
+      '## 인용표뒤머리' + NL + NL + '[a](#인용표뒤머리)' + NL),
+  },
+  {
+    id: '143t4 항목 안 표 뒤 0열 글은 새 문단이라 태그 줄이 블록을 열지 않고 헤딩이 산다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '  | 가 |' + NL + '  |---|' + NL + '  | 나 |' + NL + '글' + NL +
+      '<span>' + NL + '## 항목표뒤머리' + NL + NL + '[a](#항목표뒤머리)' + NL),
+  },
+  {
+    id: '143t5 두 겹 목록의 바깥 항목에서 연 HTML 블록은 0열 헤딩에서 항목과 같이 닫힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 바깥' + NL + '  - 안' + NL + '  <span>' + NL + '## 두겹뒤머리' + NL + NL +
+      '[a](#두겹뒤머리)' + NL),
+  },
+  {
+    id: '143t6 | 하나뿐인 줄은 표 머리가 아니라 문단이고 태그 줄이 블록을 열지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '|' + NL + '|---|' + NL + '<span>' + NL + '## 막대머리' + NL + NL + '[a](#막대머리)' + NL),
+  },
+  {
+    // 대조군 — 표 뒤 0열 줄이 정말 문단이 되었는지가 아니라 블록이 열렸는지를 보는 반대 방향: 빈 줄 뒤 태그 줄은 블록이다
+    id: '143t7 표 뒤 빈 줄 다음 태그 줄은 HTML 블록이라 그 안 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['끊긴 조각 #표뒤숨은머리'],
+    mutate: append('docs/spec.md', NL + '| 가 |' + NL + '|---|' + NL + NL + '<span>' + NL + '## 표뒤숨은머리' + NL + NL +
+      '[a](#표뒤숨은머리)' + NL),
+  },
+  {
+    id: '143x 백슬래시 둘 뒤의 &sect; 는 § 로 그려져 맨 절 참조로 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §5'],
+    mutate: append('docs/spec.md', NL + '본문은 ' + String.fromCharCode(92).repeat(2) + '&sect;5 를 본다.' + NL),
+  },
+  {
+    id: '143y 백슬래시 셋 뒤의 &sect; 는 글자 그대로라 참조가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문은 ' + String.fromCharCode(92).repeat(3) + '&sect;5 를 본다.' + NL),
+  },
+  {
+    id: '143u 인용 안 펜스 속 ## 줄은 헤딩이 아니라 그것을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['끊긴 조각 #펜스속가짜'],
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> ## 펜스속가짜' + NL + '> ```' + NL + NL + '[a](#펜스속가짜)' + NL),
+  },
+  {
+    id: '143v 들여 쓴 코드 뒤 setext 밑줄은 헤딩을 만들지 않아 그 조각은 운다',
+    expect: 'fail',
+    mentions: ['끊긴 조각 #코드뒤가짜'],
+    mutate: append('docs/spec.md', NL + '문단' + NL + NL + '    코드뒤가짜' + NL + '---' + NL + NL + '[a](#코드뒤가짜)' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
