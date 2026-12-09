@@ -37,7 +37,8 @@ DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 CONNECT_TIMEOUT_SECONDS = 10
 
 # 001_extensions.sql 처럼 숫자로 시작하는 것만 마이그레이션으로 본다.
-_NAME = re.compile(r"^(\d+)_[A-Za-z0-9_.-]+\.sql$")
+# `fullmatch` 로 쓴다 — `$` 는 끝의 개행 하나 앞에서도 맞아 `002_b.sql<LF>` 를 받았다 (2026-12-09 리뷰).
+_NAME = re.compile(r"(\d+)_[A-Za-z0-9_.-]+\.sql")
 
 # libpq 는 URI 말고도 "host=... password=..." 키워드 문자열과 ?password= 질의를 받는다.
 # D16 의 정식 DSN 만 가리면 나머지 형태에서 암호가 오류 메시지로 샌다. `sslpassword` 도 비밀이다.
@@ -169,7 +170,9 @@ def discover(directory: Path | None = None) -> list[Migration]:
     파일명이 규약에 안 맞으면 조용히 건너뛰지 않고 실패한다 — 조용한 누락은
     "적용됐다" 는 잘못된 확신을 만든다. **접미사도 규약이다** — `.SQL`·`.psql` 을 먼저 걸러
     건너뛰던 때는 그 파일이 규약 검사에 닿지도 않았다 (감사 F064).
-    이름으로 빼는 것은 둘뿐이다: 디렉터리와 숨은 파일(`.DS_Store` 같은 운영체제 부산물).
+    이름으로 빼는 것은 둘뿐이다: 디렉터리와 점으로 시작하는 숨은 파일(`.DS_Store`·`._x` 같은 부산물).
+    **윈도의 부산물(`desktop.ini`·`Thumbs.db`)은 점으로 시작하지 않아 빼지 않는다** — 규약 위반으로 멈춘다.
+    지우면 된다. 이름 목록을 더 두면 그것이 곧 조용히 건너뛰는 두 번째 규칙이 된다.
     """
     directory = directory or DEFAULT_MIGRATIONS_DIR
     if not directory.is_dir():
@@ -179,7 +182,7 @@ def discover(directory: Path | None = None) -> list[Migration]:
     for path in sorted(directory.iterdir()):
         if path.is_dir() or path.name.startswith("."):
             continue
-        match = _NAME.match(path.name)
+        match = _NAME.fullmatch(path.name)
         if match is None:
             raise ValueError(
                 f"마이그레이션 파일명이 규약에 맞지 않는다: {path.name} "

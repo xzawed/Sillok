@@ -1622,17 +1622,45 @@ def _unified_diff(path: str, current: str | None, proposed: str) -> str:
 
     **`git apply` 가 받는 꼴이다** (감사 F078). 줄은 LF 로만 끊고, 끝 개행이 없는 마지막 줄 뒤에는
     `\\ No newline at end of file` 를 붙인다 — 둘 다 없으면 git 이 `corrupt patch` 로 거절했다.
+    머리의 경로는 git 이 쓰는 대로 쓴다 (`_diff_name`).
+
+    **적용 대상은 D41 이 정규화한 텍스트다.** BOM 이나 CR 이 든 원본 파일에는 그대로 들지 않는다 —
+    해시와 diff 가 같은 텍스트를 보게 한 대가이고, 그 사실은 D41 이 적는다.
     """
     lines = difflib.unified_diff(
         _lf_lines(current) if current is not None else [],
         _lf_lines(proposed),
-        fromfile=f"a/{path}" if current is not None else "/dev/null",
-        tofile=f"b/{path}",
+        fromfile=_diff_name("a/", path) if current is not None else "/dev/null",
+        tofile=_diff_name("b/", path),
     )
     return "".join(
         line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
         for line in lines
     )
+
+
+# git 의 `quote.c` 가 글자 이름으로 쓰는 것. 나머지 제어문자는 8진 세 자리다.
+_C_ESCAPES = {"\a": "a", "\b": "b", "\t": "t", "\n": "n", "\v": "v", "\f": "f", "\r": "r", '"': '"', "\\": "\\"}
+
+
+def _diff_name(prefix: str, path: str) -> str:
+    """diff 머리(`---`·`+++`)에 쓰는 경로. **git 이 스스로 쓰는 규칙 그대로다** (2026-12-09 리뷰).
+
+    `path` 는 정규화하지 않은 행의 값이라(D36) 리눅스에서는 탭·개행이 든 이름이 색인될 수 있다.
+    그대로 쓰면 git 의 옛 diff 해석이 탭에서 이름을 끊는다 — `a/docs/x<탭>y.md` 가 **다른 파일 `docs/x`** 에
+    적용됐다(실측, 종료 코드 0). 그래서 git 처럼 한다: 제어문자·`"`·역슬래시가 있으면 C 인용,
+    공백이 있으면 이름 끝에 탭. 비ASCII 는 인용하지 않는다 — git 은 날것도 읽는다.
+    """
+    name = prefix + path
+    if any(ch in _C_ESCAPES or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in name):
+        body = "".join(
+            "\\" + _C_ESCAPES[ch] if ch in _C_ESCAPES
+            else f"\\{ord(ch):03o}" if ord(ch) < 0x20 or ord(ch) == 0x7F
+            else ch
+            for ch in name
+        )
+        name = f'"{body}"'
+    return f"{name}\t" if " " in path else name
 
 
 def _lf_lines(text: str) -> list[str]:

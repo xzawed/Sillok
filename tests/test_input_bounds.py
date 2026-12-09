@@ -165,7 +165,7 @@ def test_whitespace_and_nul_controls_keep_their_older_message(inner):
     assert str(exc.value) == "project must not contain whitespace, slash or NUL"
 
 
-@pytest.mark.parametrize("inner", ["​", "­", "‍", ""])
+@pytest.mark.parametrize("inner", ["\u200b", "\u00ad", "\u200d", "\ue000"])
 def test_project_still_accepts_format_and_private_use_characters(inner):
     """D75 는 Cc 만이다. 폭 없는 문자(Cf)는 D68 이 남긴 그대로 받는다 — 넓히면 다른 결정이다."""
     assert service.normalize_project("t" + inner + "x") == "t" + inner + "x"
@@ -183,6 +183,7 @@ def test_a_control_character_project_is_422_on_every_face_that_takes_project(cli
         client.get("/v1/files", params={"project": bad, "path": "docs/plan.md"}),
         client.post("/v1/docs/proposals", json={"project": bad, "path": "docs/plan.md", "body": "x"}),
         client.post("/v1/ingest", json={"project": bad}),
+        client.get("/v1/events/1", params={"project": bad}),
     ]
     for r in responses:
         assert (r.status_code, r.json()["error"]["message"]) == (

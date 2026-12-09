@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 
@@ -148,8 +149,7 @@ def _apply(tmp_path, current, proposed):
     return target.read_bytes()
 
 
-@pytest.mark.skipif(_GIT is None, reason="git 이 없다 — diff 를 적용해 볼 도구가 없다")
-@pytest.mark.parametrize(
+_CASES = pytest.mark.parametrize(
     ("current", "proposed"),
     [
         ("옛 줄\n", "새 줄\n"),  # 대조군 — 끝 개행이 양쪽에 있다
@@ -163,14 +163,96 @@ def _apply(tmp_path, current, proposed):
         ("a\n", ""),  # 비운다 — 파일은 남는다
         ("a", ""),  # 끝 개행 없는 줄을 비운다
         # git 의 줄은 LF 로만 끝난다. `str.splitlines` 는 VT·FF·FS·GS·RS·NEL·U+2028·U+2029 에서도 끊는다.
-        ("a b\nc\n", "a b\nd\n"),
+        ("a\u2028b\nc\n", "a\u2028b\nd\n"),
         ("a\x0cb\nc\n", "a\x0cb\nd\n"),
         ("a\x85b\nc", "a\x85b\nd"),
-        ("a\x1cb\x1dc\x1ed\x0be f\n", "a\x1cb\x1dc\x1ed\x0be g\n"),
+        ("a\x1cb\x1dc\x1ed\x0be\u2029f\n", "a\x1cb\x1dc\x1ed\x0be\u2029g\n"),
     ],
 )
+
+
+@pytest.mark.skipif(_GIT is None, reason="git 이 없다 — diff 를 적용해 볼 도구가 없다")
+@_CASES
 def test_the_diff_applies_with_git(tmp_path, current, proposed):
     assert _apply(tmp_path, current, proposed) == proposed.encode("utf-8")
+
+
+def _apply_in_python(current, diff):
+    """git 없이 도는 적용기. 테스트 컨테이너(`python:3.12-slim`)에는 git 이 없어 위 검사가 전부 skip 이다 (2026-12-09 리뷰).
+
+    git 의 규칙만 옮긴다 — 줄은 LF 로만 끝나고, `\\ No newline at end of file` 는 바로 앞 줄의 LF 를 지운다.
+    맥락 줄과 지울 줄은 현재 내용과 글자로 맞아야 한다. 안 맞으면 git 도 거절한다.
+    **현재 내용은 여기서 따로 끊는다** — `service._lf_lines` 를 빌리면 그것이 틀릴 때 적용기도 같이 틀려 통과한다.
+    """
+    parts = (current or "").split("\n")
+    old = [part + "\n" for part in parts[:-1]] + [parts[-1]] * bool(parts[-1])
+    rows = diff.split("\n")
+    assert rows.pop() == "" and rows[0].startswith("--- ") and rows[1].startswith("+++ "), diff
+    out, i, k = [], 0, 2
+    while k < len(rows):
+        hunk = re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", rows[k])
+        assert hunk, rows[k]
+        start = int(hunk[1]) - (0 if hunk[2] == "0" else 1)
+        out += old[i:start]
+        i, k = start, k + 1
+        while k < len(rows) and not rows[k].startswith("@@"):
+            tag, text = rows[k][0], rows[k][1:] + "\n"
+            k += 1
+            if k < len(rows) and rows[k] == "\\ No newline at end of file":
+                text, k = text[:-1], k + 1
+            assert tag in " +-", rows[k - 1]
+            if tag in " -":
+                assert old[i] == text, (old[i], text)
+                i += 1
+            if tag in " +":
+                out.append(text)
+    return "".join(out + old[i:])
+
+
+@_CASES
+def test_the_diff_applies_without_git(current, proposed):
+    """위 검사의 git 없는 짝 — 컨테이너에서도 F078 회귀를 문다."""
+    diff = service._unified_diff("docs/a.md", current, proposed)
+    assert _apply_in_python(current, diff) == proposed
+
+
+@pytest.mark.parametrize(
+    ("path", "header"),
+    [
+        ("docs/a.md", "a/docs/a.md"),  # 대조군
+        ("docs/한글.md", "a/docs/한글.md"),  # 비ASCII 는 날것 — git 이 읽는다
+        ("docs/a b.md", "a/docs/a b.md\t"),  # 공백 — 끝에 탭
+        ("docs/x\ty.md", '"a/docs/x\\ty.md"'),  # 탭 — 인용하지 않으면 git 이 docs/x 로 읽는다
+        ("docs/x\ny.md", '"a/docs/x\\ny.md"'),
+        ('docs/"q".md', '"a/docs/\\"q\\".md"'),
+        ("docs/b\\s.md", '"a/docs/b\\\\s.md"'),
+        ("docs/e\x1bx.md", '"a/docs/e\\033x.md"'),  # 글자 이름이 없는 제어문자는 8진
+        ("docs/d\x7fx.md", '"a/docs/d\\177x.md"'),
+        ("docs/v\x0bf\x0cr\rx.md", '"a/docs/v\\vf\\fr\\rx.md"'),
+        ("docs/a b\tc.md", '"a/docs/a b\\tc.md"\t'),  # 둘 다 — 인용하고 탭
+    ],
+)
+def test_the_diff_header_names_the_path_as_git_does(path, header):
+    diff = service._unified_diff(path, "a\n", "b\n")
+    assert diff.split("\n")[0] == "--- " + header
+    assert diff.split("\n")[1] == "+++ " + header.replace("a/", "b/", 1)
+
+
+@pytest.mark.skipif(_GIT is None, reason="git 이 없다")
+@pytest.mark.parametrize(
+    "path", ["docs/a.md", "docs/한글.md", "docs/a b.md", "docs/x\ty.md", "docs/x\ny.md", 'docs/"q".md',
+             "docs/b\\s.md", "docs/e\x1bx.md", "docs/v\x0bf\x0cr\rx.md", "docs/a b\tc.md", "docs/1 2026-01-01 00:00:00"]
+)
+def test_git_reads_the_header_back_as_the_same_path(tmp_path, path):
+    """파일을 만들지 않고 git 이 **어느 경로로 읽는지**만 본다 — 탭·따옴표가 든 이름은 NTFS 에 못 만든다.
+
+    `-z --numstat` 은 git 이 해석한 이름을 인용 없이 NUL 로 끝내 준다. 마지막 경우는 공백 뒤가 날짜처럼 생긴
+    이름이다 — 끝의 탭이 없으면 git 이 그것을 날짜로 떼어 낼 수 있다.
+    """
+    (tmp_path / "p.diff").write_bytes(service._unified_diff(path, "a\n", "b\n").encode("utf-8"))
+    done = subprocess.run([_GIT, "apply", "-z", "--numstat", "p.diff"], cwd=tmp_path, capture_output=True)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert done.stdout == f"1\t1\t{path}\0".encode("utf-8")
 
 
 # --- D37 workspace 거절 -------------------------------------------------------

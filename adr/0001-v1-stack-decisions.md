@@ -27,7 +27,7 @@ module: null
 · D72 **2026-11-22 확정** (D27 의 라이선스를 Apache-2.0 으로 개정)
 · D73 **2026-12-08 확정** (Q40 — MCP 의 두 세대를 다 섬기고, 도구 말고는 아무것도 광고하지 않는다)
 · D74 **2026-12-08 확정** (Q41 — 손과 같은 증거를 CI 가 돌고 그것이 머지를 막는다. D56 의 `CI 를 두지 않는다` 를 개정)
-· D75 **2026-12-09 확정** (Q42 — `project` 는 제어문자를 받지 않는다)
+· D75 **2026-12-09 확정** (Q42 — `project` 는 제어문자를 받지 않는다. D25 의 `그 외에는 그대로 저장한다` 를 개정)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -456,6 +456,8 @@ D37이 매핑 자체를 만들지 않기로 했다. `project`는 끝까지 라�
 64자 초과 VALIDATION · 공백/슬래시/역슬래시/NUL 포함 VALIDATION
 그 외에는 그대로 저장한다 (대소문자 구분)
 ```
+
+→ **D75 (2026-12-09)**: 그 밖의 제어문자(유니코드 `Cc`)도 `VALIDATION` 이다. 문구는 따로다 — `project must not contain control characters`
 
 케이스 폴딩을 하지 않는다. `sillok`과 `Sillok`이 다른 프로젝트가 되는 것은 못생겼지만,
 슬러그 알파벳을 지금 발명하는 것이 더 나쁘다.
@@ -2534,9 +2536,15 @@ SHA-256, **소문자 16진 64자**. 대문자, 접두사 없는 64자, 다른 �
 - `base_hash` 를 보냈으면 `CONFLICT` 다. 내용이 있다고 주장했는데 없다 —
   이것도 `document changed since base_hash` 다. 사라진 것은 바뀐 것의 부분집합이다
 - **새 문서 제안이 아니다.** 행은 여전히 있어야 한다 (D38). 없는 경로는 그대로 404 다
+- 파일이 없고 `body` 도 비었으면 `diff` 는 **빈 문자열**이다 — 옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다.
+  `exists: false` 가 그것을 가른다 (같아서 빈 문자열인 D38 의 경우는 `exists: true` 다)
 
 `get_file` 이 같은 상황에서 404 인 것과 어긋나지 않는다. 저쪽은 **원문을 달라는** 요청이라
 줄 것이 없으면 없는 것이고, 이쪽은 **제안을 만들라는** 요청이라 부재도 답의 일부다.
+
+**diff 는 정규화한 텍스트의 diff 다.** BOM 이나 CR 이 든 원본 파일에 `git apply` 하면 들지 않는다.
+머리의 경로는 git 이 쓰는 대로 쓴다 — 제어문자·`"`·역슬래시가 든 경로는 C 인용, 공백이 든 경로는 끝에 탭.
+그대로 쓰면 탭이 든 경로의 diff 가 **다른 파일**에 적용된다 (2026-12-09 리뷰의 실측).
 
 ### D39–D41 의 가장자리
 
@@ -4012,7 +4020,7 @@ CI 로그에는 GitHub 가 늘 더하는 `metadata: read` 와 함께 두 줄이 
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D75 | A | `project` 에 유니코드 일반 범주 `Cc`(C0 제어문자·DEL·C1 제어문자) 가 하나라도 있으면 `VALIDATION` `project must not contain control characters` 다. 판정은 D25·D68 ⑥ 다음이다 — 공백인 제어문자(탭·개행·VT·FF·FS–US·NEL)와 NUL 은 이미 `project must not contain whitespace, slash or NUL` 로 걸리고 그 문구는 그대로다. 앞뒤도 같다 — 앞뒤 벗기기는 공백만 벗긴다. `project` 를 받는 모든 자리(저장·필터·`get_file`·`save_doc`·ingest)와 모든 얼굴에 같다 — `normalize_project` 한 자리다 | Q42 |
+| D75 | A | `project` 에 유니코드 일반 범주 `Cc`(C0 제어문자·DEL·C1 제어문자) 가 하나라도 있으면 `VALIDATION` `project must not contain control characters` 다. 판정은 D25·D68 ⑥ 다음이다 — 공백인 제어문자(탭·LF·VT·FF·CR·FS–US·NEL)와 NUL 은 이미 `project must not contain whitespace, slash or NUL` 로 걸리고 그 문구는 그대로다. 앞뒤도 같다 — 앞뒤 벗기기는 공백만 벗긴다. `project` 를 받는 모든 자리(저장·필터·`get_event`·`get_file`·`save_doc`·ingest)와 모든 얼굴에 같다 — `normalize_project` 한 자리다 | Q42 |
 
 ### 왜 — 재검증이 잰 것
 
@@ -4037,8 +4045,8 @@ CI 로그에는 GitHub 가 늘 더하는 `metadata: read` 와 함께 두 줄이 
 ### D75 가 닫지 않는 것
 
 - **`project` 의 폭 없는 문자(`Cf`)는 여전히 받는다** (D68 그대로). 겉보기에 같은 라벨은 그 길로 아직 만들 수 있다
-- **이미 저장된 행은 고치지 않는다** (D58·D59 와 같은 이유). 그런 행은 `get_event` 로는 읽히지만,
-  그 `project` 로 거르는 조회는 이제 `VALIDATION` 이다
+- **이미 저장된 행은 고치지 않는다** (D58·D59 와 같은 이유). 그런 행은 **어느 표면으로도 더는 읽히지 않는다** —
+  `get_event` 도 `project` 를 받고(D35) 그 값이 `VALIDATION` 이다. 남는 길은 운영자의 SQL 이다
 - **다른 텍스트 필드(`title`·`module` 등)의 제어문자는 범위 밖이다.** `project` 만 식별자다 (D25)
 
 ## 나중에 바꿔도 되는 것 (v1 비범위)
