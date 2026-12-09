@@ -2366,6 +2366,67 @@ const CASES = [
       NL + '- ```bash' + NL + '  echo' + NL + '  ```' + NL + NL + '    <div>' + NL + '  ## 숨은펜스뒤' + NL + NL + '[a](#세-층)' + NL
     ),
   },
+  // 142o–142u 는 2026-12-09 독립 리뷰(dcdd659)가 찾았다 — GitHub 렌더로 확인했다.
+  {
+    // 내용 없이 연 항목 뒤에 빈 줄이 오면 그 항목은 끝난다 — 그 뒤 두 칸 들여 쓴 펜스는 맨 위 펜스다.
+    id: '142o 빈 표지 항목이 빈 줄로 끝난 뒤의 펜스는 항목 밖이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"', 'docs/spec.md : 끊긴 조각 #숨은빈항목'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '-' + NL + NL + '  ```' + NL + '## 숨은빈항목' + NL + '  ```' + NL + NL + '사이 글은 이 PR 을 본다.' + NL + NL +
+        '- x' + NL + '  ```' + NL + '끝' + NL + NL + '[a](#숨은빈항목)' + NL
+    ),
+  },
+  {
+    // 대조군. 빈 번호 항목이 빈 줄로 끝난 뒤 맨 위 펜스 안의 0열 줄은 코드이고, 펜스가 닫힌 뒤 헤딩은 헤딩이다.
+    id: '142p 빈 표지 항목이 빈 줄로 끝난 뒤 맨 위 펜스 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '1.' + NL + NL + '   ```bash' + NL + '코드 줄 §7' + NL + '   ```' + NL + NL + '## 빈 뒤' + NL + NL + '[a](#빈-뒤)' + NL
+    ),
+  },
+  {
+    // 표지 뒤 공백이 다섯 칸 이상이면 항목 들여쓰기는 표지 + 1 이고 내용은 들여 쓴 코드다 — 펜스가 아니다.
+    id: '142q 표지 뒤 공백 다섯 칸 뒤의 백틱은 펜스가 아니라 다음 줄은 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-     ```bash' + NL + '     둘째 글은 이 PR 을 본다.' + NL + NL + '끝 글' + NL),
+  },
+  {
+    id: '142r 번호 표지 뒤 공백 여섯 칸 뒤의 백틱은 펜스가 아니라 다음 줄은 산문이다',
+    expect: 'fail',
+    mutate: append('docs/spec.md', NL + '1.      ```bash' + NL + '      둘째 글은 이 PR 을 본다.' + NL + NL + '끝 글' + NL),
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+  },
+  {
+    // 내용 없는 표지 뒤 공백은 들여쓰기 폭이 아니다 — 폭은 표지 + 1 이라 두 칸 들여 쓴 펜스는 항목 안이다(main 부터의 누수).
+    id: '142s 끝 공백만 있는 표지 항목 안 펜스가 항목과 같이 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-   ' + NL + '  ```bash' + NL + '  echo' + NL + '바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 항목 들여쓰기 폭은 표지 뒤 공백(네 칸까지)을 센다 — `-   ` 는 네 칸이라 두 칸 들여 쓴 글은 항목 밖이다.
+    id: '142t 표지 뒤 공백이 넓은 항목 펜스 뒤 덜 들여 쓴 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-   ```bash' + NL + '    echo' + NL + '  바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 항목 들여쓰기 폭은 표지 앞 들여쓰기도 센다 — ` - ` 는 세 칸이다.
+    id: '142u 표지 앞이 들여 쓰인 항목 펜스 뒤 덜 들여 쓴 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + ' - ```bash' + NL + '   echo' + NL + '  바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. 표지 뒤 공백 다섯 칸 뒤의 백틱은 들여 쓴 코드라 닫는 줄이 없어도 닫히지 않은 펜스가 아니다.
+    id: '142v 표지 뒤 공백 다섯 칸 뒤의 백틱은 닫히지 않은 펜스가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '-     ```bash' + NL + '      echo' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**

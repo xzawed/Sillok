@@ -376,6 +376,7 @@ function scanBlocks(lines, start = 0) {
   let list = false
   // 목록 항목의 들여쓰기 폭(내용이 시작하는 칸)을 깊어지는 차례로 쌓는다 — 펜스를 가른다 (142 계열).
   const items = []
+  let emptyItem = false   // 앞 줄이 내용 없는 항목을 열었는가 — 바로 뒤 빈 줄이 그 항목을 닫는다 (142o)
   const openHtml = (i, hs, c, body) => {
     html[i] = hs.type
     if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
@@ -399,6 +400,8 @@ function scanBlocks(lines, start = 0) {
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
     const blank = line.trim() === ''
+    const wasEmpty = emptyItem
+    emptyItem = false
     listCtx[i] = list
     if (h) {
       if (h.c && !blank && !fitsIn(h.c, line)) {
@@ -420,7 +423,8 @@ function scanBlocks(lines, start = 0) {
       }
     }
     if (blank) {
-      inPara = false   // 빈 줄은 문단·표를 끝내지만 목록 항목은 닫지 않는다
+      if (wasEmpty) items.pop()   // 빈 줄로 시작한 항목은 그 빈 줄에서 끝난다 (CommonMark: 항목은 빈 줄 하나까지만으로 시작한다)
+      inPara = false   // 빈 줄은 문단·표를 끝내지만 내용이 있는 목록 항목은 닫지 않는다
       pc = null
       table = false
       continue
@@ -436,13 +440,19 @@ function scanBlocks(lines, start = 0) {
       const opened = []
       if (!(inPara && fitsIn(pc, line) && !interruptsParagraph(body))) {
         for (let m; !THEMATIC.test(body) && (m = LIST_HEAD.exec(body)); ) {
-          const gap = m[3] === undefined ? 1 : m[3].replace(/\t/g, '    ').length
-          inner += m[1].length + m[2].length + gap
+          // 표지 뒤 공백이 들여쓰기 폭이다. 내용이 없거나 공백이 다섯 칸 이상이면 폭은 표지 + 1 이고, 다섯 칸 이상이면
+          // 남은 공백째 내용이 들여 쓴 코드다 — 펜스가 아니다 (142q·142r·142s).
+          const after = (m[3] ?? '') + (m[4] ?? '')
+          const ws = /^[ \t]*/.exec(after)[0]
+          const width = ws.replace(/\t/g, '    ').length
+          const narrow = after.length > ws.length && width < 5
+          inner += m[1].length + m[2].length + (narrow ? width : 1)
           opened.push(inner)
-          body = m[4] ?? ''
+          body = narrow ? after.slice(ws.length) : after.slice(1)
         }
       }
       items.push(...opened)
+      emptyItem = opened.length > 0 && body.trim() === ''
       const open = fenceStep(null, body)
       if (open.mark) {
         fence[i] = true
