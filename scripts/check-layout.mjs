@@ -618,6 +618,7 @@ const RETIRED = [
   // 2026-12-09: SKILL 결정 트리 1번 질문의 `없어도` 를 `없으면` 으로 고쳤다. **옛 문장은 등록하지 않는다** —
   // 결정 트리는 SKILL 의 `text` 코드 펜스 안이고 README 두 판의 그림도 mermaid 펜스 안이라 아래 루프가 보지 않는다.
   // 등록하고 펜스 안을 되돌린 사본은 검사 20(해시)만 울었다(사본 실측). 바늘은 산문과 .md 밖 파일에서만 물어 그 자리를 지키지 못한다.
+  // 그 자리는 검사 22 가 지킨다 — 원본과 한국어 그림 중 하나만 옛 문장으로 돌아가도 둘이 갈라진다.
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로
@@ -1139,6 +1140,41 @@ if (existsSync(join(ROOT, adrPath))) {
               `마지막은 D${next - 1} 다`
           )
         }
+      }
+    }
+  }
+}
+
+// 22. README 두 판의 결정 트리 그림이 SKILL 의 질문을 옮기는가.
+//     정본은 SKILL 의 결정 트리(`text` 펜스)이고 그림은 사본이다. 둘 다 코드 펜스 안이라 검사 11(폐기 문구)이
+//     보지 못한다 — PR #86 첫 판의 한국어 그림은 원본의 오기 `없어도` 를 그대로 옮겼고, 원본은 PR #87 이 고쳤다.
+//     한국어 그림은 질문을 **글자로** 대조한다. `<br/>` 와 공백은 지운다 — 그림의 줄바꿈은 자유고 낱말은 아니다.
+//     영문 그림은 번역이라 글자로 대조할 수 없어 **질문 번호**만 본다.
+//     모르는 꼴에서 멈춘다 — 원본에서 질문을 하나도 못 찾으면 실패다. 비교할 것이 없는 검사는 통과가 아니다.
+if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(ROOT, p)))) {
+  const skillText = readFileSync(join(ROOT, skillPath), 'utf8').replace(/\r\n/g, '\n')
+  const tree = /^## 결정 트리[ \t]*\n+```text\n([\s\S]*?)\n```/m.exec(skillText)
+  const asked = new Map([...(tree ? tree[1] : '').matchAll(/^(\d+)\. (.+)$/gm)].map((m) => [m[1], m[2]]))
+  if (asked.size === 0) {
+    fail(`${skillPath} : "## 결정 트리" 의 text 펜스에서 번호 붙은 질문을 찾지 못했다 — 그림과 대조할 원본이 없다`)
+  }
+  const squash = (s) => s.replace(/<br\s*\/?>/g, '').replace(/\s+/g, '')
+  const byNumber = (keys) => [...keys].sort((a, b) => a - b).join(',')
+  for (const [p, literal] of [['README.ko.md', true], ['README.md', false]]) {
+    const drawn = new Map(
+      [...readFileSync(join(ROOT, p), 'utf8').matchAll(/\bq(\d+)\{\{"\1 · ([^"]+)"\}\}/g)].map((m) => [m[1], m[2]])
+    )
+    if (byNumber(drawn.keys()) !== byNumber(asked.keys())) {
+      fail(
+        `${p} : 결정 트리 그림의 질문 번호 [${byNumber(drawn.keys())}] 가 ` +
+          `${skillPath} 의 [${byNumber(asked.keys())}] 와 다르다 — 정본은 SKILL 이다`
+      )
+      continue
+    }
+    if (!literal) continue
+    for (const [n, q] of asked) {
+      if (squash(drawn.get(n)) !== squash(q)) {
+        fail(`${p} : 결정 트리 그림의 ${n}번 질문 "${drawn.get(n)}" 이 ${skillPath} 의 "${q}" 와 다르다 — 정본은 SKILL 이다`)
       }
     }
   }
