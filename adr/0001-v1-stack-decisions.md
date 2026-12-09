@@ -80,7 +80,7 @@ module: null
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 `api`는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트 (D4). ~~Q20의 project→경로 매핑은 닫지 않는다~~ — **D37이 "매핑을 만들지 않는다"로 닫았다.** 이 값 하나가 뿌리이고 한 인스턴스는 한 workspace를 섬긴다 |
-| `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 D7의 로컬 무인증. 값이 있으면 `Authorization: Bearer` 요구 |
+| `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 D7의 로컬 무인증. 값이 있으면 `Authorization: Bearer` 요구 — 헤더는 정확히 하나다. 둘 이상이면 하나가 맞아도 `UNAUTHORIZED` |
 | `OPENAI_API_KEY` | 빈 값 | 빈 값이면 D2대로 `embedding` NULL, `tsv`만. 레포에 넣지 않는다 |
 
 **위 표 밖의 환경변수도 의존성을 통해 동작을 바꾼다** (2026-09-27 감사 F012). 예를 들어 libpq 는 `PG*`(`PGHOSTADDR` 는
@@ -1877,6 +1877,17 @@ D 번호가 붙어 있지 않았다 — 지금까지 그것은 결정이 아니�
 
 ### D33이 닫지 않는 것
 
+- **검색 한 번의 문장들(키워드 팔·벡터 팔·발췌)은 각자의 스냅숏이다.** 그 사이에 커밋된 동시 ingest 가 같은 문서의 청크를 갈면(D32 — 지우고 넣는다)
+  그 행은 결과에서 **조용히 빠진다** — 남은 행의 순서와 `score` 는 그대로이고, 결과는 순위에 든 행보다 적을 수 있다.
+  오류로 만들지 않는 것은 그것이 클라이언트 잘못도 서버 결함도 아니어서다.
+  같은 `(repo, path, chunk_idx)` 가 두 팔에 옛 행·새 행으로 오면 RRF 는 먼저 더한 키워드 팔의 행(옛 id)을 남기고, 그 id 가 발췌에서 빠진다 —
+  `tests/test_search.py` 가 두 팔 사이를, `tests/test_search_db.py` 가 팔과 발췌 사이를 잠근다 (감사 F019)
+- **키가 죽어도 헬스체크는 초록이다.** `kb_status` 도 compose 의 healthcheck(`/v1/status`)도 임베딩 제공자를 부르지 않는다.
+  제공자를 부르는 자리는 둘이다 — `search_docs` 는 질의마다 부르고 실패하면 `INTERNAL`(위 D33 §4)이며 원인은 그 프로세스의 로그에 있다
+  (HTTP·`POST /mcp` 는 `api`, stdio 는 `sillok mcp` 의 stderr).
+  ingest 백필(D31 — 벡터가 빈 청크가 있을 때)은 실패하면 run 이 `partial` 이고 원인은 `kb_ingest_runs.error` 에 있다
+  (`sillok ingest` 는 그것을 stderr 에 싣고 종료 코드 1). 그 뒤 현황의 `chunks_without_embedding` 이 0 이 아니게 된다.
+  진단 절차는 [operations.md](../docs/operations.md)가 적는다 (감사 F002)
 - ~~**Q9 미해결**~~ — **D34 가 같은 자리에서 닫았다.** 이 결정은 이벤트 쪽에
   병합 공식·`score` 정의·정렬 두 갈래를 주지만 **합칠 목록을 주지 않았다.**
   D34 의 `004` 가 `kb_events.tsv` 를 만들면서 그 목록이 생겼다 — 둘이 함께 6단계를 열었다
@@ -2287,6 +2298,10 @@ D9 경로 규칙(`docs/**` · 루트 `README*` · `adr/**`)과 D30의 `.md`를 *
 → **2026-09-26**: 3번은 `O_NONBLOCK` 도 건다. FIFO 는 쓰는 쪽이 올 때까지 `open` 에서 멈춰 4번에 닿지 못했다 —
 `get_file` 의 작업 스레드 하나가 그렇게 묶였다. 정규 파일에서는 뜻이 없고, 4번을 통과하면 끈다.
 **ingest 도 이 걸음으로 읽는다** (D70).
+
+걸음에 쓴 디렉터리 서술자는 내려가며 하나씩 닫고, **닫기 실패는 버린다** — 읽기 전용 서술자라 close 실패가
+알려 주는 것이 없고, 그것이 원래 답(연 파일이나 거절)을 바꾸거나 남은 서술자를 못 닫게 하면 안 된다.
+돌려준 파일 서술자는 읽은 쪽이 닫는다 (`tests/test_workspace.py`, 감사 F122).
 
 `O_NOFOLLOW`는 **마지막 성분만** 막는다. 그래서 성분마다 내려간다 — `docs/` 자체가 심볼릭 링크면
 마지막만 막는 방어는 통과하고, 뿌리 아래 아무 정규 파일이나 열린다.

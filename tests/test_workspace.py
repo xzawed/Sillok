@@ -129,6 +129,44 @@ def test_reads_a_regular_file_through_the_walk(tmp_path):
 
 
 @posix_only
+def test_a_failing_close_of_a_walk_descriptor_does_not_change_the_answer(tmp_path, monkeypatch):
+    """D36 — 걸음에 쓴 디렉터리 서술자의 **닫기 실패는 버린다** (감사 F122).
+
+    읽기 전용 서술자라 close 실패가 알려 주는 것이 없다. 그것이 원래 답(연 파일 · 거절)을 바꾸거나
+    남은 서술자를 닫지 못하게 하면 안 된다 — 뿌리·`docs`·`sub` 셋을 다 닫으려 해야 한다.
+    """
+    (tmp_path / "docs" / "sub").mkdir(parents=True)
+    (tmp_path / "docs" / "sub" / "a.md").write_text("본문", encoding="utf-8")
+    real_close = os.close
+    tried: list[int] = []
+
+    def failing_close(fd: int) -> None:
+        tried.append(fd)
+        real_close(fd)
+        raise OSError(5, "close failed")
+
+    monkeypatch.setattr(workspace.os, "close", failing_close)
+    try:
+        fd = workspace.open_regular(str(tmp_path), "docs/sub/a.md")
+    finally:
+        monkeypatch.undo()
+    try:
+        assert workspace.read_all(fd).decode("utf-8") == "본문"
+    finally:
+        os.close(fd)
+    assert len(tried) == 3
+
+    tried.clear()
+    monkeypatch.setattr(workspace.os, "close", failing_close)
+    try:
+        with pytest.raises(workspace.OpenFailed):
+            workspace.open_regular(str(tmp_path), "docs/sub/none.md")
+    finally:
+        monkeypatch.undo()
+    assert len(tried) == 3
+
+
+@posix_only
 def test_missing_file_fails_to_open(tmp_path):
     with pytest.raises(workspace.OpenFailed):
         workspace.open_regular(str(tmp_path), "docs/none.md")

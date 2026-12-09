@@ -216,6 +216,36 @@ def test_mcp_reports_a_dead_db_on_stderr_and_leaves_stdout_clean(capfd, monkeypa
     assert "secret" not in captured.err  # 비밀은 어느 스트림에도 가지 않는다 (D21)
 
 
+def test_error_logs_reach_stderr_with_the_traceback_and_never_stdout():
+    """런북(`docs/operations.md`)은 `처리되지 않은` 예외 줄을 `api` 로그와 `sillok mcp` 의 stderr 에서 찾게 한다 (감사 F002).
+
+    그 줄이 거기 닿는 것은 `main` 의 `logging.basicConfig` 덕이다. 로그 검사들(caplog)은 레코드만 보고
+    핸들러는 보지 않아, 수준을 `CRITICAL` 로 올려 그 줄이 어디에도 닿지 않게 바꿔도 호스트 검사 전체가
+    초록이었다 (2026-12-10 리뷰 주입). **새 프로세스에서 `main` 을 그대로 지난다** — pytest 가 루트 로거에
+    단 핸들러가 `basicConfig` 를 아무 일도 안 하게 만들기 때문이다. 로거는 두 모듈의 것을 그대로 쓴다.
+    """
+    probe = (
+        "import sys\n"
+        "from sillok import api, cli, mcp_server, migrations\n"
+        "def fake(dsn):\n"
+        "    for mod in (api, mcp_server):\n"
+        "        try:\n"
+        "            raise RuntimeError('probe-' + mod.__name__)\n"
+        "        except RuntimeError:\n"
+        "            mod.log.exception('logged-by-' + mod.__name__)\n"
+        "    return []\n"
+        "migrations.apply = fake\n"
+        "sys.exit(cli.main(['migrate']))\n"
+    )
+    got = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, encoding="utf-8", check=True
+    )
+    for name in ("sillok.api", "sillok.mcp_server"):
+        assert f"logged-by-{name}" in got.stderr, got.stderr
+        assert f"RuntimeError: probe-{name}" in got.stderr  # 트레이스백까지 간다
+        assert name not in got.stdout  # stdout 은 stdio 의 JSON-RPC 채널이다 (D45)
+
+
 def test_mcp_does_not_import_the_server_until_it_runs():
     """`mcp` 의 무거운 임포트는 그 분기 안에 있다 (cli.py).
 

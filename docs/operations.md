@@ -213,6 +213,26 @@ docker compose exec -T db psql -U sillok -d sillok -c "UPDATE kb_documents SET r
 docker compose exec api sillok ingest --project <name>
 ```
 
+## `search_docs` 가 `INTERNAL` 일 때
+
+키가 있으면 `search_docs` 는 질의마다 임베딩 제공자를 부르고, 그 호출이 실패하면 **키워드로 갈음하지 않고** `INTERNAL` 이다
+(D33). 응답은 고정 문구뿐이라 원인은 로그에만 있다. **헬스체크는 그 고장을 보지 못한다** —
+`/v1/status` 는 제공자를 부르지 않으므로 키가 죽어도 초록이다. 현황에 드러나는 것은 ingest 가 새 청크를 넣고
+그 백필이 실패한 뒤 `chunks_without_embedding` 이 0 이 아니게 되는 것 하나다.
+
+- HTTP 로 부른 것은 `docker compose logs api` 에서 `처리되지 않은 예외: POST /v1/search/docs` 줄과 그 아래 예외를 찾는다.
+  `POST /mcp` 로 부른 것은 같은 자리의 `MCP 도구에서 처리되지 않은 예외` 줄이다
+- stdio(`sillok mcp`)는 별도 프로세스라 그 줄이 `api` 로그가 아니라 그 프로세스의 stderr,
+  곧 MCP 클라이언트가 보여 주는 서버 로그로 간다
+- 같은 키로 도는 ingest 는 **벡터가 빈 청크가 있을 때만** 제공자를 부르고, 그 백필이 실패하면 run 이 `partial` 이다 (D31) —
+  `sillok ingest` 의 stderr 마지막 줄과 종료 코드 1, 또는 `kb_ingest_runs.error`.
+  **바뀐 문서도 빈 벡터도 없으면 제공자를 부르지 않으므로 `ok` 는 키가 살아 있다는 증거가 아니다**
+- 키를 고치거나 비운 뒤 `docker compose up -d --wait` 로 `api` 를 다시 만든다 — `docker compose restart api` 는
+  컨테이너를 다시 만들지 않아 만들 때의 환경, 곧 옛 키로 돈다. 셸에 `OPENAI_API_KEY` 를 내보내 두었으면
+  `.env` 보다 그 값이 이긴다 (compose 의 치환 순서). stdio 세션도 다시 연다.
+  빈 키는 D2 의 키워드 모드이고 `search_docs` 가 키워드 팔로만 돈다
+- `search_events` 와 `event_stats` 는 이 고장과 무관하다 — 이벤트는 임베딩하지 않는다 (D34)
+
 ## 마이그레이션이 실패할 때
 
 `serve`는 bind 전에 적용하고 실패하면 **뜨지 않는다** (D17). 그것이 맞는 동작이다 —
@@ -234,6 +254,10 @@ docker compose exec api sillok ingest --project <name>
 `tests/test_conventions.py`가 그것을 **파이썬 소스에서** 지킨다 — 어느 모양을 보는지는 그 파일의
 `PROJECT_SHAPES` 가 소유하고, 무엇이 그 그물 밖인지는 ADR D55 `닫지 않는 것` 이 적는다.
 **계산해서 만든 project 는 그 그물 밖이다.** 그런 것을 쓰려면 이 검사를 함께 넓힌다.
+
+**손으로 재는 실측도 같은 접두사를 쓴다.** 살아 있는 스택에 `curl` 이나 MCP 로 이벤트를 남기거나 검색해 볼 때
+`project` 를 `t_` 로 시작하게 하면 아래 정리 한 번으로 지워진다. 다른 이름을 쓰면 이 레시피가 남긴다 —
+2026-09-26 감사의 손 실측이 생산 원장에 `target` 질의 로그를 그렇게 남겼다 (감사 F117).
 
 지우려면 그 접두사만 지운다:
 

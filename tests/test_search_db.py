@@ -708,6 +708,48 @@ def _client():
     )
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        ("get", "/v1/status", {"params": {"project": PROJECT}}),
+        ("get", "/v1/stats/events", {"params": {"project": PROJECT}}),
+        ("post", "/v1/search/events", {"json": {"project": PROJECT, "query": "검색"}}),
+    ],
+)
+def test_a_dead_key_leaves_status_and_event_routes_green(indexed, monkeypatch, method, path, kwargs):
+    """런북의 `키가 죽어도 헬스체크는 초록이다` 를 DB 끝까지 잰다 (감사 F002).
+
+    호스트 검사(`test_api.py`)는 지뢰선으로 **연결 앞**의 임베딩 호출만 잡는다 — DB 를 읽은 **뒤**에 부르게 바꿔도
+    초록이었다 (2026-12-09 리뷰 주입). 여기는 키를 주고 임베딩을 터뜨린 채 라우트가 끝까지 200 인지 본다.
+    """
+    from fastapi.testclient import TestClient
+
+    from sillok import api
+    from sillok.config import Config
+
+    def boom(texts, api_key):  # noqa: ARG001 - 서명만 같으면 된다
+        raise RuntimeError("embedder down")
+
+    monkeypatch.setattr(service, "_embed", boom)
+    client = TestClient(
+        api.create_app(
+            Config(
+                database_url=DSN,
+                host="127.0.0.1",
+                port=8080,
+                workspace=".",
+                bearer_token="",
+                openai_api_key="sk-dead",
+            )
+        ),
+        base_url="http://127.0.0.1:8080",
+        raise_server_exceptions=False,
+    )
+    r = getattr(client, method)(path, **kwargs)
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+
+
 def test_http_search_docs_returns_the_envelope(indexed):
     res = _client().post("/v1/search/docs", json={"project": PROJECT, "query": "검색"})
     assert res.status_code == 200
