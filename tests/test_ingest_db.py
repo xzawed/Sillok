@@ -27,13 +27,6 @@ pytestmark = [needs_db, needs_walk]
 
 
 @pytest.fixture
-def db():
-    with psycopg.connect(DSN, row_factory=dict_row) as conn:
-        conn.autocommit = True
-        yield conn
-
-
-@pytest.fixture
 def clean(db):
     def wipe():
         for table in ("kb_ingest_runs", "kb_documents"):

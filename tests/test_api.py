@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
-from starlette._utils import is_async_callable
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
@@ -44,27 +45,70 @@ BUSINESS_ROUTES = [
 ]
 
 
-def test_business_routes_are_not_coroutines():
+def test_business_routes_are_not_coroutines(monkeypatch):
     """업무 라우트는 `def` 여야 한다 — `async def` 면 모든 요청이 줄을 선다.
 
     본문이 동기 `service.*` 한 번이라 `await` 할 것이 없는데 `async def` 로 두면
     그 DB 왕복 동안 이벤트 루프가 잡힌다. 실측으로 동시 여덟 건이 이상적 병렬의
     여덟 배였다. `def` 면 Starlette 가 스레드풀에서 돌린다.
 
-    **시간을 재지 않는다** — 느린 기계에서 거짓 실패가 난다. 바꾼 그 키워드를 본다.
-    Starlette 가 디스패치에 쓰는 술어를 그대로 쓴다 — `iscoroutinefunction` 은
-    `functools.partial(async_fn)` 을 놓친다.
+    **시간을 재지 않는다** — 느린 기계에서 거짓 실패가 난다. **술어도 옮기지 않는다** — 업무 라우트는 `APIRoute` 라
+    FastAPI 가 자기 술어로 가르고, 그것은 `functools.wraps` 의 `__wrapped__` 까지 따라간다. 옮겨 쓴 Starlette 술어는
+    그 꼴과 `partial(async __call__)` 을 틀리게 봤다 (2026-12-09 리뷰 실측). 대신 각 라우트가 부르는 Service 함수
+    자리에서 이벤트 루프가 도는지 본다 — 스레드풀이면 `get_running_loop` 가 RuntimeError 다.
     """
     app = api.create_app(_config())
-    by_path = {r.path: r for r in app.routes if hasattr(r, "endpoint")}
+    paths = {r.path for r in app.routes if hasattr(r, "endpoint")}
+    assert [p for p in BUSINESS_ROUTES if p not in paths] == []
+    assert sorted(p for p, *_ in _DISPATCH) == sorted(BUSINESS_ROUTES)
 
-    missing = [p for p in BUSINESS_ROUTES if p not in by_path]
-    assert not missing, missing
+    seen: dict[str, str] = {}
 
-    coroutines = [
-        p for p in BUSINESS_ROUTES if is_async_callable(by_path[p].endpoint)
-    ]
-    assert coroutines == [], coroutines
+    # 대조군 — 루프 위에서 부르면 `loop` 다. 이것이 없으면 `_where` 가 늘 `thread` 여도 아래가 통과한다.
+    control = FastAPI()
+
+    @control.get("/c")
+    async def _on_the_loop():
+        seen["control"] = _where()
+        return {}
+
+    TestClient(control).get("/c")
+    assert seen.pop("control") == "loop"
+
+    for path, fn, _method, _kwargs in _DISPATCH:
+        def probe(*_a, _path=path, **_k):
+            seen[_path] = _where()
+            return {}
+
+        monkeypatch.setattr(service, fn, probe)
+    client = TestClient(app, base_url="http://127.0.0.1:8080", raise_server_exceptions=False)
+    for path, _fn, method, kwargs in _DISPATCH:
+        kw = dict(kwargs)
+        r = getattr(client, method)(kw.pop("url", path), **kw)
+        assert r.status_code == 200, (path, r.text)
+    assert seen == dict.fromkeys(BUSINESS_ROUTES, "thread")
+
+
+def _where() -> str:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return "thread"
+    return "loop"
+
+
+# 업무 라우트마다 — 그 라우트가 부르는 Service 함수, 메서드, 핸들러 본문까지 닿는 최소 요청.
+_DISPATCH = [
+    ("/v1/events", "save_event", "post", {"json": {}}),
+    ("/v1/stats/events", "event_stats", "get", {"params": {"project": "t_dispatch"}}),
+    ("/v1/status", "kb_status", "get", {"params": {"project": "t_dispatch"}}),
+    ("/v1/search/docs", "search_docs", "post", {"json": {}}),
+    ("/v1/search/events", "search_events", "post", {"json": {}}),
+    ("/v1/ingest", "ingest", "post", {"json": {}}),
+    ("/v1/events/{event_id}", "get_event", "get", {"url": "/v1/events/1", "params": {"project": "t_dispatch"}}),
+    ("/v1/files", "get_file", "get", {"params": {"project": "t_dispatch", "path": "docs/a.md"}}),
+    ("/v1/docs/proposals", "save_doc", "post", {"json": {}}),
+]
 
 
 class _Body(BaseModel):
@@ -87,7 +131,7 @@ def _client(**overrides) -> TestClient:
     app = api.create_app(_config(**overrides))
 
     @app.post("/t/validate")
-    async def _validate(body: _Body):  # pragma: no cover - 검증에서 걸린다
+    async def _validate(body: _Body):
         return api.ok({"result": body.result})
 
     @app.get("/t/boom")
@@ -916,6 +960,17 @@ def test_status_and_the_event_routes_do_not_call_the_embedder(monkeypatch, metho
     monkeypatch.setattr(service, "_embed", _embed_boom)
     monkeypatch.setattr(service, "connect", _connect_tripwire)
     r = getattr(_client(openai_api_key="sk-live-hunter2"), method)(path, **kwargs)
+    assert (r.status_code, r.json()["error"]["message"]) == (422, DB_REACHED)
+
+
+def test_an_empty_key_never_calls_the_embedder(monkeypatch):
+    """D2 — 키가 없으면 질의를 임베딩하지 않고 키워드 팔로만 간다 (감사 F021 이 옮긴 자리).
+
+    임베딩을 터뜨려 두고 DB 를 지뢰선으로 둔다. 지뢰선의 422 면 임베딩 없이 DB 까지 갔다는 뜻이다.
+    """
+    monkeypatch.setattr(service, "_embed", _embed_boom)
+    monkeypatch.setattr(service, "connect", _connect_tripwire)
+    r = _client(openai_api_key="").post("/v1/search/docs", json={"project": "t_sillok", "query": "검색"})
     assert (r.status_code, r.json()["error"]["message"]) == (422, DB_REACHED)
 
 

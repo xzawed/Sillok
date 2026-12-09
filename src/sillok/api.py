@@ -352,10 +352,8 @@ class HostGate(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def create_app(config: Config | None = None) -> FastAPI:
-    cfg = config or Config(
-        database_url="", host="", port=0, workspace="", bearer_token="", openai_api_key=""
-    )
+def create_app(cfg: Config) -> FastAPI:
+    # 설정은 언제나 호출자가 준다(`sillok serve`·검사). 빈 기본값은 호출자가 없는 길이었다 (감사 F025).
 
     # **여기서 부른다.** mcp_server 가 이 파일의 봉투와 매핑을 쓰므로 (D46) 모듈 층에서
     # 서로를 import 하면 순환이 된다. cli.py 가 uvicorn 을 늦게 부르는 것과 같은 이유다.

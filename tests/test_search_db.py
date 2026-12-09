@@ -10,7 +10,6 @@ import re
 
 import psycopg
 import pytest
-from psycopg.rows import dict_row
 
 from sillok import search, service
 
@@ -21,13 +20,6 @@ PROJECT = "t_step6"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 
 pytestmark = [needs_db, needs_walk]
-
-
-@pytest.fixture
-def db():
-    with psycopg.connect(DSN, row_factory=dict_row) as conn:
-        conn.autocommit = True
-        yield conn
 
 
 @pytest.fixture
