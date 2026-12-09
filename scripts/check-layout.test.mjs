@@ -2712,7 +2712,7 @@ const META = [
   },
   {
     id: 'M20 검사 19(선택지 표)를 끄면 표 없는 결정이 통과한다',
-    disable: (s) => s.replace("if (!hasOptionsTable(adr.slice(head.index, end))) {", "if (false) {"),
+    disable: (s) => s.replace('} else if (!has) {', '} else if (false) {'),
     inject: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D53 선택지', '### D53 고른 것')),
   },
