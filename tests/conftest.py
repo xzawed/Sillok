@@ -34,7 +34,7 @@ def _schema() -> None:
 def db():
     """DB 검사의 단언·정리용 연결 — autocommit, 행은 dict. 여섯 파일에 같은 세 줄로 복사돼 있었다 (감사 F028).
 
-    `tests/test_service.py` 는 다른 연결(튜플 행)을 쓰고 자기 `db` 로 이것을 덮는다 — 그 파일의 docstring 이 이유를 적는다.
+    `tests/test_service.py` 는 다른 모양의 연결(튜플 행, autocommit 아님)을 쓰고 자기 `db` 로 이것을 덮는다.
     """
     with psycopg.connect(dbcheck.DSN, row_factory=dict_row) as conn:
         conn.autocommit = True

@@ -12,7 +12,8 @@ dependencies = [
   "uvicorn>=0.34",
   "openai>=3.6.0",
   "mcp>=2.3",
-  # `src/` 가 직접 import 한다 — fastapi·mcp 를 타고 오지만 그 둘이 끊으면 조용히 사라진다 (감사 F026).
+  # `src/` 가 직접 import 한다 — fastapi·mcp 를 타고 오지만 그 둘이 끊으면 잠금에서 말없이 빠지고 import 에서 죽는다
+  # (감사 F026). 검사만 쓰는 `mcp-types`(test_mcp 의 판 상수)는 mcp 의 일부라 따로 적지 않는다.
   "starlette>=1.6",
   "anyio>=4.14",
 ]
