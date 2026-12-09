@@ -452,7 +452,9 @@ function scanBlocks(lines, start = 0) {
           const narrow = after.length > ws.length && width < 5
           inner += m[1].length + m[2].length + (narrow ? width : 1)
           opened.push(inner)
-          body = narrow ? after.slice(ws.length) : after.slice(1)
+          // 넓으면 표지 뒤 한 칸만 쓰고 남은 칸은 공백으로 남긴다 — 탭 글자를 통째로 떼면 탭의 남은 칸이 사라져
+          // 들여 쓴 코드가 펜스로 열린다 (142wc·142wd)
+          body = narrow ? after.slice(ws.length) : ' '.repeat(Math.max(width - 1, 0)) + after.slice(ws.length)
         }
       }
       items.push(...opened)
