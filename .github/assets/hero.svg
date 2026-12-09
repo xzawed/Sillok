@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" role="img" aria-labelledby="title desc">
+  <title id="title">How Sillok splits knowledge</title>
+  <desc id="desc">Git holds current truth. PostgreSQL holds the event ledger and the search index. The Knowledge Service is the only door to the database, and an AI agent reaches it through eight MCP tools that return a few rows, never the whole corpus.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1120"/>
+      <stop offset="0.5" stop-color="#111A2E"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7C3AED" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#7C3AED" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#334155" fill-opacity="0.55"/>
+    </pattern>
+    <marker id="aOrange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#FB923C"/>
+    </marker>
+    <marker id="aBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#60A5FA"/>
+    </marker>
+    <marker id="aGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#34D399"/>
+    </marker>
+    <marker id="aViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#A78BFA"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="480" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="480" rx="24" fill="url(#dots)"/>
+  <circle cx="640" cy="266" r="250" fill="url(#glow)"/>
+
+  <g font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif">
+    <!-- header -->
+    <text x="48" y="58" font-size="15" font-weight="700" letter-spacing="4" fill="#93C5FD">SILLOK</text>
+    <text x="136" y="58" font-size="15" fill="#94A3B8">knowledge ledger for AI agents</text>
+    <rect x="1040" y="36" width="192" height="30" rx="15" fill="#052E22" stroke="#34D399" stroke-opacity="0.7"/>
+    <text x="1136" y="56" font-size="12" font-weight="700" letter-spacing="2" fill="#6EE7B7" text-anchor="middle">ROWS, NOT FILES</text>
+
+    <!-- Git -->
+    <rect x="48" y="96" width="340" height="140" rx="16" fill="#0F172A" stroke="#FB923C" stroke-opacity="0.55"/>
+    <rect x="48" y="116" width="4" height="100" rx="2" fill="#FB923C"/>
+    <circle cx="92" cy="140" r="22" fill="#FB923C" fill-opacity="0.15"/>
+    <g fill="none" stroke="#FB923C" stroke-width="2.5" stroke-linecap="round">
+      <circle cx="85" cy="129" r="4"/>
+      <circle cx="85" cy="151" r="4"/>
+      <circle cx="100" cy="133" r="4"/>
+      <line x1="85" y1="133" x2="85" y2="147"/>
+      <path d="M100 137 C100 145 89 142 86 147.5"/>
+    </g>
+    <text x="128" y="134" font-size="22" font-weight="700" fill="#F8FAFC">Git</text>
+    <text x="128" y="158" font-size="14" fill="#FDBA74">Current truth</text>
+    <text x="72" y="196" font-size="13" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace">docs/**  ·  adr/**  ·  README*</text>
+    <text x="72" y="218" font-size="13" fill="#94A3B8">present tense · one latest version</text>
+
+    <!-- PostgreSQL -->
+    <rect x="48" y="264" width="340" height="172" rx="16" fill="#0F172A" stroke="#60A5FA" stroke-opacity="0.55"/>
+    <rect x="48" y="284" width="4" height="132" rx="2" fill="#60A5FA"/>
+    <circle cx="92" cy="308" r="22" fill="#60A5FA" fill-opacity="0.15"/>
+    <g fill="none" stroke="#60A5FA" stroke-width="2.5">
+      <ellipse cx="92" cy="298" rx="12" ry="4.5"/>
+      <path d="M80 298 V318 A12 4.5 0 0 0 104 318 V298"/>
+      <path d="M80 308 A12 4.5 0 0 0 104 308"/>
+    </g>
+    <text x="128" y="302" font-size="22" font-weight="700" fill="#F8FAFC">PostgreSQL</text>
+    <text x="128" y="326" font-size="14" fill="#93C5FD">What happened, plus the index</text>
+    <g font-size="13" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace">
+      <text x="72" y="364">kb_events — the event ledger</text>
+      <text x="72" y="388">kb_documents · kb_chunks — index</text>
+      <text x="72" y="412">kb_ingest_runs · kb_query_logs</text>
+    </g>
+
+    <!-- Knowledge Service -->
+    <rect x="500" y="112" width="280" height="308" rx="18" fill="#0F172A" stroke="#A78BFA" stroke-opacity="0.75" stroke-width="1.5"/>
+    <circle cx="640" cy="162" r="28" fill="#A78BFA" fill-opacity="0.16"/>
+    <g fill="none" stroke="#C4B5FD" stroke-width="2.5" stroke-linejoin="round">
+      <rect x="629" y="146" width="22" height="32" rx="2"/>
+    </g>
+    <circle cx="645" cy="163" r="2.5" fill="#C4B5FD"/>
+    <text x="640" y="218" font-size="22" font-weight="700" fill="#F8FAFC" text-anchor="middle">Knowledge Service</text>
+    <text x="640" y="242" font-size="14" fill="#C4B5FD" text-anchor="middle">FastAPI · the only door to the DB</text>
+    <g font-size="13" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace">
+      <rect x="520" y="262" width="240" height="30" rx="8" fill="#1E1B4B" stroke="#A78BFA" stroke-opacity="0.45"/>
+      <text x="536" y="282" font-weight="700" fill="#DDD6FE">HTTP</text>
+      <text x="596" y="282" fill="#E2E8F0">/v1/*</text>
+      <rect x="520" y="300" width="240" height="30" rx="8" fill="#1E1B4B" stroke="#A78BFA" stroke-opacity="0.45"/>
+      <text x="536" y="320" font-weight="700" fill="#DDD6FE">MCP</text>
+      <text x="596" y="320" fill="#E2E8F0">POST /mcp</text>
+      <rect x="520" y="338" width="240" height="30" rx="8" fill="#1E1B4B" stroke="#A78BFA" stroke-opacity="0.45"/>
+      <text x="536" y="358" font-weight="700" fill="#DDD6FE">stdio</text>
+      <text x="596" y="358" fill="#E2E8F0">sillok mcp</text>
+      <rect x="520" y="376" width="240" height="30" rx="8" fill="#1E1B4B" stroke="#A78BFA" stroke-opacity="0.45"/>
+      <text x="536" y="396" font-weight="700" fill="#DDD6FE">CLI</text>
+      <text x="596" y="396" fill="#E2E8F0">sillok ingest</text>
+    </g>
+
+    <!-- AI agent -->
+    <rect x="892" y="136" width="340" height="260" rx="16" fill="#0F172A" stroke="#34D399" stroke-opacity="0.55"/>
+    <circle cx="936" cy="180" r="22" fill="#34D399" fill-opacity="0.15"/>
+    <path d="M936 164 C938 174 942 178 952 180 C942 182 938 186 936 196 C934 186 930 182 920 180 C930 178 934 174 936 164 Z" fill="#34D399"/>
+    <text x="972" y="176" font-size="22" font-weight="700" fill="#F8FAFC">AI agent</text>
+    <text x="972" y="200" font-size="14" fill="#6EE7B7">8 MCP tools · one envelope</text>
+    <g font-size="13" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace">
+      <text x="916" y="242">search_docs</text>
+      <text x="1068" y="242">search_events</text>
+      <text x="916" y="268">get_event</text>
+      <text x="1068" y="268">get_file</text>
+      <text x="916" y="294">save_event</text>
+      <text x="1068" y="294">save_doc</text>
+      <text x="916" y="320">event_stats</text>
+      <text x="1068" y="320">kb_status</text>
+    </g>
+    <text x="916" y="368" font-size="13" fill="#94A3B8">a few rows per call — never the corpus</text>
+
+    <!-- arrows -->
+    <path d="M390 166 C 446 166, 440 200, 494 200" fill="none" stroke="#FB923C" stroke-width="2" marker-end="url(#aOrange)"/>
+    <text x="444" y="160" font-size="12" fill="#FDBA74" text-anchor="middle">ingest</text>
+    <line x1="394" y1="350" x2="494" y2="350" stroke="#60A5FA" stroke-width="2" marker-start="url(#aBlue)" marker-end="url(#aBlue)"/>
+    <text x="444" y="340" font-size="12" fill="#93C5FD" text-anchor="middle">SQL</text>
+    <line x1="888" y1="236" x2="786" y2="236" stroke="#A78BFA" stroke-width="2" marker-end="url(#aViolet)"/>
+    <text x="836" y="226" font-size="12" fill="#C4B5FD" text-anchor="middle">tool calls</text>
+    <line x1="782" y1="300" x2="884" y2="300" stroke="#34D399" stroke-width="2" marker-end="url(#aGreen)"/>
+    <text x="834" y="290" font-size="12" fill="#6EE7B7" text-anchor="middle">a few rows</text>
+
+    <!-- footer -->
+    <text x="48" y="464" font-size="13" fill="#94A3B8">A search returns at most 12 rows (8 by default), each excerpt clipped at 800 characters — the reply stays small as the corpus grows.</text>
+  </g>
+</svg>
