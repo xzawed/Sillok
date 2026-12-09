@@ -811,6 +811,15 @@ const CASES = [
     mutate: prepend('README.ko.md', FM),
   },
   {
+    // 검사 12 의 다른 반쪽 — 루트 README* 가 하나도 색인되지 않으면 D9 의 패턴이 깨진 것이다 (D29).
+    // **주입이 없어 그 가드를 지워도 하네스가 초록이었다** (감사 F069). 둘을 지우면 다른 검사(링크·도달성)도
+    // 우니 종료 코드로는 못 가른다 — 그 가드의 문구를 요구한다.
+    id: '28b 루트 README* 가 하나도 없으면 운다',
+    expect: 'fail',
+    mentions: ['루트 README* 가 색인 대상에 없다'],
+    mutate: remove('README.md', 'README.ko.md'),
+  },
+  {
     // 검사 3 에 뚫은 예외가 docs/** 까지 새면 이 케이스가 조용히 통과한다.
     // D29 가 만드는 유일한 새 실패 모드다.
     id: '29 docs 문서의 front matter 는 여전히 필수다',

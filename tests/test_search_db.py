@@ -219,20 +219,19 @@ def test_docs_survive_a_query_that_would_break_to_tsquery(indexed, bad):
 
 @pytest.mark.parametrize("bad", SURVIVAL_QUERIES)
 def test_events_survive_a_query_that_would_break_to_tsquery(clean, db, bad):
-    """D34 §4 — 깨진 질의 문자열에 200 과 빈 배열을 단언.
+    """D34 §4 — 깨진 질의 문자열에 200 과 빈 배열을 단언 (D34 비명 표, 감사 F051).
 
     이벤트 쪽 파서는 `websearch_to_tsquery` 다. 괄호 하나가 `INTERNAL` 이 되면 안 된다.
 
-    **빈 배열을 단언하지 않는다.** `websearch_to_tsquery` 에서 `-단어` 는 깨진 입력이 아니라
-    **유효한 NOT** 이라 행을 돌려준다. `== []` 로 박으면 파서 의미론에 지는 검사가 된다.
-    0 렉심이 0건이라는 것은 이미 다른 검사가 소유한다 (D34 §3 의 셋째 갈래).
-    여기서 못 박는 것은 **예외가 없다** 와, 행이 오면 **모양이 계약대로다** 둘이다 (Grok 지적).
+    **빈 배열이다.** `-단어` 는 `websearch_to_tsquery` 에서 유효한 NOT 이고 아래 이벤트에 참이다 —
+    그래도 0건인 것은 빈 tsvector 에도 참인 질의를 0건으로 두는 D69 ⑤ 때문이다. 예전 docstring 은 D69 전의
+    의미론으로 `행을 돌려준다` 고 적고 빈 배열을 단언하지 않았다. 이벤트는 NOT 이 참이 되도록 고른 것이다.
+    HTTP 얼굴로도 부른다 — 표가 요구하는 것은 함수의 리스트가 아니라 **200 과 빈 배열**이다.
     """
     _add_event(db, "제목", "요약")
-    got = events({"query": bad})
-    assert isinstance(got, list)
-    for row in got:
-        assert "id" in row and row["score"] is not None
+    assert events({"query": bad}) == []
+    res = _client().post("/v1/search/events", json={"project": PROJECT, "query": bad})
+    assert (res.status_code, res.json()["data"]["results"]) == (200, [])
 
 
 def test_a_null_filter_field_does_not_filter(indexed):
@@ -626,10 +625,26 @@ def test_the_event_tsv_expression_matches_the_module_constant(clean, db):
         """
     ).fetchone()["e"]
 
+    # **이름 순서만 보던 동안 구분자 ` ' ' ` 가 빠진 생성식도 초록이었다** (감사 F073) — 그러면 필드 경계의
+    # 낱말이 붙어 한 렉심이 된다. 상수로 같은 꼴의 열을 임시 표에 만들고, Postgres 가 정규화한 식을 글자 그대로 맞춘다.
+    db.execute("DROP TABLE IF EXISTS _tsv_probe")
+    db.execute(
+        "CREATE TEMP TABLE _tsv_probe (title text, summary text, root_cause text, resolution text, "
+        f"tsv tsvector GENERATED ALWAYS AS (to_tsvector('{service.TS_CONFIG}', "
+        f"{service.EVENT_TSV_INPUT_SQL})) STORED)"
+    )
+    expected = db.execute(
+        """
+        SELECT pg_get_expr(d.adbin, d.adrelid) AS e
+        FROM pg_attrdef d JOIN pg_attribute a
+          ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE d.adrelid = '_tsv_probe'::regclass AND a.attname = 'tsv'
+        """
+    ).fetchone()["e"]
+    assert actual == expected
+
     fields = lambda s: re.findall(r"coalesce\(\s*(\w+)", s, re.IGNORECASE)  # noqa: E731
-    assert fields(actual) == fields(service.EVENT_TSV_INPUT_SQL)
     assert fields(actual) == ["title", "summary", "root_cause", "resolution"]
-    assert f"'{service.TS_CONFIG}'" in actual
 
 
 @needs_db
