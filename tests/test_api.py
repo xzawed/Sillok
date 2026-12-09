@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import logging
 
 import pytest
-from starlette._utils import is_async_callable
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
@@ -52,8 +53,8 @@ def test_business_routes_are_not_coroutines():
     여덟 배였다. `def` 면 Starlette 가 스레드풀에서 돌린다.
 
     **시간을 재지 않는다** — 느린 기계에서 거짓 실패가 난다. 바꾼 그 키워드를 본다.
-    Starlette 가 디스패치에 쓰는 술어를 그대로 쓴다 — `iscoroutinefunction` 은
-    `functools.partial(async_fn)` 을 놓친다.
+    Starlette 가 디스패치에 쓰는 술어를 옮겨 쓴다 — `iscoroutinefunction` 하나로는
+    `async def __call__` 을 가진 객체를 놓친다.
     """
     app = api.create_app(_config())
     by_path = {r.path: r for r in app.routes if hasattr(r, "endpoint")}
@@ -61,10 +62,31 @@ def test_business_routes_are_not_coroutines():
     missing = [p for p in BUSINESS_ROUTES if p not in by_path]
     assert not missing, missing
 
+    # 대조군 — 술어가 늘 False 면 아래는 언제나 통과한다. Starlette 가 async 로 보는 꼴 셋을 술어도 그렇게 봐야 한다.
+    async def _coroutine():  # pragma: no cover - 부르지 않는다
+        pass
+
+    class _AsyncCall:
+        async def __call__(self):  # pragma: no cover - 부르지 않는다
+            pass
+
+    assert [_is_async_callable(f) for f in (_coroutine, functools.partial(_coroutine), _AsyncCall())] == [True] * 3
+    assert not _is_async_callable(test_business_routes_are_not_coroutines)
+
     coroutines = [
-        p for p in BUSINESS_ROUTES if is_async_callable(by_path[p].endpoint)
+        p for p in BUSINESS_ROUTES if _is_async_callable(by_path[p].endpoint)
     ]
     assert coroutines == [], coroutines
+
+
+def _is_async_callable(obj) -> bool:
+    """Starlette 가 디스패치에 쓰는 술어를 옮긴 것이다 (`starlette._utils.is_async_callable`).
+
+    그 모듈은 비공개라 import 하지 않는다 — 판이 오르면 말없이 사라질 수 있다 (감사 F026).
+    `__call__` 도 본다 — `iscoroutinefunction` 은 그것을 놓친다. `functools.partial` 을 벗기는 Starlette 의
+    고리는 옮기지 않는다 — 3.12 의 `iscoroutinefunction` 이 이미 벗긴다(실측). 결과를 못 바꾸는 줄이다.
+    """
+    return inspect.iscoroutinefunction(obj) or (callable(obj) and inspect.iscoroutinefunction(obj.__call__))
 
 
 class _Body(BaseModel):
@@ -87,7 +109,7 @@ def _client(**overrides) -> TestClient:
     app = api.create_app(_config(**overrides))
 
     @app.post("/t/validate")
-    async def _validate(body: _Body):  # pragma: no cover - 검증에서 걸린다
+    async def _validate(body: _Body):
         return api.ok({"result": body.result})
 
     @app.get("/t/boom")
@@ -916,6 +938,17 @@ def test_status_and_the_event_routes_do_not_call_the_embedder(monkeypatch, metho
     monkeypatch.setattr(service, "_embed", _embed_boom)
     monkeypatch.setattr(service, "connect", _connect_tripwire)
     r = getattr(_client(openai_api_key="sk-live-hunter2"), method)(path, **kwargs)
+    assert (r.status_code, r.json()["error"]["message"]) == (422, DB_REACHED)
+
+
+def test_an_empty_key_never_calls_the_embedder(monkeypatch):
+    """D2 — 키가 없으면 질의를 임베딩하지 않고 키워드 팔로만 간다 (감사 F021 이 옮긴 자리).
+
+    임베딩을 터뜨려 두고 DB 를 지뢰선으로 둔다. 지뢰선의 422 면 임베딩 없이 DB 까지 갔다는 뜻이다.
+    """
+    monkeypatch.setattr(service, "_embed", _embed_boom)
+    monkeypatch.setattr(service, "connect", _connect_tripwire)
+    r = _client(openai_api_key="").post("/v1/search/docs", json={"project": "t_sillok", "query": "검색"})
     assert (r.status_code, r.json()["error"]["message"]) == (422, DB_REACHED)
 
 

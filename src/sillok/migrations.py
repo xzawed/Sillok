@@ -1,8 +1,8 @@
 """D17 마이그레이션 러너.
 
 **이 모듈은 Service 쪽에 있고 CLI 쪽에 있지 않다.** D19 가 금지하는 것은
-CLI 가 자기 SQL 계층을 갖는 것이다. 러너는 하나이고 진입점이 둘이다 —
-`sillok migrate`(지금)와 `sillok serve` 기동 시 bind 전(3단계).
+CLI 가 자기 SQL 계층을 갖는 것이다. 러너는 하나이고 진입점이 셋이다 —
+`sillok migrate`, `sillok serve` 기동 시 bind 전, `sillok mcp`(stdio) 기동 시.
 
 DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrations/*.sql 을 읽어 실행한다.
 

@@ -19,10 +19,14 @@ def test_defaults_match_the_adr():
     assert cfg.openai_api_key == ""
 
 
-def test_empty_key_means_keyword_only():
-    """D2: 키가 없으면 embedding 은 NULL 이고 tsv 만 쓴다."""
-    assert config.load({}).embeddings_enabled is False
-    assert config.load({"OPENAI_API_KEY": "sk-test"}).embeddings_enabled is True
+def test_the_key_is_read_as_given():
+    """D2 의 판정(빈 키 = 키워드만)은 키를 받는 Service 가 한다 — 여기는 값을 옮기기만 한다.
+
+    예전 검사는 운영 코드가 읽지 않는 속성 `embeddings_enabled` 를 잠갔다 (감사 F021).
+    D2 의 실제 자리는 `tests/test_api.py` 의 `test_an_empty_key_never_calls_the_embedder` 가 본다.
+    """
+    assert config.load({}).openai_api_key == ""
+    assert config.load({"OPENAI_API_KEY": "sk-test"}).openai_api_key == "sk-test"
 
 
 def test_empty_bearer_means_local_no_auth():

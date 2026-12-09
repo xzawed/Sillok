@@ -29,11 +29,6 @@ class Config:
         """D7: 빈 값이면 로컬 무인증. 값이 있으면 Bearer 를 요구한다."""
         return bool(self.bearer_token)
 
-    @property
-    def embeddings_enabled(self) -> bool:
-        """D2: 키가 없으면 embedding 은 NULL 이고 tsv 키워드 검색만 동작한다."""
-        return bool(self.openai_api_key)
-
 
 def parse_port(raw: str, source: str = "SILLOK_PORT") -> int:
     """bind 포트 하나의 규칙. 환경변수와 `sillok serve --port` 가 같이 쓴다 (D16·D19).

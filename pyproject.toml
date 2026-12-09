@@ -12,11 +12,13 @@ dependencies = [
   "uvicorn>=0.34",
   "openai>=3.6.0",
   "mcp>=2.3",
+  # `src/` 가 직접 import 한다 — fastapi·mcp 를 타고 오지만 그 둘이 끊으면 조용히 사라진다 (감사 F026).
+  "starlette>=1.6",
+  "anyio>=4.14",
 ]
 
 [project.scripts]
-# D17 의 마이그레이션 러너. D8 이 정한 CLI 두 개(serve, ingest)는
-# docs/plan.md §7 의 3·5단계에서 붙는다.
+# CLI 하나에 부속 명령 넷 — migrate·serve·ingest·mcp (D8·D17·D19·D45).
 sillok = "sillok.cli:main"
 
 [dependency-groups]
@@ -24,6 +26,8 @@ dev = [
   "pytest>=8.3",
   # TestClient 가 요구한다. 앱 자체는 httpx 를 쓰지 않는다 — 런타임 이미지에 없다 (tests/test_dependencies.py 가 잠근다).
   "httpx>=0.28",
+  # 검사가 직접 import 한다 (`tests/test_api.py`). 런타임에는 fastapi 를 타고 온다.
+  "pydantic>=2.13",
 ]
 
 [build-system]

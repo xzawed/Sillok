@@ -11,10 +11,8 @@ from __future__ import annotations
 
 import json
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from psycopg.rows import dict_row
 
 from sillok import api, service
 from sillok.config import Config
@@ -32,13 +30,6 @@ HEADERS = {
 }
 
 pytestmark = needs_db
-
-
-@pytest.fixture
-def db():
-    with psycopg.connect(DSN, row_factory=dict_row) as conn:
-        conn.autocommit = True
-        yield conn
 
 
 @pytest.fixture

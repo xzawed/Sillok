@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-import psycopg
 import pytest
-from psycopg.rows import dict_row
 
 from sillok import service
 
@@ -16,13 +14,6 @@ from dbcheck import DSN, needs_db
 PROJECT = "t_semantics"
 
 pytestmark = needs_db
-
-
-@pytest.fixture
-def db():
-    with psycopg.connect(DSN, row_factory=dict_row) as conn:
-        conn.autocommit = True
-        yield conn
 
 
 @pytest.fixture

@@ -29,8 +29,8 @@ SCORE_DIGITS = 6
 class Ranked:
     """한 팔이 돌려준 한 행. `rank` 는 그 팔의 완결된 정렬 위의 `rank()` 다."""
 
-    key: tuple            # 최종 정렬 키. 문서는 (repo, path, chunk_idx), 이벤트는 (…, id)
-    doc: object           # 문서당 상한을 셀 단위. 이벤트에서는 None
+    key: tuple            # 최종 정렬 키 (repo, path, chunk_idx)
+    doc: object           # 문서당 상한을 셀 단위 — 문서 id
     rank: int
     row: dict
 
@@ -64,11 +64,10 @@ def cap_per_document(merged: dict) -> list[tuple]:
     kept: list[tuple] = []
     for key in sorted(merged, key=lambda k: (-merged[k]["score"], k)):
         doc = merged[key]["doc"]
-        if doc is not None:
-            n = seen.get(doc, 0)
-            if n >= PER_DOCUMENT_CAP:
-                continue
-            seen[doc] = n + 1
+        n = seen.get(doc, 0)
+        if n >= PER_DOCUMENT_CAP:
+            continue
+        seen[doc] = n + 1
         kept.append(key)
     return kept
 
@@ -95,8 +94,6 @@ def clip_excerpt(text: str) -> str:
     붙이지 않으면 절단과 청크의 끝을 구분할 수 없다.
     **그 한 글자가 API 가 넣는 유일한 문자다** — 빈 결과에 문장을 넣지 않는 금지와 다르다.
     """
-    if text is None:
-        return ""
     if len(text) <= EXCERPT_MAX:
         return text
     return text[: EXCERPT_MAX - 1] + ELLIPSIS

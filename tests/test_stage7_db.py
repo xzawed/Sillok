@@ -11,9 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import psycopg
 import pytest
-from psycopg.rows import dict_row
 
 from sillok import ingest as ingest_rules
 from sillok import service, workspace
@@ -31,13 +29,6 @@ pytestmark = [
         reason="O_NOFOLLOW / O_DIRECTORY 가 없는 플랫폼이다 (D36). --profile test 에서 돈다",
     ),
 ]
-
-
-@pytest.fixture
-def db():
-    with psycopg.connect(DSN, row_factory=dict_row) as conn:
-        conn.autocommit = True
-        yield conn
 
 
 @pytest.fixture

@@ -1,5 +1,6 @@
 ---
 name: sillok-storage
+description: 무엇을 어디에 남길지 정할 때 쓴다 — 현재형 규범은 Git 문서, 일어난 일은 Sillok 사건 원장(save_event). 찾을 때는 search_docs·search_events 중 하나를 고른다. 결정 트리를 따른다
 title: Sillok Skill — 저장 위치 규칙
 doc_type: other
 status: current
