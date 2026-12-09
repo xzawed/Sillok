@@ -1206,6 +1206,247 @@ if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(RO
   }
 }
 
+// 줄마다 코드 펜스 안인지 — 검사 8 의 stripCode 와 같은 규칙이다(같은 문자, 같거나 긴 길이로 닫는다).
+// 펜스 줄 자신도 안으로 센다. 검사 23·24 가 쓴다.
+function fencedLines(lines) {
+  const inside = []
+  let fence = null
+  for (const line of lines) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (m) {
+      if (fence === null) fence = { marker: m[1][0], len: m[1].length }
+      else if (m[1][0] === fence.marker && m[1].length >= fence.len) fence = null
+      inside.push(true)
+      continue
+    }
+    inside.push(fence !== null)
+  }
+  return inside
+}
+
+// 한 줄의 코드 스팬 구간 [시작, 끝). CommonMark 대로 백틱 N 개로 열고 **정확히 N 개**의 다음 백틱 줄로 닫는다 —
+// 그래서 `` `plan.md` §7 `` 처럼 안에 백틱을 품을 수 있다. 닫는 줄이 없는 백틱은 글자다.
+// 백틱 하나짜리만 보던 판은 그 예시 안의 § 를 참조로 읽었다 (2026-12-09, 하네스 132b). 검사 23·24 가 쓴다.
+function codeSpans(line) {
+  const spans = []
+  const runs = [...line.matchAll(/`+/g)]
+  for (let k = 0; k < runs.length; k++) {
+    const close = runs.findIndex((r, j) => j > k && r[0].length === runs[k][0].length)
+    if (close < 0) continue
+    spans.push([runs[k].index, runs[close].index + runs[close][0].length])
+    k = close
+  }
+  return spans
+}
+const outsideSpans = (line) => {
+  let out = ''
+  let from = 0
+  for (const [a, b] of codeSpans(line)) {
+    out += line.slice(from, a)
+    from = b
+  }
+  return out + line.slice(from)
+}
+
+// GitHub 의 헤딩 앵커 — 원문을 소문자로 바꾸고, 낱말 문자(\p{L}\p{M}\p{Nd}\p{Pc})·`-`·공백 밖의 글자를 지우고,
+// 공백을 `-` 로 바꾼다. 같은 앵커가 또 나오면 `-1`·`-2` 를 붙인다 (headingsOf).
+// 2026-12-09 에 GitHub 이 렌더한 이 저장소의 헤딩 460개(.md 열세 개)와 맞춰 봤고 전부 같았다.
+// GitHub 은 **렌더한 글자**로 앵커를 만든다. 원문으로 계산해도 같은 것은 백틱·`*`·`~`·역슬래시가 어차피 지워지는
+// 글자이기 때문이다. 원문과 렌더 글자가 앵커에서 갈리는 꼴은 UNMODELED 가 잡는다.
+const githubAnchor = (raw) => raw.toLowerCase().replace(/[^\p{L}\p{M}\p{Nd}\p{Pc}\- ]/gu, '').replace(/ /g, '-')
+// 코드 스팬 **밖에서** 렌더 글자가 원문과 갈리는 꼴: 링크·참조 링크, 태그·자동 링크, 엔티티, 이모지 약호, `_` 강조.
+// `_` 는 낱말 문자 사이(`kb_events`)만 글자로 남는다고 보고 나머지를 다 모르는 꼴로 센다 — 넓게 잡는 쪽이 안전하다
+// (모르는 꼴은 그 파일을 가리키는 조각을 울릴 뿐, 통과시키지 않는다).
+const UNMODELED = /\]\(|\]\[|<[A-Za-z/!]|&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);|:[a-z0-9_+-]+:|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/iu
+// setext 밑줄 바로 위에 올 수 있는 문단 줄. 목록·인용·표·태그·헤딩·들여 쓴 코드는 문단이 아니다.
+const PARAGRAPH_LINE = (l) =>
+  l.trim() !== '' && !/^( {4}|\t)/.test(l) &&
+  !/^ {0,3}(#{1,6}([ \t]|$)|>|[-*+][ \t]|\d+[.)][ \t]|\||<|(?:=+|-+)[ \t]*$)/.test(l)
+const headingCache = new Map()
+// 파일의 헤딩 목록·앵커·모르는 꼴. 검사 23(조각)과 24(§ 참조)가 같은 파서를 쓴다.
+// front matter 는 건너뛴다 — 닫는 `---` 가 setext 밑줄로 읽히면 안 된다.
+function headingsOf(p) {
+  if (headingCache.has(p)) return headingCache.get(p)
+  const text = readFileSync(join(ROOT, p), 'utf8')
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''))
+  const fm = text.match(FRONT_MATTER)
+  const start = fm ? fm[0].split('\n').length : 0
+  const fenced = fencedLines(lines)
+  const list = []
+  const unknown = []
+  const used = new Map()
+  for (let i = start; i < lines.length; i++) {
+    if (fenced[i]) continue
+    const line = lines[i]
+    const h = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line)
+    if (h) {
+      const raw = (h[2] ?? '').trim()
+      if (UNMODELED.test(outsideSpans(raw))) unknown.push(raw)
+      const base = githubAnchor(raw)
+      const n = used.get(base) ?? 0
+      used.set(base, n + 1)
+      list.push({ level: h[1].length, raw, line: i + 1, anchor: n ? `${base}-${n}` : base })
+    } else if (/^ {0,3}(?:> ?)+ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) {
+      unknown.push(line.trim())   // 인용 안의 헤딩도 GitHub 은 앵커를 만든다
+    } else if (i > start && !fenced[i - 1] && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line) && PARAGRAPH_LINE(lines[i - 1])) {
+      // setext 헤딩 — 밑줄 위의 문단 전체가 제목이다.
+      let top = i - 1
+      while (top - 1 >= start && !fenced[top - 1] && PARAGRAPH_LINE(lines[top - 1])) top--
+      unknown.push(lines.slice(top, i).map((l) => l.trim()).join(' '))
+    }
+  }
+  const found = { list, unknown, anchors: new Set(list.map((x) => x.anchor)) }
+  headingCache.set(p, found)
+  return found
+}
+
+// 23. 링크의 `#조각` 이 그 파일의 헤딩 앵커를 가리키는가 (감사 F045, 2026-12-09).
+//     링크는 검사 4 와 같은 정규식으로 같은 자리(펜스 안 포함)에서 뽑는다 — 검사 4 가 파일을, 이 검사가 조각을 본다.
+//     앵커는 githubAnchor 의 규칙이고 대소문자를 가린다(GitHub 의 앵커는 소문자다). 조각은 퍼센트 인코딩을 풀고 본다.
+//     **모르는 꼴에서 멈춘다** — 원문과 렌더 글자가 갈리는 헤딩(UNMODELED)·setext 헤딩·인용 안의 헤딩이 든 파일을
+//     가리키는 조각은 실패다. 그 헤딩의 앵커도, 그 뒤 같은 앵커의 `-N` 번호도 셀 수 없다.
+//     `.md` 가 아닌 대상의 조각(`#L10` 같은 줄 앵커)도 확인할 수 없어 실패다.
+let fragments = 0
+for (const p of md) {
+  const s = readFileSync(join(ROOT, p), 'utf8')
+  for (const m of s.matchAll(/\[([^\]]*)\]\(([^)]+)\)/g)) {
+    const t = m[2].trim()
+    const at = t.indexOf('#')
+    if (at < 0 || /^(https?:|mailto:)/.test(t)) continue
+    const target = at === 0 ? p : rel(resolve(ROOT, dirname(p), t.slice(0, at)))
+    if (!existsSync(join(ROOT, target))) continue   // 파일이 없으면 검사 4 가 운다
+    fragments++
+    let frag
+    try {
+      frag = decodeURIComponent(t.slice(at + 1))
+    } catch {
+      fail(`${p} : 조각 링크 ${t} — 퍼센트 인코딩을 풀 수 없다`)
+      continue
+    }
+    if (!target.endsWith('.md') || !statSync(join(ROOT, target)).isFile()) {
+      fail(`${p} : 조각 링크 ${t} — .md 가 아닌 대상의 조각은 확인할 수 없다`)
+      continue
+    }
+    const h = headingsOf(target)
+    if (h.unknown.length) {
+      fail(`${p} : 조각 링크 ${t} — ${target} 의 헤딩 "${h.unknown[0]}" 은 앵커를 계산할 줄 모르는 꼴이다`)
+      continue
+    }
+    if (!h.anchors.has(frag)) fail(`${p} : 끊긴 조각 #${frag} — ${target} 의 헤딩 앵커에 없다`)
+  }
+}
+
+// 24. `§` 참조가 무엇의 절인지 밝히고, 그 절이 있는가 (감사 F045, 2026-12-09).
+//     **맨 `§N` 은 기계로 대상을 가릴 수 없다.** ADR 안의 `§9 완료 조건` 열한 곳은 plan.md 의 9절을 뜻했는데
+//     ADR 에도 D33 의 `9. 코드 배치` 가 있어, 자기 파일에서 찾는 규칙이었다면 틀린 절에 맞고도 통과했다.
+//     그래서 대상을 § 바로 앞에 밝힌다 — 넷 중 하나다:
+//       [파일](링크) §X · `파일.md` §X(`저장소:경로.md` 도, 저장소의 .md 중 그 경로로 끝나는 하나) ·
+//       Dnn §X(ADR 의 그 결정 헤딩 아래) · 아래 §X(이 줄 뒤, 이 줄이 든 절보다 얕은 헤딩이 나오기 전까지)
+//     바로 앞의 참조에 `·`·`,`·`과`·`와`·`및`·`and` 로 이어 쓴 § 는 앞의 대상을 물려받는다 (`§7·§9`).
+//     X 는 절 번호(`N.` 으로 시작하는 헤딩) · 결정 번호(`Dnn` 으로 시작하는 헤딩) · 절 이름(그 제목으로 시작하는 글)이다.
+//     절 이름은 **앞머리만** 본다 — 조사가 붙어(`§색인의`) 낱말 끝을 가를 수 없다.
+//     코드 펜스·코드 스팬·링크 글 안의 § 는 참조로 세지 않는다 (링크 글의 대상은 링크다 — 검사 4·23).
+//     **가리지 못하는 것:** `Dnn §N` 의 Dnn 이 라벨일 뿐인 문장, 밝힌 대상이 뜻과 다른 문장. 이 검사는 밝힌 대상에
+//     그 절이 있는지를 볼 뿐 그 대상이 맞는지는 모른다.
+const DECISION_HEAD = (d) => new RegExp(`^D${d}(?![\\d\\u2013\\u2014-])`)
+const NUMBER_HEAD = (n) => new RegExp(`^${n}\\.(?:\\s|$)`)
+const hasSection = (heads, op) =>
+  op.kind === 'dec' ? heads.some((h) => DECISION_HEAD(op.n).test(h.raw))
+    : op.kind === 'num' ? heads.some((h) => NUMBER_HEAD(op.n).test(h.raw))
+      : heads.some((h) => h.raw && op.rest.startsWith(h.raw))
+const subtreeOf = (list, i) => {
+  const out = []
+  for (let j = i + 1; j < list.length && list[j].level > list[i].level; j++) out.push(list[j])
+  return out
+}
+const bareRefs = []
+const unresolvedRefs = []
+let sectionRefs = 0
+for (const p of md) {
+  const lines = readFileSync(join(ROOT, p), 'utf8').split('\n').map((l) => l.replace(/\r$/, ''))
+  const fenced = fencedLines(lines)
+  lines.forEach((line, i) => {
+    if (fenced[i] || !line.includes('§')) return
+    const spans = codeSpans(line)
+    let prev = null
+    for (const { index: at } of line.matchAll(/§/g)) {
+      if (spans.some(([a, b]) => at > a && at < b)) continue
+      const where = `${p}:${i + 1}`
+      const left = line.slice(0, at)
+      const rest = line.slice(at + 1)
+      if (/\[[^\]]*$/.test(left) && /^[^\]]*\]\([^)]+\)/.test(rest)) {
+        prev = null
+        continue
+      }
+      const num = /^(D?)(\d+)/.exec(rest)
+      const op = num
+        ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + 1 + num[0].length }
+        : { kind: 'name', rest, text: rest.split(/[\s—·,.()|]/)[0] || rest.slice(0, 12), end: null }
+      let m
+      let qual = null
+      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left))) {
+        const path = m[1].split('#')[0]
+        qual = { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
+      } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
+        const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
+        qual = cands.length === 1 ? { file: cands[0] } : { missing: m[1], count: cands.length }
+      } else if ((m = /(?:^|[^\w])D(\d+)[ \t]*$/.exec(left))) {
+        qual = { dec: m[1] }
+      } else if (/아래[ \t]*$/.test(left)) {
+        qual = { below: true }
+      } else if (prev && /^[ \t]*(?:·|,|과|와|및|and)[ \t]*$/.test(line.slice(prev.end, at))) {
+        qual = prev.qual
+      }
+      prev = null
+      if (!qual) {
+        bareRefs.push(`${where} : 무엇의 절인지 밝히지 않은 §${op.text} — 앞에 [파일](링크) · \`파일.md\` · Dnn · 아래 중 하나를 둔다`)
+        continue
+      }
+      if (qual.missing) {
+        unresolvedRefs.push(`${where} : \`${qual.missing}\` §${op.text} — 그 이름의 .md 를 하나로 찾지 못했다 (${qual.count}개)`)
+        continue
+      }
+      let heads
+      let place
+      if (qual.dec) {
+        const adrHeads = headingsOf(adrPath).list
+        const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.raw))
+        if (top < 0) {
+          unresolvedRefs.push(`${where} : D${qual.dec} §${op.text} — ADR 에 D${qual.dec} 절이 없다`)
+          continue
+        }
+        heads = subtreeOf(adrHeads, top)
+        place = `ADR D${qual.dec} 에`
+      } else if (qual.below) {
+        const list = headingsOf(p).list
+        const level = list.filter((h) => h.line <= i + 1).at(-1)?.level ?? 0
+        heads = []
+        for (const h of list) {
+          if (h.line <= i + 1) continue
+          if (h.level < level) break
+          heads.push(h)
+        }
+        place = '이 줄 뒤 같은 절 안에'
+      } else {
+        if (!existsSync(join(ROOT, qual.file))) continue   // 링크의 파일이 없으면 검사 4 가 운다
+        if (!qual.file.endsWith('.md') || !statSync(join(ROOT, qual.file)).isFile()) {
+          unresolvedRefs.push(`${where} : §${op.text} — ${qual.file} 은 .md 파일이 아니다`)
+          continue
+        }
+        heads = headingsOf(qual.file).list
+        place = `${qual.file} 에`
+      }
+      sectionRefs++
+      if (!hasSection(heads, op)) {
+        unresolvedRefs.push(`${where} : ${qual.below ? '아래 ' : ''}§${op.text} — ${place} 그런 절이 없다`)
+      }
+      if (op.end) prev = { qual, end: op.end }
+    }
+  })
+}
+for (const b of bareRefs) fail(b)
+for (const u of unresolvedRefs) fail(u)
+
 console.log(`색인 대상 ${indexed.length}개`)
 for (const p of indexed) console.log(`  ${p}`)
 console.log(`제외 확인   ${MUST_EXCLUDE.join(', ')}`)
@@ -1228,6 +1469,7 @@ console.log(`FM 없음     ${readmes.join(', ')}`)
 console.log(`doc_type    ${JSON.stringify(seen.doc_type)}`)
 console.log(`status      ${JSON.stringify(seen.status)}`)
 console.log(`상대 링크   ${links}개`)
+console.log(`조각 링크   ${fragments}개 · § 참조 ${sectionRefs}개`)
 console.log(`비밀 검사   ${secretSource}`)
 
 if (problems.length) {

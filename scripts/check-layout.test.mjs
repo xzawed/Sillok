@@ -805,14 +805,21 @@ const CASES = [
   },
   // 아래 둘은 **한 번에 하나씩만** 어긋나게 한다. 둘을 겹치면 어느 쪽 때문에
   // 통과했는지 고립되지 않아 한쪽 규칙이 느슨해져도 초록불이 유지된다.
+  // GitHub 은 이 덩어리를 front matter 가 아니라 **수평선 + setext 헤딩**으로 렌더한다. 그래서 2026-12-09 부터
+  // 검사 23 이 README 의 조각을 모르는 꼴로 울고, 두 케이스는 통과 대조군에서 `absent` 로 바뀌었다 —
+  // 잠그는 것은 그대로 **검사 12 가 이것을 front matter 로 보지 않는다**는 것이다.
   {
     id: '32 빈 첫 줄이 앞서면 front matter 가 아니다 (GitHub 도 그렇다)',
-    expect: 'pass',
+    expect: 'fail',
+    mentions: ['README.md 의 헤딩 "title: X doc_type: readme status: current module: null" 은 앵커를 계산할 줄 모르는 꼴이다'],
+    absent: ['README.md : front matter 가 있다'],
     mutate: prepend('README.md', '\n' + FM),
   },
   {
     id: '33 네 줄표는 front matter 가 아니다 (GitHub 도 그렇다)',
-    expect: 'pass',
+    expect: 'fail',
+    mentions: ['README.md 의 헤딩 "title: X doc_type: readme status: current module: null" 은 앵커를 계산할 줄 모르는 꼴이다'],
+    absent: ['README.md : front matter 가 있다'],
     mutate: prepend('README.md', FM.replace('---\n', '----\n')),
   },
 
@@ -1404,7 +1411,7 @@ const CASES = [
     id: '103b 첫 칸을 본다는 참인 문장은 물지 않는다',
     expect: 'pass',
     mutate: (dir) => {
-      edit(dir, 'docs/conventions.md', (t) => t + NL + '검사 14 는 §7 표의 첫 칸을 본다.' + NL)
+      edit(dir, 'docs/conventions.md', (t) => t + NL + '검사 14 는 `plan.md` §7 표의 첫 칸을 본다.' + NL)
       write('tests/_probe_note.py', '# 표 파서는 각 행의 첫 칸을 본다' + NL)(dir)
     },
   },
@@ -1614,6 +1621,193 @@ const CASES = [
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace('## 결정 트리', '## 판단 트리')),
   },
+
+  // 검사 23. 링크의 `#조각` 이 그 파일의 헤딩 앵커를 가리키는가 (감사 F045, 2026-12-09).
+  // 앵커 규칙은 GitHub 이 렌더한 이 저장소의 헤딩 460개와 맞춰 봤다 — 대조군의 앵커도 그 렌더에서 옮겼다.
+  {
+    id: '119 같은 파일의 없는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/spec.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '[없는 절](#없는-절)' + NL),
+  },
+  {
+    id: '119b 다른 파일의 없는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/plan.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '[없는 절](plan.md#없는-절)' + NL),
+  },
+  {
+    // 대조군. 괄호·백틱·줄표가 든 헤딩의 앵커는 GitHub 렌더 그대로다 — 줄표가 빠진 자리에 `--` 가 남는다.
+    // 같은 제목의 둘째는 `-1` 이다(ADR 의 `조용히 틀리는 자리`). 퍼센트 인코딩한 조각도 같은 앵커다.
+    id: '120 GitHub 이 만든 앵커를 가리키는 조각은 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL +
+        '[a](plan.md#7-작업-순서-이-순서를-어기지-말-것) ' +
+        '[b](../adr/0001-v1-stack-decisions.md#conflict에-v1-발신자가-없었다--d32-가-만들었다) ' +
+        '[c](../adr/0001-v1-stack-decisions.md#조용히-틀리는-자리-1) ' +
+        '[d](plan.md#' + encodeURIComponent('우선순위') + ') ' +
+        '[e](#세-층)' +
+        NL
+    ),
+  },
+  {
+    // 같은 제목이 하나뿐이면 `-1` 앵커는 없다.
+    id: '120b 하나뿐인 제목의 -1 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #우선순위-1 — docs/plan.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '[a](plan.md#우선순위-1)' + NL),
+  },
+  {
+    // 펜스 안의 `##` 는 헤딩이 아니다 — GitHub 이 앵커를 만들지 않는다.
+    id: '121 펜스 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #펜스-안-절 — docs/spec.md 의 헤딩 앵커에 없다'],
+    mutate: append(
+      'docs/spec.md',
+      NL + F3 + 'text' + NL + '## 펜스 안 절' + NL + F3 + NL + NL + '[a](#펜스-안-절)' + NL
+    ),
+  },
+  {
+    // 감사 F097 처럼 헤딩을 고쳐 쓰면 앵커가 바뀐다 — 그 앵커를 가리키던 링크가 울어야 한다.
+    id: '122 헤딩 이름을 바꾸면 그 앵커를 가리키던 조각이 운다',
+    expect: 'fail',
+    mentions: ['adr/0001-v1-stack-decisions.md : 끊긴 조각 #d16d20-선택지'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D16–D20 선택지', '### D16–D20 고른 것')),
+  },
+  {
+    id: '123 .md 가 아닌 대상의 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 ../pyproject.toml#L1 — .md 가 아닌 대상의 조각은 확인할 수 없다'],
+    mutate: append('docs/spec.md', NL + '[a](../pyproject.toml#L1)' + NL),
+  },
+  // 모르는 꼴에서 멈춘다. 아래 헤딩들은 GitHub 이 **렌더한 글자**로 앵커를 만들어 원문으로 계산한 앵커와 다르다
+  // (2026-12-09 GitHub 렌더로 확인: `_강조_` → `강조`, 링크 → 링크 글, `:tada:` → 그림 문자, 태그·엔티티는 풀린다).
+  // setext 와 인용 안의 헤딩은 줄 머리의 `#` 를 보는 파서가 보지 못한다. 그런 헤딩이 든 파일을 가리키는 조각은
+  // 확인할 수 없다 — 가리키는 헤딩이 멀쩡해도 운다. 같은 앵커의 `-N` 번호를 셀 수 없기 때문이다.
+  ...[
+    ['124', '_강조_ 절', '## _강조_ 절'],
+    ['124b', '[링크](plan.md) 가 든 절', '## [링크](plan.md) 가 든 절'],
+    ['124c', '<b>굵은</b> 절', '## <b>굵은</b> 절'],
+    ['124d', '&amp; 절', '## &amp; 절'],
+    ['124e', ':tada: 절', '## :tada: 절'],
+    ['124f', '새 절', '새 절' + NL + '---'],
+    ['124g', '> ## 인용 절', '> ## 인용 절'],
+  ].map(([id, shown, block]) => ({
+    id: `${id} 앵커를 계산할 줄 모르는 헤딩("${shown}")이 든 파일의 조각은 운다`,
+    expect: 'fail',
+    mentions: [`docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "${shown}" 은 앵커를 계산할 줄 모르는 꼴이다`],
+    mutate: append('docs/spec.md', NL + block + NL + NL + '[a](#세-층)' + NL),
+  })),
+  {
+    // 124 의 대조군. 코드 스팬 안의 `<`·`&`·`_` 는 글자 그대로 렌더돼 원문 앵커와 같다 — 모르는 꼴이 아니다.
+    id: '125 코드 스팬 안의 꼴은 모르는 꼴이 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '## `<br/>` 과 `a_b_` 와 `&amp;` 절' + NL + NL + '[a](#br-과-a_b_-와-amp-절)' + NL
+    ),
+  },
+  {
+    id: '126 조각의 퍼센트 인코딩이 깨지면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 #%E0%A4%A — 퍼센트 인코딩을 풀 수 없다'],
+    mutate: append('docs/spec.md', NL + '[a](#%E0%A4%A)' + NL),
+  },
+
+  // 검사 24. `§` 참조가 무엇의 절인지 밝히고, 그 절이 있는가 (감사 F045, 2026-12-09).
+  // 맨 `§N` 은 기계로 대상을 가릴 수 없다 — ADR 안의 `§9` 는 plan.md 의 9절도 D33 의 9절도 될 수 있었다.
+  {
+    id: '130 맨 §N 은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '자세한 것은 §7 을 따른다.' + NL),
+  },
+  {
+    // 낱말(`plan`)은 대상이 아니다 — 파일은 링크나 코드 스팬으로 밝힌다.
+    id: '130b 낱말로 가리킨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §9'],
+    mutate: append('docs/spec.md', NL + 'plan §9 를 본다.' + NL),
+  },
+  {
+    id: '131 링크로 밝힌 파일에 그 절이 없으면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '§11 — docs/plan.md 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
+  },
+  {
+    // `§7·§11` 의 둘째는 앞의 대상(plan.md)에서 찾는다 — 맨 § 로 접히면 다른 이유로 운다.
+    id: '131b 이어 쓴 § 는 앞의 대상에서 찾는다',
+    expect: 'fail',
+    mentions: ['§11 — docs/plan.md 에 그런 절이 없다'],
+    absent: ['밝히지 않은 §11'],
+    mutate: append('docs/spec.md', NL + '[plan.md](plan.md) §7·§11 을 따른다.' + NL),
+  },
+  {
+    // 대조군. 밝힌 꼴은 다 통과한다 — 링크 · 코드 스팬(`저장소:경로` 포함) · 결정 번호 · 이어 쓴 꼴 ·
+    // 조사가 붙은 이름 § · 결정 번호 §. 코드 스팬·펜스·링크 글 안의 § 는 참조로 세지 않는다.
+    id: '132 밝힌 § 참조는 물지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL +
+        '[plan.md](plan.md) §7·§9, `plan.md` §5와 §6, `Sillok:docs/plan.md` §4, D33 §8, D30 §1·D34 §3, ' +
+        '[data-model.md](data-model.md) §인덱스의 표, [ADR](../adr/0001-v1-stack-decisions.md) §D21·§D25 를 본다.' +
+        NL + NL +
+        '`§7` 은 예시다. [§D16 정본](../adr/0001-v1-stack-decisions.md#d16-환경변수-계약)' +
+        NL + NL + F3 + 'text' + NL + '§7 을 따른다' + NL + F3 + NL
+    ),
+  },
+  {
+    // 132 의 대조군 하나 더. 백틱 둘로 연 코드 스팬은 안에 백틱을 품을 수 있다 — 같은 길이의 백틱 줄이 닫는다
+    // (CommonMark). 백틱 하나짜리만 스팬으로 보던 판은 안의 `§99` 를 `plan.md` 의 절 참조로 읽고 울었다
+    // (2026-12-09 conventions.md 의 설명문이 실제로 그렇게 걸렸다).
+    id: '132b 백틱 여럿으로 연 코드 스팬 안의 § 는 참조로 세지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '예시 `` `plan.md` §99 `` 와 ``` ``D30`` §99 ``` 는 참조가 아니다.' + NL),
+  },
+  {
+    id: '133 결정 번호에 그 절이 없으면 운다',
+    expect: 'fail',
+    mentions: ['§8 — ADR D30 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + 'D30 §8 을 따른다.' + NL),
+  },
+  {
+    id: '133b 없는 결정 번호의 § 는 운다',
+    expect: 'fail',
+    mentions: ['D999 §1 — ADR 에 D999 절이 없다'],
+    mutate: append('docs/spec.md', NL + 'D999 §1 을 따른다.' + NL),
+  },
+  {
+    id: '134 코드 스팬의 파일을 찾지 못하면 운다',
+    expect: 'fail',
+    mentions: ['`없는파일.md` §1 — 그 이름의 .md 를 하나로 찾지 못했다'],
+    mutate: append('docs/spec.md', NL + '`없는파일.md` §1 을 따른다.' + NL),
+  },
+  {
+    // 9단계가 plan.md 의 절을 옮기면 그 번호를 가리키던 사본이 다 울어야 한다 — 이 검사의 쓸모다.
+    id: '135 plan.md 의 절 번호가 바뀌면 그것을 가리키던 § 가 운다',
+    expect: 'fail',
+    mentions: ['§9 — docs/plan.md 에 그런 절이 없다'],
+    mutate: (dir) => edit(dir, 'docs/plan.md', (t) => t.replace('## 9. v1 완료 조건', '## 11. v1 완료 조건')),
+  },
+  {
+    id: '136 이름으로 가리킨 절의 제목이 바뀌면 운다',
+    expect: 'fail',
+    mentions: ['§인덱스 — docs/data-model.md 에 그런 절이 없다'],
+    mutate: (dir) => edit(dir, 'docs/data-model.md', (t) => t.replace(NL + '## 인덱스', NL + '## 색인 목록')),
+  },
+  {
+    // `아래 §N` 은 같은 절 안의 뒤쪽에서만 찾는다. D30 의 6절이 사라졌는데 뒤의 D33 6절이 대신 맞으면 안 된다.
+    id: '137 아래 §N 은 같은 절을 넘어 찾지 않는다',
+    expect: 'fail',
+    mentions: ['아래 §6 — 이 줄 뒤 같은 절 안에 그런 절이 없다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### 6. 응답과 카운터', '### 응답과 카운터')),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -1723,6 +1917,26 @@ const META = [
     id: 'M27 검사 22(질문 번호)를 끄면 빠진 영문 질문이 통과한다',
     disable: (s) => s.replace('if (byNumber(drawn.keys()) !== want || byNumber(ids) !== want) {', 'if (false) {'),
     inject: (dir) => edit(dir, 'README.md', (t) => t.replace('q5{{"5 · ', 'q5{{"')),
+  },
+  {
+    id: 'M28 검사 23(끊긴 조각)을 끄면 없는 앵커가 통과한다',
+    disable: (s) => s.replace('if (!h.anchors.has(frag)) fail(', 'if (false) fail('),
+    inject: append('docs/spec.md', NL + '[없는 절](plan.md#없는-절)' + NL),
+  },
+  {
+    id: 'M29 검사 23(모르는 꼴)을 끄면 모르는 헤딩이 든 파일의 조각이 통과한다',
+    disable: (s) => s.replace('if (h.unknown.length) {', 'if (false) {'),
+    inject: append('docs/spec.md', NL + '## _강조_ 절' + NL + NL + '[a](#세-층)' + NL),
+  },
+  {
+    id: 'M30 검사 24(맨 §)를 끄면 맨 § 가 통과한다',
+    disable: (s) => s.replace('for (const b of bareRefs) fail(b)', 'for (const b of []) fail(b)'),
+    inject: append('docs/spec.md', NL + '자세한 것은 §7 을 따른다.' + NL),
+  },
+  {
+    id: 'M31 검사 24(절 해석)를 끄면 없는 절이 통과한다',
+    disable: (s) => s.replace('for (const u of unresolvedRefs) fail(u)', 'for (const u of []) fail(u)'),
+    inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
   },
 
   // **34·35·36·42 에는 메타가 없다.** 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다 —
