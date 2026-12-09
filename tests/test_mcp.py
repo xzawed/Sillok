@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import subprocess
 import sys
@@ -422,6 +423,17 @@ def test_query_embedding_failure_is_a_normal_result_with_the_fixed_message(clien
     _break_the_embedder(monkeypatch)
     body = call(client, "search_docs", {"project": "t_sillok", "query": "검색"})
     assert body == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
+
+
+@pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
+def test_query_embedding_failure_is_logged_on_the_mcp_face(client, monkeypatch, caplog):
+    """런북(`docs/operations.md`)이 MCP 로 부른 실패를 이 로그 줄로 찾게 한다 (감사 F002). 원래 예외가 실려야 한다."""
+    _break_the_embedder(monkeypatch)
+    with caplog.at_level(logging.ERROR, logger="sillok.mcp_server"):
+        call(client, "search_docs", {"project": "t_sillok", "query": "검색"})
+    hits = [rec for rec in caplog.records if rec.getMessage() == "MCP 도구에서 처리되지 않은 예외"]
+    assert len(hits) == 1, [rec.getMessage() for rec in caplog.records]
+    assert hits[0].exc_info is not None and hits[0].exc_info[0] is RuntimeError
 
 
 @pytest.mark.parametrize("era", ERAS)

@@ -190,6 +190,34 @@ def test_repeat_causes_order_is_total(clean_project):
 
 
 @needs_db
+def test_event_stats_text_is_bounded_by_the_field_caps_and_the_row_limits(clean_project):
+    """감사 F004 — 응답은 원장이 커져도 고정 상한 안에 있다 (`docs/service-and-mcp.md` 반환 크기).
+
+    문자열 값은 `by_module` 의 키 `BY_MODULE_LIMIT` 개와 `repeat_causes` 의 `module`·`root_cause` `REPEAT_LIMIT` 쌍이
+    전부다. 천장(D68)을 꽉 채운 반복을 한도보다 많이 넣고, 그 상한에 **넘지 않고 닿는지** 잰다 —
+    한도나 천장이 바뀌면 여기가 붉고, 그 문장도 함께 고쳐야 한다.
+    """
+    n = max(service.BY_MODULE_LIMIT, service.REPEAT_LIMIT) + 2
+    for i in range(n):
+        module = f"{i:02d}" + "m" * (service.TITLE_MAX - 2)
+        cause = f"{i:02d}" + "r" * (service.SUMMARY_MAX - 2)
+        for _ in range(2):
+            service.save_event(DSN, body(module=module, root_cause=cause))
+
+    stats = service.event_stats(DSN, clean_project)
+    texts = [
+        *stats["by_module"],
+        *(c["module"] for c in stats["repeat_causes"]),
+        *(c["root_cause"] for c in stats["repeat_causes"]),
+    ]
+    bound = service.BY_MODULE_LIMIT * service.TITLE_MAX + service.REPEAT_LIMIT * (
+        service.TITLE_MAX + service.SUMMARY_MAX
+    )
+    assert sum(map(len, texts)) == bound
+    assert (service.BY_MODULE_LIMIT, service.REPEAT_LIMIT, service.TITLE_MAX, service.SUMMARY_MAX) == (12, 12, 200, 2000)
+
+
+@needs_db
 def test_repeat_causes_needs_two(clean_project):
     """Skill 의 '2회 이상' 이 임계값이다."""
     service.save_event(DSN, body(module="auth", root_cause="once only"))
