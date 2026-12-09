@@ -1493,6 +1493,144 @@ const CASES = [
         t.replace(' · `## D29`.', ' · `## D29`. <!-- **면제는 D99 앞의 절만 될 수 있다** -->'),
       ),
   },
+  // 57w–57zn 은 2026-12-10 재재리뷰(110a795)가 찾았다 — 렌더되지 않는 자리의 문장·제목·표, 0 경계, 나머지 목록의 구멍,
+  // 그리고 하네스가 잡지 못한 변이. 숨김 꼴이 GitHub 에서 사라지는 것은 그 리뷰가 합성 문자열로 확인했다.
+  {
+    id: '57w 여러 줄 인라인 주석 속 면제·나머지 문장은 세지 않는다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 0개를'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('  면제는 정확히 넷이다:', '  면제 목록은 아래다 <!--' + NL + '  면제는 정확히 넷이다:').replace('는 이미 표를 갖고 있다.', '는 이미 표를 갖고 있다.' + NL + '  -->')),
+  },
+  {
+    id: '57x 항목 안 처리 지시 블록 속 문장은 세지 않는다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 0개를'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('  면제는 정확히 넷이다:', '  <?x' + NL + '  면제는 정확히 넷이다:').replace('는 이미 표를 갖고 있다.', '는 이미 표를 갖고 있다.' + NL + '  ?>')),
+  },
+  {
+    id: '57y 경계가 D0 이어도 경계 검사가 돈다',
+    expect: 'fail',
+    mentions: ['면제 D26 는 D0 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('**면제는 D30 앞의 절만', '**면제는 D0 앞의 절만')),
+  },
+  {
+    id: '57z 주석 블록으로 감싼 선택지 표는 표가 아니다',
+    expect: 'fail',
+    mentions: ['## D53 절에 선택지(또는 버린 안) 표가 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => {
+      const a = t.indexOf('### D53 선택지')
+      const b = a + 1 + t.slice(a + 1).search(/\n#{2,3} /)
+      return t.slice(0, a) + '<!--' + NL + t.slice(a, b) + NL + '-->' + t.slice(b)
+    }),
+  },
+  {
+    id: '57za 펜스로 감싼 선택지 표는 표가 아니다',
+    expect: 'fail',
+    mentions: ['## D53 절에 선택지(또는 버린 안) 표가 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => {
+      const a = t.indexOf('### D53 선택지')
+      const b = a + 1 + t.slice(a + 1).search(/\n#{2,3} /)
+      return t.slice(0, a) + '```text' + NL + t.slice(a, b) + NL + '```' + t.slice(b)
+    }),
+  },
+  {
+    id: '57zo 여러 줄 인라인 처리 지시 속 문장은 세지 않는다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 0개를'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('  면제는 정확히 넷이다:', '  면제 목록은 아래다 <?x' + NL + '  면제는 정확히 넷이다:').replace('는 이미 표를 갖고 있다.', '는 이미 표를 갖고 있다.' + NL + '  ?>')),
+  },
+  {
+    // 주석은 문단을 넘지 못한다 — 앞 항목의 `<!--` 와 다음 항목의 `-->` 는 짝이 아니고 둘 다 글자다(GitHub 렌더).
+    // 짝으로 읽으면 그 사이 D62 의 세 문장이 사라진 것으로 읽힌다
+    id: '57zp 다른 항목의 주석 여는 표지와 닫는 표지는 짝이 아니다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('이력으로 남긴다. **복원하지 않는다** —', '이력으로 남긴다. **복원하지 않는다** <!-- —').replace('묶여도 **한 절로 센다**', '묶여도 **한 절로 센다** -->')),
+  },
+  {
+    id: '57zq 코드 스팬 속 주석 여는 표지는 뒤의 닫는 표지와 짝이 아니다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('**면제 목록에 이름을 적어** 둔다 — 조용히 건너뛰지 않는다.', '**면제 목록에 이름을 적어** 둔다 — 조용히 건너뛰지 않는다. 예: `<!--`.').replace('는 이미 표를 갖고 있다.', '는 이미 표를 갖고 있다. -->')),
+  },
+  {
+    // 짝 없는 여는 표지 뒤의 같은 줄 글도 그려진다 — 줄 끝까지 지우면 그 뒤의 경계 문장이 사라진다
+    id: '57zr 짝 없는 주석 여는 표지 뒤 같은 줄의 문장은 산다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('  **면제는 D30 앞의 절만 될 수 있다**', '  예 <!-- **면제는 D30 앞의 절만 될 수 있다**')),
+  },
+  {
+    id: '57zb 면제된 절의 펜스 속 예시 표는 낡은 면제가 아니다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(/^## D26 [^\n]*$/m, (h) => h.replace(/\r$/, '') + NL + NL + '```text' + NL + '### D26 선택지' + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + '```' + NL)),
+  },
+  {
+    id: '57zc 경계 뒤의 절을 나머지에 더하면 운다',
+    expect: 'fail',
+    mentions: ['나머지 D53 는 D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', '·`## D23–D25`·`## D53`)')),
+  },
+  {
+    id: '57zd 나머지에 같은 이름이 두 번이면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지에 같은 이름이 두 번 있다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D22`·', '·`## D22`·`## D22`·')),
+  },
+  {
+    id: '57ze 나머지의 범위가 제목과 다르면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D23–D29 에 해당하는 ## 절이 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', '·`## D23–D29`)')),
+  },
+  {
+    id: '57zf D62 안 목록 항목의 둘째 면제 문장도 센다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 2개를'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('묶여도 **한 절로 센다**', '묶여도 **한 절로 센다**' + NL + '- 면제는 정확히 둘이다: `## D26` · `## D27`.')),
+  },
+  {
+    id: '57zg 앞 공백 한 칸의 ## 제목도 절이라 표가 없으면 운다',
+    expect: 'fail',
+    mentions: ['## D76 절에 선택지(또는 버린 안) 표가 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D76 시험 결정' + NL + NL + '본문.' + NL),
+  },
+  {
+    id: '57zh 같은 번호의 ## 절이 둘이면 운다',
+    expect: 'fail',
+    mentions: ['## D26 절이 둘이다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + '## D26 둘째' + NL + NL + '본문.' + NL),
+  },
+  {
+    id: '57zi 펜스 속 ### D62 미끼는 D62 절이 아니다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D62 잃어버린 선택지', '```text' + NL + '### D62 미끼' + NL + '```' + NL + NL + '### D62 잃어버린 선택지')),
+  },
+  {
+    id: '57zj 다른 절의 코드 스팬 속 경계 인용은 세지 않는다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + '예: `**면제는 D30 앞의 절만 될 수 있다**`' + NL),
+  },
+  {
+    id: '57zk 면제 줄 끝 주석 속 이름은 세지 않는다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(' · `## D29`.', ' · `## D29`. <!-- `## D22` -->')),
+  },
+  {
+    id: '57zl 경계 번호의 절 자체도 면제될 수 없다',
+    expect: 'fail',
+    mentions: ['면제 D30 는 D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(' · `## D29`.', ' · `## D29` · `## D30`.').replace('면제는 정확히 넷이다', '면제는 정확히 다섯이다')),
+  },
+  {
+    id: '57zm 나머지에 없는 절을 적으면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D15 에 해당하는 ## 절이 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', '·`## D23–D25`·`## D15`)')),
+  },
+  {
+    id: '57zn 경계 바로 앞 절이 면제에서 빠져 나머지에도 없으면 운다',
+    expect: 'fail',
+    mentions: ['D30 앞의 절 D29 이 D62 의 면제에도 나머지에도 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(' · `## D29`.', '.').replace('면제는 정확히 넷이다', '면제는 정확히 셋이다').replace(/^## D29 [^\n]*$/m, (h) => h.replace(/\r$/, '') + NL + NL + '### D29 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL)),
+  },
   {
     id: '57j D62 에서 면제의 경계 문장이 사라지면 운다',
     expect: 'fail',
