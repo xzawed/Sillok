@@ -329,6 +329,8 @@ const startsParagraph = (l) =>
   !LIST_ITEM.test(l) && !THEMATIC.test(l)
 // 목록 항목 머리 — 들여쓰기 · 표지 · 표지 뒤 공백(1–4) · 내용. 내용이 시작하는 칸이 그 항목의 들여쓰기 폭이다.
 const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
+// GFM 각주 정의 머리 — 네 칸 들여 쓴 줄을 담는 컨테이너다 (GitHub 렌더, 144 계열).
+const FOOTNOTE_DEF = /^ {0,3}\[\^[^\]\s]+\]:/
 // GFM 표의 구분 줄 (`|` 가 든 것만 — `---` 하나는 수평선·setext 밑줄이다).
 const TABLE_DELIM = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
 const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
@@ -337,6 +339,12 @@ const colsOf = (l, from = 0) => {
   let col = from
   for (const ch of /^[ \t]*/.exec(l)[0]) col = ch === '\t' ? col + 4 - (col % 4) : col + 1
   return col - from
+}
+// 줄 머리에서 k 칸을 뗀다 — 남는 머리 공백은 칸 수만큼 공백으로 편다. 공백만 떼면 탭으로 들여 쓴 하위 항목(`⇥- b`)과
+// 항목 안 탭 문단을 항목의 몸으로 읽지 못해, 그 뒤 들여 쓴 줄을 코드로 숨겼다 (E 리뷰, GitHub 렌더 — 144 계열).
+const stripCols = (l, k) => {
+  const ws = /^[ \t]*/.exec(l)[0]
+  return ' '.repeat(Math.max(colsOf(l) - k, 0)) + l.slice(ws.length)
 }
 // 인용 줄의 몸이 `>` 뒤 선택 공백 한 칸을 빼고 몇 칸 들여 쓰였나 — 탭은 `>` 다음 칸부터 센다 (`>⇥` 는 두 칸, GitHub 렌더).
 const quoteIndent = (l) => {
@@ -356,7 +364,7 @@ const cellCount = (l) => {
 // 컨테이너 — `{ kind: 'list', offset }` 이면 그만큼 들여 쓴 줄이, `{ kind: 'quote' }` 이면 `>` 로 시작한 줄이 그 안이다.
 const fitsIn = (c, l) => !c || (c.kind === 'list' ? indentOf(l) >= c.offset : /^ {0,3}>/.test(l))
 const bodyIn = (c, l) =>
-  !c ? l : c.kind === 'list' ? l.replace(new RegExp(`^ {0,${c.offset}}`), '') : l.replace(/^ {0,3}> ?/, '')
+  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : l.replace(/^ {0,3}> ?/, '')
 // HTML 블록 시작. 문단 안이면 7 꼴은 시작이 아니다.
 const htmlStart = (l, inParagraph) => {
   const t = HTML_BLOCK.findIndex(([re]) => re.test(l))
@@ -374,6 +382,8 @@ const isBlockStart = (l) =>
 // **컨테이너를 한 겹까지 본다** (2026-12-09 3차 리뷰). 목록 항목·인용에서 시작한 문단과 HTML 블록은 그 컨테이너에
 // 맞는 줄로만 이어진다 — 맞지 않는 줄이 오면 HTML 블록은 닫히고, 문단은 글 줄이면 게으르게 잇고 새 블록이면 끊긴다.
 // 그래서 목록 문단 뒤 0열의 태그 줄은 HTML 블록을 연다(129n). 두 겹 이상은 headingsOf 가 모르는 꼴로 센다(129p).
+// **들여 쓴 코드는 아는 자리에서만 연다.** 두 겹째 컨테이너(`> - 항목`·`- > 인용`·`> > 인용`)의 몸은 열린 문단으로 치고,
+// 인용 안에서 목록을 본 뒤에는 인용 안 들여 쓴 줄을 코드로 읽지 않는다 — 틀려도 경보 쪽으로만 틀린다 (E 리뷰, 144 계열).
 function scanBlocks(lines, start = 0) {
   const n = lines.length
   const fence = new Array(n).fill(false)
@@ -392,15 +402,17 @@ function scanBlocks(lines, start = 0) {
   // 목록 항목의 들여쓰기 폭(내용이 시작하는 칸)을 깊어지는 차례로 쌓는다 — 펜스를 가른다 (142 계열).
   const items = []
   let emptyItem = false   // 앞 줄이 내용 없는 항목을 열었는가 — 바로 뒤 빈 줄이 그 항목을 닫는다 (142o)
+  let qList = false   // 지금 인용 안에서 목록 항목을 봤는가 — 그 항목의 몸 칸을 모르므로 인용 안 들여 쓴 줄을 코드로 읽지 않는다
   const openHtml = (i, hs, c, body) => {
     html[i] = hs.type
     if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
   }
-  const startPara = (i, c) => {
-    para[i] = true
+  // `ghost` — 몸을 모르는 두 겹째 컨테이너의 줄. 열린 문단으로 쳐 뒤의 들여 쓴 줄을 이음으로 읽는다. setext 밑줄은 받지 않는다.
+  const startPara = (i, c, ghost = false) => {
+    if (!ghost) para[i] = true   // 문단 글 표시는 아는 문단만 — headingsOf 의 모르는 꼴 판정(129s)이 그것을 본다
     inPara = true
     pc = c
-    paraStart = i
+    paraStart = ghost ? -1 : i
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
   // 구분 줄은 머리 줄의 컨테이너 안에 있어야 한다 — 밖이면 게으른 이음 줄이다(129y). 문단의 마지막 줄도 표 머리가
@@ -462,17 +474,22 @@ function scanBlocks(lines, start = 0) {
       inPara = false   // 빈 줄은 문단·표를 끝내지만 내용이 있는 목록 항목은 닫지 않는다
       pc = null
       table = null
+      qList = false
       continue
     }
     // 게으른 이음 줄이 아니면서 가장 안쪽 항목보다 덜 들여 쓴 줄은 그 항목을 닫는다.
     const lazy = inPara && !fitsIn(pc, line) && !isBlockStart(line)
+    if (!lazy && !/^ {0,3}>/.test(line)) qList = false   // `>` 없는 새 블록 — 인용이 끝났다
+    // 이 줄이 연 항목들(한 줄에 여럿이면 차례로)과 가장 안쪽 몸 — 아래 항목 분기도 쓴다
+    let inner = items.at(-1) ?? 0
+    let body = line
+    const opened = []
     if (!lazy) {
       while (items.length && indentOf(line) < items.at(-1)) items.pop()
       // 펜스는 가장 안쪽 항목의 몸에서 열린다. 이 줄이 새 항목을 열면(한 줄에 표지가 여럿이면 차례로) 표지 뒤가 몸이다.
       // 문단을 잇는 자리에서는 문단을 끊는 표지만 새 항목이다 — `2.` 같은 번호는 문단의 글이다.
-      let inner = items.at(-1) ?? 0
-      let body = line.replace(new RegExp(`^ {0,${inner}}`), '')
-      const opened = []
+      inner = items.at(-1) ?? 0
+      body = stripCols(line, inner)
       if (!(inPara && fitsIn(pc, line) && !interruptsParagraph(body))) {
         for (let m; !THEMATIC.test(body) && (m = LIST_HEAD.exec(body)); ) {
           // 표지 뒤 공백이 들여쓰기 폭이다. 내용이 없거나 공백이 다섯 칸 이상이면 폭은 표지 + 1 이고, 다섯 칸 이상이면
@@ -491,6 +508,13 @@ function scanBlocks(lines, start = 0) {
           // 들여 쓴 코드가 펜스로 열린다 (142wc·142wd)
           body = narrow ? after.slice(ws.length) : ' '.repeat(Math.max(width - 1, 0)) + after.slice(ws.length)
         }
+      }
+      // 각주 정의는 문단 안에서도 연다 — 틀려도 코드를 산문으로 읽는 쪽(경보)으로만 틀린다
+      const fn = opened.length ? null : FOOTNOTE_DEF.exec(body)
+      if (fn) {
+        inner += 4
+        opened.push(inner)
+        body = body.slice(fn[0].length).replace(/^[ \t]+/, '')
       }
       items.push(...opened)
       emptyItem = opened.length > 0 && body.trim() === ''
@@ -543,7 +567,7 @@ function scanBlocks(lines, start = 0) {
           continue
         }
       }
-      if (UNDERLINE.test(body)) {
+      if (UNDERLINE.test(body) && paraStart >= 0) {
         setext[i] = paraStart + 1   // setext 밑줄 — 위 문단이 헤딩이 된다 (headingsOf)
         inPara = false
         pc = null
@@ -586,7 +610,13 @@ function scanBlocks(lines, start = 0) {
         table = null
         continue
       }
-      if (table.c?.kind === 'quote' && quoteIndent(line) >= 4) {
+      // `|` 하나뿐인 행은 칸이 없다 — GitHub 은 표를 끝내고 그 줄을 문단으로 그린다. 다음 들여 쓴 줄은 이음이다 (144o)
+      if (cellCount(row) === 0) {
+        startPara(i, table.c)
+        table = null
+        continue
+      }
+      if (table.c?.kind === 'quote' && quoteIndent(line) >= 4 && !qList) {
         fence[i] = true
         ic = { quote: true }
         table = null
@@ -607,17 +637,17 @@ function scanBlocks(lines, start = 0) {
       openHtml(i, hs, itemC(), line)   // 항목 안에서 열린 블록은 항목이 끝나면 같이 닫힌다 (143 계열)
       continue
     }
-    const li = LIST_HEAD.exec(line)
-    if (li) {
+    // 이 줄이 연 항목(한 줄에 여럿이면 가장 안쪽)의 몸 — `- - 항목` 의 `항목` 도 문단이다 (144n)
+    if (opened.length) {
       list = true
       listCtx[i] = true
-      const content = li[4] ?? ''
-      if (content.trim() === '') continue
-      const c = { kind: 'list', offset: li[1].length + li[2].length + li[3].replace(/\t/g, '    ').length }
-      const inner = htmlStart(content, false)
-      if (inner) openHtml(i, inner, c, content)
-      else if (tableHead(i, content, c)) table = { c }   // 항목 첫 줄이 표 머리다 (129w)
-      else if (startsParagraph(content)) startPara(i, c)
+      if (body.trim() === '') continue
+      const c = { kind: 'list', offset: inner }
+      const ih = htmlStart(body, false)
+      if (ih) openHtml(i, ih, c, body)
+      else if (tableHead(i, body, c)) table = { c }   // 항목 첫 줄이 표 머리다 (129w)
+      else if (startsParagraph(body)) startPara(i, c)
+      else if (/^ {0,3}>/.test(body)) startPara(i, c, true)   // `- > 인용` — 두 겹째는 모른다 (144m)
       continue
     }
     if (indentOf(line) === 0) list = false
@@ -632,17 +662,30 @@ function scanBlocks(lines, start = 0) {
         continue
       }
       if (q[1].trim() !== '' && quoteIndent(line) >= 4) {
+        if (qList) {
+          startPara(i, c, true)   // 인용 안 목록 뒤 — 항목의 몸 칸을 모르니 코드로 읽지 않는다 (144b)
+          continue
+        }
         fence[i] = true
         ic = { quote: true }
         continue
       }
-      const inner = htmlStart(q[1], false)
-      if (inner) openHtml(i, inner, c, q[1])
-      else if (tableHead(i, q[1], c)) table = { c }   // 인용 첫 줄의 표 — `>` 없는 줄은 행도 이음도 아니다 (143 계열)
-      else if (startsParagraph(q[1])) startPara(i, c)
+      // 여기 온 몸의 머리 공백은 들여 쓴 코드가 아니다 — `>⇥글` 의 탭도 글의 머리다 (143r, 144j)
+      const qb = q[1].replace(/^[ \t]+/, '')
+      if (LIST_ITEM.test(qb)) qList = true
+      const qh = htmlStart(qb, false)
+      if (qh) openHtml(i, qh, c, qb)
+      else if (tableHead(i, qb, c)) table = { c }   // 인용 첫 줄의 표 — `>` 없는 줄은 행도 이음도 아니다 (143 계열)
+      else if (startsParagraph(qb)) startPara(i, c)
+      else if (LIST_ITEM.test(qb) || qb.startsWith('>')) startPara(i, c, true)   // `> - 항목`·`> > 인용` (144a·144l)
       continue
     }
-    if (startsParagraph(line)) startPara(i, null)
+    // 항목 안의 문단은 항목의 몸으로 가른다 — 줄 머리 네 칸은 항목 안에서는 들여쓰기가 아니다 (144f·144g)
+    const lc = itemC()
+    const lb = bodyIn(lc, line)
+    // 항목 안 깊이 들여 쓴 HTML 블록은 모델링하지 않는다 — headingsOf 가 모르는 꼴로 센다(129s). 뒤 줄은 이음으로 친다
+    if (lc && htmlStart(lb, false)) startPara(i, lc, true)
+    else if (startsParagraph(lb)) startPara(i, lc)
   }
   return { fence, html, para, setext, listCtx, unclosed: f !== null }
 }

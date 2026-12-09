@@ -3069,6 +3069,241 @@ const CASES = [
     mentions: ['끊긴 조각 #코드뒤가짜'],
     mutate: append('docs/spec.md', NL + '문단' + NL + NL + '    코드뒤가짜' + NL + '---' + NL + NL + '[a](#코드뒤가짜)' + NL),
   },
+  // 144 계열은 2026-12-10 독립 리뷰(d1b60ac)가 찾았다 — 게이트가 모르는 자리의 들여 쓴 줄을 코드로 숨겨 지시어가
+  // 통과했다(옛 게이트는 산문으로 잡던 것이라 회귀였다). 기대값은 전부 GitHub 렌더(합성 문자열)로 확인했다.
+  {
+    id: '144a 인용 안 목록 항목의 네 칸 이음은 항목의 글이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + '>     이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144b 인용 안 목록 뒤 > 만 있는 줄 다음 네 칸은 항목의 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + '>' + NL + '>     이 PR 은 항목의 문단이다' + NL),
+  },
+  {
+    id: '144c 인용 안 번호 목록의 네 칸 이음도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> 2) 항목' + NL + '>     이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144d 인용 안 목록 항목 뒤 > 없는 들여 쓴 줄은 게으른 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + '    이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144e 각주 정의 뒤 빈 줄 다음 네 칸은 각주의 둘째 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '본문[^n1]' + NL + NL + '[^n1]: 주석' + NL + NL + '    이 PR 은 각주의 문단이다' + NL),
+  },
+  {
+    id: '144f 항목 안 빈 줄 뒤 문단의 더 들여 쓴 이음은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '    문단' + NL + '      이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144g 표지 뒤 탭 항목의 빈 줄 다음 문단도 이음이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- ' + '\t' + '글' + NL + NL + '      문단' + NL + '          이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144h 탭으로 들여 쓴 하위 항목의 이음은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 바깥' + NL + NL + '\t' + '- 안' + NL + '\t' + '  이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144i 탭으로 들여 쓴 하위 항목의 빈 줄 뒤 문단은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 바깥' + NL + '\t' + '- 안' + NL + NL + '\t' + '  이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '144j > 뒤 탭 글의 들여 쓴 게으른 이음은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '>' + '\t' + '글' + NL + '    이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144k > 뒤 탭 글을 잇는 탭 둘 줄은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '>' + '\t' + '글' + NL + '>' + '\t' + '\t' + '이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144l 두 겹 인용 글 뒤 바깥 인용의 네 칸 줄은 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> > 글' + NL + '>     이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144m 항목 안 인용 글 뒤 들여 쓴 줄은 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '      이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144n 한 줄에 겹친 항목의 글 뒤 들여 쓴 줄은 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- - 항목' + NL + '        이 PR 은 이음이다' + NL),
+  },
+  {
+    id: '144o | 하나뿐인 표 행은 표를 끝낸 문단이라 다음 들여 쓴 줄이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '| 가 |' + NL + '|---|' + NL + '|' + NL + '    이 PR 은 이음이다' + NL),
+  },
+  // 대조군 — 같은 꼴에서 GitHub 이 정말 코드로 그리는 자리. 위 수정이 코드를 산문으로 바꾸지 않았는지 본다.
+  {
+    id: '144p 인용 안 헤딩 뒤 > 다섯 칸 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> # 인용머리' + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    id: '144q 항목 안 헤딩 뒤 빈 줄 다음 여섯 칸은 항목 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- # 항목머리' + NL + NL + '      이 PR 은 코드다' + NL),
+  },
+  {
+    id: '144r 인용 안 목록 뒤 > 없는 빈 줄은 인용을 끝내 다음 네 칸은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + NL + '    이 PR 은 코드다' + NL),
+  },
+  {
+    id: '144s 두 겹 인용 뒤 > 만 있는 줄 다음 네 칸은 바깥 인용의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > 글' + NL + '>' + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    id: '144t 항목 안 인용 뒤 빈 줄 다음 여섯 칸은 항목 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + NL + '      이 PR 은 코드다' + NL),
+  },
+  // 리뷰가 하네스 밖이라 한 논리 — 그 자리를 바꾼 변이가 어떤 케이스도 붉게 하지 못했다.
+  {
+    id: '144u 항목 안 빈 줄 뒤 공백 둘과 탭은 네 칸이라 항목의 문단이고 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '  ' + '\t' + '이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '144v 항목 코드 뒤 공백 둘·탭·공백 줄은 다섯 칸이라 코드가 아니고 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '      코드' + NL + '  ' + '\t' + ' 이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '144w 들여 쓴 인용 표지 뒤 탭과 공백 둘은 세 칸이라 코드가 아니고 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + ' >' + '\t' + '  이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '144x 인용 안 헤딩 뒤 > 네 칸 줄은 선택 공백을 빼면 세 칸이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> # 인용머리둘' + NL + '>    이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '144y 항목 코드 뒤 네 칸 줄은 항목 몸에서 두 칸이라 코드가 아니고 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '      코드' + NL + '    이 PR 은 문단이다' + NL),
+  },
+  {
+    id: '144z 인용 문단 뒤 인용 안 펜스는 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> 문단' + NL + '> ```' + NL + '> 이 PR 은 코드다' + NL + '> ```' + NL),
+  },
+  {
+    id: '144za 문단 뒤 넓은 표지 항목은 문단을 끊고 그 몸은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '문단' + NL + '-     이 PR 은 코드다' + NL),
+  },
+  {
+    id: '144zb 인용 표 뒤 > 만 있는 줄은 표를 끝내 그 뒤 글의 네 칸 이음은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> | 가 |' + NL + '> |---|' + NL + '>' + NL + '> 글' + NL + '>     이 PR 은 이음이다' + NL),
+  },
+  // 표의 컨테이너 세 갈래 — 표가 끝난 뒤 0열 글이 새 문단이어야 태그 줄이 블록을 열지 않는다(143t3 과 같은 까닭).
+  {
+    id: '144zc 인용 문단을 끊은 표 뒤 > 없는 글은 새 문단이라 헤딩이 산다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> 문단' + NL + '> | 가 |' + NL + '> |---|' + NL + '글' + NL + '<span>' + NL + '## 머리표일' + NL + NL + '[a](#머리표일)' + NL),
+  },
+  {
+    id: '144zd 게으른 이음 줄을 머리로 삼은 표 뒤 0열 글은 새 문단이라 헤딩이 산다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + 'a | b' + NL + '  |---|---|' + NL + '글' + NL + '<span>' + NL + '## 머리표이' + NL + NL + '[a](#머리표이)' + NL),
+  },
+  {
+    id: '144ze 항목 첫 줄 표 뒤 0열 글은 새 문단이라 헤딩이 산다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- | 가 |' + NL + '  |---|' + NL + '글' + NL + '<span>' + NL + '## 머리표삼' + NL + NL + '[a](#머리표삼)' + NL),
+  },
+  // 새 논리의 경계 — 인용이 끝나면 인용 안 목록의 기억도 끝나고, 몸을 모르는 줄은 setext 헤딩을 만들지 않는다.
+  {
+    id: '144zf 인용 안 목록 뒤 헤딩이 인용을 끝내 새 인용의 다섯 칸 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + '## 인용뒤머리' + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    id: '144zg 항목 안 인용 글 뒤 밑줄은 헤딩이 아니라 모르는 꼴로 세지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- > 가짜머리' + NL + '  ===' + NL + NL + '## 진짜머리' + NL + NL + '[a](#진짜머리)' + NL),
+  },
+  {
+    // `>` 만 있는 줄은 인용 표를 끝낼 뿐 문단을 열지 않는다 — 다음 다섯 칸 줄은 인용 안의 코드다
+    id: '144zh 인용 표 뒤 > 만 있는 줄 다음 > 다섯 칸 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> | 가 |' + NL + '> |---|' + NL + '>' + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    // 항목 몸은 칸으로 뗀다 — 탭 하나(네 칸)로 들여 쓴 닫는 펜스는 항목 몸에서 두 칸이라 펜스를 닫는다
+    id: '144zi 항목 안 펜스는 탭으로 들여 쓴 닫는 줄에서 닫혀 뒤 문단이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '  ```' + NL + '  코드' + NL + '\t' + '```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // `>` 없는 빈 줄은 인용을 끝낸다 — 인용 안 목록의 기억도 같이 끝나 새 인용의 다섯 칸 줄은 코드다
+    id: '144zj 인용 안 목록 뒤 빈 줄 다음 새 인용의 다섯 칸 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + NL + '>     이 PR 은 코드다' + NL),
+  },
+  {
+    // 몸을 모르는 두 겹째 컨테이너(인용 안 인용) 뒤의 `===` 는 setext 밑줄이 아니라 그 문단의 글이다(밑줄은 게으른 이음이 될 수 없다) —
+    // 밑줄로 먹으면 문단이 닫혀 뒤의 들여 쓴 줄이 코드로 숨는다. GitHub 은 `인용 === 이 PR …` 한 문단으로 그린다
+    id: '144zk 인용 안 인용 뒤 === 는 밑줄이 아니라 뒤 들여 쓴 줄이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> > 인용' + NL + '> ===' + NL + '>     이 PR 은 산문이다' + NL),
+  },
+  {
+    // 몸을 모르는 두 겹째 컨테이너(항목 안 인용) 뒤의 `===` 는 setext 밑줄이 아니라 그 문단의 글이다(밑줄은 게으른 이음이 될 수 없다) —
+    // 밑줄로 먹으면 문단이 닫혀 뒤의 들여 쓴 줄이 코드로 숨는다. GitHub 은 `인용 === 이 PR …` 한 문단으로 그린다
+    id: '144zl 항목 안 인용 뒤 === 는 밑줄이 아니라 뒤 들여 쓴 줄이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '  ===' + NL + '      이 PR 은 산문이다' + NL),
+  },
+  {
+    // 몸을 모르는 두 겹째 컨테이너(인용 안 항목) 뒤의 `===` 는 setext 밑줄이 아니라 그 문단의 글이다(밑줄은 게으른 이음이 될 수 없다) —
+    // 밑줄로 먹으면 문단이 닫혀 뒤의 들여 쓴 줄이 코드로 숨는다. GitHub 은 `인용 === 이 PR …` 한 문단으로 그린다
+    id: '144zm 인용 안 항목 뒤 === 는 밑줄이 아니라 뒤 들여 쓴 줄이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> - 항목' + NL + '> ===' + NL + '>     이 PR 은 산문이다' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
