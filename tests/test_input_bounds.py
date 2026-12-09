@@ -133,7 +133,7 @@ def test_a_long_module_over_http_is_422_not_500(client):
 
 
 @pytest.mark.parametrize(
-    "inner", ["　", " ", "\x0b", "\x0c", " ", "\u0085", "\x1c", " "]
+    "inner", ["\u3000", "\u00a0", "\x0b", "\x0c", "\u2028", "\u0085", "\x1c", "\u2003"]
 )
 def test_project_rejects_every_unicode_whitespace_inside(inner):
     """앞뒤는 `strip()` 이 유니코드 공백을 다 벗기는데 가운데는 넷만 봤다 — 겉보기에 같은 다른 project."""
@@ -171,8 +171,9 @@ def test_project_still_accepts_format_and_private_use_characters(inner):
     assert service.normalize_project("t" + inner + "x") == "t" + inner + "x"
 
 
-def test_a_control_character_project_is_422_on_every_face_that_takes_project(client):
-    """`normalize_project` 한 자리라서 얼굴마다 같아야 한다 — 고치기 전에는 DB 까지 가서 500 이었다."""
+def test_a_control_character_project_is_422_on_every_http_route_that_takes_project(client):
+    """`normalize_project` 한 자리라서 라우트마다 같아야 한다 — 고치기 전에는 DB 까지 가서 500 이었다.
+    MCP 도구 여덟은 `tests/test_mcp.py` 가 같은 것을 잰다."""
     bad = "t\x1bx"
     responses = [
         client.post("/v1/events", json=_event(project=bad)),
@@ -196,7 +197,7 @@ def test_a_control_character_project_is_422_on_every_face_that_takes_project(cli
 
 
 @pytest.mark.parametrize("field", ["title", "summary"])
-@pytest.mark.parametrize("blank", ["   ", "　", "\t\n"])
+@pytest.mark.parametrize("blank", ["   ", "\u3000", "\t\n"])
 def test_blank_title_or_summary_counts_as_missing(field, blank):
     assert _rejected(**{field: blank}) == f"missing required field: {field}"
 

@@ -99,6 +99,14 @@ def test_a_name_with_a_trailing_newline_is_not_a_migration(tmp_path):
         migrations.discover(tmp_path)
 
 
+def test_a_version_in_non_ascii_digits_is_not_a_migration(tmp_path):
+    """전각 숫자도 `\\d` 에는 숫자다 — 규약 밖 이름이 3번으로 적용됐다 (2026-12-09 리뷰)."""
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "\uff10\uff10\uff13_x.sql").write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(ValueError, match="규약"):
+        migrations.discover(tmp_path)
+
+
 def test_windows_byproducts_stop_the_runner(tmp_path):
     """`desktop.ini`·`Thumbs.db` 는 점으로 시작하지 않는다 — 이름 목록으로 숨기지 않고 멈춘다 (docstring 이 그렇게 적는다)."""
     (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")

@@ -38,7 +38,8 @@ CONNECT_TIMEOUT_SECONDS = 10
 
 # 001_extensions.sql 처럼 숫자로 시작하는 것만 마이그레이션으로 본다.
 # `fullmatch` 로 쓴다 — `$` 는 끝의 개행 하나 앞에서도 맞아 `002_b.sql<LF>` 를 받았다 (2026-12-09 리뷰).
-_NAME = re.compile(r"(\d+)_[A-Za-z0-9_.-]+\.sql")
+# 숫자는 ASCII 만이다 — `\d` 는 `００３_x.sql` 을 받고 `int` 가 3 으로 읽었다 (2026-12-09 리뷰).
+_NAME = re.compile(r"([0-9]+)_[A-Za-z0-9_.-]+\.sql")
 
 # libpq 는 URI 말고도 "host=... password=..." 키워드 문자열과 ?password= 질의를 받는다.
 # D16 의 정식 DSN 만 가리면 나머지 형태에서 암호가 오류 메시지로 샌다. `sslpassword` 도 비밀이다.

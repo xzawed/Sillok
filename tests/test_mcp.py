@@ -364,6 +364,31 @@ def test_the_mcp_path_is_one_place(client):
     assert {"/mcp", "/mcp/"} <= paths
 
 
+_BAD_PROJECT = "t\x1bx"
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("save_event", {"project": _BAD_PROJECT, "kind": "success", "title": "t", "summary": "s",
+                        "occurred_at": "2026-01-01T00:00:00Z", "result": "success"}),
+        ("event_stats", {"project": _BAD_PROJECT}),
+        ("kb_status", {"project": _BAD_PROJECT}),
+        ("search_events", {"project": _BAD_PROJECT, "query": "q"}),
+        ("search_docs", {"project": _BAD_PROJECT, "query": "q"}),
+        ("get_file", {"project": _BAD_PROJECT, "path": "docs/plan.md"}),
+        ("save_doc", {"project": _BAD_PROJECT, "path": "docs/plan.md", "body": "x"}),
+        ("get_event", {"project": _BAD_PROJECT, "event_id": 1}),
+    ],
+)
+def test_a_control_character_project_is_validation_on_every_tool(client, tool, arguments):
+    """D75 는 `normalize_project` 한 자리라 MCP 도구 여덟도 HTTP 와 같은 문구다 (D46). 죽은 DSN 이라 DB 에 닿으면 다른 답이다."""
+    assert call(client, tool, arguments) == {
+        "ok": False,
+        "error": {"code": "VALIDATION", "message": "project must not contain control characters"},
+    }
+
+
 # --- 질의 임베딩 실패, MCP 얼굴 (D33 §4 · D44 · D46) --------------------------
 
 # `sk-` 뒤를 16자 이상으로 늘리지 않는다 — 게이트의 키 모양 검사가 `tests/` 도 본다 (D56).

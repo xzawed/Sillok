@@ -119,6 +119,11 @@ def test_missing_file_diffs_from_dev_null():
     assert "+새 본문" in diff
 
 
+def test_an_absent_file_and_an_empty_body_is_an_empty_diff():
+    """옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다 — `exists: false` 가 가른다 (D41)."""
+    assert service._unified_diff("docs/a.md", None, "") == ""
+
+
 def test_trailing_newline_only_change_is_still_a_diff():
     """줄 끝만 달라도 다른 본문이다. 여기서 접으면 제안이 조용히 사라진다."""
     assert service._unified_diff("docs/a.md", "본문\n", "본문") != ""
@@ -190,11 +195,14 @@ def _apply_in_python(current, diff):
     assert rows.pop() == "" and rows[0].startswith("--- ") and rows[1].startswith("+++ "), diff
     out, i, k = [], 0, 2
     while k < len(rows):
-        hunk = re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", rows[k])
+        hunk = re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", rows[k])
         assert hunk, rows[k]
         start = int(hunk[1]) - (0 if hunk[2] == "0" else 1)
         out += old[i:start]
         i, k = start, k + 1
+        # 머리의 줄 수도 git 처럼 대조한다 — 안 맞으면 git 은 `corrupt patch` 다 (2026-12-09 리뷰)
+        want = (int(hunk[2] or 1), int(hunk[3] or 1))
+        took = [0, 0]
         while k < len(rows) and not rows[k].startswith("@@"):
             tag, text = rows[k][0], rows[k][1:] + "\n"
             k += 1
@@ -204,9 +212,20 @@ def _apply_in_python(current, diff):
             if tag in " -":
                 assert old[i] == text, (old[i], text)
                 i += 1
+                took[0] += 1
             if tag in " +":
                 out.append(text)
+                took[1] += 1
+        assert tuple(took) == want, (took, want)
     return "".join(out + old[i:])
+
+
+def test_the_python_applier_rejects_a_hunk_whose_counts_lie():
+    """대조군 — 머리의 줄 수가 틀린 diff 를 git 은 `corrupt patch` 로 거절한다. 적용기도 그래야 판정자다."""
+    diff = service._unified_diff("docs/a.md", "a\nb\n", "a\nc\n")
+    assert _apply_in_python("a\nb\n", diff) == "a\nc\n"
+    with pytest.raises(AssertionError):
+        _apply_in_python("a\nb\n", diff.replace("@@ -1,2 +1,2 @@", "@@ -1,3 +1,3 @@"))
 
 
 @_CASES
