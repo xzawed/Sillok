@@ -375,6 +375,12 @@ function scanBlocks(lines, start = 0) {
     pc = c
     paraStart = i
   }
+  // 표 머리 — 이 줄에 `|` 가 있고 다음 줄이 `|` 가 든 구분 줄이다. 문단의 마지막 줄도 표 머리가 된다 (GFM, 하네스 129q).
+  const tableHead = (i, line) => {
+    if (!line.includes('|') || i + 1 >= n) return false
+    const next = lines[i + 1].replace(/\r$/, '')
+    return next.includes('|') && TABLE_DELIM.test(next)
+  }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
     const blank = line.trim() === ''
@@ -419,6 +425,12 @@ function scanBlocks(lines, start = 0) {
         pc = null
         continue
       }
+      if (tableHead(i, line)) {
+        inPara = false   // 표가 문단을 끊었다 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
+        pc = null
+        table = true
+        continue
+      }
       if (!interruptsParagraph(body)) {
         para[i] = true
         continue
@@ -431,12 +443,9 @@ function scanBlocks(lines, start = 0) {
     pc = null
     if (table && !isBlockStart(line)) continue   // 표의 행
     table = false
-    if (line.includes('|') && i + 1 < n) {
-      const next = lines[i + 1].replace(/\r$/, '')
-      if (next.includes('|') && TABLE_DELIM.test(next)) {
-        table = true   // 표의 머리 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
-        continue
-      }
+    if (tableHead(i, line)) {
+      table = true   // 표의 머리 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
+      continue
     }
     const hs = htmlStart(line, false)
     if (hs) {
@@ -1501,7 +1510,7 @@ function headingsOf(p) {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''))
   const fm = text.match(FRONT_MATTER)
   const start = fm ? fm[0].split('\n').length : 0
-  const { fence, html, setext, listCtx } = scanBlocks(lines, start)
+  const { fence, html, para, setext, listCtx } = scanBlocks(lines, start)
   const list = []
   const unknown = []
   const used = new Set()
@@ -1514,7 +1523,8 @@ function headingsOf(p) {
     const nested = NESTED_PREFIX.exec(line)
     if (
       (nested && opensHtmlBlock(line.slice(nested[0].length))) ||
-      (listCtx[i] && /^(?: {4,}|\t)/.test(line) && opensHtmlBlock(line.trimStart()))
+      // 문단을 잇는 줄은 HTML 블록을 열지 않는다 (129u)
+      (listCtx[i] && !para[i] && /^(?: {4,}|\t)/.test(line) && opensHtmlBlock(line.trimStart()))
     ) {
       unknown.push(line.trim())
       continue

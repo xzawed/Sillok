@@ -1838,6 +1838,52 @@ const CASES = [
         '[a](#그림-뒤) [b](#주석-뒤) [c](#br-뒤) [d](#파이프-뒤) [e](#세-층)' + NL
     ),
   },
+  // 129q–129u 는 2026-12-09 4차 리뷰가 찾았다 — GitHub 렌더로 확인했다. 표의 행 뒤 태그 줄은 HTML 블록을 연다.
+  {
+    // 문단의 마지막 줄이 표 머리가 된다 — 표를 문단 이음 줄로 읽던 판(a13fff1–d084e95)은 표 뒤 태그 줄이 연 HTML 블록을
+    // 놓쳤다. 937373e 에서는 잡혔던 회귀다 (4차 리뷰 U05).
+    id: '129q 문단을 끊고 들어온 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #표-뒤둘'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단 앞' + NL + '| a | b |' + NL + '|---|---|' + NL + '| c | d |' + NL + '<span>' + NL + '## 표 뒤둘' + NL + NL +
+        '[a](#표-뒤둘)' + NL
+    ),
+  },
+  {
+    id: '129r 표 뒤 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #표-뒤셋'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '| a |' + NL + '|---|' + NL + '| b |' + NL + '<span>' + NL + '## 표 뒤셋' + NL + NL + '[a](#표-뒤셋)' + NL
+    ),
+  },
+  {
+    // 목록 맥락에서 빈 줄 뒤 깊이 들여 쓴 태그 줄은 그 항목 안의 HTML 블록이다 — 모델링하지 않으므로 모르는 꼴이다.
+    id: '129s 목록 맥락의 깊이 들여 쓴 HTML 블록이 든 파일의 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "<div>" 은 앵커를 계산할 줄 모르는 꼴이다'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '    <div>' + NL + '  ## 숨은라' + NL + NL + '[a](#세-층)' + NL),
+  },
+  {
+    // 목록 항목의 들여쓰기 폭은 표지 뒤 공백까지 센다 — `-   항목` 은 네 칸이다. 두 칸 들여 쓴 태그 줄은 항목 밖이다.
+    id: '129t 표지 뒤 공백이 넓은 항목 밖의 태그 줄이 연 HTML 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #넓은-표지'],
+    mutate: append('docs/spec.md', NL + '-   항목' + NL + '  <span>' + NL + '## 넓은 표지' + NL + NL + '[a](#넓은-표지)' + NL),
+  },
+  {
+    // 대조군 (4차 리뷰 L). 목록 항목 문단을 잇는 깊이 들여 쓴 태그 줄은 HTML 블록이 아니다 — 모르는 꼴이 아니다.
+    id: '129u 목록 문단을 잇는 깊이 들여 쓴 태그 줄은 모르는 꼴이 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. 설치' + NL + '   - 화면:' + NL + '     <img src="a.png">' + NL + NL + '1. 항목' + NL + '    <br>' + NL + NL +
+        '## 그림 뒤둘' + NL + NL + '[a](#그림-뒤둘) [b](#세-층)' + NL
+    ),
+  },
   // 두 겹 이상의 컨테이너는 모델링하지 않는다 — 그 안에서 열린 HTML 블록은 모르는 꼴이다.
   ...[
     ['129p', '- > <div>', '- > <div>' + NL + '  > ## 중첩 절'],
