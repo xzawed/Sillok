@@ -187,7 +187,7 @@ def test_filters_are_applied_in_the_arm_not_after_the_merge(indexed, tmp_path):
     assert docs({"query": "검색", "status": "stale"}) == []
 
 
-# --- 질의 파서 (D33 §4 · D34 §4 가 약속한 검사) ------------------------------
+# --- 질의 파서 (D33 §3 · D34 §3, 두 비명 표가 약속한 검사) ----------------------
 #
 # **두 파서 다 예외를 내지 않는 종류다.** `to_tsquery` 로 바꾸면 사용자 오타 하나가
 # `INTERNAL 500` 이 된다 — 클라이언트 잘못도 서버 결함도 아닌 것이 서버 결함으로 나간다.
@@ -199,14 +199,14 @@ def test_filters_are_applied_in_the_arm_not_after_the_merge(indexed, tmp_path):
 #
 # 전부가 가르지는 않는다 — 세 호출부를 `to_tsquery` 로 바꿔 주입하니 **스물둘 중 열여덟**이
 # 물었다. 남은 넷은 `-단어`·`""` **두 입력이 두 검사에 걸린 것**이고(입력 넷이 아니다),
-# 그 둘은 그 파서도 받는다. 그래도 뺄 수 없다 — **D33 §4 가 이름으로 든 셋이 그 둘을 포함한다.**
+# 그 둘은 그 파서도 받는다. 그래도 뺄 수 없다 — **D33 비명 표가 이름으로 든 셋이 그 둘을 포함한다.**
 # 빼면 검사가 자기가 인용한 문장보다 좁아진다.
 SURVIVAL_QUERIES = ["&", "|", "!", "-단어", '""', "(", ")", "( 검색", "a & & b", ":*", "<->"]
 
 
 @pytest.mark.parametrize("bad", SURVIVAL_QUERIES)
 def test_docs_survive_a_query_that_would_break_to_tsquery(indexed, bad):
-    """D33 §4 — `&`·`-단어`·`""` 입력이 예외 없이 지나는지.
+    """D33 §3·비명 표 — `&`·`-단어`·`""` 입력이 예외 없이 지나는지.
 
     걸리는 것을 요구하지 않는다. **예외가 나지 않고 봉투가 성립하는 것**이 계약이다.
     `to_tsquery` 로 바꾸면 여기서 psycopg 구문 오류가 나고 D21 이 그것을 500 으로 접는다.
@@ -219,20 +219,31 @@ def test_docs_survive_a_query_that_would_break_to_tsquery(indexed, bad):
 
 @pytest.mark.parametrize("bad", SURVIVAL_QUERIES)
 def test_events_survive_a_query_that_would_break_to_tsquery(clean, db, bad):
-    """D34 §4 — 깨진 질의 문자열에 200 과 빈 배열을 단언.
+    """D34 §3 — 깨진 질의 문자열에 200 과 빈 배열을 단언 (D34 비명 표, 감사 F051).
 
     이벤트 쪽 파서는 `websearch_to_tsquery` 다. 괄호 하나가 `INTERNAL` 이 되면 안 된다.
 
-    **빈 배열을 단언하지 않는다.** `websearch_to_tsquery` 에서 `-단어` 는 깨진 입력이 아니라
-    **유효한 NOT** 이라 행을 돌려준다. `== []` 로 박으면 파서 의미론에 지는 검사가 된다.
-    0 렉심이 0건이라는 것은 이미 다른 검사가 소유한다 (D34 §3 의 셋째 갈래).
-    여기서 못 박는 것은 **예외가 없다** 와, 행이 오면 **모양이 계약대로다** 둘이다 (Grok 지적).
+    **빈 배열이다.** `-단어` 는 `websearch_to_tsquery` 에서 유효한 NOT 이고 아래 이벤트에 참이다 —
+    그래도 0건인 것은 빈 tsvector 에도 참인 질의를 0건으로 두는 D69 ⑤ 때문이다. 예전 docstring 은 D69 전의
+    의미론으로 `행을 돌려준다` 고 적고 빈 배열을 단언하지 않았다. 이벤트는 NOT 이 참이 되도록 고른 것이다.
+    HTTP 얼굴로도 부른다 — 표가 요구하는 것은 함수의 리스트가 아니라 **200 과 빈 배열**이다.
     """
     _add_event(db, "제목", "요약")
-    got = events({"query": bad})
-    assert isinstance(got, list)
-    for row in got:
-        assert "id" in row and row["score"] is not None
+    assert events({"query": bad}) == []
+    res = _client().post("/v1/search/events", json={"project": PROJECT, "query": bad})
+    assert res.status_code == 200, res.text
+    # 봉투 전체다 — `data` 에 모델이 채울 문장 같은 다른 키가 끼면 금지 조항 위반이다 (CLAUDE.md)
+    assert res.json() == {"ok": True, "data": {"results": []}}
+
+
+def test_docs_negation_does_not_match_the_whole_index(indexed):
+    """D33 비명 표의 다른 반쪽 — `색인 전체가 매칭된다`. 위 생존 검사는 모양만 봐서 이것을 물지 못했다.
+
+    `plainto_tsquery` 는 `-` 를 부정으로 읽지 않는다 — 어디에도 없는 낱말이면 0건이다.
+    `websearch_to_tsquery` 로 바꾸면 `!'낱말'` 이 되어 그 낱말이 없는 청크 **전부**가 걸린다 (2026-12-09 리뷰).
+    """
+    assert docs({"query": "어디에도없는낱말zq"}) == []  # 대조군 — 부정 없이도 0건이어야 아래가 뜻을 갖는다
+    assert docs({"query": "-어디에도없는낱말zq"}) == []
 
 
 def test_a_null_filter_field_does_not_filter(indexed):
@@ -626,10 +637,29 @@ def test_the_event_tsv_expression_matches_the_module_constant(clean, db):
         """
     ).fetchone()["e"]
 
+    # **이름 순서만 보던 동안 구분자 ` ' ' ` 가 빠진 생성식도 초록이었다** (감사 F073) — 그러면 필드 경계의
+    # 낱말이 붙어 한 렉심이 된다. 상수로 같은 꼴의 열을 임시 표에 만들고, Postgres 가 정규화한 식을 글자 그대로 맞춘다.
+    # 열 타입은 실제 표에서 가져온다 — 손으로 적으면 스키마가 바뀔 때 캐스트가 끼어 "상수가 다르다" 로 오해된다.
+    # 연결이 검사마다 새것이라 지울 것도 없다 — 한정하지 않은 DROP 은 같은 이름의 영구 표를 지울 수 있었다.
+    db.execute(
+        "CREATE TEMP TABLE _tsv_probe AS SELECT title, summary, root_cause, resolution FROM kb_events WITH NO DATA"
+    )
+    db.execute(
+        f"ALTER TABLE pg_temp._tsv_probe ADD COLUMN tsv tsvector GENERATED ALWAYS AS "
+        f"(to_tsvector('{service.TS_CONFIG}', {service.EVENT_TSV_INPUT_SQL})) STORED"
+    )
+    expected = db.execute(
+        """
+        SELECT pg_get_expr(d.adbin, d.adrelid) AS e
+        FROM pg_attrdef d JOIN pg_attribute a
+          ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE d.adrelid = 'pg_temp._tsv_probe'::regclass AND a.attname = 'tsv'
+        """
+    ).fetchone()["e"]
+    assert actual == expected
+
     fields = lambda s: re.findall(r"coalesce\(\s*(\w+)", s, re.IGNORECASE)  # noqa: E731
-    assert fields(actual) == fields(service.EVENT_TSV_INPUT_SQL)
     assert fields(actual) == ["title", "summary", "root_cause", "resolution"]
-    assert f"'{service.TS_CONFIG}'" in actual
 
 
 @needs_db

@@ -722,6 +722,8 @@ def test_event_tsv_is_generated_from_four_fields(applied, conn):
     """D34. 네 필드를 전부 coalesce 로 감싼다 — 하나가 NULL 이면 tsv 가 통째로 NULL 이 된다.
 
     그러면 그 행은 어떤 질의에도 걸리지 않고 오류는 어디에도 없다.
+    **이 검사는 감싸기만 본다** — 구분자·순서·더 붙은 필드는 못 본다. 식 전체를 글자로 맞추는 것은
+    `tests/test_search_db.py` 의 `test_the_event_tsv_expression_matches_the_module_constant` 다 (감사 F073).
     """
     expr = conn.execute(
         """
