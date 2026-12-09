@@ -512,7 +512,7 @@ def test_duplicate_authorization_headers_are_rejected(path, values):
     client = TestClient(app, raise_server_exceptions=False)
     r = client.request("POST" if path == "/mcp" else "GET", path, headers=[("authorization", v) for v in values])
     assert r.status_code == 401
-    assert r.json()["error"]["code"] == "UNAUTHORIZED"
+    assert r.json()["error"] == {"code": "UNAUTHORIZED", "message": "bearer required"}
 
 
 @pytest.mark.parametrize(

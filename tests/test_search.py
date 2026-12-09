@@ -23,6 +23,20 @@ def test_a_row_in_both_lists_scores_higher_than_one_in_either():
     assert merged[both.key]["score"] > merged[only.key]["score"]
 
 
+def test_a_key_in_both_lists_keeps_the_first_lists_row():
+    """같은 키가 두 팔에 **다른 행**으로 오면 먼저 넘긴 팔(키워드)의 행이 남는다 (D33, 감사 F019).
+
+    두 팔은 각자의 스냅숏이다. 그 사이 동시 ingest 가 청크를 갈면 같은 `(repo, path, chunk_idx)` 가
+    키워드 팔에는 옛 id 로, 벡터 팔에는 새 id 로 온다. 옛 행이 남아야 발췌에서 조용히 빠진다
+    (`test_search_db.py` 의 `test_a_chunk_deleted_under_us_is_dropped_not_a_500`). 새 행이 이기면
+    옛 키워드 순위와 새 벡터 순위를 섞은 점수로 살아남는다 — 이 검사가 없을 때 그렇게 바꿔도
+    호스트 검색 검사 전체가 초록이었다 (2026-12-10 리뷰 주입).
+    """
+    key = ("", "a", 0)
+    merged = search.rrf([search.Ranked(key, "a", 1, {"id": 1})], [search.Ranked(key, "a", 1, {"id": 2})])
+    assert merged[key]["row"] == {"id": 1}
+
+
 def test_a_missing_list_contributes_nothing():
     """벡터가 없는 청크는 "꼴찌"가 아니라 그 목록에 없다.
 

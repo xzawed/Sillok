@@ -436,6 +436,17 @@ def test_query_embedding_failure_is_logged_on_the_mcp_face(client, monkeypatch, 
     assert hits[0].exc_info is not None and hits[0].exc_info[0] is RuntimeError
 
 
+@pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
+def test_kb_status_never_calls_the_embedder_on_the_mcp_face(client, monkeypatch):
+    """런북의 `키가 죽어도 헬스체크는 초록이다` 의 MCP 쪽이다 (감사 F002). HTTP 쪽은 `test_search_db.py` 가 잰다.
+
+    도구가 임베딩을 부르게 바꿔도 test_api·test_mcp 가 초록이었다 (2026-12-10 리뷰 주입).
+    """
+    monkeypatch.setattr(service, "_embed", _embed_boom)
+    monkeypatch.setattr(service, "kb_status", lambda dsn, project: {"documents": 1})  # noqa: ARG005
+    assert call(client, "kb_status", {"project": "t_sillok"}) == {"ok": True, "data": {"documents": 1}}
+
+
 @pytest.mark.parametrize("era", ERAS)
 @pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
 def test_query_embedding_failure_leaks_nothing_on_the_mcp_face(client, monkeypatch, era):

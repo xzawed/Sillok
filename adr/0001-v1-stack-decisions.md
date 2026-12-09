@@ -1879,9 +1879,12 @@ D 번호가 붙어 있지 않았다 — 지금까지 그것은 결정이 아니�
 
 - **검색 한 번의 문장들(키워드 팔·벡터 팔·발췌)은 각자의 스냅숏이다.** 그 사이에 커밋된 동시 ingest 가 같은 문서의 청크를 갈면(D32 — 지우고 넣는다)
   그 행은 결과에서 **조용히 빠진다** — 남은 행의 순서와 `score` 는 그대로이고, 결과는 순위에 든 행보다 적을 수 있다.
-  오류로 만들지 않는 것은 그것이 클라이언트 잘못도 서버 결함도 아니어서다. `tests/test_search_db.py` 가 그 자리를 잠근다 (감사 F019)
+  오류로 만들지 않는 것은 그것이 클라이언트 잘못도 서버 결함도 아니어서다.
+  같은 `(repo, path, chunk_idx)` 가 두 팔에 옛 행·새 행으로 오면 RRF 는 먼저 더한 키워드 팔의 행(옛 id)을 남기고, 그 id 가 발췌에서 빠진다 —
+  `tests/test_search.py` 가 두 팔 사이를, `tests/test_search_db.py` 가 팔과 발췌 사이를 잠근다 (감사 F019)
 - **키가 죽어도 헬스체크는 초록이다.** `kb_status` 도 compose 의 healthcheck(`/v1/status`)도 임베딩 제공자를 부르지 않는다.
-  제공자를 부르는 자리는 둘이다 — `search_docs` 는 질의마다 부르고 실패하면 `INTERNAL`(위 D33 §4)이며 원인은 `api` 로그에 있다.
+  제공자를 부르는 자리는 둘이다 — `search_docs` 는 질의마다 부르고 실패하면 `INTERNAL`(위 D33 §4)이며 원인은 그 프로세스의 로그에 있다
+  (HTTP·`POST /mcp` 는 `api`, stdio 는 `sillok mcp` 의 stderr).
   ingest 백필(D31 — 벡터가 빈 청크가 있을 때)은 실패하면 run 이 `partial` 이고 원인은 `kb_ingest_runs.error` 에 있다
   (`sillok ingest` 는 그것을 stderr 에 싣고 종료 코드 1). 그 뒤 현황의 `chunks_without_embedding` 이 0 이 아니게 된다.
   진단 절차는 [operations.md](../docs/operations.md)가 적는다 (감사 F002)

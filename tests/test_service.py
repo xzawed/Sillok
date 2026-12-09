@@ -214,6 +214,14 @@ def test_event_stats_text_is_bounded_by_the_field_caps_and_the_row_limits(clean_
         service.TITLE_MAX + service.SUMMARY_MAX
     )
     assert sum(map(len, texts)) == bound
+    # 위 셋이 **전부**인지도 잠근다 — 반환에 글 필드를 하나 더해도(예: project 를 되돌려주기) 초록이었다
+    # (2026-12-10 리뷰). `by_kind`·`by_result` 의 키는 닫힌 enum 이라 상한 밖이 아니다.
+    assert set(stats) == {
+        "total", "by_kind", "by_result", "by_module", "by_module_omitted", "repeat_causes", "avg_resolution_seconds",
+    }
+    assert all(set(c) == {"module", "root_cause", "count"} for c in stats["repeat_causes"])
+    assert set(stats["by_kind"]) <= {"success", "failure", "incident", "decision"}
+    assert set(stats["by_result"]) <= {"success", "failure", "partial", "unknown"}
     assert (service.BY_MODULE_LIMIT, service.REPEAT_LIMIT, service.TITLE_MAX, service.SUMMARY_MAX) == (12, 12, 200, 2000)
 
 
