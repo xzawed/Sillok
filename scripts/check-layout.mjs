@@ -293,7 +293,7 @@ const outsideSpans = (line) => {
 // ---- 블록 판정 — stripCode(검사 8·10 등)와 검사 23·24 가 같이 쓴다 ----
 // 줄마다 펜스 안인지 · HTML 블록 안인지 · 문단 글인지를 CommonMark 차례대로 **한 번에** 가른다. 따로 가르면
 // HTML 블록 안의 ``` 를 펜스로 읽어 뒤의 헤딩·산문이 숨는다 (2026-12-09 재리뷰, 하네스 129k·140d).
-// 컨테이너(목록·인용)는 모델링하지 않는다 — 그 안에서 블록이 갈리는 꼴은 headingsOf 가 모르는 꼴로 센다.
+// 컨테이너(목록·인용)는 scanBlocks 머리말에 적은 만큼만 본다 — 그 밖에서 블록이 갈리는 꼴은 headingsOf 가 모르는 꼴로 센다.
 //
 // HTML 블록 일곱 꼴. 1–5 는 끝 표시가 든 줄에서, 6·7 은 빈 줄에서 끝난다. 7 은 문단을 끊지 못한다.
 // 6 꼴의 태그 목록은 GitHub(cmark-gfm)을 따른다 — CommonMark 최신판과 달리 `source` 가 있고 `search` 가 없다
@@ -355,7 +355,9 @@ const isBlockStart = (l) =>
   fenceStep(null, l).mark || Boolean(htmlStart(l, false))
 // 돌려주는 값 (줄마다): fence(펜스 줄·펜스 안) · html(HTML 블록 꼴 1–7, 아니면 0) · para(문단 글 줄) ·
 // setext(setext 밑줄이면 그 문단 첫 줄 번호 + 1, 아니면 0) · listCtx(목록 맥락 안인가) · 그리고 unclosed.
-// **컨테이너는 한 겹까지 본다** (2026-12-09 3차 리뷰). 목록 항목·인용에서 시작한 문단과 HTML 블록은 그 컨테이너에
+// 펜스는 목록 항목 안의 것도 가른다 — 가장 안쪽 항목의 들여쓰기를 뗀 몸으로 열고 닫고, 항목이 끝나면 같이 닫힌다(142 계열).
+// 인용 안의 펜스는 보지 않는다(그 안 글은 산문으로 남는다 — 오경보 쪽). 그 밖의 블록은
+// **컨테이너를 한 겹까지 본다** (2026-12-09 3차 리뷰). 목록 항목·인용에서 시작한 문단과 HTML 블록은 그 컨테이너에
 // 맞는 줄로만 이어진다 — 맞지 않는 줄이 오면 HTML 블록은 닫히고, 문단은 글 줄이면 게으르게 잇고 새 블록이면 끊긴다.
 // 그래서 목록 문단 뒤 0열의 태그 줄은 HTML 블록을 연다(129n). 두 겹 이상은 headingsOf 가 모르는 꼴로 센다(129p).
 function scanBlocks(lines, start = 0) {
@@ -372,6 +374,9 @@ function scanBlocks(lines, start = 0) {
   let paraStart = -1
   let table = false
   let list = false
+  // 목록 항목의 들여쓰기 폭(내용이 시작하는 칸)을 깊어지는 차례로 쌓는다 — 펜스를 가른다 (142 계열).
+  const items = []
+  let emptyItem = false   // 앞 줄이 내용 없는 항목을 열었는가 — 바로 뒤 빈 줄이 그 항목을 닫는다 (142o)
   const openHtml = (i, hs, c, body) => {
     html[i] = hs.type
     if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
@@ -395,6 +400,8 @@ function scanBlocks(lines, start = 0) {
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
     const blank = line.trim() === ''
+    const wasEmpty = emptyItem
+    emptyItem = false
     listCtx[i] = list
     if (h) {
       if (h.c && !blank && !fitsIn(h.c, line)) {
@@ -406,20 +413,65 @@ function scanBlocks(lines, start = 0) {
         continue
       }
     }
-    if (f === null && blank) {
-      inPara = false
+    if (f) {
+      if (f.c && !blank && !fitsIn(f.c, line)) {
+        f = null   // 항목이 끝나면 그 안의 펜스도 닫힌다 — 이 줄은 아래에서 새로 가른다 (142e)
+      } else {
+        fence[i] = true
+        if (!fenceStep(f.fence, bodyIn(f.c, line)).fence) f = null
+        continue
+      }
+    }
+    if (blank) {
+      if (wasEmpty) items.pop()   // 빈 줄로 시작한 항목은 그 빈 줄에서 끝난다 (CommonMark: 항목은 빈 줄 하나까지만으로 시작한다)
+      inPara = false   // 빈 줄은 문단·표를 끝내지만 내용이 있는 목록 항목은 닫지 않는다
       pc = null
       table = false
       continue
     }
-    const step = fenceStep(f, line)
-    if (f !== null || step.mark) {
-      fence[i] = true
-      f = step.fence
-      inPara = false
-      pc = null
-      table = false
-      continue
+    // 게으른 이음 줄이 아니면서 가장 안쪽 항목보다 덜 들여 쓴 줄은 그 항목을 닫는다.
+    const lazy = inPara && !fitsIn(pc, line) && !isBlockStart(line)
+    if (!lazy) {
+      while (items.length && indentOf(line) < items.at(-1)) items.pop()
+      // 펜스는 가장 안쪽 항목의 몸에서 열린다. 이 줄이 새 항목을 열면(한 줄에 표지가 여럿이면 차례로) 표지 뒤가 몸이다.
+      // 문단을 잇는 자리에서는 문단을 끊는 표지만 새 항목이다 — `2.` 같은 번호는 문단의 글이다.
+      let inner = items.at(-1) ?? 0
+      let body = line.replace(new RegExp(`^ {0,${inner}}`), '')
+      const opened = []
+      if (!(inPara && fitsIn(pc, line) && !interruptsParagraph(body))) {
+        for (let m; !THEMATIC.test(body) && (m = LIST_HEAD.exec(body)); ) {
+          // 표지 뒤 공백이 들여쓰기 폭이다. 내용이 없거나 공백이 다섯 칸 이상이면 폭은 표지 + 1 이고, 다섯 칸 이상이면
+          // 남은 공백째 내용이 들여 쓴 코드다 — 펜스가 아니다 (142q·142r·142s).
+          const after = (m[3] ?? '') + (m[4] ?? '')
+          const ws = /^[ \t]*/.exec(after)[0]
+          // 탭은 다음 4 의 배수 칸까지다 — 칸은 줄 머리부터 센다. 늘 네 칸으로 세면 `- ` 뒤 탭(두 칸)을 넓다고 본다 (142w·142x)
+          const from = inner + m[1].length + m[2].length
+          let col = from
+          for (const ch of ws) col = ch === '\t' ? col + 4 - (col % 4) : col + 1
+          const width = col - from
+          const narrow = after.length > ws.length && width < 5
+          inner += m[1].length + m[2].length + (narrow ? width : 1)
+          opened.push(inner)
+          // 넓으면 표지 뒤 한 칸만 쓰고 남은 칸은 공백으로 남긴다 — 탭 글자를 통째로 떼면 탭의 남은 칸이 사라져
+          // 들여 쓴 코드가 펜스로 열린다 (142wc·142wd)
+          body = narrow ? after.slice(ws.length) : ' '.repeat(Math.max(width - 1, 0)) + after.slice(ws.length)
+        }
+      }
+      items.push(...opened)
+      emptyItem = opened.length > 0 && body.trim() === ''
+      const open = fenceStep(null, body)
+      if (open.mark) {
+        fence[i] = true
+        f = { fence: open.fence, c: inner ? { kind: 'list', offset: inner } : null }
+        if (opened.length) {
+          list = true
+          listCtx[i] = true
+        }
+        inPara = false
+        pc = null
+        table = false
+        continue
+      }
     }
     if (inPara && fitsIn(pc, line)) {
       const body = bodyIn(pc, line)

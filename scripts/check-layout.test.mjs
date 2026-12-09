@@ -2238,6 +2238,265 @@ const CASES = [
     mentions: ['§3 — 바깥 문서 https://example.invalid/rfc 의 절은 확인할 수 없다'],
     mutate: append('docs/spec.md', NL + '[RFC](https://example.invalid/rfc) §3 을 본다.' + NL),
   },
+  // 142 계열 — 목록 항목 안의 코드 펜스 (2026-12-09, #89 리뷰가 넘긴 1순위). GitHub 렌더로 정답을 정했다.
+  // 목록 항목의 펜스는 그 항목의 들여쓰기를 뗀 몸으로 열고 닫으며, 항목이 끝나면 같이 닫힌다. 표지 줄에서 연 펜스를
+  // 모르던 판은 닫는 펜스 줄을 여는 줄로 읽어 짝이 뒤집혔다 — 그 사이 산문이 검사 8·10·24 에서 빠졌다.
+  {
+    id: '142 번호 목록 표지 줄에서 연 펜스 둘 사이 산문의 맨 § 는 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. ```bash' + NL + '   echo 하나' + NL + '   ```' + NL + NL + '사이 글은 §7 을 본다.' + NL + NL +
+        '2. ```bash' + NL + '   echo 둘' + NL + '   ```' + NL
+    ),
+  },
+  {
+    id: '142b 번호 목록 표지 줄에서 연 펜스 둘 사이 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. ```bash' + NL + '   echo 하나' + NL + '   ```' + NL + NL + '사이 글은 이 PR 을 본다.' + NL + NL +
+        '2. ```bash' + NL + '   echo 둘' + NL + '   ```' + NL
+    ),
+  },
+  {
+    id: '142c 목록 표지 줄에서 연 펜스 안의 ## 를 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #코드주석'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- ```bash' + NL + '  ## 코드주석' + NL + '  ```' + NL + NL + '- ```bash' + NL + '  ## 코드주석둘' + NL + '  ```' + NL +
+        NL + '[a](#코드주석)' + NL
+    ),
+  },
+  {
+    // 표지 둘이 한 줄에 있으면 안쪽 항목의 들여쓰기가 펜스의 몸이다.
+    id: '142d 두 겹 목록 표지 줄에서 연 펜스 둘 사이 산문의 맨 § 는 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- - ```bash' + NL + '    echo 하나' + NL + '    ```' + NL + NL + '사이 글은 §7 을 본다.' + NL + NL +
+        '- - ```bash' + NL + '    echo 둘' + NL + '    ```' + NL
+    ),
+  },
+  {
+    // 항목이 끝나면 그 안의 펜스도 닫힌다 — 닫는 줄 없이 항목 밖으로 나온 글은 산문이다.
+    id: '142e 항목이 끝나 닫힌 펜스 뒤 산문의 맨 § 는 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '- ```bash' + NL + '  echo' + NL + '항목 밖 글은 §7 을 본다.' + NL),
+  },
+  {
+    // 대조군. 항목 안에서 빈 줄 뒤 네 칸 들여 쓴 펜스는 항목의 펜스다(항목 들여쓰기 3 을 떼면 한 칸).
+    id: '142f 항목 안에서 깊이 들여 쓴 펜스 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. 항목' + NL + NL + '    ```bash' + NL + '    코드 안 §7' + NL + '    ```' + NL + NL + '## 뒤절' + NL + NL + '[a](#뒤절)' + NL
+    ),
+  },
+  {
+    // 대조군. 두 겹 번호 목록의 둘째 표지 줄에서 연 펜스.
+    id: '142g 두 겹 번호 목록 표지 줄에서 연 펜스 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. 하나' + NL + '   1. ```bash' + NL + '      코드 안 §7' + NL + '      ```' + NL + NL + '## 깊은 뒤' + NL + NL +
+        '[a](#깊은-뒤)' + NL
+    ),
+  },
+  {
+    // 대조군. 표지 줄에서 연 펜스 하나 — 닫는 줄을 여는 줄로 읽던 판은 닫히지 않은 펜스로 울었다.
+    id: '142h 목록 표지 줄에서 연 펜스는 닫히지 않은 펜스가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- ```bash' + NL + '  echo' + NL + '  ```' + NL),
+  },
+  {
+    // 닫는 펜스 줄도 항목의 몸으로 본다 — 네 칸 들여 쓴 닫는 줄은 항목 들여쓰기 3 을 떼면 한 칸이다. 그 뒤 항목 안 글은 산문이다.
+    id: '142i 항목 안에서 깊이 들여 쓴 펜스가 닫힌 뒤 항목 안 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '1. 항목' + NL + NL + '    ```bash' + NL + '    코드' + NL + '    ```' + NL + '    항목 안 글은 이 PR 을 본다.' + NL
+    ),
+  },
+  {
+    // 게으른 이음 줄은 항목을 닫지 않는다 — 그 뒤 펜스는 항목 안이고, 항목 밖으로 나온 글에서 같이 닫힌다.
+    id: '142m 게으른 이음 줄 뒤 항목 안 펜스가 항목과 같이 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- 항목' + NL + '이음 줄' + NL + '  ```bash' + NL + '  echo' + NL + '바깥 글은 이 PR 을 본다.' + NL
+    ),
+  },
+  {
+    // 문단 안의 `2.` 는 문단을 끊지 못해 항목이 아니다 — 그 뒤 백틱은 펜스가 아니라 글이다.
+    id: '142j 문단을 잇는 번호 줄의 백틱 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '문단' + NL + '2. ```bash' + NL + '   이어진 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // `* * *` 는 수평선이지 목록 항목이 아니다 — 그 뒤 두 칸 들여 쓴 펜스는 맨 위 펜스라 끝까지 닫히지 않는다.
+    id: '142k 수평선 뒤 들여 쓴 펜스는 항목 안이 아니라 닫히지 않은 펜스다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 닫히지 않은 코드 펜스'],
+    absent: ['"이 PR"'],
+    mutate: append('docs/spec.md', NL + '* * *' + NL + '  ```bash' + NL + '  echo' + NL + '펜스 안 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 한 줄에 표지가 둘이면 펜스는 안쪽 항목의 것이다 — 안쪽 항목이 끝나면 닫히고, 바깥 항목 안 글은 산문이다.
+    id: '142l 두 겹 표지 줄 펜스가 닫힌 뒤 바깥 항목 안 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- - ```bash' + NL + '    echo' + NL + '    ```' + NL + '  바깥 항목 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 표지 줄에서 펜스를 연 항목도 목록 맥락이다 — 그 뒤 깊이 들여 쓴 HTML 블록은 항목 안이라 모르는 꼴이다(129s 와 같은 까닭).
+    id: '142n 표지 줄 펜스 항목 뒤 깊이 들여 쓴 HTML 블록이 든 파일의 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "<div>" 은 앵커를 계산할 줄 모르는 꼴이다'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- ```bash' + NL + '  echo' + NL + '  ```' + NL + NL + '    <div>' + NL + '  ## 숨은펜스뒤' + NL + NL + '[a](#세-층)' + NL
+    ),
+  },
+  // 142o–142u 는 2026-12-09 독립 리뷰(dcdd659)가 찾았다 — GitHub 렌더로 확인했다.
+  {
+    // 내용 없이 연 항목 뒤에 빈 줄이 오면 그 항목은 끝난다 — 그 뒤 두 칸 들여 쓴 펜스는 맨 위 펜스다.
+    id: '142o 빈 표지 항목이 빈 줄로 끝난 뒤의 펜스는 항목 밖이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"', 'docs/spec.md : 끊긴 조각 #숨은빈항목'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '-' + NL + NL + '  ```' + NL + '## 숨은빈항목' + NL + '  ```' + NL + NL + '사이 글은 이 PR 을 본다.' + NL + NL +
+        '- x' + NL + '  ```' + NL + '끝' + NL + NL + '[a](#숨은빈항목)' + NL
+    ),
+  },
+  {
+    // 대조군. 빈 번호 항목이 빈 줄로 끝난 뒤 맨 위 펜스 안의 0열 줄은 코드이고, 펜스가 닫힌 뒤 헤딩은 헤딩이다.
+    id: '142p 빈 표지 항목이 빈 줄로 끝난 뒤 맨 위 펜스 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '1.' + NL + NL + '   ```bash' + NL + '코드 줄 §7' + NL + '   ```' + NL + NL + '## 빈 뒤' + NL + NL + '[a](#빈-뒤)' + NL
+    ),
+  },
+  {
+    // 표지 뒤 공백이 다섯 칸 이상이면 항목 들여쓰기는 표지 + 1 이고 내용은 들여 쓴 코드다 — 펜스가 아니다.
+    id: '142q 표지 뒤 공백 다섯 칸 뒤의 백틱은 펜스가 아니라 다음 줄은 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-     ```bash' + NL + '     둘째 글은 이 PR 을 본다.' + NL + NL + '끝 글' + NL),
+  },
+  {
+    id: '142r 번호 표지 뒤 공백 여섯 칸 뒤의 백틱은 펜스가 아니라 다음 줄은 산문이다',
+    expect: 'fail',
+    mutate: append('docs/spec.md', NL + '1.      ```bash' + NL + '      둘째 글은 이 PR 을 본다.' + NL + NL + '끝 글' + NL),
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+  },
+  {
+    // 내용 없는 표지 뒤 공백은 들여쓰기 폭이 아니다 — 폭은 표지 + 1 이라 두 칸 들여 쓴 펜스는 항목 안이다(main 부터의 누수).
+    id: '142s 끝 공백만 있는 표지 항목 안 펜스가 항목과 같이 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-   ' + NL + '  ```bash' + NL + '  echo' + NL + '바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 항목 들여쓰기 폭은 표지 뒤 공백(네 칸까지)을 센다 — `-   ` 는 네 칸이라 두 칸 들여 쓴 글은 항목 밖이다.
+    id: '142t 표지 뒤 공백이 넓은 항목 펜스 뒤 덜 들여 쓴 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-   ```bash' + NL + '    echo' + NL + '  바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 항목 들여쓰기 폭은 표지 앞 들여쓰기도 센다 — ` - ` 는 세 칸이다.
+    id: '142u 표지 앞이 들여 쓰인 항목 펜스 뒤 덜 들여 쓴 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + ' - ```bash' + NL + '   echo' + NL + '  바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. 표지 뒤 공백 다섯 칸 뒤의 백틱은 들여 쓴 코드라 닫는 줄이 없어도 닫히지 않은 펜스가 아니다.
+    id: '142v 표지 뒤 공백 다섯 칸 뒤의 백틱은 닫히지 않은 펜스가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '-     ```bash' + NL + '      echo' + NL),
+  },
+  // 142w–142z 는 2026-12-09 확인 리뷰(8336473)가 찾았다 — GitHub 렌더로 확인했다.
+  {
+    // 탭은 다음 4 의 배수 칸까지다 — `- ` 뒤 탭은 두 칸이라 표지 뒤 공백은 세 칸(좁다)이고 펜스는 항목 안이다.
+    id: '142w 표지 뒤 공백과 탭 뒤 펜스가 닫힌 뒤 덜 들여 쓴 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- \t```bash' + NL + NL + '    code' + NL + '    ```' + NL + '  사이 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. `-` 뒤 탭은 세 칸이라 항목 들여쓰기는 넷 — 네 칸 들여 쓴 줄은 펜스 안이다.
+    id: '142x 표지 뒤 탭 하나의 펜스 안 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '-\t```bash' + NL + '    코드 줄 §7' + NL + '    ```' + NL + NL + '## 탭 뒤' + NL + NL + '[a](#탭-뒤)' + NL
+    ),
+  },
+  {
+    // `-` 뒤 탭은 세 칸 — 항목 들여쓰기는 넷이라 두 칸 들여 쓴 글은 항목 밖이고 펜스는 거기서 닫힌다.
+    id: '142xb 표지 뒤 탭 하나의 펜스가 항목과 같이 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-\t```bash' + NL + '  바깥 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. 겹친 표지의 빈 안쪽 항목만 빈 줄에서 끝나고 바깥 항목은 남는다 — 그 뒤 네 칸 줄은 바깥 항목의 펜스다.
+    id: '142y 겹친 빈 표지 뒤 빈 줄 다음 바깥 항목 펜스 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '- -' + NL + NL + '    ```' + NL + '  코드 둘째 §7' + NL + '  ```' + NL + NL + '## 겹 뒤' + NL + NL + '[a](#겹-뒤)' + NL
+    ),
+  },
+  {
+    // 빈 항목을 닫는 것은 바로 뒤 빈 줄 하나다 — 그다음 빈 줄은 바깥 항목을 닫지 않는다. 바깥 항목 펜스는 항목과 같이 닫힌다.
+    id: '142z 빈 항목 뒤 빈 줄 둘 다음 바깥 항목 펜스가 닫힌 뒤 산문의 지시어는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append(
+      'docs/spec.md',
+      NL + '- a' + NL + NL + '  -' + NL + NL + NL + '  ```' + NL + '  code' + NL + '바깥 글은 이 PR 을 본다.' + NL + '- x' + NL + '  ```' + NL
+    ),
+  },
+  // 142wc–142xd 는 2026-12-09 확인 리뷰(1603da8)가 찾았다 — GitHub 렌더로 확인했다.
+  {
+    // 표지 뒤가 탭으로 시작해 다섯 칸 이상이면 탭에서 한 칸만 표지 뒤 공백으로 쓰고 나머지 칸은 들여 쓴 코드다 —
+    // 탭 글자를 통째로 떼면 남은 두 칸 뒤 백틱이 펜스로 열려 다음 줄을 숨긴다.
+    id: '142wc 표지 뒤 탭과 공백이 다섯 칸을 넘는 백틱은 펜스가 아니라 다음 줄은 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '-\t  ```bash' + NL + '   둘째 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    id: '142wd 번호 표지 뒤 탭과 공백이 다섯 칸을 넘는 백틱은 펜스가 아니라 다음 줄은 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '1.\t   ```bash' + NL + '    둘째 글은 이 PR 을 본다.' + NL),
+  },
+  {
+    // 대조군. 탭 칸은 줄 머리부터 센다 — 겹친 표지의 안쪽 `-` 는 셋째 칸이라 그 뒤 탭은 한 칸, 항목 들여쓰기는 넷.
+    id: '142xc 겹친 표지 뒤 탭의 펜스 안 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- -\t```bash' + NL + '    코드 줄 §7' + NL + '    ```' + NL),
+  },
+  {
+    // 대조군. 표지 앞 들여쓰기도 칸이다 — ` -` 뒤 탭은 두 칸, 항목 들여쓰기는 넷.
+    id: '142xd 표지 앞이 들여 쓰인 표지 뒤 탭의 펜스 안 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + ' -\t```bash' + NL + '    코드 줄 §7' + NL + '    ```' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
