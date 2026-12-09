@@ -332,6 +332,13 @@ const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 // GFM 표의 구분 줄 (`|` 가 든 것만 — `---` 하나는 수평선·setext 밑줄이다).
 const TABLE_DELIM = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
 const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
+// 표 줄의 칸 수 — 양끝 `|` 를 떼고 이스케이프하지 않은 `|` 로 가른다. 코드 스팬 안의 `|` 도 칸을 가른다 (GFM, 129y).
+const cellCount = (l) => {
+  let t = l.trim()
+  if (t.startsWith('|')) t = t.slice(1)
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1)
+  return t.split(/(?<!\\)\|/).length
+}
 // 컨테이너 — `{ kind: 'list', offset }` 이면 그만큼 들여 쓴 줄이, `{ kind: 'quote' }` 이면 `>` 로 시작한 줄이 그 안이다.
 const fitsIn = (c, l) => !c || (c.kind === 'list' ? indentOf(l) >= c.offset : /^ {0,3}>/.test(l))
 const bodyIn = (c, l) =>
@@ -375,11 +382,15 @@ function scanBlocks(lines, start = 0) {
     pc = c
     paraStart = i
   }
-  // 표 머리 — 이 줄에 `|` 가 있고 다음 줄이 `|` 가 든 구분 줄이다. 문단의 마지막 줄도 표 머리가 된다 (GFM, 하네스 129q).
-  const tableHead = (i, line) => {
-    if (!line.includes('|') || i + 1 >= n) return false
-    const next = lines[i + 1].replace(/\r$/, '')
-    return next.includes('|') && TABLE_DELIM.test(next)
+  // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
+  // 구분 줄은 머리 줄의 컨테이너 안에 있어야 한다 — 밖이면 게으른 이음 줄이다(129y). 문단의 마지막 줄도 표 머리가
+  // 된다 (GFM, 129q). `head` 는 컨테이너 표지를 뗀 몸, `c` 는 그 컨테이너다.
+  const tableHead = (i, head, c) => {
+    if (i + 1 >= n) return false
+    const raw = lines[i + 1].replace(/\r$/, '')
+    if (!fitsIn(c, raw)) return false
+    const next = bodyIn(c, raw)
+    return next.includes('|') && TABLE_DELIM.test(next) && cellCount(head) === cellCount(next)
   }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
@@ -425,7 +436,8 @@ function scanBlocks(lines, start = 0) {
         pc = null
         continue
       }
-      if (tableHead(i, line)) {
+      // 문단을 끊는 줄(헤딩 등)은 문단의 마지막 줄이 아니므로 표 머리도 아니다 (129y)
+      if (!interruptsParagraph(body) && tableHead(i, body, pc)) {
         inPara = false   // 표가 문단을 끊었다 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
         pc = null
         table = true
@@ -443,7 +455,8 @@ function scanBlocks(lines, start = 0) {
     pc = null
     if (table && !isBlockStart(line)) continue   // 표의 행
     table = false
-    if (tableHead(i, line)) {
+    // 목록 항목·인용·헤딩 줄은 표 머리가 아니다 — 목록 항목의 내용은 표 머리일 수 있다 (아래, 129w·129x)
+    if (!isBlockStart(line) && tableHead(i, line, null)) {
       table = true   // 표의 머리 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
       continue
     }
@@ -462,6 +475,7 @@ function scanBlocks(lines, start = 0) {
       const c = { kind: 'list', offset: li[1].length + li[2].length + li[3].replace(/\t/g, '    ').length }
       const inner = htmlStart(content, false)
       if (inner) openHtml(i, inner, c, content)
+      else if (tableHead(i, content, c)) table = true   // 항목 첫 줄이 표 머리다 (129w). 인용은 그 안 헤딩이 모르는 꼴이라 보지 않는다
       else if (startsParagraph(content)) startPara(i, c)
       continue
     }
