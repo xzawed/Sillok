@@ -133,7 +133,7 @@ def test_a_long_module_over_http_is_422_not_500(client):
 
 
 @pytest.mark.parametrize(
-    "inner", ["　", " ", "\x0b", "\x0c", " ", "\u0085", "\x1c", " "]
+    "inner", ["\u3000", "\u00a0", "\x0b", "\x0c", "\u2028", "\u0085", "\x1c", "\u2003"]
 )
 def test_project_rejects_every_unicode_whitespace_inside(inner):
     """앞뒤는 `strip()` 이 유니코드 공백을 다 벗기는데 가운데는 넷만 봤다 — 겉보기에 같은 다른 project."""
@@ -142,11 +142,62 @@ def test_project_rejects_every_unicode_whitespace_inside(inner):
     assert str(exc.value) == "project must not contain whitespace, slash or NUL"
 
 
+# --- project 의 제어문자 (D75) -------------------------------------------------------
+
+_CONTROLS = [chr(c) for c in [*range(0x20), *range(0x7F, 0xA0)]]  # 유니코드 일반 범주 Cc 전부
+_D25_CONTROLS = [ch for ch in _CONTROLS if ch.isspace() or ch == "\x00"]
+
+
+@pytest.mark.parametrize("inner", [ch for ch in _CONTROLS if ch not in _D25_CONTROLS])
+def test_project_rejects_every_other_control_character(inner):
+    """공백이 아닌 제어문자는 D68 ⑥ 을 지나 저장됐다 — 보이지 않거나 터미널을 움직이는 라벨 (감사 F052)."""
+    for project in ("t" + inner + "x", inner + "t", "t" + inner):
+        with pytest.raises(service.ValidationFailed) as exc:
+            service.normalize_project(project)
+        assert str(exc.value) == "project must not contain control characters"
+
+
+@pytest.mark.parametrize("inner", _D25_CONTROLS)
+def test_whitespace_and_nul_controls_keep_their_older_message(inner):
+    """D75 는 문구를 넓히지 않는다 — 공백(D68 ⑥)과 NUL(D25)은 먼저 걸리고 문구가 그대로다."""
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.normalize_project("t" + inner + "x")
+    assert str(exc.value) == "project must not contain whitespace, slash or NUL"
+
+
+@pytest.mark.parametrize("inner", ["\u200b", "\u00ad", "\u200d", "\ue000"])
+def test_project_still_accepts_format_and_private_use_characters(inner):
+    """D75 는 Cc 만이다. 폭 없는 문자(Cf)는 D68 이 남긴 그대로 받는다 — 넓히면 다른 결정이다."""
+    assert service.normalize_project("t" + inner + "x") == "t" + inner + "x"
+
+
+def test_a_control_character_project_is_422_on_every_http_route_that_takes_project(client):
+    """`normalize_project` 한 자리라서 라우트마다 같아야 한다 — 고치기 전에는 DB 까지 가서 500 이었다.
+    MCP 도구 여덟은 `tests/test_mcp.py` 가 같은 것을 잰다."""
+    bad = "t\x1bx"
+    responses = [
+        client.post("/v1/events", json=_event(project=bad)),
+        client.get("/v1/stats/events", params={"project": bad}),
+        client.get("/v1/status", params={"project": bad}),
+        client.post("/v1/search/events", json={"project": bad, "query": "q"}),
+        client.post("/v1/search/docs", json={"project": bad, "query": "q"}),
+        client.get("/v1/files", params={"project": bad, "path": "docs/plan.md"}),
+        client.post("/v1/docs/proposals", json={"project": bad, "path": "docs/plan.md", "body": "x"}),
+        client.post("/v1/ingest", json={"project": bad}),
+        client.get("/v1/events/1", params={"project": bad}),
+    ]
+    for r in responses:
+        assert (r.status_code, r.json()["error"]["message"]) == (
+            422,
+            "project must not contain control characters",
+        ), r.request.url
+
+
 # --- 공백뿐인 필수 텍스트 ---------------------------------------------------------
 
 
 @pytest.mark.parametrize("field", ["title", "summary"])
-@pytest.mark.parametrize("blank", ["   ", "　", "\t\n"])
+@pytest.mark.parametrize("blank", ["   ", "\u3000", "\t\n"])
 def test_blank_title_or_summary_counts_as_missing(field, blank):
     assert _rejected(**{field: blank}) == f"missing required field: {field}"
 

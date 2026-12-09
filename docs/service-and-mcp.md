@@ -241,7 +241,8 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 - `root_cause`·`resolution`은 2000자, `module`·`created_by`·`related_doc_path`는 200자까지다.
   넘으면 `VALIDATION` `<field> longer than N` (D68 — `get_event`가 행을 통째로 돌려주므로 D58과 같은 이유다)
 - `project`는 앞뒤 공백을 제거한 뒤 비어 있거나 64자 초과이거나 공백·슬래시·**역슬래시**·NUL을
-  포함하면 `VALIDATION`. 공백은 `str.isspace()` 전부다(전각 공백 포함, D68). 대소문자는 구분한다
+  포함하면 `VALIDATION`. 공백은 `str.isspace()` 전부다(전각 공백 포함, D68). 대소문자는 구분한다.
+  그 밖의 제어문자(유니코드 `Cc`)도 `VALIDATION` `project must not contain control characters` 다 (D75)
 - `source`를 생략하면 `agent`다
 - **멱등이 아니다 (D24).** 같은 요청을 두 번 보내면 행이 둘 생긴다. 재시도는 통계를 부풀린다
 
@@ -268,7 +269,9 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
   해시와 diff가 같은 텍스트를 본다. `body`도 같은 정규화를 거친다.
   `get_file`의 창이 원본 바이트인 것과 **일부러 다르다**
 - `body`가 현재 내용과 같으면 `diff`는 빈 문자열이고 `exists: true`다. 오류가 아니다 (D38)
+- `diff` 는 `git apply` 가 받는 꼴이고 경로는 `core.quotePath=false` 인 git 이 쓰는 대로 인용한다. 대상은 정규화한 텍스트다 (D41)
 - 행은 있는데 파일이 없거나 열 수 없으면 `exists: false`, `diff`는 `/dev/null`에서의 추가다.
+  단 `body` 도 비었으면 `diff` 는 빈 문자열이다 — 옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다 (D41)
   그 상태에서 `base_hash`를 보냈으면 `CONFLICT`다 (D41)
 - **새 문서 제안은 v1 비범위다** — 색인된 경로만 고칠 수 있다
 

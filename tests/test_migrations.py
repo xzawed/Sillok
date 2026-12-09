@@ -6,6 +6,7 @@ DB 가 없으면 skip 하되 이유를 남긴다 — 조용한 skip 은 "통과�
 
 from __future__ import annotations
 
+import os
 import re
 
 import psycopg
@@ -66,6 +67,51 @@ def test_bad_filename_is_not_skipped_silently(tmp_path):
     (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
     (tmp_path / "schema.sql").write_text("SELECT 1;", encoding="utf-8")
     with pytest.raises(ValueError, match="규약"):
+        migrations.discover(tmp_path)
+
+
+@pytest.mark.parametrize("stray", ["002_b.SQL", "002_b.psql", "002_b.sql.bak", "README.md", "002_b"])
+def test_a_file_with_another_suffix_is_not_skipped_silently(tmp_path, stray):
+    """감사 F064 — 접미사가 `.sql` 이 아니면 규약 검사에 닿기도 전에 건너뛰었다.
+
+    `002_b.SQL` 을 넣은 사람은 그것이 적용됐다고 믿는다. 러너는 성공을 보고하고 아무것도 하지 않았다.
+    """
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / stray).write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(ValueError, match="규약"):
+        migrations.discover(tmp_path)
+
+
+def test_hidden_files_and_directories_are_not_migrations(tmp_path):
+    """숨은 파일(`.DS_Store` 같은 운영체제 부산물)과 디렉터리는 마이그레이션 이름을 가질 수 없다 — 이름으로 뺀다."""
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / ".DS_Store").write_bytes(b"\x00")
+    (tmp_path / "002_dir.sql").mkdir()
+    assert [m.name for m in migrations.discover(tmp_path)] == ["001_ok.sql"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="윈도는 개행이 든 파일 이름을 못 만든다")
+def test_a_name_with_a_trailing_newline_is_not_a_migration(tmp_path):
+    """`$` 는 끝의 개행 하나 앞에서도 맞아 `002_b.sql<LF>` 가 2번으로 적용됐다 (2026-12-09 리뷰)."""
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "002_b.sql\n").write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(ValueError, match="규약"):
+        migrations.discover(tmp_path)
+
+
+def test_a_version_in_non_ascii_digits_is_not_a_migration(tmp_path):
+    """전각 숫자도 `\\d` 에는 숫자다 — 규약 밖 이름이 3번으로 적용됐다 (2026-12-09 리뷰)."""
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "\uff10\uff10\uff13_x.sql").write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(ValueError, match="규약"):
+        migrations.discover(tmp_path)
+
+
+def test_windows_byproducts_stop_the_runner(tmp_path):
+    """`desktop.ini`·`Thumbs.db` 는 점으로 시작하지 않는다 — 이름 목록으로 숨기지 않고 멈춘다 (docstring 이 그렇게 적는다)."""
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "desktop.ini").write_text("[x]", encoding="utf-8")
+    with pytest.raises(ValueError, match="desktop.ini"):
         migrations.discover(tmp_path)
 
 

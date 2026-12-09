@@ -377,6 +377,13 @@ def test_missing_file_is_absence_not_empty(ws):
     assert got["diff"].startswith("--- /dev/null\n+++ b/docs/one.md\n")
 
 
+def test_missing_file_and_an_empty_body_is_an_empty_diff(ws):
+    """`exists: false` 가 같아서 빈 diff(D38)와 가른다 — 옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다 (D41)."""
+    (ws / "docs" / "one.md").unlink()
+    got = propose(ws, "docs/one.md", "")
+    assert (got["exists"], got["diff"]) == (False, "")
+
+
 def test_missing_file_with_a_base_hash_is_a_conflict(ws):
     """사라진 것은 바뀐 것의 부분집합이다 (D41)."""
     (ws / "docs" / "one.md").unlink()
