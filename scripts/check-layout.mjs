@@ -318,32 +318,81 @@ const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 // 문단 안에서 새 블록을 여는 줄. 그 밖의 줄 — 들여 쓴 줄 · 1 이 아닌 번호 목록 · 7 꼴 태그 줄 — 은 문단을 잇는다
-// (하네스 124j·129j). 펜스와 HTML 1–6 꼴도 문단을 끊지만 scanBlocks 가 먼저 가른다.
+// (하네스 124j·129j). 펜스와 HTML 1–6 꼴도 문단을 끊지만 scanBlocks 가 따로 가른다.
 const interruptsParagraph = (l) =>
   ATX_LINE.test(l) || /^ {0,3}>/.test(l) || THEMATIC.test(l) ||
   /^ {0,3}[-*+][ \t]+\S/.test(l) || /^ {0,3}0*1[.)][ \t]+\S/.test(l)
-// 문단을 시작하는 줄 — 들여 쓴 코드 · 헤딩 · 인용 · 목록 · 수평선 · 표 줄이 아닌 글 줄. `<b>` 로 시작하는 줄도 글이다(129h).
+// 문단을 시작하는 줄 — 들여 쓴 코드 · 헤딩 · 인용 · 목록 · 수평선이 아닌 글 줄. `<b>` 로 시작하는 줄도(129h),
+// 표가 아닌 `|` 로 시작하는 줄도(129o) 글이다. 표는 scanBlocks 가 먼저 가른다.
 const startsParagraph = (l) =>
   l.trim() !== '' && !/^( {4}|\t)/.test(l) && !ATX_LINE.test(l) && !/^ {0,3}>/.test(l) &&
-  !LIST_ITEM.test(l) && !THEMATIC.test(l) && !/^ {0,3}\|/.test(l)
-// 돌려주는 값: fence[i](펜스 줄·펜스 안) · html[i](HTML 블록 꼴 1–7, 아니면 0) · para[i](문단 글 줄) · unclosed
+  !LIST_ITEM.test(l) && !THEMATIC.test(l)
+// 목록 항목 머리 — 들여쓰기 · 표지 · 표지 뒤 공백(1–4) · 내용. 내용이 시작하는 칸이 그 항목의 들여쓰기 폭이다.
+const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
+// GFM 표의 구분 줄 (`|` 가 든 것만 — `---` 하나는 수평선·setext 밑줄이다).
+const TABLE_DELIM = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
+// 컨테이너 — `{ kind: 'list', offset }` 이면 그만큼 들여 쓴 줄이, `{ kind: 'quote' }` 이면 `>` 로 시작한 줄이 그 안이다.
+const fitsIn = (c, l) => !c || (c.kind === 'list' ? indentOf(l) >= c.offset : /^ {0,3}>/.test(l))
+const bodyIn = (c, l) =>
+  !c ? l : c.kind === 'list' ? l.replace(new RegExp(`^ {0,${c.offset}}`), '') : l.replace(/^ {0,3}> ?/, '')
+// HTML 블록 시작. 문단 안이면 7 꼴은 시작이 아니다.
+const htmlStart = (l, inParagraph) => {
+  const t = HTML_BLOCK.findIndex(([re]) => re.test(l))
+  if (t >= 0) return { type: t + 1, end: HTML_BLOCK[t][1] }
+  return !inParagraph && HTML_TYPE7.test(l) ? { type: 7, end: null } : null
+}
+// 컨테이너 밖 줄이 새 블록인가 — 아니면 컨테이너 안 문단을 게으르게 잇는다.
+const isBlockStart = (l) =>
+  ATX_LINE.test(l) || /^ {0,3}>/.test(l) || THEMATIC.test(l) || LIST_HEAD.test(l) ||
+  fenceStep(null, l).mark || Boolean(htmlStart(l, false))
+// 돌려주는 값 (줄마다): fence(펜스 줄·펜스 안) · html(HTML 블록 꼴 1–7, 아니면 0) · para(문단 글 줄) ·
+// setext(setext 밑줄이면 그 문단 첫 줄 번호 + 1, 아니면 0) · listCtx(목록 맥락 안인가) · 그리고 unclosed.
+// **컨테이너는 한 겹까지 본다** (2026-12-09 3차 리뷰). 목록 항목·인용에서 시작한 문단과 HTML 블록은 그 컨테이너에
+// 맞는 줄로만 이어진다 — 맞지 않는 줄이 오면 HTML 블록은 닫히고, 문단은 글 줄이면 게으르게 잇고 새 블록이면 끊긴다.
+// 그래서 목록 문단 뒤 0열의 태그 줄은 HTML 블록을 연다(129n). 두 겹 이상은 headingsOf 가 모르는 꼴로 센다(129p).
 function scanBlocks(lines, start = 0) {
   const n = lines.length
   const fence = new Array(n).fill(false)
   const html = new Array(n).fill(0)
   const para = new Array(n).fill(false)
+  const setext = new Array(n).fill(0)
+  const listCtx = new Array(n).fill(false)
   let f = null
   let h = null
   let inPara = false
+  let pc = null
+  let paraStart = -1
+  let table = false
+  let list = false
+  const openHtml = (i, hs, c, body) => {
+    html[i] = hs.type
+    if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
+  }
+  const startPara = (i, c) => {
+    para[i] = true
+    inPara = true
+    pc = c
+    paraStart = i
+  }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
+    const blank = line.trim() === ''
+    listCtx[i] = list
     if (h) {
-      html[i] = h.type
-      if (h.end ? h.end.test(line) : line.trim() === '') h = null
-      continue
+      if (h.c && !blank && !fitsIn(h.c, line)) {
+        h = null   // 컨테이너가 닫히면 그 안의 HTML 블록도 닫힌다 — 이 줄은 아래에서 새로 가른다
+      } else {
+        html[i] = h.type
+        const body = bodyIn(h.c, line)
+        if (h.end ? h.end.test(body) : body.trim() === '') h = null
+        continue
+      }
     }
-    if (f === null && line.trim() === '') {
+    if (f === null && blank) {
       inPara = false
+      pc = null
+      table = false
       continue
     }
     const step = fenceStep(f, line)
@@ -351,29 +400,75 @@ function scanBlocks(lines, start = 0) {
       fence[i] = true
       f = step.fence
       inPara = false
+      pc = null
+      table = false
       continue
     }
-    const t = HTML_BLOCK.findIndex(([re]) => re.test(line))
-    if (t >= 0 || (!inPara && HTML_TYPE7.test(line))) {
-      const type = t >= 0 ? t + 1 : 7
-      const end = t >= 0 ? HTML_BLOCK[t][1] : null
-      html[i] = type
-      if (!end || !end.test(line)) h = { type, end }
-      inPara = false
+    if (inPara && fitsIn(pc, line)) {
+      const body = bodyIn(pc, line)
+      if (UNDERLINE.test(body)) {
+        setext[i] = paraStart + 1   // setext 밑줄 — 위 문단이 헤딩이 된다 (headingsOf)
+        inPara = false
+        pc = null
+        continue
+      }
+      const hs = htmlStart(body, true)
+      if (hs) {
+        openHtml(i, hs, pc, body)
+        inPara = false
+        pc = null
+        continue
+      }
+      if (!interruptsParagraph(body)) {
+        para[i] = true
+        continue
+      }
+    } else if (inPara && !isBlockStart(line)) {
+      para[i] = true   // 게으른 이음 줄
       continue
     }
-    if (inPara && UNDERLINE.test(line)) {
-      inPara = false   // setext 밑줄 — 위 문단이 헤딩이 된다 (headingsOf)
+    inPara = false
+    pc = null
+    if (table && !isBlockStart(line)) continue   // 표의 행
+    table = false
+    if (line.includes('|') && i + 1 < n) {
+      const next = lines[i + 1].replace(/\r$/, '')
+      if (next.includes('|') && TABLE_DELIM.test(next)) {
+        table = true   // 표의 머리 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
+        continue
+      }
+    }
+    const hs = htmlStart(line, false)
+    if (hs) {
+      if (indentOf(line) === 0) list = false
+      openHtml(i, hs, null, line)
       continue
     }
-    if (inPara && !interruptsParagraph(line)) {
-      para[i] = true
+    const li = LIST_HEAD.exec(line)
+    if (li) {
+      list = true
+      listCtx[i] = true
+      const content = li[4] ?? ''
+      if (content.trim() === '') continue
+      const c = { kind: 'list', offset: li[1].length + li[2].length + li[3].replace(/\t/g, '    ').length }
+      const inner = htmlStart(content, false)
+      if (inner) openHtml(i, inner, c, content)
+      else if (startsParagraph(content)) startPara(i, c)
       continue
     }
-    inPara = startsParagraph(line)
-    para[i] = inPara
+    if (indentOf(line) === 0) list = false
+    listCtx[i] = list
+    const q = /^ {0,3}> ?(.*)$/.exec(line)
+    if (q) {
+      const c = { kind: 'quote' }
+      const inner = htmlStart(q[1], false)
+      if (inner) openHtml(i, inner, c, q[1])
+      else if (startsParagraph(q[1])) startPara(i, c)
+      continue
+    }
+    if (startsParagraph(line)) startPara(i, null)
   }
-  return { fence, html, para, unclosed: f !== null }
+  return { fence, html, para, setext, listCtx, unclosed: f !== null }
 }
 // 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
 const fencedLines = (lines) => scanBlocks(lines).fence
@@ -382,18 +477,10 @@ const CONTAINED_HEADING = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)+#{1,6}
 // 날 HTML 헤딩 태그. GitHub 은 이것에도 앵커를 만든다 (하네스 124i). 이스케이프한 `\<` 는 글자이고
 // HTML 주석(2 꼴) 안은 렌더되지 않는다 (하네스 129l).
 const RAW_HEADING_TAG = /<h[1-6](?:[\s>/]|$)/i
-// 목록·인용 표지 뒤나 깊이 들여 쓴 자리 — 그 뒤에서 HTML 블록이 열리면 GitHub 은 그 컨테이너 안의 `##` 를 숨긴다.
-// 컨테이너를 모델링하지 않으므로 그런 줄은 모르는 꼴로 센다 (하네스 129d·129e).
-const CONTAINER_PREFIX = /^(?:(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+|(?: {4,}|\t)[ \t]*)/
-const opensHtmlBlock = (rest) => HTML_BLOCK.some(([re]) => re.test(rest)) || HTML_TYPE7.test(rest)
-// 목록·인용 안의 setext — 목록 항목의 글 자리만큼 들여 쓴 밑줄, 또는 `>` 를 단 밑줄 (하네스 129f·129g).
-function containedSetext(prev, line) {
-  if (/^ {0,3}>[ \t]?.*\S/.test(prev) && !/^ {0,3}>[ \t]*(?:=+|-+)?[ \t]*$/.test(prev) &&
-      /^ {0,3}>[ \t]?[ \t]*(?:=+|-+)[ \t]*$/.test(line)) return true
-  const item = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4})\S/.exec(prev)
-  const under = /^( +)(?:=+|-+)[ \t]*$/.exec(line)
-  return Boolean(item && under) && under[1].length >= item[1].length + item[2].length + item[3].length
-}
+// scanBlocks 가 보지 않는 자리 — 두 겹 이상의 컨테이너 표지 뒤, 또는 목록 맥락에서 깊이(4칸 이상) 들여 쓴 줄.
+// 거기서 HTML 블록이 열리면 GitHub 은 그 컨테이너 안의 `##` 를 숨긴다. 모르는 꼴로 센다 (하네스 129p).
+const NESTED_PREFIX = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+/
+const opensHtmlBlock = (rest) => Boolean(htmlStart(rest, false))
 
 // 펜스 밖 줄만 남기고 코드 스팬을 지운 산문. 스팬은 codeSpans 로 가른다 — 백틱 하나짜리 정규식은 이스케이프한
 // 백틱 사이와 백틱 여럿으로 연 스팬 사이의 산문까지 지웠다 (2026-12-09 재리뷰, 하네스 01b·23h).
@@ -1414,7 +1501,7 @@ function headingsOf(p) {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''))
   const fm = text.match(FRONT_MATTER)
   const start = fm ? fm[0].split('\n').length : 0
-  const { fence, html, para } = scanBlocks(lines, start)
+  const { fence, html, setext, listCtx } = scanBlocks(lines, start)
   const list = []
   const unknown = []
   const used = new Set()
@@ -1424,8 +1511,11 @@ function headingsOf(p) {
     const line = lines[i]
     if (html[i] !== 2 && RAW_HEADING_TAG.test(outsideSpans(line).split('\\<').join(''))) unknown.push(line.trim())
     if (html[i]) continue
-    const container = CONTAINER_PREFIX.exec(line)
-    if (container && container[0] && opensHtmlBlock(line.slice(container[0].length))) {
+    const nested = NESTED_PREFIX.exec(line)
+    if (
+      (nested && opensHtmlBlock(line.slice(nested[0].length))) ||
+      (listCtx[i] && /^(?: {4,}|\t)/.test(line) && opensHtmlBlock(line.trimStart()))
+    ) {
       unknown.push(line.trim())
       continue
     }
@@ -1445,13 +1535,9 @@ function headingsOf(p) {
       list.push({ level: h[1].length, raw, line: i + 1, anchor })
     } else if (CONTAINED_HEADING.test(line)) {
       unknown.push(line.trim())
-    } else if (UNDERLINE.test(line) && i > start && para[i - 1]) {
-      // setext 헤딩 — 밑줄 위의 문단 전체가 제목이다 (문단 판정은 scanBlocks).
-      let top = i - 1
-      while (top - 1 >= start && para[top - 1]) top--
-      unknown.push(lines.slice(top, i).map((l) => l.trim()).join(' '))
-    } else if (i > start && containedSetext(lines[i - 1], line)) {
-      unknown.push(lines[i - 1].trim())
+    } else if (setext[i]) {
+      // setext 헤딩 — 밑줄 위의 문단 전체가 제목이다 (문단·컨테이너 판정은 scanBlocks).
+      unknown.push(lines.slice(setext[i] - 1, i).map((l) => l.trim()).join(' '))
     }
   }
   const found = { list, unknown, anchors: used }
@@ -1515,12 +1601,15 @@ const DECISION_HEAD = (d) => new RegExp(`^D${d}(?![\\d\\u2013\\u2014-])`)
 const NUMBER_HEAD = (n) => new RegExp(`^${n}\\.(?:\\s|$)`)
 // 그 절에 맞는 헤딩들. 이름으로 가리킨 절은 **하나에만** 맞아야 한다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로
 // 여럿이라, 하나라도 맞으면 통과시키던 판은 번호의 모호함(하네스 139)을 이름으로 다시 들였다 (2026-12-09 재리뷰, 139b).
+// 이름은 **가장 길게** 맞는 헤딩만 남긴다 — `## 문서` 가 `### 문서 검색` 의 앞머리여도 `§문서 검색` 은 뒤엣것이다(139c).
+const longest = (hits) => hits.filter((h) => h.raw.length === Math.max(...hits.map((x) => x.raw.length)))
 const sectionMatches = (heads, op) =>
   op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.raw))
     : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.raw))
-      : heads.filter((h) => h.raw && op.rest.startsWith(h.raw))
-// § 와, GitHub 이 § 로 렌더하는 엔티티 (하네스 138b).
-const SECTION_MARK = /§|&(?:sect|#167|#x[aA]7);/g
+      : longest(heads.filter((h) => h.raw && op.rest.startsWith(h.raw)))
+// § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
+// 역슬래시로 이스케이프한 엔티티는 글자다 (138d).
+const SECTION_MARK = /§|&(?:sect|#0*167|#[xX]0*[aA]7);/g
 const subtreeOf = (list, i) => {
   const out = []
   for (let j = i + 1; j < list.length && list[j].level > list[i].level; j++) out.push(list[j])
@@ -1537,6 +1626,7 @@ for (const p of md) {
     const spans = codeSpans(line)
     let prev = null
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
+      if (mark !== '§' && line[at - 1] === '\\') continue
       if (spans.some(([a, b]) => at > a && at < b)) continue
       const where = `${p}:${i + 1}`
       const left = line.slice(0, at)
