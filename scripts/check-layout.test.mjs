@@ -152,6 +152,13 @@ const CASES = [
     mutate: append('docs/spec.md', '\n이 PR은 세 층 구조를 확정했다.\n'),
   },
   {
+    // stripCode 가 코드 스팬을 백틱 하나짜리 정규식으로 지우던 때는 이스케이프한 백틱 사이도 스팬으로 지웠다 (2026-12-09 재리뷰).
+    id: '01b 이스케이프한 백틱 사이의 지시어도 잡는다',
+    expect: 'fail',
+    mentions: ['지시어', '이 PR'],
+    mutate: append('docs/spec.md', NL + BS + '`이 PR' + BS + '` 로 고쳤다.' + NL),
+  },
+  {
     id: '02 조사 변형 "이 변경은"',
     expect: 'fail',
     mentions: ['지시어', '이 변경'],
@@ -419,6 +426,13 @@ const CASES = [
     id: '23 백틱 안 수치는 이력이므로 잡지 않는다',
     expect: 'pass',
     mutate: append('docs/spec.md', '\n당시 수치는 `42 passed, 7 skipped` 였다.\n'),
+  },
+  {
+    // 백틱 둘로 연 스팬(`` ` ``)을 백틱 하나짜리 정규식으로 지우면 스팬 사이의 산문까지 지워졌다 (2026-12-09 재리뷰).
+    id: '23h 백틱 여럿으로 연 스팬 사이의 산문 수치도 잡는다',
+    expect: 'fail',
+    mentions: ['테스트 수치'],
+    mutate: append('docs/spec.md', NL + '`` ` `` 검사 결과는 42 passed 였다 `x`.' + NL),
   },
   {
     id: '23b 산문 속 "N skipped" (passed 없이)',
@@ -1775,6 +1789,58 @@ const CASES = [
     mentions: ['docs/spec.md : 끊긴 조각 #블록-절'],
     mutate: append('docs/spec.md', NL + '<div>' + NL + '## 블록 절' + NL + '</div>' + NL + NL + '[a](#블록-절)' + NL),
   },
+  // 129d–129m 은 2026-12-09 재리뷰가 찾았다 — GitHub 렌더로 확인했다.
+  // 목록 안의 HTML 블록은 그 안의 `##` 를 숨긴다. 목록을 모델링하지 않으므로 모르는 꼴로 운다.
+  ...[
+    ['129d', '- <div>', '- <div>' + NL + '  ## 목록 블록 절' + NL + '  </div>'],
+    ['129e', '1. <details>', '1. <details>' + NL + '   ## 번호 목록 블록 절' + NL + '   </details>'],
+    // 목록·인용 안의 setext 도 헤딩이다.
+    ['129f', '- 목중복', '- 목중복' + NL + '  ---'],
+    ['129g', '> 인용 제목', '> 인용 제목' + NL + '> ---'],
+    // `<b>` 로 시작하는 줄은 HTML 블록이 아니라 문단이다 — 그 아래 밑줄은 setext 다.
+    ['129h', '<b>굵은</b> 제목', '<b>굵은</b> 제목' + NL + '---'],
+  ].map(([id, shown, block]) => ({
+    id: `${id} 앵커를 계산할 줄 모르는 꼴("${shown}")이 든 파일의 조각은 운다`,
+    expect: 'fail',
+    mentions: [`docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "${shown}" 은 앵커를 계산할 줄 모르는 꼴이다`],
+    mutate: append('docs/spec.md', NL + block + NL + NL + '[a](#세-층)' + NL),
+  })),
+  {
+    // GitHub(cmark-gfm)의 블록 태그 목록에는 `source` 가 있다 — 문단을 끊고 HTML 블록을 연다.
+    id: '129i source 태그 블록 안의 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #소스-절'],
+    mutate: append('docs/spec.md', NL + '문단' + NL + '<source src="a">' + NL + '## 소스 절' + NL + NL + '[a](#소스-절)' + NL),
+  },
+  {
+    // 대조군. 7 꼴 태그 줄(`<search>`·`<span>`)은 문단을 끊지 못한다 — 문단이 들여 쓴 줄로 이어졌어도,
+    // `<b>` 로 시작했어도 그렇다. 그 뒤 `##` 는 헤딩이다. `- 항목` 아래 `---` 는 수평선이다.
+    id: '129j 문단 안의 태그 줄과 목록 뒤 수평선은 헤딩을 숨기지 않는다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '문단' + NL + '<search>' + NL + '## 검색 절' + NL + NL +
+        '문단' + NL + '    이음 줄' + NL + '<span>' + NL + '## 스팬 절' + NL + NL +
+        '<b>굵게</b> 시작 문장' + NL + '<span>' + NL + '## 헤딩가' + NL + NL +
+        '- 항목' + NL + '---' + NL + NL +
+        '[a](#검색-절) [b](#스팬-절) [c](#헤딩가)' + NL
+    ),
+  },
+  {
+    // 대조군. HTML 블록 안의 펜스 줄은 펜스가 아니다 — 빈 줄에서 블록이 끝나면 그 뒤 `##` 는 헤딩이다.
+    id: '129k HTML 블록 안의 펜스 줄은 펜스를 열지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + F3 + NL + NL + '## 펜스 뒤 절' + NL + NL + '[a](#펜스-뒤-절)' + NL),
+  },
+  {
+    // 대조군. 이스케이프한 `\<h2>` 는 글자이고, 주석 안의 `<h2>` 는 렌더되지 않는다 — 날 헤딩 태그가 아니다.
+    id: '129l 글자인 <h2> 와 주석 안의 <h2> 는 모르는 꼴이 아니다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '예시 ' + BS + '<h2> 는 글자다.' + NL + NL + '<!--' + NL + '<h2>주석</h2>' + NL + '-->' + NL + NL + '[a](#세-층)' + NL
+    ),
+  },
   {
     // 129b 의 대조군. HTML 블록은 빈 줄에서 끝난다 — 그 뒤의 `##` 는 헤딩이다 (README 의 <details> 가 이 꼴이다).
     id: '129c 빈 줄로 끝난 HTML 블록 뒤의 헤딩은 헤딩이다',
@@ -1888,6 +1954,25 @@ const CASES = [
       ),
   },
   {
+    // 137b 의 대조군. 결정 머리말 아래 줄의 `아래 §N` 은 **그 결정 자신의** 하위 절에서 찾는다 — D30 에는 6절이 있다.
+    id: '137c 결정 머리말 아래의 아래 §N 은 자기 하위 절에 맞는다',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(
+          '## D30 — ingest 의 결정론(확장자 · 해시 · `commit_sha` · 삭제 · 청크) (2026-09-01 확정)',
+          '## D30 — ingest 의 결정론(확장자 · 해시 · `commit_sha` · 삭제 · 청크) (2026-09-01 확정)' + NL + NL + '자세한 것은 아래 §6 을 본다.'
+        )
+      ),
+  },
+  {
+    // `&sect;` 도 § 로 렌더된다 (GitHub 렌더로 확인).
+    id: '138b 엔티티로 쓴 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '&sect;7 을 본다.' + NL),
+  },
+  {
     // 역슬래시로 이스케이프한 백틱은 코드 스팬을 열지 않는다 — 그 사이의 § 는 산문이다.
     id: '138 이스케이프한 백틱 사이의 맨 § 도 운다',
     expect: 'fail',
@@ -1901,6 +1986,27 @@ const CASES = [
     expect: 'fail',
     mentions: ['§9 — adr/0001-v1-stack-decisions.md 에 그런 절이 없다'],
     mutate: append('docs/spec.md', NL + '[ADR](../adr/0001-v1-stack-decisions.md) §9 를 본다.' + NL),
+  },
+  {
+    // 139 와 같은 까닭이 이름에도 있다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로 여럿이다 (2026-12-09 재리뷰).
+    id: '139b 파일로 밝힌 절 이름이 여러 절에 맞으면 운다',
+    expect: 'fail',
+    mentions: ['adr/0001-v1-stack-decisions.md 에 그 이름으로 시작하는 절이 여럿이다'],
+    mutate: append('docs/spec.md', NL + '[ADR](../adr/0001-v1-stack-decisions.md) §조용히 틀리는 자리 를 본다.' + NL),
+  },
+  {
+    // 백틱 펜스의 정보 문자열에는 백틱이 없다 — "```a`b" 는 펜스가 아니라 글이다 (GitHub 렌더로 확인).
+    id: '140c 정보 문자열에 백틱이 든 줄은 펜스를 열지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + F3 + 'a`b' + NL + '맨 §7 을 본다.' + NL),
+  },
+  {
+    // HTML 블록 안의 펜스 줄은 펜스가 아니다 — 블록이 빈 줄에서 끝나면 그 뒤는 산문이다.
+    id: '140d HTML 블록 안의 펜스 줄 뒤 산문의 맨 § 도 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §7'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + F3 + NL + NL + '맨 §7 을 본다.' + NL),
   },
   {
     // 닫는 펜스는 뒤가 비어야 한다 — `${F3} 끝` 은 펜스 안의 글이다. 그것을 닫는 줄로 보면 그 뒤 산문이 펜스로 숨는다.
