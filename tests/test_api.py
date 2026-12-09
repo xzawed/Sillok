@@ -100,13 +100,13 @@ def _where() -> str:
 # 업무 라우트마다 — 그 라우트가 부르는 Service 함수, 메서드, 핸들러 본문까지 닿는 최소 요청.
 _DISPATCH = [
     ("/v1/events", "save_event", "post", {"json": {}}),
-    ("/v1/stats/events", "event_stats", "get", {"params": {"project": "t"}}),
-    ("/v1/status", "kb_status", "get", {"params": {"project": "t"}}),
+    ("/v1/stats/events", "event_stats", "get", {"params": {"project": "t_dispatch"}}),
+    ("/v1/status", "kb_status", "get", {"params": {"project": "t_dispatch"}}),
     ("/v1/search/docs", "search_docs", "post", {"json": {}}),
     ("/v1/search/events", "search_events", "post", {"json": {}}),
     ("/v1/ingest", "ingest", "post", {"json": {}}),
-    ("/v1/events/{event_id}", "get_event", "get", {"url": "/v1/events/1", "params": {"project": "t"}}),
-    ("/v1/files", "get_file", "get", {"params": {"project": "t", "path": "docs/a.md"}}),
+    ("/v1/events/{event_id}", "get_event", "get", {"url": "/v1/events/1", "params": {"project": "t_dispatch"}}),
+    ("/v1/files", "get_file", "get", {"params": {"project": "t_dispatch", "path": "docs/a.md"}}),
     ("/v1/docs/proposals", "save_doc", "post", {"json": {}}),
 ]
 
