@@ -1514,6 +1514,106 @@ const CASES = [
     mentions: ['.gitattributes : 머지 후 의미를 잃는 지시어 "이 PR"'],
     mutate: append('.gitattributes', '# 이 PR 이 LF 를 고정한다' + NL),
   },
+
+  // 검사 22. README 두 판의 결정 트리 그림 ↔ SKILL 결정 트리 (2026-12-09). 둘 다 코드 펜스 안이라 검사 11 이 못 본다.
+  {
+    id: '111 한국어 그림의 질문이 SKILL 과 글자로 갈라지면 운다',
+    expect: 'fail',
+    mentions: ['README.ko.md : 결정 트리 그림의 1번 질문', '정본은 SKILL'],
+    mutate: (dir) => edit(dir, 'README.ko.md', (t) => t.replace('1 · 이 글이 없으면 내일', '1 · 이 글이 없어도 내일')),
+  },
+  {
+    // 원본만 옛 오기로 돌아가도 운다 — 사본이 맞으면 둘이 갈라진다. 검사 20(해시)도 함께 울지만 mentions 가 22 를 가린다.
+    id: '111b SKILL 원본이 옛 오기로 돌아가도 운다',
+    expect: 'fail',
+    mentions: ['README.ko.md : 결정 트리 그림의 1번 질문'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace('1. 이 글이 없으면 내일', '1. 이 글이 없어도 내일')),
+  },
+  {
+    // 대조군. 줄바꿈 자리와 꼴(`<BR/>`·`<br>`)만 바뀐 그림은 같은 질문이다 — 대소문자를 가리지 않고 지운다.
+    // 기본 트리는 `<br/>` 만 쓰므로 이 케이스가 없으면 `/i` 를 빼도 초록이다 (리뷰 NIT).
+    id: '111c 그림의 줄바꿈 자리·꼴만 바뀌면 물지 않는다',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'README.ko.md', (t) =>
+        t.replace('날짜·시도·성공실패가<br/>본문의 핵심인가?', '날짜·시도·<BR/>성공실패가 본문의<br>핵심인가?')
+      ),
+  },
+  {
+    // 대조 범위는 그림의 펜스다. 파일 전체를 보던 판은 펜스 밖 주석의 옳은 라벨이 갈라진 그림을 가렸다 (리뷰 실측).
+    id: '114 펜스 밖에 옳은 라벨이 있어도 갈라진 그림은 운다',
+    expect: 'fail',
+    mentions: ['README.ko.md : 결정 트리 그림의 1번 질문'],
+    mutate: (dir) =>
+      edit(
+        dir,
+        'README.ko.md',
+        (t) =>
+          t.replace('1 · 이 글이 없으면 내일', '1 · 이 글이 없어도 내일') +
+          NL + '<!-- q1{{"1 · 이 글이 없으면 내일<br/>구현·운영 방법이 달라지는가?"}} -->' + NL
+      ),
+  },
+  {
+    id: '115 결정 트리 그림이 둘이면 운다',
+    expect: 'fail',
+    mentions: ['README.ko.md : 결정 트리 그림(번호 붙은 육각형 q1 을 품은 mermaid 펜스)이 2개다'],
+    mutate: append(
+      'README.ko.md',
+      NL + '```mermaid' + NL + 'flowchart TD' + NL + '  q1{{"1 · 색인을 다시 돌리는가?"}}' + NL + '```' + NL
+    ),
+  },
+  {
+    // 115 의 대조군. 번호 붙은 육각형이 아닌 다른 그림의 `q1` 은 결정 트리가 아니다.
+    // 두 판에 같이 더해야 검사 16(두 README 구조)이 울지 않는다.
+    id: '115b 다른 그림이 q1 노드를 써도 물지 않는다',
+    expect: 'pass',
+    mutate: (dir) => {
+      const fig = NL + '```mermaid' + NL + 'flowchart TD' + NL + '  q1["색인"] --> q2["끝"]' + NL + '```' + NL
+      append('README.ko.md', fig)(dir)
+      append('README.md', fig)(dir)
+    },
+  },
+  {
+    // 육각형 라벨만 세면 다른 모양으로 그린 질문이 빠진다 (리뷰 실측) — 펜스 안의 `qN` 노드를 다 센다.
+    id: '116 그림에만 있는 질문 노드가 생기면 운다',
+    expect: 'fail',
+    mentions: ['README.ko.md : 결정 트리 그림의 질문 번호 [1,2,3,4,5] (노드 [1,2,3,4,5,6])'],
+    mutate: (dir) =>
+      edit(dir, 'README.ko.md', (t) =>
+        t.replace('  q5 -- 예 --> promote', '  q5 -- 아니오 --> q6{"6 · 이 글은 비밀인가?"}' + NL + '  q5 -- 예 --> promote')
+      ),
+  },
+  {
+    id: '117 같은 질문 노드에 라벨이 둘이면 운다',
+    expect: 'fail',
+    mentions: ['README.ko.md : 결정 트리 그림의 q1 라벨이 둘이다'],
+    mutate: (dir) =>
+      edit(dir, 'README.ko.md', (t) => t.replace('  q1 -- 예 --> git', '  q1{{"1 · 다른 질문"}} -- 예 --> git')),
+  },
+  {
+    // 원본 쪽도 모르는 꼴에서 멈춘다. `5)` 로 적은 질문을 조용히 빼면 그림과 번호가 같아 보일 수 있다.
+    id: '118 SKILL 결정 트리에 모르는 꼴의 줄이 있으면 운다',
+    expect: 'fail',
+    mentions: ['결정 트리에 모르는 꼴의 줄 "5) 같은 project'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace('5. 같은 project', '5) 같은 project')),
+  },
+  {
+    // 영문 그림은 번역이라 글자로 대조하지 않는다 — 질문 번호만 본다.
+    id: '112 영문 그림에서 질문 하나가 빠지면 운다',
+    expect: 'fail',
+    mentions: ['README.md : 결정 트리 그림의 질문 번호 [1,2,3,4]'],
+    mutate: (dir) => edit(dir, 'README.md', (t) => t.replace('q5{{"5 · ', 'q5{{"')),
+  },
+  {
+    // 모르는 꼴에서 멈춘다. 원본의 절을 못 찾으면 대조할 것이 없다 — 그것을 통과로 세지 않는다.
+    id: '113 SKILL 결정 트리를 찾지 못하면 운다',
+    expect: 'fail',
+    mentions: ['번호 붙은 질문을 찾지 못했다'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace('## 결정 트리', '## 판단 트리')),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -1613,6 +1713,16 @@ const META = [
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',
     disable: (s) => s.replace('if (digest !== stamped[1]) {', 'if (false) {'),
     inject: append('docs/skills/sillok-storage/SKILL.md', NL + '본문에 한 줄 더한다.' + NL),
+  },
+  {
+    id: 'M26 검사 22(결정 트리 글자)를 끄면 갈라진 한국어 질문이 통과한다',
+    disable: (s) => s.replace('    if (!literal) continue', '    continue'),
+    inject: (dir) => edit(dir, 'README.ko.md', (t) => t.replace('1 · 이 글이 없으면 내일', '1 · 이 글이 없어도 내일')),
+  },
+  {
+    id: 'M27 검사 22(질문 번호)를 끄면 빠진 영문 질문이 통과한다',
+    disable: (s) => s.replace('if (byNumber(drawn.keys()) !== want || byNumber(ids) !== want) {', 'if (false) {'),
+    inject: (dir) => edit(dir, 'README.md', (t) => t.replace('q5{{"5 · ', 'q5{{"')),
   },
 
   // **34·35·36·42 에는 메타가 없다.** 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다 —

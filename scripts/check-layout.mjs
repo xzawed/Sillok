@@ -618,6 +618,8 @@ const RETIRED = [
   // 2026-12-09: SKILL 결정 트리 1번 질문의 `없어도` 를 `없으면` 으로 고쳤다. **옛 문장은 등록하지 않는다** —
   // 결정 트리는 SKILL 의 `text` 코드 펜스 안이고 README 두 판의 그림도 mermaid 펜스 안이라 아래 루프가 보지 않는다.
   // 등록하고 펜스 안을 되돌린 사본은 검사 20(해시)만 울었다(사본 실측). 바늘은 산문과 .md 밖 파일에서만 물어 그 자리를 지키지 못한다.
+  // 원본과 한국어 그림 사이는 검사 22 가 지킨다 — 둘 중 하나만 옛 문장으로 돌아가도 갈라진다.
+  // 영문 그림은 번역이라 검사 22 도 질문 번호만 본다 — 영문의 같은 뜻 오기는 리뷰가 본다.
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로
@@ -1139,6 +1141,66 @@ if (existsSync(join(ROOT, adrPath))) {
               `마지막은 D${next - 1} 다`
           )
         }
+      }
+    }
+  }
+}
+
+// 22. README 두 판의 결정 트리 그림이 SKILL 의 질문을 옮기는가.
+//     정본은 SKILL 의 결정 트리(`text` 펜스)이고 그림은 사본이다. 둘 다 코드 펜스 안이라 검사 11(폐기 문구)이
+//     보지 못한다 — PR #86 2판(`6002c8d`)의 한국어 그림이 원본의 오기 `없어도` 를 그대로 옮겼고, 원본은 PR #87 이 고쳤다.
+//     **대조 범위는 번호 붙은 육각형(`q1{{"1 · `)을 품은 mermaid 펜스 하나다.** 파일 전체를 보면 펜스 밖 주석이나
+//     다른 그림의 같은 번호가 섞여 갈라진 그림을 가렸다(리뷰 실측). 그런 펜스가 하나가 아니면 실패다.
+//     한국어 그림은 질문을 **글자로** 대조한다. `<br/>` 와 공백은 지운다 — 그림의 줄바꿈은 자유고 낱말은 아니다.
+//     영문 그림은 번역이라 글자로 대조할 수 없어 **질문 번호**만 본다. 두 판 모두 펜스 안의 `qN` 노드를 다 센다.
+//     **분기와 결과 노드는 보지 않는다.** 그림의 결과는 SKILL 을 줄여 옮긴 것이라 글자로 대조할 수 없다 —
+//     `예`·`아니오` 를 뒤집거나 결과 문구를 바꾼 그림은 여기서 걸리지 않는다.
+//     모르는 꼴에서 멈춘다 — 원본에서 질문을 못 찾거나, 질문(`N. `)도 들여 쓴 분기도 아닌 줄이 있으면 실패다.
+if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(ROOT, p)))) {
+  const skillText = readFileSync(join(ROOT, skillPath), 'utf8').replace(/\r\n/g, '\n')
+  const tree = /^## 결정 트리[ \t]*\n+```text\n([\s\S]*?)\n```/m.exec(skillText)
+  const asked = new Map()
+  for (const line of (tree ? tree[1] : '').split('\n')) {
+    const m = /^(\d+)\. (.+)$/.exec(line)
+    if (m) asked.set(m[1], m[2])
+    else if (line.trim() && !/^\s/.test(line)) {
+      fail(`${skillPath} : 결정 트리에 모르는 꼴의 줄 "${line}" — 질문은 \`N. \` 으로 쓰고 분기는 들여 쓴다`)
+    }
+  }
+  if (asked.size === 0) {
+    fail(`${skillPath} : "## 결정 트리" 의 text 펜스에서 번호 붙은 질문을 찾지 못했다 — 그림과 대조할 원본이 없다`)
+  }
+  const squash = (s) => s.replace(/<br\s*\/?>/gi, '').replace(/\s+/g, '')
+  const byNumber = (keys) => [...keys].sort((a, b) => a - b).join(',')
+  for (const [p, literal] of [['README.ko.md', true], ['README.md', false]]) {
+    const text = readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n')
+    const figures = [...text.matchAll(/^```mermaid\n([\s\S]*?)\n```/gm)]
+      .map((m) => m[1])
+      .filter((f) => f.includes('q1{{"1 · '))
+    if (figures.length !== 1) {
+      fail(`${p} : 결정 트리 그림(번호 붙은 육각형 q1 을 품은 mermaid 펜스)이 ${figures.length}개다 — 하나여야 대조할 수 있다`)
+      continue
+    }
+    const ids = new Set([...figures[0].matchAll(/\bq(\d+)\b/g)].map((m) => m[1]))
+    const drawn = new Map()
+    for (const [, n, label] of figures[0].matchAll(/\bq(\d+)\{\{"\1 · ([^"]+)"\}\}/g)) {
+      if (drawn.has(n) && drawn.get(n) !== label) {
+        fail(`${p} : 결정 트리 그림의 q${n} 라벨이 둘이다 — "${drawn.get(n)}" · "${label}"`)
+      }
+      drawn.set(n, label)
+    }
+    const want = byNumber(asked.keys())
+    if (byNumber(drawn.keys()) !== want || byNumber(ids) !== want) {
+      fail(
+        `${p} : 결정 트리 그림의 질문 번호 [${byNumber(drawn.keys())}] (노드 [${byNumber(ids)}]) 가 ` +
+          `${skillPath} 의 [${want}] 와 다르다 — 정본은 SKILL 이다`
+      )
+      continue
+    }
+    if (!literal) continue
+    for (const [n, q] of asked) {
+      if (squash(drawn.get(n)) !== squash(q)) {
+        fail(`${p} : 결정 트리 그림의 ${n}번 질문 "${drawn.get(n)}" 이 ${skillPath} 의 "${q}" 와 다르다 — 정본은 SKILL 이다`)
       }
     }
   }
