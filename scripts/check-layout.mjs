@@ -215,20 +215,32 @@ const DEICTIC = [
 // 펜스를 정규식으로 짝지으면 열린 펜스 하나가 다음 펜스까지의 본문을 통째로 먹어
 // 그 사이의 위반이 사라진다(false negative). 줄 단위로 상태를 추적하고,
 // 닫히지 않은 펜스는 그 자체를 결함으로 보고한다. ~~~ 펜스도 같이 처리된다.
+// 펜스 한 줄 판정 — stripCode(검사 8 등)와 fencedLines(검사 23·24)가 같이 쓴다. CommonMark 대로:
+//   여는 줄 = 백틱·물결 셋 이상(백틱 펜스의 정보 문자열에는 백틱이 없다).
+//   닫는 줄 = 여는 펜스와 같은 문자, 같거나 긴 길이, **뒤가 공백뿐.**
+// 길이를 무시하면 ```` 로 연 블록이 안쪽 예시의 ``` 에 닫혀 그 뒤가 산문으로 샌다.
+// 뒤에 글이 붙은 줄(```` ``` 끝 ````)을 닫는 줄로 보면 거꾸로 그 뒤 산문이 펜스로 숨는다 (2026-12-09 리뷰, 하네스 140).
+// 돌려주는 값: { fence: 다음 상태, mark: 이 줄이 펜스 줄인가(여는·닫는 줄) }
+function fenceStep(fence, rawLine) {
+  const line = rawLine.replace(/\r$/, '')
+  if (fence === null) {
+    const m = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line)
+    if (!m) return { fence, mark: false }
+    const run = m[1] ?? m[2]
+    return { fence: { marker: run[0], len: run.length }, mark: true }
+  }
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+  if (m && m[1][0] === fence.marker && m[1].length >= fence.len) return { fence: null, mark: true }
+  return { fence, mark: false }
+}
+
 function stripCode(src) {
   const out = []
   let fence = null
   for (const line of src.split('\n')) {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
-    if (m) {
-      // CommonMark: 닫는 펜스는 여는 펜스와 같은 문자이고 길이가 같거나 길어야 한다.
-      // 길이를 무시하면 ```` 로 연 블록이 안쪽 예시의 ``` 에 닫혀 그 뒤가 산문으로 샌다.
-      const marker = m[1][0]
-      const len = m[1].length
-      if (fence === null) fence = { marker, len }
-      else if (marker === fence.marker && len >= fence.len) fence = null
-      continue
-    }
+    const step = fenceStep(fence, line)
+    fence = step.fence
+    if (step.mark) continue
     if (fence === null) out.push(line.replace(/`[^`\n]*`/g, ''))
   }
   return { prose: out.join('\n'), unclosed: fence !== null }
@@ -1212,29 +1224,55 @@ function fencedLines(lines) {
   const inside = []
   let fence = null
   for (const line of lines) {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
-    if (m) {
-      if (fence === null) fence = { marker: m[1][0], len: m[1].length }
-      else if (m[1][0] === fence.marker && m[1].length >= fence.len) fence = null
-      inside.push(true)
-      continue
-    }
-    inside.push(fence !== null)
+    const step = fenceStep(fence, line)
+    fence = step.fence
+    inside.push(step.mark || fence !== null)
   }
   return inside
 }
 
 // 한 줄의 코드 스팬 구간 [시작, 끝). CommonMark 대로 백틱 N 개로 열고 **정확히 N 개**의 다음 백틱 줄로 닫는다 —
 // 그래서 `` `plan.md` §7 `` 처럼 안에 백틱을 품을 수 있다. 닫는 줄이 없는 백틱은 글자다.
-// 백틱 하나짜리만 보던 판은 그 예시 안의 § 를 참조로 읽었다 (2026-12-09, 하네스 132b). 검사 23·24 가 쓴다.
+// 스팬 **밖의** 역슬래시는 다음 글자를 글자로 만든다 — 이스케이프한 백틱은 스팬을 열지 않는다(하네스 124k·138).
+// 스팬 **안의** 역슬래시는 글자다. 백틱 하나짜리만 보던 판은 132b 를, 이스케이프를 모르던 판은 138 을 놓쳤다.
+// 검사 23·24 가 쓴다.
 function codeSpans(line) {
   const spans = []
-  const runs = [...line.matchAll(/`+/g)]
-  for (let k = 0; k < runs.length; k++) {
-    const close = runs.findIndex((r, j) => j > k && r[0].length === runs[k][0].length)
-    if (close < 0) continue
-    spans.push([runs[k].index, runs[close].index + runs[close][0].length])
-    k = close
+  const runAt = (k) => {
+    let n = 0
+    while (line[k + n] === '`') n++
+    return n
+  }
+  let i = 0
+  while (i < line.length) {
+    if (line[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (line[i] !== '`') {
+      i++
+      continue
+    }
+    const n = runAt(i)
+    let close = -1
+    for (let j = i + n; j < line.length; ) {
+      if (line[j] !== '`') {
+        j++
+        continue
+      }
+      const k = runAt(j)
+      if (k === n) {
+        close = j
+        break
+      }
+      j += k
+    }
+    if (close < 0) {
+      i += n
+      continue
+    }
+    spans.push([i, close + n])
+    i = close + n
   }
   return spans
 }
@@ -1248,20 +1286,84 @@ const outsideSpans = (line) => {
   return out + line.slice(from)
 }
 
-// GitHub 의 헤딩 앵커 — 원문을 소문자로 바꾸고, 낱말 문자(\p{L}\p{M}\p{Nd}\p{Pc})·`-`·공백 밖의 글자를 지우고,
-// 공백을 `-` 로 바꾼다. 같은 앵커가 또 나오면 `-1`·`-2` 를 붙인다 (headingsOf).
+// GitHub 의 헤딩 앵커 — 렌더한 글자를 소문자로 바꾸고, 낱말 문자(Unicode 의 Word: Alphabetic·Mark·Nd·Pc·Join_Control)·
+// `-`·공백 밖의 글자를 지우고, 공백을 `-` 로 바꾼다. `\p{L}` 만 보던 판은 Ⓐ 같은 Alphabetic 기호를 지웠다(하네스 127c).
+// 이미 쓰인 앵커가 또 나오면 쓰이지 않은 `-1`·`-2`… 를 붙인다 (headingsOf, 하네스 128).
 // 2026-12-09 에 GitHub 이 렌더한 이 저장소의 헤딩 460개(.md 열세 개)와 맞춰 봤고 전부 같았다.
-// GitHub 은 **렌더한 글자**로 앵커를 만든다. 원문으로 계산해도 같은 것은 백틱·`*`·`~`·역슬래시가 어차피 지워지는
-// 글자이기 때문이다. 원문과 렌더 글자가 앵커에서 갈리는 꼴은 UNMODELED 가 잡는다.
-const githubAnchor = (raw) => raw.toLowerCase().replace(/[^\p{L}\p{M}\p{Nd}\p{Pc}\- ]/gu, '').replace(/ /g, '-')
+// GitHub 은 **렌더한 글자**로 앵커를 만든다. 코드 스팬은 안쪽 글자가 되고 양끝 공백이 하나씩 빠진다(headingText,
+// 하네스 127b). 백틱 밖의 `*`·`~`·역슬래시는 어차피 지워지는 글자다. 그 밖에 원문과 렌더 글자가 앵커에서 갈리는 꼴은
+// UNMODELED 가 잡는다.
+const githubAnchor = (text) =>
+  text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}\- ]/gu, '').replace(/ /g, '-')
+function headingText(raw) {
+  let out = ''
+  let from = 0
+  for (const [a, b] of codeSpans(raw)) {
+    let n = 0
+    while (raw[a + n] === '`') n++
+    let body = raw.slice(a + n, b - n)
+    if (body.startsWith(' ') && body.endsWith(' ') && body.trim() !== '') body = body.slice(1, -1)
+    out += raw.slice(from, a) + body
+    from = b
+  }
+  return out + raw.slice(from)
+}
 // 코드 스팬 **밖에서** 렌더 글자가 원문과 갈리는 꼴: 링크·참조 링크, 태그·자동 링크, 엔티티, 이모지 약호, `_` 강조.
 // `_` 는 낱말 문자 사이(`kb_events`)만 글자로 남는다고 보고 나머지를 다 모르는 꼴로 센다 — 넓게 잡는 쪽이 안전하다
 // (모르는 꼴은 그 파일을 가리키는 조각을 울릴 뿐, 통과시키지 않는다).
 const UNMODELED = /\]\(|\]\[|<[A-Za-z/!]|&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);|:[a-z0-9_+-]+:|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/iu
-// setext 밑줄 바로 위에 올 수 있는 문단 줄. 목록·인용·표·태그·헤딩·들여 쓴 코드는 문단이 아니다.
+// 문단을 **시작할** 수 있는 줄. 목록·인용·표·태그·헤딩·들여 쓴 코드는 문단을 시작하지 않는다.
 const PARAGRAPH_LINE = (l) =>
   l.trim() !== '' && !/^( {4}|\t)/.test(l) &&
   !/^ {0,3}(#{1,6}([ \t]|$)|>|[-*+][ \t]|\d+[.)][ \t]|\||<|(?:=+|-+)[ \t]*$)/.test(l)
+// HTML 블록 (CommonMark 의 일곱 꼴). 안의 줄은 마크다운이 아니다 — `##` 도 헤딩이 아니다 (하네스 129·129b).
+// 1–5 는 끝 표시가 든 줄에서, 6·7 은 빈 줄에서 끝난다. 7 은 문단을 끊지 못한다.
+const HTML_BLOCK_TAGS =
+  'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|' +
+  'fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|' +
+  'main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|' +
+  'title|tr|track|ul'
+const HTML_BLOCK = [
+  [/^ {0,3}<(?:script|pre|style|textarea)(?:[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^ {0,3}<!--/, /-->/],
+  [/^ {0,3}<\?/, /\?>/],
+  [/^ {0,3}<![A-Za-z]/, />/],
+  [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+  [new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TAGS})(?:[\\s>]|/>|$)`, 'i'), null],
+]
+const HTML_TYPE7 =
+  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$/
+function htmlLines(lines, fenced, start) {
+  const inside = lines.map(() => false)
+  let open = false
+  let end = null
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i]
+    if (!open) {
+      if (fenced[i]) continue
+      const t = HTML_BLOCK.find(([s]) => s.test(line))
+      if (t) end = t[1]
+      else if (HTML_TYPE7.test(line) && !(i > start && !fenced[i - 1] && !inside[i - 1] && PARAGRAPH_LINE(lines[i - 1]))) end = null
+      else continue
+      open = true
+    }
+    inside[i] = true
+    if (end ? end.test(line) : line.trim() === '') open = false
+  }
+  return inside
+}
+// 문단을 **잇기만** 하는 줄 — 문단 안에서는 들여 쓴 줄, 1 이 아닌 번호 목록, 7 꼴 태그 줄이 문단을 끊지 못한다.
+// setext 밑줄 위의 문단을 거슬러 올라갈 때 쓴다 (하네스 124j).
+const CONTINUATION_ONLY = (l) => {
+  if (l.trim() === '') return false
+  if (/^( {4}|\t)/.test(l) || HTML_TYPE7.test(l)) return true
+  const m = /^ {0,3}(\d{1,9})[.)][ \t]/.exec(l)
+  return Boolean(m) && Number(m[1]) !== 1
+}
+// 목록·인용 안의 ATX 헤딩. GitHub 은 이것에도 앵커를 만든다 (하네스 124g·124h).
+const CONTAINED_HEADING = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)+#{1,6}(?:[ \t]|$)/
+// 날 HTML 헤딩 태그. GitHub 은 이것에도 앵커를 만든다 (하네스 124i).
+const RAW_HEADING_TAG = /<h[1-6](?:[\s>/]|$)/i
 const headingCache = new Map()
 // 파일의 헤딩 목록·앵커·모르는 꼴. 검사 23(조각)과 24(§ 참조)가 같은 파서를 쓴다.
 // front matter 는 건너뛴다 — 닫는 `---` 가 setext 밑줄로 읽히면 안 된다.
@@ -1272,30 +1374,42 @@ function headingsOf(p) {
   const fm = text.match(FRONT_MATTER)
   const start = fm ? fm[0].split('\n').length : 0
   const fenced = fencedLines(lines)
+  const html = htmlLines(lines, fenced, start)
   const list = []
   const unknown = []
-  const used = new Map()
+  const used = new Set()
+  const counts = new Map()
+  const inText = (k) => k >= start && !fenced[k] && !html[k]
   for (let i = start; i < lines.length; i++) {
     if (fenced[i]) continue
     const line = lines[i]
+    if (RAW_HEADING_TAG.test(outsideSpans(line))) unknown.push(line.trim())
+    if (html[i]) continue
     const h = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line)
     if (h) {
       const raw = (h[2] ?? '').trim()
       if (UNMODELED.test(outsideSpans(raw))) unknown.push(raw)
-      const base = githubAnchor(raw)
-      const n = used.get(base) ?? 0
-      used.set(base, n + 1)
-      list.push({ level: h[1].length, raw, line: i + 1, anchor: n ? `${base}-${n}` : base })
-    } else if (/^ {0,3}(?:> ?)+ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) {
-      unknown.push(line.trim())   // 인용 안의 헤딩도 GitHub 은 앵커를 만든다
-    } else if (i > start && !fenced[i - 1] && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line) && PARAGRAPH_LINE(lines[i - 1])) {
-      // setext 헤딩 — 밑줄 위의 문단 전체가 제목이다.
-      let top = i - 1
-      while (top - 1 >= start && !fenced[top - 1] && PARAGRAPH_LINE(lines[top - 1])) top--
-      unknown.push(lines.slice(top, i).map((l) => l.trim()).join(' '))
+      const base = githubAnchor(headingText(raw))
+      let anchor = base
+      if (used.has(anchor)) {
+        let n = counts.get(base) ?? 0
+        do anchor = `${base}-${++n}`
+        while (used.has(anchor))
+        counts.set(base, n)
+      }
+      used.add(anchor)
+      list.push({ level: h[1].length, raw, line: i + 1, anchor })
+    } else if (CONTAINED_HEADING.test(line)) {
+      unknown.push(line.trim())
+    } else if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(line)) {
+      // setext 헤딩 — 밑줄 위의 문단 전체가 제목이다. 문단은 문단 줄로 시작하고, 잇기만 하는 줄로도 이어진다.
+      let top = i
+      while (inText(top - 1) && (PARAGRAPH_LINE(lines[top - 1]) || CONTINUATION_ONLY(lines[top - 1]))) top--
+      while (top < i && !PARAGRAPH_LINE(lines[top])) top++
+      if (top < i) unknown.push(lines.slice(top, i).map((l) => l.trim()).join(' '))
     }
   }
-  const found = { list, unknown, anchors: new Set(list.map((x) => x.anchor)) }
+  const found = { list, unknown, anchors: used }
   headingCache.set(p, found)
   return found
 }
@@ -1341,11 +1455,15 @@ for (const p of md) {
 //     ADR 에도 D33 의 `9. 코드 배치` 가 있어, 자기 파일에서 찾는 규칙이었다면 틀린 절에 맞고도 통과했다.
 //     그래서 대상을 § 바로 앞에 밝힌다 — 넷 중 하나다:
 //       [파일](링크) §X · `파일.md` §X(`저장소:경로.md` 도, 저장소의 .md 중 그 경로로 끝나는 하나) ·
-//       Dnn §X(ADR 의 그 결정 헤딩 아래) · 아래 §X(이 줄 뒤, 이 줄이 든 절보다 얕은 헤딩이 나오기 전까지)
+//       Dnn §X(ADR 의 그 결정 헤딩 아래) ·
+//       아래 §X(이 줄 뒤의 형제 절과 이 줄이 든 절 자신의 하위 절 — 형제의 하위 절은 남의 절이다, 하네스 137b)
 //     바로 앞의 참조에 `·`·`,`·`과`·`와`·`및`·`and` 로 이어 쓴 § 는 앞의 대상을 물려받는다 (`§7·§9`).
 //     X 는 절 번호(`N.` 으로 시작하는 헤딩) · 결정 번호(`Dnn` 으로 시작하는 헤딩) · 절 이름(그 제목으로 시작하는 글)이다.
+//     파일로 밝힌 **절 번호**는 그 파일의 `##` 이하 수준에서만 찾는다 — ADR 의 `### 9.` 는 D33 의 하위 절이라,
+//     거기 맞으면 맨 §9 의 모호함이 그대로 돌아온다 (하네스 139). 하위 절은 `Dnn §N` 으로 밝힌다.
 //     절 이름은 **앞머리만** 본다 — 조사가 붙어(`§색인의`) 낱말 끝을 가를 수 없다.
-//     코드 펜스·코드 스팬·링크 글 안의 § 는 참조로 세지 않는다 (링크 글의 대상은 링크다 — 검사 4·23).
+//     코드 펜스·코드 스팬 안의 § 는 참조로 세지 않는다. 링크 글 안의 § 는 따로 밝히지 않았으면 그 링크의 대상에서
+//     찾는다(하네스 141). 바깥 링크(http·mailto)로 밝힌 § 는 확인할 수 없어 실패다(하네스 141b).
 //     **가리지 못하는 것:** `Dnn §N` 의 Dnn 이 라벨일 뿐인 문장, 밝힌 대상이 뜻과 다른 문장. 이 검사는 밝힌 대상에
 //     그 절이 있는지를 볼 뿐 그 대상이 맞는지는 모른다.
 const DECISION_HEAD = (d) => new RegExp(`^D${d}(?![\\d\\u2013\\u2014-])`)
@@ -1374,19 +1492,21 @@ for (const p of md) {
       const where = `${p}:${i + 1}`
       const left = line.slice(0, at)
       const rest = line.slice(at + 1)
-      if (/\[[^\]]*$/.test(left) && /^[^\]]*\]\([^)]+\)/.test(rest)) {
-        prev = null
-        continue
-      }
+      const inLinkText = /\[[^\]]*$/.test(left) ? /^[^\]]*\]\(([^)]+)\)/.exec(rest) : null
       const num = /^(D?)(\d+)/.exec(rest)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + 1 + num[0].length }
         : { kind: 'name', rest, text: rest.split(/[\s—·,.()|]/)[0] || rest.slice(0, 12), end: null }
       let m
       let qual = null
+      const linkQual = (target) => {
+        const t = target.trim()
+        if (/^(https?:|mailto:)/.test(t)) return { external: t }
+        const path = t.split('#')[0]
+        return { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
+      }
       if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left))) {
-        const path = m[1].split('#')[0]
-        qual = { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
+        qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
         qual = cands.length === 1 ? { file: cands[0] } : { missing: m[1], count: cands.length }
@@ -1396,6 +1516,8 @@ for (const p of md) {
         qual = { below: true }
       } else if (prev && /^[ \t]*(?:·|,|과|와|및|and)[ \t]*$/.test(line.slice(prev.end, at))) {
         qual = prev.qual
+      } else if (inLinkText) {
+        qual = linkQual(inLinkText[1])
       }
       prev = null
       if (!qual) {
@@ -1404,6 +1526,10 @@ for (const p of md) {
       }
       if (qual.missing) {
         unresolvedRefs.push(`${where} : \`${qual.missing}\` §${op.text} — 그 이름의 .md 를 하나로 찾지 못했다 (${qual.count}개)`)
+        continue
+      }
+      if (qual.external) {
+        unresolvedRefs.push(`${where} : §${op.text} — 바깥 문서 ${qual.external} 의 절은 확인할 수 없다`)
         continue
       }
       let heads
@@ -1418,13 +1544,16 @@ for (const p of md) {
         heads = subtreeOf(adrHeads, top)
         place = `ADR D${qual.dec} 에`
       } else if (qual.below) {
+        // 이 줄 뒤의 형제 절(같은 수준)과, 첫 형제가 나오기 전까지 이 줄이 든 절 자신의 하위 절.
         const list = headingsOf(p).list
         const level = list.filter((h) => h.line <= i + 1).at(-1)?.level ?? 0
         heads = []
+        let own = true
         for (const h of list) {
           if (h.line <= i + 1) continue
           if (h.level < level) break
-          heads.push(h)
+          if (h.level === level) own = false
+          if (h.level === level || own) heads.push(h)
         }
         place = '이 줄 뒤 같은 절 안에'
       } else {
@@ -1434,6 +1563,7 @@ for (const p of md) {
           continue
         }
         heads = headingsOf(qual.file).list
+        if (op.kind === 'num') heads = heads.filter((h) => h.level <= 2)
         place = `${qual.file} 에`
       }
       sectionRefs++
