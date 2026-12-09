@@ -99,11 +99,19 @@ function secretsIn(dir, rel = '') {
   return found
 }
 
-function run(dir) {
+// 케이스가 `now` 를 주면 게이트를 **고정한 시계**로 돌린다 (검사 18 의 '오늘', 감사 F080).
+// 게이트에 시험용 환경 변수를 두지 않으려고 바깥에서 `Date` 를 바꿔 끼운다 — 게이트는 그것을 모른다.
+const FAKE_CLOCK =
+  'data:text/javascript,const F=Date.parse(process.env.SILLOK_HARNESS_NOW);const R=Date;' +
+  'globalThis.Date=class extends R{constructor(...a){a.length?super(...a):super(F)}static now(){return F}};'
+
+function run(dir, now) {
   try {
-    const out = execFileSync('node', [join(dir, 'scripts', 'check-layout.mjs')], {
+    const args = now ? ['--import', FAKE_CLOCK] : []
+    const out = execFileSync('node', [...args, join(dir, 'scripts', 'check-layout.mjs')], {
       cwd: dir,
       encoding: 'utf8',
+      env: now ? { ...process.env, SILLOK_HARNESS_NOW: now } : process.env,
       // stderr 를 명시하지 않으면 execFileSync 는 자식의 stderr 를 **부모에게도 흘린다.**
       // 주입한 고장이 전부 화면에 쏟아져 정작 OK/BAD 줄이 묻힌다. 잡기만 하고 흘리지 않는다.
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -1260,12 +1268,50 @@ const CASES = [
       ),
   },
   {
+    // **'오늘' 은 UTC 날짜였다** — KST 00–09시에 그날 날짜로 쓴 stale_since 가 거절됐다 (감사 F080).
+    // 이제 UTC+14 의 날짜다. 둘을 시계 경계에 세워 그 수를 잠근다 — +13 이면 56b 가, +15 면 56c 가 붉다.
+    id: '56b UTC 10:00 이면 UTC+14 의 날짜(다음 날)는 오늘이다',
+    expect: 'pass',
+    now: '2026-12-09T10:00:00Z',
+    mutate: (dir) =>
+      edit(dir, 'docs/spec.md', (t) =>
+        t.replace('status: current', 'status: stale' + NL + 'stale_since: 2026-12-10')
+      ),
+  },
+  {
+    id: '56c UTC 09:59:59 이면 다음 날은 아직 미래다',
+    expect: 'fail',
+    mentions: ['오늘보다 뒤다'],
+    now: '2026-12-09T09:59:59Z',
+    mutate: (dir) =>
+      edit(dir, 'docs/spec.md', (t) =>
+        t.replace('status: current', 'status: stale' + NL + 'stale_since: 2026-12-10')
+      ),
+  },
+  {
     // 검사 19. D30 이후의 결정은 선택지 표를 갖는다 (D62).
     id: '57 D30 이후의 결정에 선택지 표가 없으면 운다',
     expect: 'fail',
     mentions: ['표가 없다'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D53 선택지', '### D53 고른 것')),
+  },
+  {
+    // **`n < 30` 이 D30 앞의 절을 전부 건너뛰었다** — D62 는 면제를 넷(D26–D29)으로 이름 붙이고
+    // 나머지는 이미 표를 갖는다고 적는데, D21 의 표를 지워도 초록이었다 (감사 F032).
+    id: '57b 면제 넷이 아닌 D30 앞의 결정도 표가 없으면 운다',
+    expect: 'fail',
+    mentions: ['## D21 절에 선택지'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D21 선택지', '### D21 고른 것')),
+  },
+  {
+    // 면제 목록은 ADR 의 그 문장에서 읽는다 — 코드에 사본을 두지 않는다. 이름을 빼면 그 절이 운다.
+    id: '57c D62 의 면제 문장에서 이름을 빼면 그 절이 운다',
+    expect: 'fail',
+    mentions: ['## D29 절에 선택지'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(' · `## D29`.', '.')),
   },
   {
     // **검사 19 가 자기를 정의한 절에서 공허하게 참이었다** (Grok 적대 리뷰).
@@ -1294,6 +1340,14 @@ const CASES = [
     expect: 'fail',
     mentions: ['본문 해시가 어긋난다'],
     mutate: append('docs/skills/sillok-storage/SKILL.md', NL + '본문에 한 줄 더한다.' + NL),
+  },
+  {
+    // **D30 의 정규화는 홀로 있는 CR 도 LF 로 바꾼다** — 게이트만 CRLF 를 바꾸고 CR 을 남겨,
+    // ingest 가 같다고 보는 본문을 다르다고 했다 (감사 F081). 줄 끝 하나를 CR 로 바꿔도 해시는 그대로여야 한다.
+    id: '58b SKILL 본문의 홀로 있는 CR 은 LF 와 같은 본문이다',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => t.replace(/^필수:\r?\n/m, '필수:\r')),
   },
   {
     // **다섯 번 낡은 자리다.** RETIRED 에 D33·D42·D47·D53·D54 세대가 사후 등록돼 있는데,
@@ -2748,7 +2802,7 @@ for (const c of CASES) {
       console.log(`BAD  ${c.id}  주입 실패: ${e.message}`)
       continue
     }
-    const { code, out } = run(dir)
+    const { code, out } = run(dir, c.now)
     // 대조군이 깨지면 아래 "fail" 단언은 이미 실패하는 복사본에 얹히는 것이라
     // 아무것도 증명하지 못한다. 즉시 멈춘다.
     if (c.id.startsWith('00') && code !== 0) {

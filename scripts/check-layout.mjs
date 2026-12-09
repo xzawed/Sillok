@@ -1350,8 +1350,10 @@ function frontMatterOf(p) {
 
 // D63. 대상은 **헤더 인용 블록 다음부터 끝까지**이고 D30 의 정규화를 쓴다 —
 // 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
+// **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
+// 여기서는 다르다고 했다 (감사 F081).
 function skillBodyDigest(text) {
-  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
   // 시작과 이어짐을 같은 기준으로 본다. `>` 만 있는 줄로 시작해도 헤더는 헤더다.
   let i = lines.findIndex((l) => l.startsWith('>'))
   if (i < 0) return ''
@@ -1363,7 +1365,9 @@ function skillBodyDigest(text) {
 // 18. `status` 의 생애가 증거를 갖는가 (D61).
 //     `superseded` 와 `stale` 은 **왜 그런지**를 front matter 로 남긴다.
 //     이 둘은 **DB 로 가지 않는다** — ingest 는 D29 의 네 필드만 읽는다. 여기서만 검사한다.
-const TODAY = new Date().toISOString().slice(0, 10)
+// '오늘' 은 **어느 시간대의 오늘도 넘지 않는 날짜** — UTC+14 의 날짜다 (D61, 감사 F080).
+// UTC 날짜였을 때 KST 00–09시에 그날 날짜로 쓴 stale_since 가 거절됐다. 손과 CI(UTC)가 같은 답을 낸다.
+const TODAY = new Date(Date.now() + 14 * 3600 * 1000).toISOString().slice(0, 10)
 for (const p of indexed) {
   if (isRootReadme(p)) continue
   const fm = frontMatterOf(p)
@@ -1388,11 +1392,12 @@ for (const p of indexed) {
   }
 }
 
-// 19. D30 이후의 결정이 선택지 표를 갖는가 (D62).
-//     D1–D15 의 선택지는 복원 불가다. 되풀이를 막는 것이 이 검사이고,
+// 19. 결정이 선택지 표를 갖는가 (D62).
+//     D1–D15 의 선택지는 복원 불가다(그 절은 `## Dnn` 제목이 없다). 되풀이를 막는 것이 이 검사이고,
 //     규칙보다 앞선 넷은 **이름으로** 면제한다 — 조용히 건너뛰지 않는다.
-// 면제(D26–D29)는 `n < 30` 이 이미 걸러낸다. 목록을 코드에 또 두면 아무 일도 하지 않는
-// 줄이 하나 늘 뿐이다 — **이름은 D62 가 ADR 에 적어 두었다** (Grok 재검토).
+// 면제 목록은 **D62 의 그 문장에서 읽는다** — 코드에 사본을 두지 않는다. 예전에는 `n < 30` 이 D30 앞을
+// 전부 건너뛰어, D62 가 `이미 표를 갖고 있다` 고 적은 D16–D25 의 표를 지워도 초록이었다 (감사 F032).
+// 그 문장을 못 찾으면 면제가 비고, 표가 없는 넷이 울어 드러난다.
 const adrPath = 'adr/0001-v1-stack-decisions.md'
 if (existsSync(join(ROOT, adrPath))) {
   const adr = readFileSync(join(ROOT, adrPath), 'utf8')
@@ -1415,9 +1420,10 @@ if (existsSync(join(ROOT, adrPath))) {
     const rows = body.filter((l) => l.startsWith('|') && l.endsWith('|'))
     return rows.length >= 3 && rows.some((l) => /^\|[\s:|-]+\|$/.test(l))
   }
+  const exemptLine = /^\s*면제는 정확히 [^:\n]*:([^\n]*)$/m.exec(adr)
+  const exempt = new Set(exemptLine ? [...exemptLine[1].matchAll(/`## (D\d+)`/g)].map((m) => m[1]) : [])
   for (const head of dHeads) {
-    const n = Number(head[1].slice(1))
-    if (n < 30) continue
+    if (exempt.has(head[1])) continue
     const end = allHeads.find((at) => at > head.index) ?? adr.length
     if (!hasOptionsTable(adr.slice(head.index, end))) {
       fail(`${adrPath} : ## ${head[1]} 절에 선택지(또는 버린 안) 표가 없다 (D62)`)
