@@ -13,6 +13,7 @@ module: null
 
 > 이 문서는 배경이다. 값이 [plan.md](plan.md)나
 > [adr/0001-v1-stack-decisions.md](../adr/0001-v1-stack-decisions.md)와 다르면 그 둘이 이긴다.
+> 단 [문서 지도](conventions.md#문서-지도)가 이 파일에 준 사실은 이 파일이 정본이다 — 소유권이 서열보다 먼저다 (plan.md 의 충돌 판정).
 
 ## 문제
 
@@ -37,6 +38,7 @@ module: null
 
 ## 비목표 (v1)
 
+- 범용 RAG SaaS 를 만들지 않는다.
 - SCAManager 또는 다른 품질 게이트를 이 안에 넣지 않는다.
 - 전사 검색(슬랙, 드라이브, 위키 SaaS)을 대체하지 않는다.
 - 공개 라이브러리 문서 서비스(Context7류)를 대체하지 않는다.
