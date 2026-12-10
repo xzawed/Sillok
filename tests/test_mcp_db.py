@@ -323,6 +323,13 @@ CASES = (
         service.search_events, lambda dsn, c: (dsn, {"project": PROJECT, "top_k": 99}),
     ),
     Case(
+        # D76 — Postgres 가 해석하지 못하는 질의. 두 얼굴이 같은 고정 문구를 낸다
+        "search_events", "VALIDATION",
+        lambda c: {"project": PROJECT, "query": "-" * 33},
+        service.search_events, lambda dsn, c: (dsn, {"project": PROJECT, "query": "-" * 33}),
+        message="query could not be parsed",
+    ),
+    Case(
         "get_event", "VALIDATION",
         lambda c: {"project": PROJECT},
         service.get_event, lambda dsn, c: (dsn, None, PROJECT),
@@ -455,7 +462,7 @@ def _dead_twin(era: str, ws):
         yield c
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.code}")
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.code}" + (f"-{c.message}" if c.message else ""))
 def test_each_error_matches(case, client, event, ws):
     """두 얼굴이 같은 봉투를 내고, **그 봉투의 코드가 표의 코드다** (D46)."""
     ctx = {"event": event, "ws": str(ws)}

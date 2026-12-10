@@ -168,6 +168,8 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 순서는 `occurred_at DESC, id DESC`다. `query`가 있으면 `ts_rank` 순이고 같은 두 키가 타이브레이크다.
 `query`에 값이 있는데 렉심이 하나도 나오지 않으면 결과는 0건이다 — 필터 집합을 돌려주지 않는다.
 **부정만 있는 질의**(`-낱말`, `낱말 OR -낱말` 처럼 빈 문서에도 참인 질의)도 0건이다 (D69). 원장에는 0건으로 남는다.
+**Postgres 가 해석하지 못하는 질의**(피연산자 없이 이어진 `-` 서른셋 등)는 `VALIDATION` `query could not be parsed` 다 (D76) —
+500 이 아니고 원장에도 남지 않는다. 문서 검색은 연산자를 읽지 않으므로 같은 입력이 200 이다.
 **기간은 `[since, until)`이다** — `since`는 포함, `until`은 배제. `since >= until`이면 `VALIDATION` `since is not before until` (D69).
 **필터 값은 벗긴 뒤 본다** (D69) — 비면 거르지 않고, `kind`가 허용 값이 아니면 `kind must be one of [...]` 다.
 `search_docs`의 `doc_type`·`status`도 같다(taxonomy 밖이면 거절, 임베딩 전). `module`은 열린 값이라 벗기기만 한다.

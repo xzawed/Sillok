@@ -1673,7 +1673,7 @@ if (existsSync(join(ROOT, adrPath))) {
     i = j
   }
   // `## D30`, `## D35–D38` 처럼 묶인 제목도 한 절로 센다. 이름은 앞 번호, 표지는 제목에 적힌 그대로다.
-  // 앞 공백 세 칸까지는 GitHub 이 h2 로 그린다 — ` ## D76` 도 절이다 (재리뷰 주입).
+  // 앞 공백 세 칸까지는 GitHub 이 h2 로 그린다 — ` ## Dnn` 도 절이다 (재리뷰 주입).
   const dHeads = rlines.flatMap((l, i) => {
     const m = /^ {0,3}## (D(\d+)(?:[–-]D\d+)?)\b/.exec(l)
     return m ? [{ i, label: m[1], name: `D${m[2]}` }] : []
