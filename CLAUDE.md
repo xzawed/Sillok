@@ -15,7 +15,7 @@ MCP 도구 표면 · 질의 원장 기록 · CLI `migrate`/`serve`/`ingest`/`mcp
 `GET /v1/events/{id}` · `GET /v1/files` · `POST /v1/docs/proposals`.
 **MCP 는 `POST /mcp`(와 `/mcp/`) 하나이고 stdio 는 `sillok mcp` 다** (D43·D45). 두 세대를 섬기고 도구만 광고한다 (D73).
 그 아래 다른 경로는 정직하게 404다. 스텁을 만들지 않는다.
-**열린 Q 는 없다** — Q47 까지 D80 이 닫았다. `GET /v1/docs` 는 만들지 않기로 정했다 (D64).
+**열린 Q 는 U절의 Q48 하나다**(D63 해시 범위) — 단계를 막지 않는다. `GET /v1/docs` 는 만들지 않기로 정했다 (D64).
 
 저장소 지도는 [docs/conventions.md](docs/conventions.md). **시작점은 [docs/plan.md](docs/plan.md)다.**
 협업 규칙은 [AGENTS.md](AGENTS.md).
@@ -38,8 +38,8 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 ### 아직 답이 없는 것
 
-[docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 하나도 없다** —
-T절의 Q47까지 D80이 닫았다.
+[docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 U절의 Q48 하나다**(D63 해시 범위) —
+단계를 막지 않는다. 그 앞은 T절의 Q47까지 D80이 닫았다.
 새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D81 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
