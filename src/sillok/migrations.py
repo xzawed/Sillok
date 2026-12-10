@@ -386,8 +386,10 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     CREATE 없이 만드는 것(큰 객체·기본 권한·임시 표)으로 Service 의 DSN 이 다음 기동을 막을 수 있었다.
     그래서 Service 의 역할은
     - 묶음 말고 **어떤 역할의 구성원도 아니다** — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
-    - 이 DB 의 **표(임시 말고)와 스키마의 주인이 아니다** — 주인은 권한을 스스로 거두어도 지우고 다시 줄 수 있다.
-      역할은 이름 그대로 찾는다(`rolname =`)
+    - **아무것의 주인도 아니다** — 이 DB 의 것도, 클러스터의 것(DB·테이블스페이스)도. 주인은 권한을 스스로 거두어도
+      지우고 다시 줄 수 있다. 빼는 것은 CREATE 없이 만드는 셋뿐이다 — 큰 객체, 제 기본 권한, 임시 스키마의 객체.
+      세면 Service 의 DSN 이 그것 하나로 다음 기동을 막는다. 표·스키마만 세던 판은 함수·타입·클러스터 소유를 놓쳤다
+      (자동 보안 검토). 역할은 이름 그대로 찾는다(`rolname =`)
     - 이 DB 에 **CREATE 가 없다** — DB(스키마 만들기)에도 어느 스키마에도. `PUBLIC` 에 준 것도 같다.
       러너 세션의 임시 스키마는 세지 않는다 — 그 세션에서는 TEMP 가 있는 누구나 CREATE 로 잰다
     - 원장 둘에 읽기·더하기 밖의 권한이 없다 — **어느 스키마든 같은 이름의 표를 다** 잰다(이름으로 풀지 않는다).
@@ -413,10 +415,9 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
             SELECT pg_describe_object(d.classid, d.objid, d.objsubid) FROM pg_shdepend d
             WHERE d.refclassid = 'pg_authid'::regclass AND d.deptype = 'o'
               AND d.refobjid = (SELECT oid FROM pg_roles WHERE rolname = %s)
-              AND d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-              AND (d.classid = 'pg_namespace'::regclass
-                   OR (d.classid = 'pg_class'::regclass
-                       AND NOT EXISTS (SELECT FROM pg_class c WHERE c.oid = d.objid AND c.relpersistence = 't')))
+              AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+              AND d.classid NOT IN ('pg_largeobject'::regclass, 'pg_default_acl'::regclass)
+              AND coalesce((pg_identify_object(d.classid, d.objid, d.objsubid)).schema, '') !~ '^pg_(toast_)?temp_'
             ORDER BY 1
             """,
             (user,),
@@ -424,7 +425,7 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     ]
     if owned:
         return (
-            f"이 {', '.join(owned)} 의 주인이다 — Service 의 역할은 표도 스키마도 가지지 않는다. 주인은 권한을 스스로 거두어도 "
+            f"이 {', '.join(owned)} 의 주인이다 — Service 의 역할은 아무것도 가지지 않는다. 주인은 권한을 스스로 거두어도 "
             "지우고 다시 줄 수 있다 — 주인을 마이그레이션의 역할로 옮긴다(ALTER … OWNER TO, D80)"
         )
     creatable = [

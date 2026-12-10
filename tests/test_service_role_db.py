@@ -397,6 +397,8 @@ def test_the_runner_refuses_a_role_that_can_create_anything(role, grant, named):
         # 읽기 전용으로 만들려고 제 권한을 거둔 주인 — 표 권한은 0 이지만 지우고 다시 줄 수 있다(리뷰 3판 실측)
         ["CREATE TABLE t_d80_owned (id int)", "ALTER TABLE t_d80_owned OWNER TO {}", "REVOKE ALL ON t_d80_owned FROM {}"],
         ["CREATE SCHEMA t_d80_owned AUTHORIZATION {}", "REVOKE ALL ON SCHEMA t_d80_owned FROM {}"],
+        # 표·스키마만 세던 판이 놓친 것 — 함수의 주인(자동 보안 검토)
+        ["CREATE FUNCTION t_d80_owned() RETURNS int LANGUAGE sql AS 'SELECT 1'", "ALTER FUNCTION t_d80_owned() OWNER TO {}"],
     ],
 )
 def test_the_runner_refuses_a_role_that_owns_anything(role, setup):
@@ -404,9 +406,22 @@ def test_the_runner_refuses_a_role_that_owns_anything(role, setup):
     owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
     for statement in setup:
         owner(sql.SQL(statement).format(sql.Identifier(ROLE)))
-    with pytest.raises(migrations.RoleRefused, match="t_d80_owned 의 주인이다"):
+    with pytest.raises(migrations.RoleRefused, match=r"t_d80_owned(\(\))? 의 주인이다"):
         migrations.grant_service(DSN, dsn)
     assert not bundled(ROLE)
+
+
+def test_the_runner_refuses_a_role_that_owns_another_database(role):
+    """클러스터의 것(dbid 0)도 센다 — 이 DB 만 세던 판은 다른 DB 의 주인을 받아들였다(자동 보안 검토). CREATEDB 가 없는
+    역할은 스스로 만들 수 없으므로 이것으로 기동을 막지는 못한다."""
+    dsn, _ = role
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    try:
+        owner(sql.SQL("CREATE DATABASE t_d80_other OWNER {}").format(sql.Identifier(ROLE)))
+        with pytest.raises(migrations.RoleRefused, match="database t_d80_other 의 주인이다"):
+            migrations.grant_service(DSN, dsn)
+    finally:
+        owner("DROP DATABASE IF EXISTS t_d80_other")
 
 
 @pytest.fixture
@@ -459,9 +474,9 @@ def test_the_runner_never_calls_a_function_the_role_planted(role, planted):
     """그 역할이 `public` 에 `pg_has_role(text, oid, text)` 같은 함수를 심어 두면, 묶지 않은 확인 질의가 그것을
     superuser 로 불렀다(리뷰 2판 실측 — 함수 본문은 무엇이든 주인으로 돈다). 러너는 그 세션의 이름 공간을 `pg_catalog` 로 묶는다.
 
-    확인이 부르는 함수마다 하나씩 심는다. 심고 나서 CREATE 를 거둔다 — 그래야 확인이 끝까지 돌아 모든 함수에 닿는다
-    (거절이 먼저 나면 뒤의 함수는 불리지 않아 검사가 그것을 못 본다 — 리뷰 4판). 흔적은 남의 시퀀스로 남긴다 —
-    거절의 롤백은 `nextval` 을 되돌리지 않고, 그 역할의 것이면 소유 검사가 먼저 멈춘다."""
+    확인이 부르는 함수마다 하나씩 심는다. 심고 나서 CREATE 를 거두고 함수를 남(`OTHER`)에게 넘긴다 — 그래야 확인이
+    끝까지 돌아 모든 함수에 닿는다(거절이 먼저 나면 뒤의 함수는 불리지 않아 검사가 그것을 못 본다 — 리뷰 4판. 그 역할이
+    함수의 주인이면 소유 검사가 먼저 멈춘다). 흔적은 남의 시퀀스로 남긴다 — `nextval` 은 롤백이 되돌리지 않는다."""
     dsn, password = role
     owner(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(password)))
     owner(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(OTHER)))
@@ -473,8 +488,9 @@ def test_the_runner_never_calls_a_function_the_role_planted(role, planted):
             f"CREATE FUNCTION public.{planted}(text, oid, text) RETURNS boolean LANGUAGE sql "
             "AS $$ SELECT nextval('public.t_d80_probe') < 0 $$"
         )
+    owner(sql.SQL(f"ALTER FUNCTION public.{planted}(text, oid, text) OWNER TO {{}}").format(sql.Identifier(OTHER)))
     owner(sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}").format(sql.Identifier(ROLE)))
-    assert migrations.grant_service(DSN, dsn) == ROLE  # 함수의 주인인 것은 원장에 닿지 않는다
+    assert migrations.grant_service(DSN, dsn) == ROLE
     assert owner("SELECT is_called FROM public.t_d80_probe") == [(False,)]
 
 
@@ -498,14 +514,17 @@ def test_the_runner_finds_the_role_by_its_exact_name():
 
 
 def test_what_the_service_dsn_can_make_without_create_does_not_block_the_next_start(role):
-    """CREATE 없이도 만드는 것 — 큰 객체, 제 기본 권한, 임시 표 — 은 원장에 닿지 않는다. 세면 Service 의 DSN 을 쥔
-    쪽이 그것 하나로 다음 기동을 다 막는다(리뷰 4판 실측). 임시 표는 `kb_` 이름이어도 적용을 막지 않는다."""
+    """CREATE 없이도 만드는 것 — 큰 객체, 제 기본 권한, 임시 스키마의 객체(표·함수·시퀀스) — 은 원장에 닿지 않는다.
+    세면 Service 의 DSN 을 쥔 쪽이 그것 하나로 다음 기동을 다 막는다(리뷰 4판 실측). 임시 표는 `kb_` 이름이어도 적용을
+    막지 않는다."""
     dsn, _ = role
     migrations.grant_service(DSN, dsn)
     with psycopg.connect(dsn, autocommit=True) as squatter:
         squatter.execute("SELECT lo_create(0)")
         squatter.execute("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
         squatter.execute("CREATE TEMP TABLE kb_events (id int)")  # 세션이 열려 있는 동안 남는다
+        squatter.execute("CREATE TEMP SEQUENCE t_d80_tmp_seq")
+        squatter.execute("CREATE FUNCTION pg_temp.t_d80_tmp() RETURNS int LANGUAGE sql AS 'SELECT 1'")
         assert migrations.grant_service(DSN, dsn) == ROLE
         migrations.apply(DSN)
 
