@@ -592,6 +592,20 @@ const CASES = [
     mentions: ['폐기된 문구', needle],
     mutate: (dir) => edit(dir, rel, (t) => t.replace(now, before)),
   })),
+  // 2026-12-10 T절(Q44–Q47)을 열면서 낡은 현재형 셋. 위와 같은 모양 — 고친 자리에 옛 문장을 그대로 되돌린다.
+  ...[
+    ['25y', 'CLAUDE.md', '**열린 Q 는 T절의 넷(Q44–Q47, 보안)이다** — 단계를 막지 않는다.', '**열린 Q 는 없다** — Q43 까지 D76 이 닫았다.', '**열린 Q 는 없다**'],
+    ['25z', 'CLAUDE.md', '**지금 열린 질문은 T절의 넷(Q44–Q47, 보안)이다** —', '**지금 열린 질문은 하나도 없다** —', '지금 열린 질문은 하나도 없다'],
+    ['25za', 'docs/open-questions.md', '> D76 이 Q43 을 닫은 뒤 이 파일에 열린 항목은 다시 하나도 없었다.', '> **이 파일에 열린 항목은 다시 하나도 없다.**', '열린 항목은 다시 하나도 없다'],
+  ].map(([id, rel, now, before, needle]) => ({
+    id: `${id} T절이 열리면서 낡은 ${rel} 의 현재형이 되살아나면 운다`,
+    expect: 'fail',
+    mentions: ['폐기된 문구', needle],
+    mutate: (dir) => edit(dir, rel, (t) => {
+      if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
+      return t.replace(now, before)
+    }),
+  })),
   {
     // 2026-09-06 감사가 고친 넷의 **대조군**. 넷 다 문맥에 따라 참이 되므로 RETIRED 에 넣지 않았다.
     // 그래서 이 넷은 통과해야 한다 — 누가 다시 등록하면 여기가 붉어져 거짓 양성을 드러낸다.
