@@ -812,7 +812,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 
 | 코드 | HTTP | 언제 |
 |---|---|---|
-| `VALIDATION` | 422 | 빠졌거나 형식이 틀린 필드, 모르는 필드, 천장을 넘는 값, 로컬 모드의 루프백이 아닌 `Host`·`Origin`, JSON 으로 선언되지 않은 `/v1` POST 본문 |
+| `VALIDATION` | 422 | 빠졌거나 형식이 틀린 필드, 모르는 필드, 천장을 넘는 값, 로컬 모드의 루프백이 아닌 `Host`·`Origin`, 로컬 모드의 `Origin` 없는 교차 사이트 요청, ingest 의 UNC·장치 `workspace`, JSON 으로 선언되지 않은 `/v1` POST 본문 |
 | `UNAUTHORIZED` | 401 | 토큰이 설정됐는데 `Authorization: Bearer` 헤더가 없거나 다르거나 둘 이상이다 |
 | `NOT_FOUND` | 404 | 하나를 지목한 조회에 답이 없다. 집합 질의는 대신 빈 결과다 |
 | `CONFLICT` | 409 | 같은 project를 이미 색인하고 있거나, `save_doc`의 `base_hash`가 맞지 않는다 |
@@ -871,8 +871,8 @@ docker compose exec api sillok ingest --project sillok
 | 층 | 통제 |
 |---|---|
 | 네트워크 | `127.0.0.1:8080`만 게시한다. Postgres는 내부 네트워크에서만 닿는다 |
-| 로컬 모드 | 토큰이 없으면 모든 경로가 루프백 `Host`만 받고, `Origin`도 루프백일 때만 받는다 — 브라우저 DNS 리바인딩을 막는 경계다 |
-| 노출 모드 | `SILLOK_BEARER_TOKEN`이 있으면 `/mcp`를 포함한 모든 HTTP 요청이 Bearer 헤더를 요구한다. `127.0.0.1` 밖으로 게시하기 **전에** 둔다 |
+| 로컬 모드 | 토큰이 없으면 모든 경로가 루프백 `Host`만 받고, `Origin`도 루프백일 때만 받는다 — 브라우저 DNS 리바인딩을 막는 경계다. `Origin` 없이 브라우저가 `Sec-Fetch-Site: cross-site` 로 표시한 요청도 거절한다(링크를 눌러 연 최상위 이동은 받는다). 두 모드에서 앱이 내는 모든 응답에 `nosniff`·`Cross-Origin-Resource-Policy: same-origin` 을 단다 |
+| 노출 모드 | `SILLOK_BEARER_TOKEN`이 있으면 `/mcp`를 포함한 모든 HTTP 요청이 Bearer 헤더를 요구한다. `127.0.0.1` 밖으로 게시하기 **전에** 둔다. 없으면 `sillok serve --host` 가 루프백 밖 주소를 거절한다 |
 | 컨테이너 | 비루트(uid 10001), 읽기 전용 루트 파일시스템, capability 전부 제거, 권한 상승 금지, workspace 읽기 전용 마운트 |
 | 오류 | `INTERNAL`은 고정 문자열 `internal error`만 싣는다 — 예외 문구·경로·DSN·토큰·키가 새지 않는다 |
 | 입력 | 게이트보다 먼저 도는 4 MiB 본문 상한, 모르는 필드 거절, 저장 필드와 질의의 길이 천장 |

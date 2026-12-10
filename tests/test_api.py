@@ -747,6 +747,153 @@ def test_exposure_mode_leaves_host_to_the_bearer_token():
     assert refused.status_code == 401
 
 
+# --- 교차 사이트 요청과 응답 헤더 (D77) ----------------------------------------
+#
+# D67 은 `Origin` 이 있을 때만 본다. 브라우저는 `<img>`·`<script>` 같은 단순 GET 에 `Origin` 을 싣지 않아,
+# 교차 사이트 페이지가 있는 이벤트(200)와 없는 이벤트(404)를 가를 수 있었다 (2026-12-10 격리 스택 실측, Q44).
+# 그 요청에도 브라우저는 `Sec-Fetch-Site` 를 싣는다.
+
+CROSS_SITE_REJECTED = {"ok": False, "error": {"code": "VALIDATION", "message": "cross-site request not allowed"}}
+
+
+@pytest.mark.parametrize("path", ["/v1/status?project=t_api", "/v1/events/1?project=t_api", "/v1/nope", "/mcp"])
+@pytest.mark.parametrize("site", ["cross-site", "CROSS-SITE", " cross-site "])
+def test_local_mode_rejects_a_cross_site_request_that_carries_no_origin(path, site, monkeypatch):
+    """감사가 잰 그 요청이다 — `Origin` 없이 `Sec-Fetch-Site: cross-site` 인 GET. Service 에 닿기 전에 끝난다."""
+    called = []
+    for fn in ("kb_status", "get_event"):
+        monkeypatch.setattr(service, fn, lambda *a, **k: called.append(a) or {})
+    r = _local_hit(path, [("host", "127.0.0.1:8080"), ("sec-fetch-site", site)])
+    assert r.status_code == 422
+    assert r.json() == CROSS_SITE_REJECTED
+    assert called == []
+
+
+def test_a_second_sec_fetch_site_header_cannot_hide_cross_site():
+    """첫 값만 보는 파서로 바뀌어도 막히게 — 같은 출처 값을 앞에 둔다. 한 줄에 쉼표로 이어도 같다."""
+    for headers in (
+        [("sec-fetch-site", "same-origin"), ("sec-fetch-site", "cross-site")],
+        [("sec-fetch-site", "same-origin, cross-site")],
+    ):
+        r = _local_hit("/v1/nope", [("host", "127.0.0.1:8080"), *headers])
+        assert r.json() == CROSS_SITE_REJECTED, headers
+
+
+@pytest.mark.parametrize("site", ["same-origin", "same-site", "none"])
+@pytest.mark.parametrize("path", ["/v1/nope", "/mcp"])
+def test_local_mode_lets_same_site_and_typed_navigation_through(path, site):
+    """대조군. `none` 은 주소창에 친 요청이고, `same-site` 는 같은 호스트 이름의 다른 포트 페이지다 — D67 이 받는 쪽이다."""
+    assert _passed_the_gate(path, _local_hit(path, [("host", "127.0.0.1:8080"), ("sec-fetch-site", site)]))
+
+
+@pytest.mark.parametrize("path", ["/v1/nope", "/mcp"])
+def test_a_cross_site_request_with_a_loopback_origin_is_d67s_to_judge(path):
+    """`Origin` 이 있으면 D67 이 정확한 출처로 판정한다 — `localhost` 페이지가 `127.0.0.1` 을 부르면 교차 사이트지만 루프백이다."""
+    headers = [("host", "127.0.0.1:8080"), ("origin", "http://localhost:5173"), ("sec-fetch-site", "cross-site")]
+    assert _passed_the_gate(path, _local_hit(path, headers))
+
+
+NAVIGATE = [("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "document")]
+
+
+def test_a_cross_site_top_level_navigation_goes_through():
+    """다른 사이트의 링크로 연 JSON 현황이다 (D12 의 사람 UI). 여는 쪽 페이지는 상태를 보지 못한다."""
+    assert _passed_the_gate("/v1/nope", _local_hit("/v1/nope", [("host", "127.0.0.1:8080"), *NAVIGATE]))
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "iframe")],
+        [("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "object")],
+        [("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "no-cors"), ("sec-fetch-dest", "document")],
+        [("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate")],
+        [*NAVIGATE, ("sec-fetch-mode", "no-cors")],
+        [*NAVIGATE, ("sec-fetch-dest", "image")],
+    ],
+    ids=["iframe", "object", "no-cors-document", "no-dest", "two-modes", "two-dests"],
+)
+def test_a_cross_site_request_that_is_not_a_top_level_navigation_is_refused(headers):
+    """`iframe`·`<object>` 로 여는 이동은 그 창을 품은 페이지가 있다 — 받지 않는다. 받는 쪽으로 넓히는 조건은 엄격하다."""
+    r = _local_hit("/v1/nope", [("host", "127.0.0.1:8080"), *headers])
+    assert r.json() == CROSS_SITE_REJECTED
+
+
+def test_a_cross_site_navigation_shaped_post_is_refused():
+    """이동의 예외는 GET·HEAD 뿐이다. 브라우저의 POST 이동은 `Origin` 을 싣는다 — 없는데 이동이라 하면 받지 않는다."""
+    with TestClient(api.create_app(_config()), base_url="http://127.0.0.1:8080", raise_server_exceptions=False) as client:
+        r = client.post("/v1/nope", json={}, headers=dict(NAVIGATE))
+    assert r.json() == CROSS_SITE_REJECTED
+
+
+def test_exposure_mode_leaves_sec_fetch_site_to_the_bearer_token():
+    """토큰이 경계다 (D7·D67). 브라우저는 `Authorization` 을 스스로 붙이지 않는다."""
+    client = TestClient(
+        api.create_app(_config(bearer_token="secret-token")),
+        base_url="http://sillok.example.com",
+        raise_server_exceptions=False,
+    )
+    r = client.get("/v1/nope", headers={"Authorization": "Bearer secret-token", "Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 404
+
+
+SECURITY_HEADERS = {"x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin"}
+
+
+def _has_security_headers(r) -> bool:
+    return all(r.headers.get_list(name) == [value] for name, value in SECURITY_HEADERS.items())
+
+
+def test_every_kind_of_response_carries_the_security_headers(monkeypatch):
+    """두 모드, 모든 경로 — 게이트의 거절·본문 문턱·라우트 404·Service 의 응답·`/mcp`·처리되지 않은 예외의 500 까지."""
+    monkeypatch.setattr(service, "kb_status", lambda *a, **k: {"project": "t_api"})
+    local = _client()
+    seen = {
+        "status-200": local.get("/v1/status?project=t_api"),
+        "route-404": local.get("/v1/nope"),
+        "host-gate-422": local.get("/v1/nope", headers={"Host": "evil.example"}),
+        "cross-site-422": local.get("/v1/nope", headers={"Sec-Fetch-Site": "cross-site"}),
+        "body-limit-422": local.post("/v1/events", content=b"x" * (api.BODY_MAX + 1),
+                                     headers={"Content-Type": "application/json"}),
+        "validation-422": local.post("/t/validate", json={}),
+        "unhandled-500": local.get("/t/boom"),
+    }
+    exposed = TestClient(api.create_app(_config(bearer_token="secret-token")), raise_server_exceptions=False)
+    seen["bearer-401"] = exposed.get("/v1/nope")
+    assert [r.status_code for r in seen.values()] == [200, 404, 422, 422, 422, 422, 500, 401]
+    with TestClient(api.create_app(_config()), base_url="http://127.0.0.1:8080") as client:
+        seen["mcp-200"] = client.post(
+            "/mcp", json=MCP_BODY, headers={"accept": MCP_ACCEPT}
+        )
+    assert seen["mcp-200"].status_code == 200
+    assert [name for name, r in seen.items() if not _has_security_headers(r)] == []
+
+
+def test_a_route_that_sets_the_header_itself_still_carries_one_value():
+    """층은 같은 이름을 갈아 끼운다 — 둘이 되지 않는다 (D77)."""
+    from fastapi.responses import JSONResponse as Plain
+
+    app = api.create_app(_config())
+
+    @app.get("/t/own-headers")
+    async def _own():
+        return Plain({}, headers={"X-Content-Type-Options": "sniff", "Cross-Origin-Resource-Policy": "cross-origin"})
+
+    r = TestClient(app, base_url="http://127.0.0.1:8080").get("/t/own-headers")
+    assert _has_security_headers(r)
+
+
+def test_the_http_face_refuses_a_unc_workspace_before_the_service_runs(monkeypatch):
+    """D78 은 CLI 와 같은 함수다 (D20·D37). 거절이 ingest 보다 먼저다 — run 행이 생기지 않는다."""
+    ran = []
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: ran.append(a) or {})
+    monkeypatch.setattr(service, "_real", lambda path: ran.append(path) or path)
+    r = _client().post("/v1/ingest", json={"project": "t_api", "workspace": "\\\\nohost\\share"})
+    assert r.status_code == 422
+    assert r.json()["error"] == {"code": "VALIDATION", "message": "workspace must not be a UNC or device path (D78)"}
+    assert ran == []
+
+
 # --- 7단계 라우트의 HTTP 층 (D21 · D35 · D38) --------------------------------
 #
 # service 층 검사는 `tests/test_stage7_db.py` 가 한다. **여기는 어댑터다** —

@@ -11,6 +11,7 @@ sillok.migrations 의 러너나 sillok.service 의 함수를 부르는 것뿐이
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import sys
 
@@ -23,6 +24,22 @@ def _port(raw: str) -> int:
         return config.parse_port(raw, "--port")
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _loopback_bind(host: str) -> bool:
+    """D79. `localhost` 이거나 루프백 IP 리터럴(`127.0.0.0/8`·`::1`, 대괄호는 벗긴다)이면 참이다.
+
+    그 밖의 이름은 무엇으로 풀릴지 모른다 — 루프백으로 치지 않는다.
+    """
+    name = host
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    if name.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
 
 
 def _given(flag: str):
@@ -163,6 +180,16 @@ def main(argv: list[str] | None = None) -> int:
         from .api import create_app
 
         cfg = config.load()
+        # D79. 호스트에서 `--host` 로 루프백 밖을 **명시**했는데 토큰이 비면 뜨지 않는다 — 그때 프로세스는
+        # bind 주소를 안다. `SILLOK_HOST` 는 보지 않는다 — 컨테이너의 `api` 가 `0.0.0.0` 으로 뜨는 길이고
+        # 게시 주소를 보지 못한다(D67). 거절은 인자 오류(종료 코드 2)이고 DB 에 닿기 전이다 (D19).
+        if args.host is not None and not cfg.auth_required and not _loopback_bind(args.host):
+            print(
+                f"--host {args.host!r} 는 루프백이 아니다 — SILLOK_BEARER_TOKEN 없이 루프백 밖에 열지 않는다 (D79). "
+                "토큰을 두거나 --host 를 루프백으로 준다",
+                file=sys.stderr,
+            )
+            return 2
         host = cfg.host if args.host is None else args.host
         port = cfg.port if args.port is None else args.port
 

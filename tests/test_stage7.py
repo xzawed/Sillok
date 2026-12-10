@@ -316,6 +316,37 @@ def test_non_string_workspace_is_validation(tmp_path):
         service.resolve_workspace(7, str(tmp_path))
 
 
+# --- D78 UNC·장치 경로는 파일시스템에 닿기 전에 거절한다 ---------------------------
+#
+# Windows 에서 `Path.resolve()` 는 `\\서버\공유` 를 푸는 동안 그 서버에 접속한다(2026-12-10 실측, 앱의 CPython 3.12,
+# 없는 이름마다 1.25초). 슬래시가 섞여도, `\\?\UNC` · `\\.\UNC` 로 감싸도, NT 접두사 `\??\UNC` 여도 같았고,
+# `.`·`..` 를 접으면 `\??\` 가 되는 꼴도 같았다(리뷰 실측 — 앞 네 글자만 보던 첫 판을 지나갔다).
+
+UNC_LIKE = ['\\\\nohost\\share', '//nohost/share', '\\/nohost/share', '/\\nohost\\share', '\\\\?\\UNC\\nohost\\share', '\\\\.\\UNC\\nohost\\share', '\\\\?\\C:\\Windows', '\\??\\UNC\\nohost\\share', '/??/UNC/nohost/share', '\\.\\??\\UNC\\nohost\\share', '/./??/UNC/nohost/share', '\\x\\..\\??\\UNC\\nohost\\share', '\\..\\??\\UNC\\nohost\\share']
+
+
+@pytest.mark.parametrize("requested", UNC_LIKE)
+def test_a_unc_or_device_workspace_is_refused_before_anything_resolves_it(requested, tmp_path, monkeypatch):
+    touched = []
+    monkeypatch.setattr(service, "_real", lambda path: touched.append(path) or path)
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace(requested, str(tmp_path))
+    assert str(exc.value) == "workspace must not be a UNC or device path (D78)"
+    assert touched == []
+
+
+def test_the_unc_rule_leaves_ordinary_paths_to_the_d37_comparison(tmp_path, monkeypatch):
+    """대조군 — 한 글자 루트·상대 경로·앞 공백, 접어도 드라이브나 상대 경로로 남는 꼴은 거절하지 않고 D37 의 비교로 간다."""
+    monkeypatch.chdir(tmp_path)
+    assert service.resolve_workspace(str(tmp_path), str(tmp_path)) == str(tmp_path)
+    assert service.resolve_workspace(".", str(tmp_path)) == str(tmp_path)
+    for requested in ("/elsewhere", "  " + "\\\\nohost\\share", "sub/../.", "..\\..\\??\\x", "C:\\..\\??\\x"):
+        try:
+            service.resolve_workspace(requested, str(tmp_path))
+        except service.ValidationFailed as exc:
+            assert "UNC" not in str(exc), requested
+
+
 # --- 검증이 DB 보다 먼저다 ----------------------------------------------------
 
 

@@ -15,7 +15,7 @@ MCP 도구 표면 · 질의 원장 기록 · CLI `migrate`/`serve`/`ingest`/`mcp
 `GET /v1/events/{id}` · `GET /v1/files` · `POST /v1/docs/proposals`.
 **MCP 는 `POST /mcp`(와 `/mcp/`) 하나이고 stdio 는 `sillok mcp` 다** (D43·D45). 두 세대를 섬기고 도구만 광고한다 (D73).
 그 아래 다른 경로는 정직하게 404다. 스텁을 만들지 않는다.
-**열린 Q 는 T절의 넷(Q44–Q47, 보안)이다** — 단계를 막지 않는다. `GET /v1/docs` 는 만들지 않기로 정했다 (D64).
+**열린 Q 는 T절의 Q47 하나(보안)다** — 단계를 막지 않는다. `GET /v1/docs` 는 만들지 않기로 정했다 (D64).
 
 저장소 지도는 [docs/conventions.md](docs/conventions.md). **시작점은 [docs/plan.md](docs/plan.md)다.**
 협업 규칙은 [AGENTS.md](AGENTS.md).
@@ -31,16 +31,16 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
 - ADR의 D1–D15는 2026-08-30, D16–D28은 2026-08-31, D29–D34는 2026-09-01,
-  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26, D72는 2026-11-22, D73–D74는 2026-12-08, D75는 2026-12-09, D76은 2026-12-10 확정. 임의로 뒤집지 않는다.
+  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26, D72는 2026-11-22, D73–D74는 2026-12-08, D75는 2026-12-09, D76–D79는 2026-12-10 확정. 임의로 뒤집지 않는다.
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
 
 ### 아직 답이 없는 것
 
-[docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 T절의 넷(Q44–Q47, 보안)이다** —
-단계를 막지 않는다. 그 앞은 S절의 Q43까지 D76이 닫았다.
-새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D77 이후로 적는다.
+[docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 T절의 Q47 하나(보안)다** —
+단계를 막지 않는다. 같은 절의 Q44–Q46 은 D77–D79 가 닫았다.
+새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D80 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
@@ -82,7 +82,7 @@ Sillok은 RAG 플랫폼이 아니라 **저장 위치를 강제하는 지식 원�
 | tsvector 구성 | `simple` (한·영 혼용) |
 | MCP | stdio + Streamable HTTP, **같은 앱** |
 | Service 주소 | `http://127.0.0.1:8080` |
-| 인증 | 로컬 무인증(루프백 `Host`·`Origin` 게이트, D67). 외부 노출 시에만 `Authorization: Bearer` |
+| 인증 | 로컬 무인증(루프백 `Host`·`Origin`·교차 사이트 게이트, D67·D77). 외부 노출 시에만 `Authorization: Bearer` |
 | 배포 | Docker Compose (db + api 2개). `api` 는 비루트·읽기 전용 루트 — `docker cp` 불가, 파일은 표준입력 (D18). 이벤트 덤프는 저장소 밖 (D37) |
 | 런타임 | CPython 3.12, uv, pytest (D18) |
 | 환경변수 | `DATABASE_URL` + `SILLOK_HOST`·`SILLOK_PORT`·`SILLOK_WORKSPACE`·`SILLOK_BEARER_TOKEN` + `OPENAI_API_KEY` (D16) |

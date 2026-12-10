@@ -313,6 +313,63 @@ class JsonBody:
         await self.app(scope, receive, send)
 
 
+# D77. 응답마다 붙는다 — 두 모드, 모든 경로(`/mcp`·게이트의 거절·처리되지 않은 예외의 500 포함).
+# 교차 사이트 페이지의 `<img>`·`<script>` 는 이 두 헤더가 있으면 상태와 무관하게 같은 실패를 본다.
+SECURITY_HEADERS = (
+    ("x-content-type-options", "nosniff"),
+    ("cross-origin-resource-policy", "same-origin"),
+)
+_SECURITY_HEADER_NAMES = frozenset(name.encode("latin-1") for name, _ in SECURITY_HEADERS)
+_SECURITY_HEADER_BYTES = [(name.encode("latin-1"), value.encode("latin-1")) for name, value in SECURITY_HEADERS]
+
+
+class SecurityHeaders:
+    """D77. **순수 ASGI 층이고 가장 바깥이다** — 본문 문턱(D68)·두 게이트의 거절까지 덮는다.
+
+    처리되지 않은 예외의 500 은 Starlette 의 `ServerErrorMiddleware` 가 이 층보다 바깥에서 보낸다.
+    그 응답은 핸들러(`_unhandled`)가 같은 헤더를 직접 단다. 이미 있는 같은 이름은 갈아 끼운다 — 둘이 되지 않는다.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                kept = [(k, v) for k, v in message.get("headers", []) if k.lower() not in _SECURITY_HEADER_NAMES]
+                message = {**message, "headers": kept + _SECURITY_HEADER_BYTES}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+CROSS_SITE_MESSAGE = "cross-site request not allowed"
+
+
+def _cross_site(values: list[str]) -> bool:
+    # 한 줄에 쉼표로 이은 값도 하나씩 본다. 브라우저는 하나만 보내지만 첫 값만 보는 우회를 남기지 않는다.
+    return any(part.strip().lower() == "cross-site" for value in values for part in value.split(","))
+
+
+def _top_level_navigation(request: Request) -> bool:
+    """D77. 다른 사이트에서 연 최상위 이동(GET·HEAD — 링크든 스크립트로 연 창이든)이다 — Fetch Metadata 의 자원 격리 정책이 받는 자리다.
+
+    여는 쪽 페이지는 그 창의 상태(200·404)를 보지 못한다. `iframe`·`<object>` 로 여는 이동은 `Sec-Fetch-Dest` 가
+    `document` 가 아니라 받지 않는다. 두 헤더 다 정확히 하나여야 한다 — 받는 쪽으로 넓히는 자리라 엄격하게 본다.
+    """
+    modes = request.headers.getlist("sec-fetch-mode")
+    dests = request.headers.getlist("sec-fetch-dest")
+    return (
+        request.method in ("GET", "HEAD")
+        and [m.strip().lower() for m in modes] == ["navigate"]
+        and [d.strip().lower() for d in dests] == ["document"]
+    )
+
+
 # D67. 로컬 모드가 받는 이름은 이 셋뿐이다. 포트는 어느 것이든 된다 (D66 복제 스택).
 _LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
 _HOST = re.compile(r"(?P<name>\[[^\]]*\]|[^:\[\]]+)(?::\d+)?")
@@ -349,6 +406,15 @@ class HostGate(BaseHTTPMiddleware):
         origins = request.headers.getlist("origin")
         if origins and (len(origins) != 1 or not _loopback_origin(origins[0])):
             return error(ErrorCode.VALIDATION, "origin not allowed")
+        # D77. 브라우저는 단순 GET(`<img>`·`<script>`)에 Origin 을 싣지 않는다 — 그때는 `Sec-Fetch-Site` 를 본다.
+        # Origin 이 있으면 위가 정확한 출처로 이미 판정했다(루프백 페이지는 교차 사이트여도 받는다, D67).
+        # 그 헤더가 없는 클라이언트(curl·MCP)와 최상위 이동(링크·스크립트로 연 창)은 그대로 받는다.
+        if (
+            not origins
+            and _cross_site(request.headers.getlist("sec-fetch-site"))
+            and not _top_level_navigation(request)
+        ):
+            return error(ErrorCode.VALIDATION, CROSS_SITE_MESSAGE)
         return await call_next(request)
 
 
@@ -390,9 +456,11 @@ def create_app(cfg: Config) -> FastAPI:
         app.add_middleware(BearerGate, token=cfg.bearer_token)
     else:
         app.add_middleware(HostGate)
-    # **마지막에 더한다 — 게이트보다 바깥이 된다** (D68). 모든 경로가 게이트 판정과 무관하게
+    # **게이트보다 바깥에 더한다** (D68). 모든 경로가 게이트 판정과 무관하게
     # 같은 문턱을 먼저 본다. 순서를 바꾸면 토큰 모드의 인증 없는 큰 본문이 422 가 아니라 401 이 된다.
     app.add_middleware(BodyLimit)
+    # **마지막에 더한다 — 가장 바깥이 된다** (D77). 본문 문턱의 거절에도 헤더가 붙는다.
+    app.add_middleware(SecurityHeaders)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -407,7 +475,10 @@ def create_app(cfg: Config) -> FastAPI:
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
         # 서버 로그에는 전부 남기고 클라이언트에는 고정 문구만 준다.
         log.exception("처리되지 않은 예외: %s %s", request.method, request.url.path)
-        return error(ErrorCode.INTERNAL, INTERNAL_MESSAGE)
+        response = error(ErrorCode.INTERNAL, INTERNAL_MESSAGE)
+        # 이 응답은 SecurityHeaders 보다 바깥(ServerErrorMiddleware)에서 나간다 — 헤더를 여기서 단다 (D77).
+        response.headers.update(dict(SECURITY_HEADERS))
+        return response
 
     async def _service_failure(_: Request, exc: Exception) -> JSONResponse:
         # 매핑은 classify 하나뿐이다 — MCP 도구가 같은 것을 쓴다 (D46).
