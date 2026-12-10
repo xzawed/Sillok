@@ -872,7 +872,7 @@ which is why the last line indexes again.
 | Layer | Control |
 |---|---|
 | Network | Only `127.0.0.1:8080` is published. Postgres is reachable on the internal network only |
-| Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` is refused too, unless it is a top-level navigation such as a clicked link. Every response, in both modes, carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin` |
+| Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` is refused too, unless it is a top-level navigation such as a clicked link. Every response the app sends, in both modes, carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin` |
 | Exposed mode | With `SILLOK_BEARER_TOKEN` set, every HTTP request — `/mcp` included — needs the bearer header. Set it **before** publishing beyond `127.0.0.1`. Without it, `sillok serve --host` refuses an address beyond loopback |
 | Container | Non-root (uid 10001), read-only root filesystem, all capabilities dropped, no privilege escalation, workspace mounted read-only |
 | Errors | `INTERNAL` carries the fixed string `internal error` — no exception text, paths, DSNs, tokens or keys |

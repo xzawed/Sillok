@@ -573,8 +573,8 @@ D67 게이트는 `Origin` 이 **있을 때만** 본다. 브라우저는 `<script
 - 거절한다면 코드와 문구는 — D67 의 `VALIDATION` `origin not allowed` 와 같은가
 
 → **D77.** `Origin` 이 없는 요청의 `Sec-Fetch-Site` 가 `cross-site` 면 `VALIDATION` `cross-site request not allowed` 다 — 고정 문구다.
-`same-site`·`none` 과 그 헤더가 없는 클라이언트(curl·MCP), 다른 사이트의 링크로 연 최상위 이동은 그대로이고, `Origin` 이 있으면 D67 그대로다.
-두 모드의 모든 응답에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 을 단다. 노출 모드는 토큰이 경계다.
+`same-site`·`none` 과 그 헤더가 없는 클라이언트(curl·MCP), 다른 사이트에서 연 최상위 이동은 그대로이고, `Origin` 이 있으면 D67 그대로다.
+두 모드에서 앱이 내는 모든 응답에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 을 단다. 노출 모드는 토큰이 경계다.
 
 **Q45. Windows 호스트에서 `sillok serve` 를 직접 돌리면, ingest 의 `workspace` 에 준 UNC 경로가 거절되기 전에 파일시스템에 닿는다.** — **해결 → D78**
 `POST /v1/ingest` 의 `workspace` 는 설정한 것과 같아야 하고(D37 — HTTP 얼굴에도 건다), 그 비교는 두 경로를 `Path.resolve()` 로 푼 **뒤에** 한다.

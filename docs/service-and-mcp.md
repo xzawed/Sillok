@@ -31,8 +31,8 @@ Knowledge Service가 DB의 유일한 문이다.
 그때 `Authorization` 헤더는 **정확히 하나**다 — 둘 이상이면 하나가 맞아도 `UNAUTHORIZED` `bearer required` 다 (D16).  
 토큰이 없으면 모든 경로가 루프백 `Host`(헤더 하나, `localhost`·`127.0.0.1`·`[::1]`, 포트 무관)만 받고,
 `Origin` 이 있으면 같은 세 이름의 `http`·`https` 만 받는다 — 브라우저의 DNS 리바인딩을 막는 경계다 (D67).
-`Origin` 이 없으면 `Sec-Fetch-Site` 를 본다 — `cross-site` 면 거절한다(링크로 연 최상위 이동은 받는다). 브라우저의 단순 GET 은 `Origin` 을 싣지 않는다 (D77).
-모든 응답(두 모드)에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 이 붙는다 (D77).
+`Origin` 이 없으면 `Sec-Fetch-Site` 를 본다 — `cross-site` 면 거절한다(최상위 이동은 받는다). 브라우저의 단순 GET 은 `Origin` 을 싣지 않는다 (D77).
+앱이 내는 모든 응답(두 모드)에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 이 붙는다 (D77).
 
 `get_file`은 설정된 workspace 경로의 파일을 읽는다.  
 `save_doc`은 Git에 쓰지 않고 제안 본문/diff만 반환한다.  

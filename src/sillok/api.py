@@ -356,7 +356,7 @@ def _cross_site(values: list[str]) -> bool:
 
 
 def _top_level_navigation(request: Request) -> bool:
-    """D77. 다른 사이트의 링크로 연 최상위 이동(GET·HEAD)이다 — Fetch Metadata 의 자원 격리 정책이 받는 자리다.
+    """D77. 다른 사이트에서 연 최상위 이동(GET·HEAD — 링크든 스크립트로 연 창이든)이다 — Fetch Metadata 의 자원 격리 정책이 받는 자리다.
 
     여는 쪽 페이지는 그 창의 상태(200·404)를 보지 못한다. `iframe`·`<object>` 로 여는 이동은 `Sec-Fetch-Dest` 가
     `document` 가 아니라 받지 않는다. 두 헤더 다 정확히 하나여야 한다 — 받는 쪽으로 넓히는 자리라 엄격하게 본다.
@@ -408,7 +408,7 @@ class HostGate(BaseHTTPMiddleware):
             return error(ErrorCode.VALIDATION, "origin not allowed")
         # D77. 브라우저는 단순 GET(`<img>`·`<script>`)에 Origin 을 싣지 않는다 — 그때는 `Sec-Fetch-Site` 를 본다.
         # Origin 이 있으면 위가 정확한 출처로 이미 판정했다(루프백 페이지는 교차 사이트여도 받는다, D67).
-        # 그 헤더가 없는 클라이언트(curl·MCP)와 링크로 연 최상위 이동은 그대로 받는다.
+        # 그 헤더가 없는 클라이언트(curl·MCP)와 최상위 이동(링크·스크립트로 연 창)은 그대로 받는다.
         if (
             not origins
             and _cross_site(request.headers.getlist("sec-fetch-site"))
