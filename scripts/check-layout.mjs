@@ -353,6 +353,25 @@ const quoteIndent = (l) => {
   const cols = colsOf(rest, m[0].length)
   return /^[ \t]/.test(rest) ? cols - 1 : cols
 }
+// 항목 안 인용(`{ kind: 'quote', offset }`)의 몸 들여쓰기 — `quoteIndent` 와 같되 탭은 항목 칸을 더한 절대 칸으로 센다.
+// 항목 칸을 뗀 줄로 재면 `  >⇥` 의 탭을 0열 인용의 탭으로 보아 두 칸 많게 세고 인용 문단을 코드로 숨겼다 (3차 리뷰, 144zzg)
+const quoteIndentIn = (c, l) => {
+  const s = inQuoteOf(c, l)
+  const m = /^( {0,3})>/.exec(s)
+  const rest = s.slice(m[0].length)
+  const cols = colsOf(rest, (c.offset ?? 0) + m[0].length)
+  return /^[ \t]/.test(rest) ? cols - 1 : cols
+}
+// 인용 줄의 몸 — `>` 와 그 뒤 선택 공백 한 칸을 뗀다. 탭이면 한 칸만 먹고 남은 칸은 공백으로 편다(base 는 s 첫 글자의 절대 칸).
+// `> ?` 로 떼면 `>⇥```` 의 펜스를 네 칸 들여 쓴 줄로 보아 열지도 닫지도 못했다 (3차 리뷰, 144zzk)
+const afterQuote = (s, base = 0) => {
+  const m = /^( {0,3})>/.exec(s)
+  if (!m) return s
+  const rest = s.slice(m[0].length)
+  const col = base + m[0].length
+  if (rest[0] === '\t') return ' '.repeat(3 - (col % 4)) + rest.slice(1)
+  return rest[0] === ' ' ? rest.slice(1) : rest
+}
 // 표 줄의 칸 수 — 양끝 `|` 를 떼고 이스케이프하지 않은 `|` 로 가른다. 코드 스팬 안의 `|` 도 칸을 가른다 (GFM, 129y).
 const cellCount = (l) => {
   let t = l.trim()
@@ -373,7 +392,7 @@ const fitsIn = (c, l) => {
 }
 const bodyIn = (c, l) =>
   // 몸 칸 밖의 줄(HTML 블록 뒤 빈 줄 등)은 빈 몸이다 — null 에서 죽었다 (재리뷰, 144zy)
-  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : (inQuoteOf(c, l) ?? '').replace(/^ {0,3}> ?/, '')
+  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : afterQuote(inQuoteOf(c, l) ?? '', c.offset ?? 0)
 // HTML 블록 시작. 문단 안이면 7 꼴은 시작이 아니다.
 const htmlStart = (l, inParagraph) => {
   const t = HTML_BLOCK.findIndex(([re]) => re.test(l))
@@ -392,7 +411,7 @@ const isBlockStart = (l) =>
 // 맞는 줄로만 이어진다 — 맞지 않는 줄이 오면 HTML 블록은 닫히고, 문단은 글 줄이면 게으르게 잇고 새 블록이면 끊긴다.
 // 그래서 목록 문단 뒤 0열의 태그 줄은 HTML 블록을 연다(129n). 두 겹 이상은 headingsOf 가 모르는 꼴로 센다(129p).
 // **들여 쓴 코드는 아는 자리에서만 연다.** 두 겹째 컨테이너(`> - 항목`·`- > 인용`·`> > 인용`)의 몸은 열린 문단으로 치고,
-// 항목 안의 인용(`- > …`, 항목 안에서 1–3 칸 들여 쓴 `>`)은 그 항목 칸을 아는 인용(`{ kind: 'quote', offset }`)이다 —
+// 항목 안의 인용(`- > …`, 항목 몸에서 0–3 칸 들여 쓴 `>`)은 그 항목 칸을 아는 인용(`{ kind: 'quote', offset }`)이다 —
 // 첫 줄이 글이면 뒤의 `>` 줄이 그 문단을 잇고, 펜스면 펜스다. 인용 몸이 목록 항목이면 그 뒤에서 펜스를 열지 않는다.
 // 인용 안에서 목록을 본 뒤에는 인용 안 들여 쓴 줄을 코드로 읽지 않는다 — 틀려도 경보 쪽으로만 틀린다 (E 리뷰, 144 계열).
 function scanBlocks(lines, start = 0) {
@@ -443,10 +462,12 @@ function scanBlocks(lines, start = 0) {
     emptyItem = false
     listCtx[i] = list
     if (h) {
-      if (h.c && !blank && !fitsIn(h.c, line)) {
+      // 인용은 `>` 없는 빈 줄에서 끝나고 그 안의 HTML 블록(1–5 꼴도)도 같이 닫힌다 — 펜스와 같은 규칙이다 (3차 리뷰, 144zzl)
+      if (h.c && (blank ? h.c.kind === 'quote' : !fitsIn(h.c, line))) {
         h = null   // 컨테이너가 닫히면 그 안의 HTML 블록도 닫힌다 — 이 줄은 아래에서 새로 가른다
       } else {
-        html[i] = h.type
+        if (h.ghost) para[i] = true
+        else html[i] = h.type
         const body = bodyIn(h.c, line)
         if (h.end ? h.end.test(body) : body.trim() === '') h = null
         continue
@@ -467,7 +488,7 @@ function scanBlocks(lines, start = 0) {
       if (ic.quote) {
         const inQuote = fitsIn(ic.c, line)
         if (inQuote && bodyIn(ic.c, line).trim() === '') continue
-        if (inQuote && quoteIndent(inQuoteOf(ic.c, line)) >= 4) {
+        if (inQuote && quoteIndentIn(ic.c, line) >= 4) {
           fence[i] = true
           continue
         }
@@ -489,7 +510,10 @@ function scanBlocks(lines, start = 0) {
       continue
     }
     // 게으른 이음 줄이 아니면서 가장 안쪽 항목보다 덜 들여 쓴 줄은 그 항목을 닫는다.
-    const lazy = inPara && !fitsIn(pc, line) && !isBlockStart(line)
+    // 블록 시작인지는 그 줄이 들어가는 가장 깊은 항목의 몸으로 본다 — 원 줄로 보면 항목 몸 두 칸의 펜스·HTML 을
+    // 인용 문단(`- > 인용`)의 이음으로 읽고 뒤 닫는 펜스를 여는 펜스로 읽었다 (3차 리뷰, 144zzj·144zzn)
+    const relStart = isBlockStart(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))
+    const lazy = inPara && !fitsIn(pc, line) && !relStart
     if (!lazy && !/^ {0,3}>/.test(line)) qList = false   // `>` 없는 새 블록 — 인용이 끝났다
     // 이 줄이 연 항목들(한 줄에 여럿이면 차례로)과 가장 안쪽 몸 — 아래 항목 분기도 쓴다
     let inner = items.at(-1) ?? 0
@@ -602,7 +626,7 @@ function scanBlocks(lines, start = 0) {
         para[i] = true
         continue
       }
-    } else if (inPara && !isBlockStart(line)) {
+    } else if (inPara && !relStart) {
       if (tableHead(i, line, pc)) {
         table = { c: pc }   // 게으른 이음 줄도 문단의 마지막 줄이라 표 머리가 된다 — 구분 줄은 그 컨테이너 안이다 (129z)
         inPara = false
@@ -627,7 +651,7 @@ function scanBlocks(lines, start = 0) {
         table = null
         continue
       }
-      if (table.c?.kind === 'quote' && quoteIndent(inQuoteOf(table.c, line)) >= 4 && !qList) {
+      if (table.c?.kind === 'quote' && quoteIndentIn(table.c, line) >= 4 && !qList) {
         fence[i] = true
         ic = { quote: true, c: table.c }
         table = null
@@ -664,7 +688,7 @@ function scanBlocks(lines, start = 0) {
       // 인용 몸이 목록 항목(`- > - 항목`)이면 그 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — 틀려도 경보 쪽이다
       else if (/^ {0,3}>/.test(body)) {
         const qc = { kind: 'quote', offset: inner }
-        const qb = body.replace(/^ {0,3}> ?/, '')
+        const qb = afterQuote(body, inner)
         const qf = fenceStep(null, qb)
         if (qf.mark) {
           fence[i] = true
@@ -678,7 +702,10 @@ function scanBlocks(lines, start = 0) {
     }
     if (indentOf(line) === 0) list = false
     listCtx[i] = list
-    const q = /^ {0,3}> ?(.*)$/.exec(line)
+    // 인용인지는 항목의 몸으로 본다 — 원 줄의 `^ {0,3}>` 만 보면 네 칸 넘게 들여 쓴 항목 안 인용을 놓쳐
+    // 그 뒤 게으른 이음 줄을 코드로 숨겼다 (3차 리뷰, 144zzi)
+    const q0 = inner ? body : line
+    const q = /^ {0,3}>/.test(q0) ? [q0, afterQuote(q0, inner)] : null
     if (q) {
       // 항목 안의 인용은 그 항목 칸을 안다 — 모르면 0열 `>` 줄(GitHub 에서는 새 인용)까지 펜스를 잇는다 (재리뷰, 144zza)
       const c = inner ? { kind: 'quote', offset: inner } : { kind: 'quote' }
@@ -688,7 +715,7 @@ function scanBlocks(lines, start = 0) {
         f = { fence: qf.fence, c }
         continue
       }
-      if (q[1].trim() !== '' && quoteIndent(line) >= 4) {
+      if (q[1].trim() !== '' && (inner ? quoteIndentIn(c, line) : quoteIndent(line)) >= 4) {
         if (qList) {
           startPara(i, c, true)   // 인용 안 목록 뒤 — 항목의 몸 칸을 모르니 코드로 읽지 않는다 (144b)
           continue
@@ -710,9 +737,12 @@ function scanBlocks(lines, start = 0) {
     // 항목 안의 문단은 항목의 몸으로 가른다 — 줄 머리 네 칸은 항목 안에서는 들여쓰기가 아니다 (144f·144g)
     const lc = itemC()
     const lb = bodyIn(lc, line)
-    // 항목 안 깊이 들여 쓴 HTML 블록은 모델링하지 않는다 — headingsOf 가 모르는 꼴로 센다(129s). 뒤 줄은 이음으로 친다
-    if (lc && htmlStart(lb, false)) startPara(i, lc, true)
-    else if (startsParagraph(lb)) startPara(i, lc)
+    // 항목 안 깊이 들여 쓴 HTML 블록 — 블록의 끝은 따르되 줄은 HTML 로 표시하지 않는다(`ghost`). headingsOf 가 첫 줄을
+    // 모르는 꼴로 센다(129s). 문단으로 치면 블록 안의 펜스 줄이 펜스를 열어 뒤 산문을 숨겼다 (3차 리뷰, 144zzm)
+    const dh = lc && htmlStart(lb, false)
+    if (dh) {
+      if (!dh.end || !dh.end.test(lb)) h = { ...dh, c: lc, ghost: true }
+    } else if (startsParagraph(lb)) startPara(i, lc)
   }
   return { fence, html, para, setext, listCtx, unclosed: f !== null }
 }

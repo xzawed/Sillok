@@ -3462,6 +3462,96 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '- 상위' + NL + '  -   하위' + NL + NL + '  \t' + '```' + NL + '  \t이 PR 은 펜스 안이다' + NL + '  \t' + '```' + NL),
   },
+  {
+    // 3차 리뷰 — `  >⇥  이 PR` 의 탭은 3열에서 4열까지 한 칸이라 몸 들여쓰기는 두 칸, 인용 문단의 이음이다(GitHub 산문).
+    // 항목 칸을 뗀 줄로 재면 탭을 0열 인용의 것으로 보아 네 칸으로 세고 코드로 숨겼다 — 이 커밋 전 판의 회귀
+    id: '144zzg 항목 안 인용의 탭은 항목 칸을 더해 센다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- a' + NL + '' + NL + '  >     코드' + NL + '  >\t  이 PR 은 인용 문단이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 144zzg 와 같은 셈을 표 분기도 한다. 표 뒤 `  >⇥  이 PR` 은 표의 행(GitHub 산문)이다
+    id: '144zzh 항목 안 인용 표 뒤의 탭도 항목 칸을 더해 센다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- a' + NL + '' + NL + '  > | x |' + NL + '  > | - |' + NL + '  >\t  이 PR 은 인용 문단이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `   - 항목` 의 몸은 5열이라 `     > 인용` 은 항목 안 인용이다. 원 줄의 `^ {0,3}>` 로 가리면 놓치고
+    // 뒤 네 칸 줄을 코드로 숨겼다(GitHub 은 인용 문단의 게으른 이음) — 세 판 모두 있던 누락
+    id: '144zzi 네 칸 넘게 들여 쓴 항목 안 인용의 게으른 이음은 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '   - 항목' + NL + '     > 인용' + NL + '    이 PR 은 게으른 이음이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 144zzi 의 탭 판. ` ⇥` 는 네 칸이라 항목(몸 5열) 밖이다 — 항목을 칸으로 닫으면서 드러난 회귀
+    id: '144zzi2 탭으로 들여 쓴 게으른 이음도 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '   - 항목' + NL + '     > 인용' + NL + ' \t이 PR 은 게으른 이음이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `- > 인용` 뒤 `    ```` 는 항목 몸 두 칸의 펜스다(GitHub). 원 줄로 블록 시작을 보면 네 칸이라
+    // 인용 문단의 이음으로 읽고, 뒤 `  ```` 를 여는 펜스로 읽어 산문을 숨겼다 — 38ab4c1 부터의 회귀
+    id: '144zzj 항목 첫 줄 인용 뒤 항목 몸의 펜스는 이음이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '    ```' + NL + '    코드' + NL + '  ```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 144zzj 의 HTML 판. 항목 몸 두 칸의 `<div>` 는 HTML 블록이고 빈 줄 없이 이어진 펜스 줄도 그 안이다
+    id: '144zzj2 항목 첫 줄 인용 뒤 항목 몸의 HTML 도 이음이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > a' + NL + '    <div>' + NL + '  ```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `>⇥```` 의 탭은 `>` 뒤 선택 공백 한 칸과 두 칸이라 펜스다(GitHub). `> ?` 로 떼면 탭이 남아 네 칸 들여 쓴
+    // 줄로 보고 펜스를 열지 않은 채 뒤 `> ```` 를 여는 펜스로 읽어 산문을 숨겼다 — 세 판 모두 있던 누락
+    id: '144zzk 인용 표지 뒤 탭의 펜스는 펜스다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '>\t```' + NL + '> code' + NL + '> ```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 펜스 안 줄의 몸(bodyIn)도 같은 셈이다. `>⇥```` 가 펜스를 닫는다
+    id: '144zzk2 인용 표지 뒤 탭의 닫는 펜스는 펜스를 닫는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> code' + NL + '>\t```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 항목 첫 줄 인용(`- >⇥````)도 같은 셈이다
+    id: '144zzk3 항목 첫 줄 인용 표지 뒤 탭의 펜스도 펜스다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- >\t```' + NL + '  > code' + NL + '  > ```' + NL + '  > 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `> <pre>` 는 1 꼴이라 `</pre>` 까지지만 인용이 `>` 없는 빈 줄에서 끝나면 같이 끝난다(GitHub).
+    // 이어 가면 다음 인용의 펜스를 HTML 로 먹고 닫는 펜스를 여는 펜스로 읽었다 — 세 판 모두 있던 누락
+    id: '144zzl 인용 안 HTML 블록은 빈 줄에서 인용과 같이 끝난다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> <pre>' + NL + '' + NL + '> ```' + NL + '> </pre>' + NL + '> ```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 항목 몸 두 칸의 `<div>` 는 빈 줄까지 HTML 블록이다(GitHub). 문단으로 치면 블록 안 `  ```` 가 펜스를
+    // 열어 뒤 산문을 숨겼다 — 세 판 모두 있던 누락
+    id: '144zzm 항목 안 깊이 들여 쓴 HTML 블록 안의 펜스 줄은 펜스가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- a' + NL + '' + NL + '    <div>' + NL + '  ```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // 144zzf 의 빈 줄 없는 판(3차 리뷰 MINOR-2) — `  ⇥```` 는 안쪽 항목 밖이고 바깥 항목 몸의 펜스라 문단을 끊는다(GitHub <pre>).
+    // 원 줄로 블록 시작을 보면 탭 때문에 펜스를 못 보고 이음으로 읽어 그 안 글을 산문으로 울었다(경보 쪽)
+    id: '144zzn 빈 줄 없이 탭으로 들여 쓴 펜스도 바깥 항목의 펜스다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  -   하위' + NL + '  \t```' + NL + '  \t이 PR 은 펜스 안이다' + NL + '  \t```' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
