@@ -919,15 +919,14 @@ Backup, restore, restart and recovery steps are in [docs/operations.md](docs/ope
 ### Serve another repository
 
 Serving a second repository means replicating the **whole stack** — its own database, tree and port.
-The recipe, and how to back that stack up, is in
-[docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택).
+Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택).
 
 ### Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | The build fails resolving a host | The build sandbox has no proxy or DNS that the runtime has | See the section below |
-| `up` fails with the port already allocated | Something else listens on `127.0.0.1:8080` | Stop it, or move Sillok with an override as in the recipe above |
+| `up` fails with the port already allocated | Something else listens on `127.0.0.1:8080` | Stop it, or move Sillok with a local override whose `ports` carries `!override` — [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택) shows one |
 | An ingest run ends `failed` with no files seen | The tree has none of `docs/**`, `adr/**`, a root `README*` | Index a tree that has them. See [docs/operations.md](docs/operations.md) |
 | Search returns `"results": []` | The label was never indexed, or nothing matched | That is the correct answer. Check the label with `kb_status` |
 | `422` with `host not allowed` | The request reached the api under a non-loopback name in local mode | Use `127.0.0.1` or `localhost`, or set a token for exposed mode |

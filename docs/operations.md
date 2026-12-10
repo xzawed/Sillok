@@ -29,7 +29,7 @@ module: null
 
 ## 이벤트 백업
 
-**셸은 POSIX 다.** 이 절부터 아래 블록들은 `bash` 이고, Windows 에서는 Git Bash 로 돌린다 —
+**셸은 POSIX 다.** 이 절부터 아래 셸 블록들은 `bash` 이고, Windows 에서는 Git Bash 로 돌린다 —
 PowerShell 에는 `test` 도, 그 뜻의 `<` 리다이렉션도 없다. Git Bash 의 `$HOME` 은 `C:\Users\<사용자>` 다.
 
 `5432`는 호스트에 게시되지 않는다 (D16). 그래서 컨테이너 안에서 뜬다.
@@ -189,7 +189,9 @@ docker compose -p other-repo \
 그 스택의 ingest run 이 끝나면 검색·파일·통계·MCP 입구가 그 나무에 대해 답하고, 첫 스택은 그대로 돈다.
 
 그 스택을 백업·복원하려면 위 `이벤트 백업` 절이 적은 대로 `COMPOSE_PROJECT_NAME` 과 `COMPOSE_FILE` 을
-먼저 내보낸다 — 그러면 이 파일의 블록이 그 스택을 따른다.
+먼저 내보낸다 — 그러면 이 파일의 `docker compose` 줄이 그 스택을 따른다.
+**값 둘은 따라오지 않는다** — 복원 블록의 `PROJECT` 와 판정 `curl` 의 포트는 그 스택의 것(`other-repo` · `8090`)으로 바꾼다.
+그대로 두면 다른 나무를 `sillok` 으로 색인하고, 판정은 첫 스택의 수를 읽는다.
 
 ## 재기동
 

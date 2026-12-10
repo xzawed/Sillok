@@ -918,15 +918,14 @@ Claude Code에는 `claude mcp add`에 `--header "Authorization: Bearer <token>"`
 ### 다른 저장소 섬기기
 
 두 번째 저장소를 섬기려면 **스택 전체**를 복제합니다 — 자체 DB와 나무와 포트입니다.
-띄우는 절차와 그 스택의 백업은
-[docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택)에 있습니다.
+그 절차와 백업은 [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택)에 있습니다.
 
 ### 문제 해결
 
 | 증상 | 원인 | 해결 |
 |---|---|---|
 | 빌드가 호스트 이름 해석에서 실패한다 | 런타임에는 있는 프록시·DNS가 빌드 샌드박스에는 없다 | 아래 절을 본다 |
-| `up`이 포트가 이미 잡혀 있다며 실패한다 | 다른 것이 `127.0.0.1:8080`에서 듣고 있다 | 그것을 멈추거나, 위 레시피처럼 오버라이드로 Sillok을 옮긴다 |
+| `up`이 포트가 이미 잡혀 있다며 실패한다 | 다른 것이 `127.0.0.1:8080`에서 듣고 있다 | 그것을 멈추거나, `ports` 에 `!override` 를 단 로컬 오버라이드로 Sillok을 옮긴다 — 예는 [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택) |
 | ingest run이 본 파일 없이 `failed`로 끝난다 | 나무에 `docs/**`·`adr/**`·루트 `README*`가 하나도 없다 | 그것이 있는 나무를 색인한다. [docs/operations.md](docs/operations.md) 참조 |
 | 검색이 `"results": []`를 돌려준다 | 그 라벨을 색인한 적이 없거나 걸린 것이 없다 | 그것이 올바른 답이다. `kb_status`로 라벨을 확인한다 |
 | `host not allowed`와 함께 `422` | 로컬 모드에서 루프백이 아닌 이름으로 api에 닿았다 | `127.0.0.1`·`localhost`를 쓰거나, 노출 모드라면 토큰을 둔다 |
