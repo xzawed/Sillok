@@ -4284,7 +4284,7 @@ D67 이 막지도 경고하지도 않기로 한 근거는 컨테이너다 — `a
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D80 | A | 새 변수 `SILLOK_MIGRATION_DATABASE_URL` 이 러너(D17)의 DSN 이다. **비면 러너도 `DATABASE_URL` 로 돈다**(역할 하나 — 요청의 권한은 D80 전과 같다). 값이 있으면 러너만 그것으로 붙고 `DATABASE_URL` 은 Service 의 역할이다 — 마이그레이션 `007` 이 로그인하지 않는 권한 묶음 `sillok_service` 를 만들어 표마다 권한을 주고, 러너가 `DATABASE_URL` 의 역할을 로그인하는 구성원으로 넣고 그 DSN 의 암호를 건다. 묶음은 `kb_events`·`kb_query_logs` 에 `SELECT`·`INSERT` 뿐이다. 러너는 그 역할이 러너 자신이거나 superuser 면 **손대지 않고** 멈춘다. 넣고 **커밋하기 전에** 그 역할이 묶음 말고 다른 역할의 구성원이거나 원장 둘(`kb_events`·`kb_query_logs`)에 읽기·더하기 밖의 권한을 하나라도(컬럼 권한까지) 가지면 되돌리고 멈춘다 — `migrate`·`serve`·`mcp` 가 종료 코드 1 로 뜨지 않는다. 러너 둘은 advisory 락 하나로 줄 선다. Compose 의 `api` 는 요청을 `sillok_api` 로 처리하고 러너는 `POSTGRES_USER` 로 돈다. 기본 암호는 거절하지 않는다 | Q47 |
+| D80 | A | 새 변수 `SILLOK_MIGRATION_DATABASE_URL` 이 러너(D17)의 DSN 이다. **비면 러너도 `DATABASE_URL` 로 돈다**(역할 하나 — 요청의 권한은 D80 전과 같다). 값이 있으면 러너만 그것으로 붙고 `DATABASE_URL` 은 Service 의 역할이다 — 마이그레이션 `007` 이 로그인하지 않는 권한 묶음 `sillok_service` 를 만들어 표마다 권한을 주고, 러너가 `DATABASE_URL` 의 역할을 로그인하는 구성원으로 넣고 그 DSN 의 암호를 건다. 묶음은 `kb_events`·`kb_query_logs` 에 `SELECT`·`INSERT` 뿐이다. 러너는 그 역할이 러너 자신이거나 superuser 면 **손대지 않고** 멈춘다. 넣고 **커밋하기 전에** 그 역할이 묶음 말고 다른 역할의 구성원이거나, 원장의 스키마에 `CREATE` 를 가지거나(주인·`PUBLIC` 포함), 원장 둘(`kb_events`·`kb_query_logs`)에 읽기·더하기 밖의 권한을 하나라도(컬럼 권한까지) 가지면 되돌리고 멈춘다 — `migrate`·`serve`·`mcp` 가 종료 코드 1 로 뜨지 않는다. 러너 둘은 advisory 락 하나로 줄 서고, 확인은 이름 공간을 `pg_catalog` 로 묶은 주인의 세션에서 돈다. Compose 의 `api` 는 요청을 `sillok_api` 로 처리하고 러너는 `POSTGRES_USER` 로 돈다. 기본 암호는 거절하지 않는다 | Q47 |
 
 ### 왜
 
@@ -4313,6 +4313,7 @@ D59 를 코드의 부재가 아니라 DB 가 집행한다.
 | `CREATE ROLE` 을 예외로 감싼다(`EXCEPTION WHEN duplicate_object`) | 이미 있어도 CREATEROLE 이 없으면 권한 오류다 — `IF NOT EXISTS` 꼴은 이미 있으면 권한이 들지 않는다. `001` 의 확장과 같다 |
 | 암호를 평문으로 `ALTER ROLE … PASSWORD` | 문장이 서버 로그(`log_statement`·오류 문장)에 남으면 평문이다 — 이쪽에서 서버의 방식으로 해시해 보낸다(`PQencryptPasswordConn`) |
 | 결과(표 권한)만 잰다 — 첫 구현 | 같은 날 적대 리뷰가 셋으로 지나갔다(실측) — 컬럼 권한(`GRANT UPDATE (title)`), 상속하지 않는 구성원 자격(`SET ROLE` 뒤 주인), `pg_execute_server_program`(`COPY … TO PROGRAM` 이 db 컨테이너에서 돌았다). 결과는 컬럼까지 재고(`has_any_column_privilege`), 길 하나는 통째로 막는다 — 묶음 말고 **어떤 역할의 구성원이어도** 멈춘다 |
+| 확인 질의를 주인의 `search_path` 그대로 돌린다 — 1판 | 2판 리뷰가 지나갔다(실측) — `public` 에 CREATE 가 있는 역할이 `pg_has_role(text, oid, text)` 같은 함수를 심으면 형이 정해지지 않은 인자 때문에 내장 함수를 이기고, 러너가 그것을 superuser 로 불렀다(CVE-2018-1058 류). 원장의 스키마의 주인은 표 권한 없이도 `DROP TABLE` 이 됐다. 표를 다 붙인 이름으로 OID 까지 푼 뒤 세션의 `search_path` 를 `pg_catalog, pg_temp` 로 묶고, 원장의 스키마에 `CREATE` 가 있는 역할(주인 포함)은 거절한다 |
 | 넣고 커밋한 뒤 그 역할로 붙어 잰다 — 첫 구현 | 거절해도 로그인과 DSN 의 암호가 남았다 — 로그인하지 않던 역할이 열렸다(리뷰 실측). 넣기와 같은 트랜잭션에서 주인의 연결로 재고, 걸리면 되돌린다. 커밋 뒤에는 그 DSN 으로 붙어 암호가 걸렸는지와 같은 DB 인지만 본다 |
 | 묶음에 넣기만 한다(`GRANT … TO`) | NOINHERIT 역할은 묶음의 권한을 상속하지 않아 뜬 뒤 첫 요청이 permission denied 였다(리뷰 실측). `WITH INHERIT TRUE` 로 넣는다 — 이미 상속하지 않는 구성원이면 그 선택지를 고친다(PG16 실측) |
 | 러너를 줄 세우지 않는다 | 러너 둘(`sillok mcp` 둘, 도는 `api` 옆의 `sillok migrate`)이 같은 카탈로그 행을 함께 고치다 `tuple concurrently updated` 로 죽었다 — 리뷰 실측 4 프로세스 × 25 회에 `007` 까지는 16 번, `006` 까지는 0 번. 주인의 연결에서 세션 advisory 락 하나로 적용과 넣기를 줄 세운다 — 키 하나(bigint)라 ingest 의 키 둘(D32)과 공간이 겹치지 않는다 |
@@ -4329,8 +4330,11 @@ D59 를 코드의 부재가 아니라 DB 가 집행한다.
 - **역할 하나(변수가 빈 실행)에서 요청의 권한은 D80 전과 같다** — 호스트의 `uv run sillok serve` 가 주인의 DSN 하나로 돌면 원장을 고칠 수 있는
   연결이 요청을 처리한다. 나누려면 변수를 둔다. 다만 그때도 `007` 이 묶음을 만들므로 그 역할은 역할을 만들 수 있어야 한다(superuser 또는 CREATEROLE) —
   없으면 `007` 이 permission denied 로 실패하고 러너가 그 파일 이름과 함께 멈춘다(리뷰 실측). compose 의 주인은 superuser 다
-- **구성원 자격과 원장 둘의 권한만 본다** — 그 역할에 따로 준 다른 권한(다른 표·스키마·함수)이나 superuser 밖의 속성(CREATEDB·CREATEROLE·REPLICATION)은
-  재지 않는다. 러너가 만든 역할에는 없다
+- **구성원 자격, 원장 스키마의 `CREATE`, 원장 둘의 권한만 본다** — 그 역할에 따로 준 다른 권한(다른 표·다른 스키마·함수)이나
+  superuser 밖의 속성(CREATEDB·CREATEROLE·REPLICATION)은 재지 않는다. 러너가 만든 역할은 그 속성이 없다
+- **러너의 마이그레이션 SQL 은 주인의 `search_path` 로 돈다** — `public` 에 남이 CREATE 할 수 있는 DB(PG14 이하에서 만든 클러스터를
+  올린 것)에서는 그 자체가 CVE-2018-1058 류의 위험이다. 러너는 Service 의 역할이 그 권한을 가지면 멈추지만 다른 역할은 보지 않는다.
+  막는 것은 `REVOKE CREATE ON SCHEMA public FROM PUBLIC` 이다 — PG15 부터의 기본값이다
 - **두 DSN 이 같은 서버인지는 보지 않는다** — 커밋 뒤에는 DB 이름만 대조한다. compose 는 둘 다 `db` 다
 - **`sillok_api` 의 암호는 주인의 것과 같다** — 같은 컨테이너의 환경이라 나눠도 지킬 비밀이 늘지 않는다
 - **러너는 기동마다 그 역할의 암호를 DSN 의 것으로 다시 건다** — 환경이 진실이다. 손으로 바꾼 암호는 다음 기동에 덮인다

@@ -872,7 +872,7 @@ docker compose exec api sillok ingest --project sillok
 | 층 | 통제 |
 |---|---|
 | 네트워크 | `127.0.0.1:8080`만 게시한다. Postgres는 내부 네트워크에서만 닿는다 |
-| DB 역할 | Compose의 api는 요청을 `sillok_api`로 처리한다 — 원장은 읽고 더하기만 한다. 러너만 표의 주인으로 붙고, Service 의 역할이 다른 역할에 들었거나 원장에 읽기·더하기 밖의 권한을 가지면 뜨지 않는다 |
+| DB 역할 | Compose의 api는 요청을 `sillok_api`로 처리한다 — 원장은 읽고 더하기만 한다. 러너만 표의 주인으로 붙고, Service 의 역할이 다른 역할에 들었거나, 원장의 스키마에 무엇을 만들 수 있거나, 원장에 읽기·더하기 밖의 권한을 가지면 뜨지 않는다 |
 | 로컬 모드 | 토큰이 없으면 모든 경로가 루프백 `Host`만 받고, `Origin`도 루프백일 때만 받는다 — 브라우저 DNS 리바인딩을 막는 경계다. `Origin` 없이 브라우저가 `Sec-Fetch-Site: cross-site` 로 표시한 요청도 거절한다(링크를 눌러 연 최상위 이동은 받는다). 두 모드에서 앱이 내는 모든 응답에 `nosniff`·`Cross-Origin-Resource-Policy: same-origin` 을 단다 |
 | 노출 모드 | `SILLOK_BEARER_TOKEN`이 있으면 `/mcp`를 포함한 모든 HTTP 요청이 Bearer 헤더를 요구한다. `127.0.0.1` 밖으로 게시하기 **전에** 둔다. 없으면 `sillok serve --host` 가 루프백 밖 주소를 거절한다 |
 | 컨테이너 | 비루트(uid 10001), 읽기 전용 루트 파일시스템, capability 전부 제거, 권한 상승 금지, workspace 읽기 전용 마운트 |

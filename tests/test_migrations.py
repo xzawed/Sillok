@@ -685,12 +685,20 @@ def test_live_indexes_are_exactly_what_migrations_declare(applied, conn):
 
 
 @needs_db
-def test_a_failing_migration_names_its_file_and_hides_the_dsn(tmp_path):
-    """실패한 파일 하나는 롤백되고 `MigrationFailed` 다 — 파일 이름과 드라이버 문구이고 DSN 의 암호는 없다."""
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+def test_a_failing_migration_names_its_file_and_rolls_back_only_that_file(tmp_path):
+    """파일 하나가 트랜잭션 하나다 (D17) — 실패한 파일만 롤백되고 앞 파일은 남는다. 예외는 `MigrationFailed` 이고
+    파일 이름과 드라이버 문구이며 DSN 의 암호는 없다. 락을 잡은 트랜잭션을 커밋하지 않으면 파일마다의 트랜잭션이
+    저장점이 되어 앞 파일까지 사라졌다(리뷰 2판 변이) — 그래서 앞 파일이 표를 만든다."""
+    (tmp_path / "001_ok.sql").write_text("CREATE TABLE t_mig_survivor (id int);", encoding="utf-8")
     (tmp_path / "002_bad.sql").write_text("SELEC 1;", encoding="utf-8")
-    with pytest.raises(migrations.MigrationFailed) as caught:
-        migrations.apply(DSN, tmp_path)
+    try:
+        with pytest.raises(migrations.MigrationFailed) as caught:
+            migrations.apply(DSN, tmp_path)
+        with psycopg.connect(DSN) as conn:
+            assert conn.execute("SELECT to_regclass('t_mig_survivor') IS NOT NULL").fetchone()[0]
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as conn:
+            conn.execute("DROP TABLE IF EXISTS t_mig_survivor")
     message = str(caught.value)
     assert "002_bad.sql" in message and "syntax error" in message
     password = psycopg.conninfo.conninfo_to_dict(DSN).get("password")

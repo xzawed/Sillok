@@ -244,20 +244,30 @@ def _connect(dsn: str, name: str) -> psycopg.Connection:
 
 def _lock(conn: psycopg.Connection) -> None:
     """D80. 러너 하나씩 — 세션 advisory 락이다. 트랜잭션을 열어 둔 채면 파일마다의 트랜잭션이 저장점이 되므로 커밋한다."""
-    conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+    conn.execute("SELECT pg_catalog.pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
     conn.commit()
+
+
+def _scrub(exc: psycopg.Error, *dsns: str) -> str:
+    text = str(exc).strip()
+    for dsn in dsns:
+        text = scrub_driver_text(text, dsn)
+    return text
 
 
 def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -> list[Migration]:
     """모든 마이그레이션을 순서대로 적용하고 적용한 목록을 돌려준다.
 
     파일 하나가 트랜잭션 하나다. 중간에 실패하면 그 파일만 롤백되고 `MigrationFailed` 가 오른다 — 파일 이름과
-    가린 드라이버 문구다(예전에는 드라이버 예외가 트레이스백째 올라갔다).
+    가린 드라이버 문구다(예전에는 드라이버 예외가 트레이스백째 올라갔다). 락을 기다리다 끊겨도 같은 예외다.
     `dsn` 은 소유자의 것이다 (D80). `name` 은 그 DSN 을 준 환경변수로, 읽지 못하는 DSN 의 문구에만 쓴다.
     """
     migrations = discover(directory)
     with _connect(dsn, name) as conn:
-        _lock(conn)
+        try:
+            _lock(conn)
+        except psycopg.Error as exc:  # 기다리다 statement_timeout 등으로 끊겼다
+            raise MigrationFailed(f"러너의 락을 잡지 못했다: {_scrub(exc, dsn)} (D17)") from None
         for migration in migrations:
             text = migration.path.read_text(encoding="utf-8")
             log.info("실행 %s", migration.name)
@@ -265,24 +275,32 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
                 with conn.transaction():
                     conn.execute(text)
             except psycopg.Error as exc:
-                raise MigrationFailed(
-                    f"{migration.name} 을 적용하지 못했다: {scrub_driver_text(str(exc).strip(), dsn)} (D17)"
-                ) from None
+                raise MigrationFailed(f"{migration.name} 을 적용하지 못했다: {_scrub(exc, dsn)} (D17)") from None
     return migrations
+
+
+# 확인은 superuser 일 수 있는 주인의 세션에서 돈다. 이름 공간을 묶지 않으면 형이 정해지지 않은 인자를 받는 내장 함수
+# (`pg_has_role` 등)를 `public` 의 같은 이름 함수가 이긴다 — 그 역할이 심은 함수를 러너가 주인으로 부른다
+# (2026-12-10 리뷰 2판 실측, CVE-2018-1058 류). 원장 표는 묶기 전에 다 붙인 이름으로 OID 까지 푼다.
+_PINNED_PATH = "SET search_path = pg_catalog, pg_temp"
+_LEDGER = "SELECT t, t::pg_catalog.regclass::pg_catalog.oid FROM pg_catalog.unnest(%s::pg_catalog.text[]) AS t"
 
 
 def grant_service(owner_dsn: str, service_dsn: str) -> str:
     """D80. `service_dsn`(`DATABASE_URL`)의 역할을 로그인하는 `sillok_service` 구성원으로 만들고 그 이름을 돌려준다.
 
-    순서가 계약이다. 2–4 는 주인의 연결에서 **한 트랜잭션**이다 — 거절하면 로그인도 암호도 구성원 자격도 남지 않는다.
+    순서가 계약이다. 2–5 는 주인의 연결이고, 넣고 재는 4–5 는 **한 트랜잭션**이다 — 거절하면 로그인도 암호도
+    구성원 자격도 남지 않는다. 주인의 연결에서 난 드라이버 오류는 다 `RoleRefused` 다(가린 문구).
     1. 러너와 같은 advisory 락을 잡는다 — 동시에 뜬 둘이 같은 역할 행을 함께 고치다 죽었다(리뷰 실측)
-    2. 그 역할이 러너의 역할과 같거나 superuser 면 **손대지 않고** 멈춘다 — 주인의 암호를 바꾸거나
+    2. 원장 표를 OID 로 풀고 세션의 `search_path` 를 `pg_catalog` 로 묶는다 — 그 뒤의 질의는 그 역할이 심은
+       함수·연산자를 부르지 않는다
+    3. 그 역할이 러너의 역할과 같거나 superuser 면 **손대지 않고** 멈춘다 — 주인의 암호를 바꾸거나
        superuser 를 묶음에 넣어 봐야 아무것도 막지 못한다
-    3. 없으면 만들고 있으면 고친다 — 로그인과 DSN 의 암호. 암호는 서버에 맞춰 이쪽에서 해시해 보낸다
+    4. 없으면 만들고 있으면 고친다 — 로그인과 DSN 의 암호. 암호는 서버에 맞춰 이쪽에서 해시해 보낸다
        (`PQencryptPasswordConn`) — 문장이 서버 로그에 남아도 평문이 없다. 묶음에는 `INHERIT TRUE` 로 넣는다 —
        NOINHERIT 역할이면 묶음의 권한이 닿지 않아 Service 가 permission denied 로 죽었다(리뷰 실측)
-    4. 커밋 전에 그 역할을 잰다(`_service_role_problems`) — 하나라도 걸리면 되돌리고 멈춘다
-    5. 커밋한 뒤 그 DSN 으로 붙어 본다 — DSN 의 암호가 걸렸는지, 러너와 같은 DB 인지다. 서버가 같은지는 보지 않는다
+    5. 커밋 전에 그 역할을 잰다(`_service_role_problems`) — 하나라도 걸리면 되돌리고 멈춘다
+    6. 커밋한 뒤 그 DSN 으로 붙어 본다 — DSN 의 암호가 걸렸는지, 러너와 같은 DB 인지다. 서버가 같은지는 보지 않는다
     """
     try:
         params = psycopg.conninfo.conninfo_to_dict(service_dsn)
@@ -295,24 +313,26 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
             "이름으로 준다 (D80)"
         )
     password = params.get("password")
-    with _connect(owner_dsn, "SILLOK_MIGRATION_DATABASE_URL") as conn:
-        _lock(conn)
-        owner, database = conn.execute("SELECT current_user, current_database()").fetchone()
-        if user == owner:
-            raise RoleRefused(
-                f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션의 역할과 같다 — 원장을 고칠 수 있는 역할이다. "
-                "Service 의 역할을 따로 둔다 (D80)"
+    try:
+        with _connect(owner_dsn, "SILLOK_MIGRATION_DATABASE_URL") as conn:
+            _lock(conn)
+            ledger = conn.execute(_LEDGER, (list(APPEND_ONLY),)).fetchall()
+            conn.execute(_PINNED_PATH)
+            owner, database = conn.execute("SELECT current_user, current_database()").fetchone()
+            if user == owner:
+                raise RoleRefused(
+                    f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션의 역할과 같다 — 원장을 고칠 수 있는 역할이다. "
+                    "Service 의 역할을 따로 둔다 (D80)"
+                )
+            row = conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = %s", (user,)).fetchone()
+            if row is not None and row[0]:
+                raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} 이 superuser 다 — 손대지 않는다 (D80)")
+            statement = sql.SQL("{} ROLE {} LOGIN").format(
+                sql.SQL("ALTER" if row is not None else "CREATE"), sql.Identifier(user)
             )
-        row = conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = %s", (user,)).fetchone()
-        if row is not None and row[0]:
-            raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} 이 superuser 다 — 손대지 않는다 (D80)")
-        statement = sql.SQL("{} ROLE {} LOGIN").format(
-            sql.SQL("ALTER" if row is not None else "CREATE"), sql.Identifier(user)
-        )
-        if password:
-            verifier = conn.pgconn.encrypt_password(password.encode(), user.encode()).decode()
-            statement += sql.SQL(" PASSWORD {}").format(sql.Literal(verifier))
-        try:
+            if password:
+                verifier = conn.pgconn.encrypt_password(password.encode(), user.encode()).decode()
+                statement += sql.SQL(" PASSWORD {}").format(sql.Literal(verifier))
             with conn.transaction():
                 conn.execute(statement)
                 conn.execute(
@@ -320,13 +340,11 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
                         sql.Identifier(SERVICE_ROLE), sql.Identifier(user)
                     )
                 )
-                problem = _service_role_problems(conn, user)
+                problem = _service_role_problems(conn, user, ledger)
                 if problem:
                     raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")  # 트랜잭션째 되돌린다
-        except psycopg.Error as exc:
-            raise RoleRefused(
-                f"Service 의 역할 {user!r} 을 만들 수 없다: {scrub_driver_text(str(exc).strip(), service_dsn)} (D80)"
-            ) from None
+    except psycopg.Error as exc:
+        raise RoleRefused(f"Service 의 역할 {user!r} 을 넣지 못했다: {_scrub(exc, owner_dsn, service_dsn)} (D80)") from None
     log.info("Service 역할 %s", user)
     with _connect(service_dsn, "DATABASE_URL") as conn:
         seen = conn.execute("SELECT current_database()").fetchone()[0]
@@ -337,14 +355,16 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
     return user
 
 
-def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
-    """D80. 주인의 연결에서 그 역할을 잰다 — 결과(권한)와 `SET ROLE` 의 길(구성원 자격)을 둘 다 본다.
+def _service_role_problems(conn: psycopg.Connection, user: str, ledger: list[tuple[str, int]]) -> str | None:
+    """D80. 주인의 연결에서(이름 공간을 `pg_catalog` 로 묶은 채) 그 역할을 잰다 — 결과(권한)와 길을 둘 다 본다.
 
     표 권한만 재던 첫 판을 리뷰가 셋으로 지나갔다 — 컬럼 권한(`GRANT UPDATE (title)`), NOINHERIT 구성원
-    (`SET ROLE` 뒤 주인), `pg_execute_server_program`(`COPY … TO PROGRAM`). 그래서
+    (`SET ROLE` 뒤 주인), `pg_execute_server_program`(`COPY … TO PROGRAM`). 2판은 스키마로 지나갔다 — 원장의
+    스키마에 CREATE 가 있으면 함수를 심어 주인을 부리고, 그 스키마의 주인이면 표 권한 없이도 `DROP TABLE` 이 됐다. 그래서
     - 묶음 말고 **어떤 역할의 구성원이어도** 거절한다 — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
+    - 원장의 스키마에 `CREATE` 가 있으면 거절한다 — 주인이어도, `PUBLIC` 에 준 것이어도 같다
     - 원장 둘에 읽기·더하기 밖의 권한이 있는지 본다 — 컬럼에도 줄 수 있는 둘(`UPDATE`·`REFERENCES`)은 **컬럼까지**
-    표 이름은 주인의 `search_path` 로 푼다(`::regclass`) — 마이그레이션이 표를 만든 바로 그 자리다.
+    `ledger` 는 `(표 이름, OID)` 다 — 이 함수는 이름으로 표를 풀지 않는다.
     """
     others = [
         r[0]
@@ -358,16 +378,36 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
             f"이 {', '.join(others)} 의 구성원이다 — Service 의 역할은 {SERVICE_ROLE} 말고 어떤 역할에도 들지 않는다 "
             "(SET ROLE 로 그 권한을 쓴다, D80)"
         )
+    names = [name for name, _ in ledger]
+    oids = [str(oid) for _, oid in ledger]
+    schemas = [
+        r[0]
+        for r in conn.execute(
+            """
+            SELECT DISTINCT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.oid = ANY(%s::oid[]) AND has_schema_privilege(%s, n.oid, 'CREATE')
+            ORDER BY 1
+            """,
+            (oids, user),
+        ).fetchall()
+    ]
+    if schemas:
+        return (
+            f"이 원장의 스키마 {', '.join(schemas)} 에 CREATE 를 가진다 — 그 스키마의 주인이거나 PUBLIC 에 준 것이다. "
+            "Service 의 역할은 아무것도 만들지 않는다 — 심은 함수를 주인이 부르게 된다 (D80). "
+            "PUBLIC 이면 REVOKE CREATE ON SCHEMA … FROM PUBLIC"
+        )
     writes = [
         r[0]
         for r in conn.execute(
             """
-            SELECT t || ' ' || p FROM unnest(%(tables)s::text[]) AS t CROSS JOIN unnest(%(privs)s::text[]) AS p
-            WHERE CASE WHEN p IN ('UPDATE', 'REFERENCES') THEN has_any_column_privilege(%(user)s, t::regclass, p)
-                       ELSE has_table_privilege(%(user)s, t::regclass, p) END
+            SELECT l.t || ' ' || p
+            FROM unnest(%(names)s::text[], %(oids)s::oid[]) AS l(t, o) CROSS JOIN unnest(%(privs)s::text[]) AS p
+            WHERE CASE WHEN p IN ('UPDATE', 'REFERENCES') THEN has_any_column_privilege(%(user)s, l.o, p)
+                       ELSE has_table_privilege(%(user)s, l.o, p) END
             ORDER BY 1
             """,
-            {"tables": list(APPEND_ONLY), "privs": list(LEDGER_WRITES), "user": user},
+            {"names": names, "oids": oids, "privs": list(LEDGER_WRITES), "user": user},
         ).fetchall()
     ]
     if writes:

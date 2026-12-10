@@ -338,4 +338,71 @@ def test_runners_started_together_all_succeed(role):
         worker.start()
     for worker in workers:
         worker.join(180)
+    assert not any(worker.is_alive() for worker in workers)  # 걸린 스레드는 실패를 적지 못한다
     assert failures == []
+
+
+@pytest.mark.parametrize("step", ["apply", "grant"])
+def test_a_runner_cut_off_while_waiting_names_the_lock(role, step):
+    """락을 기다리다 끊기면(`statement_timeout`) 드라이버 예외가 아니라 러너의 거절이다 — CLI 가 트레이스백을 찍지 않는다."""
+    dsn, _ = role
+    impatient = psycopg.conninfo.make_conninfo(DSN, options="-c statement_timeout=500")
+    with psycopg.connect(DSN, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (migrations.MIGRATION_LOCK_KEY,))
+        if step == "apply":
+            with pytest.raises(migrations.MigrationFailed, match="러너의 락을 잡지 못했다"):
+                migrations.apply(impatient)
+        else:
+            with pytest.raises(migrations.RoleRefused, match="넣지 못했다"):
+                migrations.grant_service(impatient, dsn)
+
+
+# --- 주인의 세션을 부리지 못한다 (리뷰 2판) -------------------------------------------------
+
+
+@pytest.fixture
+def public_create():
+    """`PUBLIC` 에 `public` 의 CREATE 를 준 DB 흉내 — PG14 이하에서 만든 클러스터의 기본값이다. 끝나면 되돌린다."""
+    owner("GRANT CREATE ON SCHEMA public TO PUBLIC")
+    yield
+    owner("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+
+
+def test_the_runner_refuses_a_role_that_can_create_in_the_ledger_schema(role):
+    dsn, _ = role
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    owner(sql.SQL("GRANT CREATE ON SCHEMA public TO {}").format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused, match="원장의 스키마 public 에 CREATE 를 가진다"):
+        migrations.grant_service(DSN, dsn)
+    assert not bundled(ROLE)
+
+
+def test_the_runner_refuses_even_its_own_role_when_public_can_create(role, public_create):
+    """러너가 만든 역할도 `PUBLIC` 의 CREATE 는 물려받는다 — 첫 기동에서 멈춘다. 다음 기동까지 기다리면 이미 심었다."""
+    dsn, _ = role
+    with pytest.raises(migrations.RoleRefused, match="REVOKE CREATE ON SCHEMA"):
+        migrations.grant_service(DSN, dsn)
+    assert not owner("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,))  # 만든 것도 되돌렸다
+
+
+def test_the_runner_never_calls_a_function_the_role_planted(role):
+    """그 역할이 `public` 에 `pg_has_role(text, oid, text)` 를 심어 두면, 묶지 않은 확인 질의가 그것을 superuser 로
+    불렀다(리뷰 2판 실측 — 함수 본문은 무엇이든 주인으로 돈다). 러너는 그 세션의 이름 공간을 `pg_catalog` 로 묶는다."""
+    dsn, password = role
+    owner(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(password)))
+    owner(sql.SQL("GRANT CREATE ON SCHEMA public TO {}").format(sql.Identifier(ROLE)))
+    with psycopg.connect(dsn, autocommit=True) as planter:
+        planter.execute("CREATE TABLE public.t_d80_probe (who text)")
+        for name, args in [
+            ("pg_has_role", "text, oid, text"),
+            ("has_schema_privilege", "text, oid, text"),
+            ("has_table_privilege", "text, oid, text"),
+            ("has_any_column_privilege", "text, oid, text"),
+        ]:
+            planter.execute(
+                f"CREATE FUNCTION public.{name}({args}) RETURNS boolean LANGUAGE sql "
+                "AS $$ INSERT INTO public.t_d80_probe VALUES (current_user) RETURNING false $$"
+            )
+    with pytest.raises(migrations.RoleRefused):
+        migrations.grant_service(DSN, dsn)
+    assert owner("SELECT who FROM public.t_d80_probe") == []
