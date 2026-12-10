@@ -13,7 +13,6 @@ module: null
 
 > 이 문서는 배경이다. 값이 [plan.md](plan.md)나
 > [adr/0001-v1-stack-decisions.md](../adr/0001-v1-stack-decisions.md)와 다르면 그 둘이 이긴다.
-> 단 [문서 지도](conventions.md#문서-지도)가 이 파일에 준 사실은 이 파일이 정본이다 — 소유권이 서열보다 먼저다 (plan.md 의 충돌 판정).
 
 ## 문제
 

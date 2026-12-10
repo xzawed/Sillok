@@ -140,7 +140,7 @@ MCP에 노출하지 않는 HTTP: `POST /v1/ingest` 하나다 (D64).
 - 기본 `top_k > 8` (최대 12)
 - 빈 결과에 모델이 채울 문장을 API가 넣기 — `{ "results": [] }` 그대로
 - 반복 원인의 Git 자동 승격 — v1은 `repeat_causes` 통계와 *제안*까지만
-- 범위 확장: SCAManager, 전사 검색, 공개 라이브러리 문서(Context7류), 지식그래프, 웹 UI, n8n, IDE Plugin — 비목표의 정본은 [docs/spec.md](docs/spec.md), 웹 UI·n8n 은 ADR(D12 · `나중에 바꿔도 되는 것`)
+- 범위 확장: SCAManager, 전사 검색, 공개 라이브러리 문서(Context7류), 지식그래프, 웹 UI, n8n, IDE Plugin — 비목표·미룸의 정본은 [docs/spec.md](docs/spec.md), 웹 UI·n8n 은 ADR(D12 · `나중에 바꿔도 되는 것`)
 
 ## 이벤트 검증 (거절 규칙)
 

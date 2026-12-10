@@ -45,7 +45,7 @@ AI는 MCP로 행 몇 개만 읽고 쓴다. 문서를 대화에 통째로 넣지 
 - 모델이 큰 파일을 읽어 토큰을 쓰고 틀린다
 - 건수·재발을 글에서 집계할 수 없다
 
-만들지 않는 것: 범용 RAG SaaS, 전사 검색, 공개 라이브러리 문서 MCP, 지식그래프 — 비목표의 정본은 [spec.md](spec.md)다.
+만들지 않는 것: 범용 RAG SaaS, 전사 검색, 공개 라이브러리 문서 MCP, 지식그래프 — 문제와 비목표의 정본은 [spec.md](spec.md)다.
 
 ## 2. 확정 스택 (뒤집지 말 것)
 
@@ -96,7 +96,7 @@ Knowledge Service FastAPI. DB의 유일한 문 — 단위는 함수지 HTTP가 �
 이벤트 필수: `project`, `kind`, `title`, `summary`, `occurred_at`, `result`
 `kind`: success | failure | incident | decision
 `result`: success | failure | partial | unknown
-`summary` 2000자 초과 거절 — 나머지 필드·검색 질의·요청 본문의 천장은 ADR D68
+`summary` 2000자 초과 거절 — 나머지 필드·검색 질의·요청 본문의 천장은 ADR D25·D58·D68
 
 ## 5. 구현해야 하는 표면
 
