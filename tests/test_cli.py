@@ -198,6 +198,69 @@ def test_serve_binds_what_it_was_given_and_the_default_only_when_absent(monkeypa
     assert bound == [("127.0.0.3", 9000), ("127.0.0.2", 8081), ("127.0.0.3", 65535)]
 
 
+# --- D79 호스트에서 루프백 밖을 명시한 serve 는 토큰 없이 뜨지 않는다 -----------------
+
+
+def _serve_spies(monkeypatch):
+    import uvicorn
+
+    bound: list[str] = []
+    migrated: list[str] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, host, port, **kwargs: bound.append(host))
+    monkeypatch.setattr(cli.migrations, "apply", lambda dsn: migrated.append(dsn) or [])
+    monkeypatch.delenv("SILLOK_HOST", raising=False)
+    monkeypatch.delenv("SILLOK_BEARER_TOKEN", raising=False)
+    return bound, migrated
+
+
+@pytest.mark.parametrize(
+    "host", ["0.0.0.0", "::", "[::]", "192.168.0.10", "my-laptop", "127.0.0.1.example", " 127.0.0.1", "localhost "]
+)
+def test_serve_refuses_a_non_loopback_host_flag_without_a_token(host, capsys, monkeypatch):
+    """bind 도 마이그레이션도 하지 않는다 — 인자 오류(종료 코드 2)이고 DB 에 닿기 전이다 (D19 의 `--host` 거절과 같다)."""
+    bound, migrated = _serve_spies(monkeypatch)
+    assert cli.main(["serve", "--host", host]) == 2
+    assert (bound, migrated) == ([], [])
+    err = capsys.readouterr().err
+    assert "D79" in err and "SILLOK_BEARER_TOKEN" in err
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "LocalHost", "::1", "[::1]"])
+def test_serve_binds_a_loopback_host_flag_without_a_token(host, monkeypatch):
+    bound, _ = _serve_spies(monkeypatch)
+    assert cli.main(["serve", "--host", host]) == 0
+    assert bound == [host]
+
+
+def test_serve_binds_a_non_loopback_host_flag_when_a_token_is_set(monkeypatch):
+    """노출 모드다 (D7) — 토큰이 경계다."""
+    bound, _ = _serve_spies(monkeypatch)
+    monkeypatch.setenv("SILLOK_BEARER_TOKEN", "secret-token")
+    assert cli.main(["serve", "--host", "0.0.0.0"]) == 0
+    assert bound == ["0.0.0.0"]
+
+
+def test_ingest_refuses_a_unc_workspace_before_it_resolves_or_reaches_the_db(capsys, monkeypatch):
+    """D78 의 CLI 얼굴 — HTTP 본문과 같은 함수다 (D20). 종료 코드 1 과 같은 문구이고, 풀지도 DB 에 붙지도 않는다."""
+    from sillok import service
+
+    touched = []
+    monkeypatch.setattr(service, "_real", lambda path: touched.append(path) or path)
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: touched.append(a) or {})
+    monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
+    assert cli.main(["ingest", "--project", "t_cli", "--workspace", "\\.\\??\\UNC\\nohost\\share"]) == 1
+    assert "workspace must not be a UNC or device path (D78)" in capsys.readouterr().err
+    assert touched == []
+
+
+def test_serve_leaves_sillok_host_from_the_environment_alone(monkeypatch):
+    """컨테이너의 `api` 는 `SILLOK_HOST=0.0.0.0` 으로 뜨고 게시 주소를 보지 못한다 — D67 의 결론 그대로다."""
+    bound, _ = _serve_spies(monkeypatch)
+    monkeypatch.setenv("SILLOK_HOST", "0.0.0.0")
+    assert cli.main(["serve"]) == 0
+    assert bound == ["0.0.0.0"]
+
+
 # --- stdio (D45). `sillok mcp` 는 지금까지 검사가 하나도 없었다 ----------------
 
 

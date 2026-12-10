@@ -18,6 +18,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import ntpath
 import os
 import re
 import time
@@ -1751,11 +1752,29 @@ def resolve_workspace(requested: object, configured: str) -> str:
     # `_real` 은 `Path(...).resolve()` 다. NUL·서로게이트가 들어오면 거기서 ValueError 가 나고
     # `api.classify` 에 분기가 없어 INTERNAL 500 이 된다 — 비교보다 **먼저** 거른다.
     require_text(requested, "workspace")
+    # D78. 푸는 것(`_real`)보다 먼저다 — Windows 에서 `Path.resolve()` 는 UNC 를 푸는 동안 그 서버에 접속한다.
+    if _unc_or_device(requested):
+        raise ValidationFailed(UNC_WORKSPACE_MESSAGE)
     if _real(requested) != _real(configured):
         raise ValidationFailed(
             f"workspace must be the configured SILLOK_WORKSPACE (D37): {requested!r} is a different tree"
         )
     return configured
+
+
+UNC_WORKSPACE_MESSAGE = "workspace must not be a UNC or device path (D78)"
+
+
+def _unc_or_device(path: str) -> bool:
+    """D78. 구분자 둘로 시작하거나(`\\\\서버`·`//서버`·섞어 쓴 것·`\\\\?\\`·`\\\\.\\`) NT 접두사 `\\??\\` 로 시작한다.
+
+    **`ntpath.normpath` 로 접은 글자를 본다** — Windows 의 `Path.resolve()` 가 먼저 하는 접기와 같은 함수다(`.`·`..`·`/`).
+    `\\.\\??\\UNC\\…` 는 앞 네 글자가 달라도 접으면 `\\??\\UNC\\…` 이고, CPython 3.12 는 그것을 푸는 동안 그 서버에
+    접속했다(2026-12-10 리뷰 실측). 접기는 글자만 다룬다 — 파일시스템에 닿지 않는다.
+    플랫폼을 가르지 않는다. 컨테이너(Linux)의 나무는 `/workspace` 라 걸리지 않는다.
+    """
+    head = ntpath.normpath(path)[:4]
+    return head.startswith("\\\\") or head == "\\??\\"
 
 
 def _real(path: str) -> str:

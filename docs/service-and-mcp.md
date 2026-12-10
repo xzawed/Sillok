@@ -31,6 +31,8 @@ Knowledge Service가 DB의 유일한 문이다.
 그때 `Authorization` 헤더는 **정확히 하나**다 — 둘 이상이면 하나가 맞아도 `UNAUTHORIZED` `bearer required` 다 (D16).  
 토큰이 없으면 모든 경로가 루프백 `Host`(헤더 하나, `localhost`·`127.0.0.1`·`[::1]`, 포트 무관)만 받고,
 `Origin` 이 있으면 같은 세 이름의 `http`·`https` 만 받는다 — 브라우저의 DNS 리바인딩을 막는 경계다 (D67).
+`Origin` 이 없으면 `Sec-Fetch-Site` 를 본다 — `cross-site` 면 거절한다(링크로 연 최상위 이동은 받는다). 브라우저의 단순 GET 은 `Origin` 을 싣지 않는다 (D77).
+모든 응답(두 모드)에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 이 붙는다 (D77).
 
 `get_file`은 설정된 workspace 경로의 파일을 읽는다.  
 `save_doc`은 Git에 쓰지 않고 제안 본문/diff만 반환한다.  
@@ -52,7 +54,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 
 | 코드 | HTTP | v1에서 언제 |
 |---|---|---|
-| `VALIDATION` | 422 | 요청 모델 실패, `save_event` 필수 필드 누락. 토큰 없는 로컬 모드에서 루프백이 아닌 `Host`·`Origin` — 문구는 고정 `host not allowed` · `origin not allowed` (D67). `/v1` POST 의 본문이 JSON 으로 선언되지 않을 때 — 고정 `content type must be application/json` (D67) |
+| `VALIDATION` | 422 | 요청 모델 실패, `save_event` 필수 필드 누락. 토큰 없는 로컬 모드에서 루프백이 아닌 `Host`·`Origin` — 문구는 고정 `host not allowed` · `origin not allowed` (D67). 같은 모드에서 `Origin` 없는 교차 사이트 요청 — 고정 `cross-site request not allowed` (D77). ingest 의 UNC·장치 `workspace` — 고정 `workspace must not be a UNC or device path (D78)`. `/v1` POST 의 본문이 JSON 으로 선언되지 않을 때 — 고정 `content type must be application/json` (D67) |
 | `UNAUTHORIZED` | 401 | D7 게이트 — `SILLOK_BEARER_TOKEN`이 설정됐는데 헤더가 없거나 다르거나 둘 이상일 때 (D16) |
 | `NOT_FOUND` | 404 | **하나를 지목한 조회**에 답이 없을 때. 집합 질의는 404가 아니라 빈 결과다 (D35) |
 | `CONFLICT` | 409 | 발신자가 **둘**이다. ① 같은 project 의 ingest 가 이미 돌고 있다 (D32) — `message`는 고정 문구 `ingest already running for this project`. ② `save_doc` 의 `base_hash` 가 현재 내용과 다르다 (D38). **①의 고정 문구를 ②에 쓰지 않는다** |
@@ -352,6 +354,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 요청은 CLI 인자와 같다 — `project` 필수, `workspace` 선택. **변경 파일 목록을 받지 않는다** (D30).
 `workspace` 가 빈 문자열이면 없는 것으로 읽는다 — CLI 의 `--workspace ''` 도 같은 함수(`service.resolve_workspace`)를 탄다 (D19·D37).
+UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자로 본다)는 풀기 **전에** `VALIDATION` 이다 — Windows 에서 푸는 동안 그 서버에 접속했다 (D78).
 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지 구분되지 않아 삭제 판정이 성립하지 않는다.
 
 ```json

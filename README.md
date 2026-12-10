@@ -812,7 +812,7 @@ Any other path is an honest 404 — there are no stubs.
 
 | Code | HTTP | When |
 |---|---|---|
-| `VALIDATION` | 422 | A missing or malformed field, an unknown field, a value over its ceiling, a non-loopback `Host` or `Origin` in local mode, a `/v1` POST body not declared as JSON |
+| `VALIDATION` | 422 | A missing or malformed field, an unknown field, a value over its ceiling, a non-loopback `Host` or `Origin` in local mode, a cross-site request with no `Origin` in local mode, a UNC or device `workspace` for ingest, a `/v1` POST body not declared as JSON |
 | `UNAUTHORIZED` | 401 | A token is configured and the `Authorization: Bearer` header is missing, wrong, or sent more than once |
 | `NOT_FOUND` | 404 | A lookup of one thing found nothing. A query over a set returns an empty result instead |
 | `CONFLICT` | 409 | The same project is already being indexed, or `save_doc`'s `base_hash` no longer matches |
@@ -872,8 +872,8 @@ which is why the last line indexes again.
 | Layer | Control |
 |---|---|
 | Network | Only `127.0.0.1:8080` is published. Postgres is reachable on the internal network only |
-| Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding |
-| Exposed mode | With `SILLOK_BEARER_TOKEN` set, every HTTP request — `/mcp` included — needs the bearer header. Set it **before** publishing beyond `127.0.0.1` |
+| Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` is refused too, unless it is a top-level navigation such as a clicked link. Every response, in both modes, carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin` |
+| Exposed mode | With `SILLOK_BEARER_TOKEN` set, every HTTP request — `/mcp` included — needs the bearer header. Set it **before** publishing beyond `127.0.0.1`. Without it, `sillok serve --host` refuses an address beyond loopback |
 | Container | Non-root (uid 10001), read-only root filesystem, all capabilities dropped, no privilege escalation, workspace mounted read-only |
 | Errors | `INTERNAL` carries the fixed string `internal error` — no exception text, paths, DSNs, tokens or keys |
 | Input | A 4 MiB body cap that runs before the gates, unknown fields refused, length ceilings on stored fields and queries |
