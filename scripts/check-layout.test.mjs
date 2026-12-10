@@ -1763,7 +1763,7 @@ const CASES = [
     mentions: ['임의로 뒤집지 않는다', 'D53 에서 끊긴다'],
     mutate: (dir) =>
       edit(dir, 'CLAUDE.md', (t) => {
-        // 2026-12-10 9단계 ② 가 날짜 연대기를 한 줄로 줄였다 — 닻은 그 한 줄이다.
+        // 2026-12-10 감사 로드맵 9단계 ②(감사 F089)가 CLAUDE.md 의 날짜 연대기를 한 줄로 줄였다 — 닻은 그 한 줄이다.
         const now = '- ADR의 결정은 D1–D80 까지 확정. 임의로 뒤집지 않는다'
         if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
         return t.replace(now, '- ADR의 결정은 D1–D53 까지' + NL + '  확정. 임의로 뒤집지 않는다')
@@ -3741,7 +3741,8 @@ const META = [
       s.replace('if (mentioned.length && Math.max(...mentioned) !== next - 1) {', 'if (false) {'),
     inject: (dir) =>
       edit(dir, 'CLAUDE.md', (t) => {
-        // 2026-12-10 9단계 ② 가 날짜 연대기를 한 줄로 줄였다 — 닻이 없으면 주입이 공허해지므로 던진다.
+        // 2026-12-10 감사 로드맵 9단계 ②(감사 F089)가 CLAUDE.md 의 날짜 연대기를 한 줄로 줄였다.
+        // 닻이 없으면 그 이름을 대고 던진다 — edit 도 무변경이면 던지지만 어느 닻인지는 말하지 않는다.
         const now = 'D1–D80 까지 확정'
         if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
         return t.replace(now, 'D1–D79 까지 확정')
