@@ -185,7 +185,7 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 ## 9. v1 완료 조건
 
 - [x] Compose로 DB가 뜬다 — 2026-08-31 실측. `pgvector/pgvector:pg16` healthy,
-      `001`·`002` 적용 후 확장 `vector 0.8.2`·`pg_trgm 1.6`, 테이블 5개,
+      `001`·`002` 적용 후 확장 `vector`·`pg_trgm`(판은 고정한 이미지가 정한다), 테이블 5개,
       `kb_chunks.embedding`·`kb_events.embedding` 모두 `vector(1536)`
 - [x] 필수 필드 없는 `save_event`가 `VALIDATION`으로 거절된다 — 2026-08-31 실측.
       `POST /v1/events {}` → 422 `{"code":"VALIDATION","message":"missing required field: project, kind, …"}`.
@@ -230,10 +230,9 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 [SKILL](skills/sillok-storage/SKILL.md) 의 결정 트리가 이벤트로 분류하는 `실험·벤치 결과`다.
 게다가 이 파일은 색인 대상이라 여기에 적으면 그 문서의 청크가 다시 만들어져 **벡터 순위가 움직인다** —
 값을 적는 행위가 그 값을 낡게 만든다. `search_events` 로 읽는다:
-`project=sillok` 의 `module=ingest`(D31 백필, 이벤트 `518`) 와
-`module=search`(D33 검색 거동, 이벤트 `732`).
-처음 가리켰던 `137911`·`137912` 는 원장에 없다 — 그 두 행의 기록은 잃었고 ADR D31·D33 에 옮겨 둔 서술만 남았다
-(감사 F030). 두 이벤트는 그 뒤 생산 색인에서 같은 자리를 다시 본 것이고, 남은 원장 백업 넷 모두에 있다 (2026-12-08 확인).
+`project=sillok` 의 `module=ingest`(D31 백필) 와 `module=search`(D33 검색 거동).
+어느 이벤트인지(번호)와 처음 가리킨 행이 원장에서 사라진 경위(감사 F030)는 D31·D33 이 적는다 —
+번호를 여기 다시 적지 않는다. 사본은 원장이 바뀌면 먼저 낡는다.
 
 여기 남는 것은 **키를 넣어 문서 벡터가 찬 설치에서 참인 것**뿐이다.
 

@@ -171,7 +171,7 @@ node scripts/evidence.mjs
 
 동작이 명세와 다르면 코드가 틀린 것으로 본다.
 
-## 확정 전제 (2026-08-30 · D16–D20은 2026-08-31)
+## 확정 전제
 
 > 정본: [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md) — 값이 다르면 정본이 이긴다.
 
