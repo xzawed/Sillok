@@ -3740,7 +3740,12 @@ const META = [
     disable: (s) =>
       s.replace('if (mentioned.length && Math.max(...mentioned) !== next - 1) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'CLAUDE.md', (t) => t.replace(', D76–D80은 2026-12-10 확정', ' 확정')),
+      edit(dir, 'CLAUDE.md', (t) => {
+        // 2026-12-10 9단계 ② 가 날짜 연대기를 한 줄로 줄였다 — 닻이 없으면 주입이 공허해지므로 던진다.
+        const now = 'D1–D80 까지 확정'
+        if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
+        return t.replace(now, 'D1–D79 까지 확정')
+      }),
   },
   {
     id: 'M22 검사 21(다음 D 번호)을 끄면 낡은 번호가 통과한다',

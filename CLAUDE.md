@@ -30,7 +30,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
-- ADR의 결정은 D1–D80 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 의 각 `## Dnn` 제목이 적는다).
+- ADR의 결정은 D1–D80 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
@@ -182,7 +182,7 @@ DB 검사까지 돌리려면 `docker compose --profile test run --rm test` (D22,
 `compose.override.example.yml`을 `compose.override.yml`로 복사한다.
 
 `check-layout.mjs` 는 문서 게이트다. 문서를 옮기거나 링크를 고친 뒤 반드시 돌린다 — 실패 시 종료 코드 1.
-무엇을 보는지는 [docs/conventions.md](docs/conventions.md) 의 `문서 게이트가 검사하는 것` 이 소유한다 — 부분 목록을 여기 다시 두지 않는다. 완결 목록처럼 읽힌다.
+무엇을 보는지는 [docs/conventions.md](docs/conventions.md) 의 `문서 게이트가 검사하는 것` 이 소유한다 — 여기에 부분 목록을 다시 두지 않는다. 부분 목록은 완결 목록처럼 읽힌다.
 함정 둘: **코드만 바꿔도 붉을 수 있다**(Q 게이트·`pg_trgm`·폐기 문구·비밀), 그리고 맨 `§N` 은 실패다 — 대상을 링크·파일 이름·`Dnn`·`아래` 로 밝힌다.
 
 한 변경이 나가는 절차와 PR 하나의 증거는 [AGENTS.md](AGENTS.md)가 소유한다.
