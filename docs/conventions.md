@@ -30,12 +30,14 @@ module: null
 | [open-questions.md](open-questions.md) | 아직 답이 없는 것 | `other` | 미해결 질문 전체 |
 | [../README.md](../README.md) | 방문자용 소개 (영문 정본) | `readme` *(경로에서 유도, D29)* | 프로젝트 소개, 빠른 시작, 코드 배치 |
 | [../README.ko.md](../README.ko.md) | 같은 내용의 한국어 사본 | `readme` *(경로에서 유도, D29)* | 없음 — 어긋나면 영문이 이긴다 |
-| [../AGENTS.md](../AGENTS.md) | 에이전트 협업 규약 | *(색인 안 함)* | 역할 분담, 금지 행위, 출하 루프(**리뷰 아티팩트 포함**) · PR 증거 · 테스트 방식 · **머지된 이력의 정정** |
+| [../AGENTS.md](../AGENTS.md) | 에이전트 협업 규약 | *(색인 안 함)* | 역할 분담, 금지 행위, 출하 루프(**리뷰 아티팩트 포함**) · PR 증거 · 테스트 방식 · 정정을 남기는 규칙(세는 법) |
+| [../CHANGELOG.md](../CHANGELOG.md) | 머지된 커밋 메시지의 정정 | *(색인 안 함)* | **머지된 이력의 정정** — 변경 이력 자체의 원천은 `git log` 와 PR 이다 |
 | [../CLAUDE.md](../CLAUDE.md) | Claude Code 전용 컨텍스트 | *(색인 안 함)* | 없음 — 전부 미러 |
 | [../.env.example](../.env.example) | 환경변수 계약 사본 | *(색인 안 함)* | 없음 — 정본은 [ADR](../adr/0001-v1-stack-decisions.md) §D16 |
 
 `AGENTS.md`와 `CLAUDE.md`는 **에이전트 도구 설정**이지 프로젝트 지식이 아니다.
 그래서 의도적으로 색인 경로(`docs/**`, 루트 `README*`, `adr/**`) 밖에 둔다.
+루트 `CHANGELOG.md` 도 그 밖이다 — 지난 커밋 메시지의 정정이지 현재 규범이 아니다.
 
 ## 충돌 판정
 
