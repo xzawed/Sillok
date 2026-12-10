@@ -159,7 +159,22 @@ def test_what_postgres_parses_is_still_searched(clean, db):
     assert [r["id"] for r in _events({"query": "낱말 " + "-없는것 " * 200})] == [kept]
 
 
+@pytest.fixture
+def one_doc(db):
+    """낱말 하나가 든 문서 — 빈 표면 파서를 바꿔도 플래너가 접어 오류가 안 날 수 있다(리뷰 NIT)."""
+    db.execute("DELETE FROM kb_documents WHERE project = %s", (PROJECT,))
+    doc = db.execute(
+        "INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/d76.md', 'h') RETURNING id",
+        (PROJECT,),
+    ).fetchone()["id"]
+    db.execute("INSERT INTO kb_chunks (document_id, chunk_idx, content) VALUES (%s, 0, '낱말')", (doc,))
+    yield doc
+    db.execute("DELETE FROM kb_documents WHERE project = %s", (PROJECT,))
+
+
 @pytest.mark.parametrize("query", UNPARSABLE, ids=["dash33", "spaced", "paren", "then-word", "ceiling"])
-def test_doc_search_does_not_read_operators_at_all(clean, query):
-    """문서 검색은 `plainto_tsquery` 다 (D33) — 같은 입력이 결과(0건)다. D76 은 이벤트 검색만의 결정이다."""
-    assert service.search_docs(DSN, {"project": PROJECT, "query": query})["results"] == []
+def test_doc_search_does_not_read_operators_at_all(clean, one_doc, query):
+    """문서 검색은 `plainto_tsquery` 다 (D33) — `-` 를 연산자로 읽지 않아 같은 입력이 결과다.
+    낱말이 끼면 그 낱말로 찾는다. D76 은 이벤트 검색만의 결정이다."""
+    got = service.search_docs(DSN, {"project": PROJECT, "query": query})["results"]
+    assert [r["path"] for r in got] == (["docs/d76.md"] if "낱말" in query else [])

@@ -462,7 +462,7 @@ def _dead_twin(era: str, ws):
         yield c
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.code}")
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.code}" + (f"-{c.message}" if c.message else ""))
 def test_each_error_matches(case, client, event, ws):
     """두 얼굴이 같은 봉투를 내고, **그 봉투의 코드가 표의 코드다** (D46)."""
     ctx = {"event": event, "ws": str(ws)}

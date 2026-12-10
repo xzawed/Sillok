@@ -340,7 +340,7 @@ def _parse_only(sql):
 
 
 def test_a_parser_failure_is_validation(monkeypatch):
-    """D76 — 질의만 파싱하는 문장은 표를 읽지 않는다. 거기서 난 내부 오류는 질의의 것이다."""
+    """D76 — 질의만 파싱하는 문장은 사용자 표를 읽지 않는다. 거기서 난 내부 오류는 질의의 것으로 본다."""
     _fake_db(monkeypatch, _parse_only, psycopg.errors.InternalError_("tsquery stack too small"))
     with pytest.raises(service.ValidationFailed, match=r"^query could not be parsed$"):
         service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "-" * 33})

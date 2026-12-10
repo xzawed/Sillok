@@ -1362,7 +1362,8 @@ def _parse_event_query(cur: psycopg.Cursor, query: str) -> None:
     `websearch_to_tsquery` 는 피연산자 없이 이어진 `-` 가 서른셋이면 `tsquery stack too small`(`XX000`)을 던진다
     (2026-12-10 실측, 16.15). 그 예외가 본 질의에서 나면 D21 이 `INTERNAL` 로 접는다 — D33 이 `to_tsquery` 를
     버린 까닭(오타가 서버 장애로 보인다)이 되살아난다. 이 문장은 사용자 표를 읽지 않으므로 여기서 난 **내부 오류**는
-    질의의 것이다. 그것만 접는다 — 끊긴 연결 같은 다른 오류와 본 질의의 오류는 그대로 올린다.
+    질의의 것으로 본다. 그것만 접는다 — 끊긴 연결 같은 다른 오류와 본 질의의 오류는 그대로 올린다.
+    질의와 무관한 서버 내부 오류가 이 문장에서 나도 같이 접힌다 — D76 이 닫지 않는 것이다.
     """
     try:
         cur.execute(f"SELECT websearch_to_tsquery('{TS_CONFIG}', %(query)s)", {"query": query})
