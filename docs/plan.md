@@ -26,15 +26,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   (이 둘이 이긴다)
 서열만으로 판정하면 문서가 늘 때마다 서열을 다시 협상해야 한다.
 계약을 바꾸려면 이 파일과 ADR을 먼저 고치고 나서 하위 문서와 구현을 맞춘다.
 
-| 하위 문서 | 소유 |
-|---|---|
-| [conventions.md](conventions.md) | 문서 지도, 충돌 판정, 정본 표기, 자기 색인, 문서 게이트 |
-| [spec.md](spec.md) | 문제, 목표, 비목표, 세 층 |
-| [data-model.md](data-model.md) | 테이블, 인덱스, DDL, 컬럼 enum |
-| [service-and-mcp.md](service-and-mcp.md) | HTTP·MCP 입출력 계약 |
-| [skills/sillok-storage/SKILL.md](skills/sillok-storage/SKILL.md) | 저장 위치 분류 규칙 |
-| [operations.md](operations.md) | 백업·복구·재기동 절차 (D54) |
-| [open-questions.md](open-questions.md) | 아직 답이 없는 것 |
+어느 하위 문서가 무엇을 정본으로 소유하는지는 [conventions.md 의 문서 지도](conventions.md#문서-지도)가 정한다 — 여기에 사본을 두지 않는다.
 
 ---
 
@@ -53,7 +45,7 @@ AI는 MCP로 행 몇 개만 읽고 쓴다. 문서를 대화에 통째로 넣지 
 - 모델이 큰 파일을 읽어 토큰을 쓰고 틀린다
 - 건수·재발을 글에서 집계할 수 없다
 
-만들지 않는 것: 범용 RAG SaaS, 전사 검색, 공개 라이브러리 문서 MCP, 지식그래프.
+만들지 않는 것: 범용 RAG SaaS, 전사 검색, 공개 라이브러리 문서 MCP, 지식그래프 — 문제와 비목표의 정본은 [spec.md](spec.md)다.
 
 ## 2. 확정 스택 (뒤집지 말 것)
 
@@ -104,7 +96,7 @@ Knowledge Service FastAPI. DB의 유일한 문 — 단위는 함수지 HTTP가 �
 이벤트 필수: `project`, `kind`, `title`, `summary`, `occurred_at`, `result`
 `kind`: success | failure | incident | decision
 `result`: success | failure | partial | unknown
-`summary` 2000자 초과 거절 — 나머지 필드·검색 질의·요청 본문의 천장은 ADR D68
+`summary` 2000자 초과 거절 — 나머지 필드·검색 질의·요청 본문의 천장은 ADR D25·D58·D68
 
 ## 5. 구현해야 하는 표면
 

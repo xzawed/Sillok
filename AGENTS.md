@@ -130,7 +130,7 @@ node scripts/evidence.mjs
 - Git 문서 폴더에 이벤트 이력을 append하지 않는다.
 - MCP에서 임의 SQL을 노출하지 않는다.
 - 검색 결과 없이 모델이 DB 내용을 안다고 가정하는 기능을 만들지 않는다.
-- SCAManager, 전사 검색, 공개 라이브러리 문서를 범위에 넣지 않는다.
+- SCAManager, 전사 검색, 공개 라이브러리 문서를 범위에 넣지 않는다. 비목표의 정본은 [docs/spec.md](docs/spec.md)다.
 - [docs/open-questions.md](docs/open-questions.md)의 미해결 항목을 추측으로 채우고 구현하지 않는다. 먼저 결정하고 ADR에 기록한다.
 
 ## 할 것
