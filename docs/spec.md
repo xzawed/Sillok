@@ -9,8 +9,6 @@ module: null
 
 상위: [plan.md](plan.md) · [README](../README.md)
 
-버전: 0.1 · 날짜: 2026-08-30 · 상태: 설계 확정
-
 진행 상태는 여기서 관리하지 않는다 — [plan.md](plan.md) §7과 §9가 소유한다.
 
 > 이 문서는 배경이다. 값이 [plan.md](plan.md)나
