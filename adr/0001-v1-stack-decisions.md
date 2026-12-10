@@ -771,7 +771,7 @@ gh api repos/xzawed/Sillok/readme -H "Accept: application/vnd.github.html+json"
 | D30 | A | `.md` 만 · 정규화한 텍스트의 SHA-256 · `commit_sha` 는 비운다 · 전체 스캔이 곧 삭제 판정 · 헤딩 다음 블록 경계로 청크 | Q6 |
 
 **같은 커밋을 두 OS 에서 색인하면 문서 전부가 `변경`으로 판정된다.** 이 저장소의 마크다운은
-인덱스가 LF 이고 작업 트리가 CRLF 다 — `.gitattributes` 가 `*.py`·`*.sql`·`*.yml` 은 LF 로 고정하는데
+인덱스가 LF 이고, `core.autocrlf=true` 로 꺼낸 Windows 작업 트리에서는 CRLF 다 — `.gitattributes` 가 `*.py`·`*.sql`·`*.yml` 은 LF 로 고정하는데
 `*.md` 에는 규칙이 없다. 그런데 D9 색인 대상이 정확히 그 `*.md` 다.
 `해시 비교 후 변경분만`([service-and-mcp.md](../docs/service-and-mcp.md) §색인)이라는 계약이
 무엇의 해시인지 정하지 않은 채로 있으면, 리눅스 컨테이너에서 한 번 색인하고 Windows 호스트에서
@@ -3321,7 +3321,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [migrations/002_schema.sql](../migrations/002_schema.sql) | `kb_ingest_runs.status` 값 주석 (D32) |
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
-| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 오류 코드 표의 `UNAUTHORIZED` 설명(D16), 라이선스 배지와 라이선스 절(D72) |
+| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
 | [Dockerfile](../Dockerfile) | 파이썬 버전과 digest·uv 의 판과 digest(D18), runtime 의 PATH·CMD |
 | [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다. 패키지 메타데이터의 `license`(D72) |

@@ -362,9 +362,16 @@ const cellCount = (l) => {
   return t.split(/(?<!\\)\|/).length
 }
 // 컨테이너 — `{ kind: 'list', offset }` 이면 그만큼 들여 쓴 줄이, `{ kind: 'quote' }` 이면 `>` 로 시작한 줄이 그 안이다.
-const fitsIn = (c, l) => !c || (c.kind === 'list' ? indentOf(l) >= c.offset : /^ {0,3}>/.test(l))
+// `{ kind: 'quote', offset }` 은 목록 항목 안의 인용(`- > 인용`)이다 — 항목 칸만큼 들여 쓴 뒤 `>` 로 시작한 줄이 그 안이다.
+const inQuoteOf = (c, l) => (c.offset ? (indentOf(l) >= c.offset ? stripCols(l, c.offset) : null) : l)
+const fitsIn = (c, l) => {
+  if (!c) return true
+  if (c.kind === 'list') return indentOf(l) >= c.offset
+  const q = inQuoteOf(c, l)
+  return q !== null && /^ {0,3}>/.test(q)
+}
 const bodyIn = (c, l) =>
-  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : l.replace(/^ {0,3}> ?/, '')
+  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : inQuoteOf(c, l).replace(/^ {0,3}> ?/, '')
 // HTML 블록 시작. 문단 안이면 7 꼴은 시작이 아니다.
 const htmlStart = (l, inParagraph) => {
   const t = HTML_BLOCK.findIndex(([re]) => re.test(l))
@@ -383,6 +390,7 @@ const isBlockStart = (l) =>
 // 맞는 줄로만 이어진다 — 맞지 않는 줄이 오면 HTML 블록은 닫히고, 문단은 글 줄이면 게으르게 잇고 새 블록이면 끊긴다.
 // 그래서 목록 문단 뒤 0열의 태그 줄은 HTML 블록을 연다(129n). 두 겹 이상은 headingsOf 가 모르는 꼴로 센다(129p).
 // **들여 쓴 코드는 아는 자리에서만 연다.** 두 겹째 컨테이너(`> - 항목`·`- > 인용`·`> > 인용`)의 몸은 열린 문단으로 치고,
+// `- > 인용` 의 문단은 그 항목 안의 인용(`{ kind: 'quote', offset }`)에 둔다 — 뒤의 `>` 줄이 그 문단을 잇는다.
 // 인용 안에서 목록을 본 뒤에는 인용 안 들여 쓴 줄을 코드로 읽지 않는다 — 틀려도 경보 쪽으로만 틀린다 (E 리뷰, 144 계열).
 function scanBlocks(lines, start = 0) {
   const n = lines.length
@@ -393,7 +401,7 @@ function scanBlocks(lines, start = 0) {
   const listCtx = new Array(n).fill(false)
   let f = null
   let h = null
-  let ic = null   // 들여 쓴 코드 — `{ offset }`(항목 몸의 칸, 맨 위는 0) 또는 `{ quote: true }`
+  let ic = null   // 들여 쓴 코드 — `{ offset }`(항목 몸의 칸, 맨 위는 0) 또는 `{ quote: true, c }`(그 인용 컨테이너)
   let inPara = false
   let pc = null
   let paraStart = -1
@@ -454,9 +462,9 @@ function scanBlocks(lines, start = 0) {
     if (ic) {
       // 들여 쓴 코드는 몸보다 네 칸 이상 들여 쓴 줄로 이어진다. 빈 줄은 사이에 낄 수 있다 — 인용 안에서는 `>` 만 있는 줄이다.
       if (ic.quote) {
-        const inQuote = /^ {0,3}>/.test(line)
-        if (inQuote && bodyIn({ kind: 'quote' }, line).trim() === '') continue
-        if (inQuote && quoteIndent(line) >= 4) {
+        const inQuote = fitsIn(ic.c, line)
+        if (inQuote && bodyIn(ic.c, line).trim() === '') continue
+        if (inQuote && quoteIndent(inQuoteOf(ic.c, line)) >= 4) {
           fence[i] = true
           continue
         }
@@ -616,9 +624,9 @@ function scanBlocks(lines, start = 0) {
         table = null
         continue
       }
-      if (table.c?.kind === 'quote' && quoteIndent(line) >= 4 && !qList) {
+      if (table.c?.kind === 'quote' && quoteIndent(inQuoteOf(table.c, line)) >= 4 && !qList) {
         fence[i] = true
-        ic = { quote: true }
+        ic = { quote: true, c: table.c }
         table = null
         continue
       }
@@ -647,7 +655,9 @@ function scanBlocks(lines, start = 0) {
       if (ih) openHtml(i, ih, c, body)
       else if (tableHead(i, body, c)) table = { c }   // 항목 첫 줄이 표 머리다 (129w)
       else if (startsParagraph(body)) startPara(i, c)
-      else if (/^ {0,3}>/.test(body)) startPara(i, c, true)   // `- > 인용` — 두 겹째는 모른다 (144m)
+      // `- > 인용` — 항목 안의 인용 문단이다. 컨테이너를 목록으로 두면 뒤의 `  >     글` 을 문단을 끊는 새 인용으로 읽어
+      // 그 몸을 코드로 숨겼다 — GitHub 은 인용 문단의 이음으로 그린다 (2026-12-10 교차검증 리뷰, 144m·144zr)
+      else if (/^ {0,3}>/.test(body)) startPara(i, { kind: 'quote', offset: inner }, true)
       continue
     }
     if (indentOf(line) === 0) list = false
@@ -667,7 +677,7 @@ function scanBlocks(lines, start = 0) {
           continue
         }
         fence[i] = true
-        ic = { quote: true }
+        ic = { quote: true, c }
         continue
       }
       // 여기 온 몸의 머리 공백은 들여 쓴 코드가 아니다 — `>⇥글` 의 탭도 글의 머리다 (143r, 144j)
@@ -943,6 +953,12 @@ const RETIRED = [
   ['D16–D29 가 그 안에 있고', 'D62 의 면제는 D26–D29 넷이다'],
   // 2026-12-10 교차검증 — #96 뒤로 게이트는 인용 안의 펜스·들여 쓴 코드를 한 겹까지 코드로 본다
   ['인용 안의 펜스는 보지 않는다', '게이트는 인용 안의 펜스와 들여 쓴 코드를 한 겹까지 코드로 본다'],
+  // 같은 날 리뷰 — `Authorization` 은 정확히 하나다(D16). 둘 이상도 401 인데 세 표가 빠뜨렸다
+  ['헤더가 없거나 다를 때', '`UNAUTHORIZED` 는 헤더가 없거나 다르거나 둘 이상일 때다 (D16)'],
+  ['헤더가 없거나 다르다 |', '`UNAUTHORIZED` 는 헤더가 없거나 다르거나 둘 이상일 때다 (D16)'],
+  ['header is missing or wrong |', '`UNAUTHORIZED` covers a header sent more than once too (D16)'],
+  // 같은 날 리뷰 — 줄 끝은 저장소가 아니라 `core.autocrlf=true` 인 작업 트리의 성질이다 (D30·D41)
+  ['인덱스가 LF 이고 작업 트리가 CRLF 다', 'CRLF 는 `core.autocrlf=true` 인 Windows 작업 트리의 성질이다'],
   ['키가 있으면 벡터 팔만 남은', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 D33이 지정한', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 search_docs 는 필터가 집합을', 'D65 의 조건은 키가 아니라 문서 벡터다'],

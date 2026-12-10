@@ -32,7 +32,7 @@ def write(root, rel, text, encoding="utf-8"):
 def test_line_endings_do_not_change_the_hash():
     """같은 커밋을 두 OS 에서 색인하면 전량 재색인이 되던 것을 막는 규칙이다.
 
-    이 저장소의 마크다운은 인덱스가 LF 이고 작업 트리가 CRLF 다.
+    마크다운은 인덱스가 LF 이고, `core.autocrlf=true` 로 꺼낸 Windows 작업 트리에서는 CRLF 다 (D30).
     """
     lf = ingest.normalize(b"# T\n\n\xea\xb0\x80\n")
     crlf = ingest.normalize(b"# T\r\n\r\n\xea\xb0\x80\r\n")

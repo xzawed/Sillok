@@ -812,7 +812,7 @@ Any other path is an honest 404 — there are no stubs.
 
 | Code | HTTP | When |
 |---|---|---|
-| `VALIDATION` | 422 | A missing or malformed field, an unknown field, a value over its ceiling, a non-loopback `Host` in local mode |
+| `VALIDATION` | 422 | A missing or malformed field, an unknown field, a value over its ceiling, a non-loopback `Host` or `Origin` in local mode, a `/v1` POST body not declared as JSON |
 | `UNAUTHORIZED` | 401 | A token is configured and the `Authorization: Bearer` header is missing, wrong, or sent more than once |
 | `NOT_FOUND` | 404 | A lookup of one thing found nothing. A query over a set returns an empty result instead |
 | `CONFLICT` | 409 | The same project is already being indexed, or `save_doc`'s `base_hash` no longer matches |
