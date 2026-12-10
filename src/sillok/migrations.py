@@ -243,8 +243,11 @@ def _connect(dsn: str, name: str) -> psycopg.Connection:
 
 
 def _lock(conn: psycopg.Connection) -> None:
-    """D80. 러너 하나씩 — 세션 advisory 락이다. 트랜잭션을 열어 둔 채면 파일마다의 트랜잭션이 저장점이 되므로 커밋한다."""
-    conn.execute("SELECT pg_catalog.pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+    """D80. 러너 하나씩 — 세션 advisory 락이다. 트랜잭션을 열어 둔 채면 파일마다의 트랜잭션이 저장점이 되므로 커밋한다.
+    시한은 없다 — 기다려야 하면 그렇다고 한 줄 남긴다. 아무 말 없이 멈추지 않는다."""
+    if not conn.execute("SELECT pg_catalog.pg_try_advisory_lock(%s)", (MIGRATION_LOCK_KEY,)).fetchone()[0]:
+        log.info("다른 러너가 끝나기를 기다린다 (D80)")
+        conn.execute("SELECT pg_catalog.pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
     conn.commit()
 
 
@@ -265,6 +268,7 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
     migrations = discover(directory)
     with _connect(dsn, name) as conn:
         try:
+            conn.execute(_MIGRATION_PATH)  # `_lock` 의 commit 으로 세션에 남는다
             _lock(conn)
         except psycopg.Error as exc:  # 기다리다 statement_timeout 등으로 끊겼다
             raise MigrationFailed(f"러너의 락을 잡지 못했다: {_scrub(exc, dsn)} (D17)") from None
@@ -281,9 +285,12 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
 
 # 확인은 superuser 일 수 있는 주인의 세션에서 돈다. 이름 공간을 묶지 않으면 형이 정해지지 않은 인자를 받는 내장 함수
 # (`pg_has_role` 등)를 `public` 의 같은 이름 함수가 이긴다 — 그 역할이 심은 함수를 러너가 주인으로 부른다
-# (2026-12-10 리뷰 2판 실측, CVE-2018-1058 류). 원장 표는 묶기 전에 다 붙인 이름으로 OID 까지 푼다.
+# (2026-12-10 리뷰 2판 실측, CVE-2018-1058 류). 확인은 표를 이름으로 풀지 않는다 — 카탈로그에서 다 찾는다.
 _PINNED_PATH = "SET search_path = pg_catalog, pg_temp"
-_LEDGER = "SELECT t, t::pg_catalog.regclass::pg_catalog.oid FROM pg_catalog.unnest(%s::pg_catalog.text[]) AS t"
+# 마이그레이션은 이름을 붙이지 않은 표를 `public` 에 만든다(정본 DDL 그대로). 주인의 기본 search_path 의 `"$user"` 를
+# 뺀다 — DB 에 CREATE 가 있는 역할이 주인의 이름으로 스키마를 만들어 미끼 표를 두자, 마이그레이션이 그 표를 고치며
+# 심은 함수를 주인으로 불렀다(리뷰 3판 실측).
+_MIGRATION_PATH = "SET search_path = public"
 
 
 def grant_service(owner_dsn: str, service_dsn: str) -> str:
@@ -292,8 +299,7 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
     순서가 계약이다. 2–5 는 주인의 연결이고, 넣고 재는 4–5 는 **한 트랜잭션**이다 — 거절하면 로그인도 암호도
     구성원 자격도 남지 않는다. 주인의 연결에서 난 드라이버 오류는 다 `RoleRefused` 다(가린 문구).
     1. 러너와 같은 advisory 락을 잡는다 — 동시에 뜬 둘이 같은 역할 행을 함께 고치다 죽었다(리뷰 실측)
-    2. 원장 표를 OID 로 풀고 세션의 `search_path` 를 `pg_catalog` 로 묶는다 — 그 뒤의 질의는 그 역할이 심은
-       함수·연산자를 부르지 않는다
+    2. 세션의 `search_path` 를 `pg_catalog` 로 묶는다 — 그 뒤의 질의는 그 역할이 심은 함수·연산자·표를 부르지 않는다
     3. 그 역할이 러너의 역할과 같거나 superuser 면 **손대지 않고** 멈춘다 — 주인의 암호를 바꾸거나
        superuser 를 묶음에 넣어 봐야 아무것도 막지 못한다
     4. 없으면 만들고 있으면 고친다 — 로그인과 DSN 의 암호. 암호는 서버에 맞춰 이쪽에서 해시해 보낸다
@@ -316,7 +322,6 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
     try:
         with _connect(owner_dsn, "SILLOK_MIGRATION_DATABASE_URL") as conn:
             _lock(conn)
-            ledger = conn.execute(_LEDGER, (list(APPEND_ONLY),)).fetchall()
             conn.execute(_PINNED_PATH)
             owner, database = conn.execute("SELECT current_user, current_database()").fetchone()
             if user == owner:
@@ -340,7 +345,7 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
                         sql.Identifier(SERVICE_ROLE), sql.Identifier(user)
                     )
                 )
-                problem = _service_role_problems(conn, user, ledger)
+                problem = _service_role_problems(conn, user)
                 if problem:
                     raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")  # 트랜잭션째 되돌린다
     except psycopg.Error as exc:
@@ -355,16 +360,18 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
     return user
 
 
-def _service_role_problems(conn: psycopg.Connection, user: str, ledger: list[tuple[str, int]]) -> str | None:
+def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     """D80. 주인의 연결에서(이름 공간을 `pg_catalog` 로 묶은 채) 그 역할을 잰다 — 결과(권한)와 길을 둘 다 본다.
 
-    표 권한만 재던 첫 판을 리뷰가 셋으로 지나갔다 — 컬럼 권한(`GRANT UPDATE (title)`), NOINHERIT 구성원
-    (`SET ROLE` 뒤 주인), `pg_execute_server_program`(`COPY … TO PROGRAM`). 2판은 스키마로 지나갔다 — 원장의
-    스키마에 CREATE 가 있으면 함수를 심어 주인을 부리고, 그 스키마의 주인이면 표 권한 없이도 `DROP TABLE` 이 됐다. 그래서
-    - 묶음 말고 **어떤 역할의 구성원이어도** 거절한다 — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
-    - 원장의 스키마에 `CREATE` 가 있으면 거절한다 — 주인이어도, `PUBLIC` 에 준 것이어도 같다
-    - 원장 둘에 읽기·더하기 밖의 권한이 있는지 본다 — 컬럼에도 줄 수 있는 둘(`UPDATE`·`REFERENCES`)은 **컬럼까지**
-    `ledger` 는 `(표 이름, OID)` 다 — 이 함수는 이름으로 표를 풀지 않는다.
+    리뷰가 세 판에 걸쳐 지나간 길이 이 목록이다 — 1판: 컬럼 권한, NOINHERIT 구성원(`SET ROLE` 뒤 주인),
+    `pg_execute_server_program`. 2판: 원장의 스키마에 CREATE(심은 함수를 주인이 부른다)와 그 스키마의 주인(`DROP TABLE`).
+    3판: 주인의 이름으로 만든 스키마(`"$user"`)의 미끼 표(이름으로 푼 확인이 미끼를 쟀다), 권한을 스스로 거둔 표의 주인.
+    그래서 Service 의 역할은
+    - 묶음 말고 **어떤 역할의 구성원도 아니다** — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
+    - 이 DB 에서 **아무것도 가지지 않는다** — 주인은 권한을 스스로 거두어도 지우고 다시 줄 수 있다
+    - 이 DB 에 **아무것도 만들 수 없다** — DB 의 CREATE(스키마)도 어느 스키마의 CREATE 도. `PUBLIC` 에 준 것도 같다
+    - 원장 둘에 읽기·더하기 밖의 권한이 없다 — **어느 스키마든 같은 이름의 표를 다** 잰다(이름으로 풀지 않는다).
+      컬럼에도 줄 수 있는 둘(`UPDATE`·`REFERENCES`)은 컬럼까지
     """
     others = [
         r[0]
@@ -378,41 +385,59 @@ def _service_role_problems(conn: psycopg.Connection, user: str, ledger: list[tup
             f"이 {', '.join(others)} 의 구성원이다 — Service 의 역할은 {SERVICE_ROLE} 말고 어떤 역할에도 들지 않는다 "
             "(SET ROLE 로 그 권한을 쓴다, D80)"
         )
-    names = [name for name, _ in ledger]
-    oids = [str(oid) for _, oid in ledger]
-    schemas = [
+    owned = [
         r[0]
         for r in conn.execute(
             """
-            SELECT DISTINCT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE c.oid = ANY(%s::oid[]) AND has_schema_privilege(%s, n.oid, 'CREATE')
+            SELECT pg_describe_object(d.classid, d.objid, d.objsubid) FROM pg_shdepend d
+            WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = to_regrole(%s) AND d.deptype = 'o'
+              AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
             ORDER BY 1
             """,
-            (oids, user),
+            (user,),
         ).fetchall()
     ]
-    if schemas:
+    if owned:
         return (
-            f"이 원장의 스키마 {', '.join(schemas)} 에 CREATE 를 가진다 — 그 스키마의 주인이거나 PUBLIC 에 준 것이다. "
-            "Service 의 역할은 아무것도 만들지 않는다 — 심은 함수를 주인이 부르게 된다 (D80). "
-            "PUBLIC 이면 REVOKE CREATE ON SCHEMA … FROM PUBLIC"
+            f"이 {', '.join(owned)} 의 주인이다 — Service 의 역할은 아무것도 가지지 않는다. 주인은 권한을 스스로 거두어도 "
+            "지우고 다시 줄 수 있다 — 주인을 마이그레이션의 역할로 옮긴다(ALTER … OWNER TO, D80)"
+        )
+    creatable = [
+        r[0]
+        for r in conn.execute(
+            """
+            SELECT 'DB ' || datname FROM pg_database
+            WHERE datname = current_database() AND has_database_privilege(%(user)s, oid, 'CREATE')
+            UNION ALL
+            (SELECT '스키마 ' || nspname FROM pg_namespace
+             WHERE has_schema_privilege(%(user)s, oid, 'CREATE') ORDER BY nspname)
+            """,
+            {"user": user},
+        ).fetchall()
+    ]
+    if creatable:
+        return (
+            f"이 {', '.join(creatable)} 에 CREATE 를 가진다 — Service 의 역할은 이 DB 에 아무것도 만들지 않는다. "
+            "만들 수 있으면 미끼 표나 심은 함수를 주인이 부르게 된다 (D80). PUBLIC 에 준 것이면 "
+            "REVOKE CREATE ON SCHEMA … FROM PUBLIC · REVOKE CREATE ON DATABASE … FROM PUBLIC"
         )
     writes = [
         r[0]
         for r in conn.execute(
             """
-            SELECT l.t || ' ' || p
-            FROM unnest(%(names)s::text[], %(oids)s::oid[]) AS l(t, o) CROSS JOIN unnest(%(privs)s::text[]) AS p
-            WHERE CASE WHEN p IN ('UPDATE', 'REFERENCES') THEN has_any_column_privilege(%(user)s, l.o, p)
-                       ELSE has_table_privilege(%(user)s, l.o, p) END
+            SELECT n.nspname || '.' || c.relname || ' ' || p
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN unnest(%(privs)s::text[]) AS p
+            WHERE c.relname = ANY(%(tables)s::text[]) AND c.relkind IN ('r', 'p')
+              AND CASE WHEN p IN ('UPDATE', 'REFERENCES') THEN has_any_column_privilege(%(user)s, c.oid, p)
+                       ELSE has_table_privilege(%(user)s, c.oid, p) END
             ORDER BY 1
             """,
-            {"names": names, "oids": oids, "privs": list(LEDGER_WRITES), "user": user},
+            {"tables": list(APPEND_ONLY), "privs": list(LEDGER_WRITES), "user": user},
         ).fetchall()
     ]
     if writes:
         return (
             f"이 {', '.join(writes)} 를 가진다 — 원장은 읽고 더하기만 한다 (D51·D59·D80). "
-            "표의 주인이 아닌지, 따로 준 권한(컬럼 권한 포함)이 없는지 본다"
+            "따로 준 권한(컬럼 권한 포함)이 없는지 본다"
         )
     return None

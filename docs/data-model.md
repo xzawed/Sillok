@@ -179,7 +179,7 @@ CREATE INDEX kb_query_logs_project_time ON kb_query_logs (project, created_at DE
 
 D80. `api` 의 요청을 처리하는 연결은 이 묶음의 구성원이다 — 표의 주인이 아니다.
 묶음은 로그인하지 않는다. `SILLOK_MIGRATION_DATABASE_URL` 이 있으면 러너가 `DATABASE_URL` 의 역할을 구성원으로 넣는다 —
-그 역할은 묶음 말고 어떤 역할에도 들지 않고, 원장의 스키마에 `CREATE` 가 없고, 원장 둘에 읽기·더하기 밖의 권한이 없어야 한다.
+그 역할은 묶음 말고 어떤 역할에도 들지 않고, 이 DB 에 가진 것도 만들 수 있는 것도 없고, 원장 둘에 읽기·더하기 밖의 권한이 없어야 한다.
 러너가 커밋 전에 잰다.
 
 ```sql

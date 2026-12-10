@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import threading
@@ -212,12 +213,12 @@ def bundled(name: str) -> bool:
 @pytest.mark.parametrize(
     ("grant", "held"),
     [
-        ("GRANT UPDATE ON kb_events TO {}", "kb_events UPDATE"),
-        ("GRANT DELETE, TRUNCATE ON kb_events TO {}", "kb_events DELETE, kb_events TRUNCATE"),
-        ("GRANT UPDATE (title) ON kb_events TO {}", "kb_events UPDATE"),  # 컬럼 권한 — 표 권한만 재면 지나갔다
-        ("GRANT REFERENCES (id) ON kb_events TO {}", "kb_events REFERENCES"),
-        ("GRANT TRIGGER ON kb_events TO {}", "kb_events TRIGGER"),
-        ("GRANT UPDATE, DELETE ON kb_query_logs TO {}", "kb_query_logs DELETE, kb_query_logs UPDATE"),
+        ("GRANT UPDATE ON kb_events TO {}", "public.kb_events UPDATE"),
+        ("GRANT DELETE, TRUNCATE ON kb_events TO {}", "public.kb_events DELETE, public.kb_events TRUNCATE"),
+        ("GRANT UPDATE (title) ON kb_events TO {}", "public.kb_events UPDATE"),  # 컬럼 권한 — 표 권한만 재면 지나갔다
+        ("GRANT REFERENCES (id) ON kb_events TO {}", "public.kb_events REFERENCES"),
+        ("GRANT TRIGGER ON kb_events TO {}", "public.kb_events TRIGGER"),
+        ("GRANT UPDATE, DELETE ON kb_query_logs TO {}", "public.kb_query_logs DELETE, public.kb_query_logs UPDATE"),
     ],
 )
 def test_the_runner_refuses_a_role_that_can_still_change_the_ledger(role, grant, held):
@@ -299,8 +300,9 @@ def test_the_runner_refuses_a_service_dsn_on_another_database(role):
 
 
 @pytest.mark.parametrize("step", ["apply", "grant"])
-def test_a_runner_waits_for_another_runner(role, step):
-    """러너는 주인의 연결에서 같은 advisory 락을 잡는다 — 누가 쥐고 있으면 기다리고, 놓으면 끝낸다."""
+def test_a_runner_waits_for_another_runner(role, step, caplog):
+    """러너는 주인의 연결에서 같은 advisory 락을 잡는다 — 누가 쥐고 있으면 기다리고(그렇다고 남기고), 놓으면 끝낸다."""
+    caplog.set_level(logging.INFO, logger="sillok.migrations")
     dsn, _ = role
     done: list[bool] = []
 
@@ -317,6 +319,7 @@ def test_a_runner_waits_for_another_runner(role, step):
         holder.execute("SELECT pg_advisory_unlock(%s)", (migrations.MIGRATION_LOCK_KEY,))
         worker.join(60)
     assert done == [True]
+    assert "다른 러너가 끝나기를 기다린다" in caplog.text
 
 
 def test_runners_started_together_all_succeed(role):
@@ -368,13 +371,74 @@ def public_create():
     owner("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
 
 
-def test_the_runner_refuses_a_role_that_can_create_in_the_ledger_schema(role):
+DBNAME = psycopg.conninfo.conninfo_to_dict(DSN).get("dbname")
+
+
+@pytest.mark.parametrize(
+    ("grant", "named"),
+    [
+        ("GRANT CREATE ON SCHEMA public TO {}", "스키마 public"),
+        (f"GRANT CREATE ON DATABASE {DBNAME} TO {{}}", f"DB {DBNAME}"),  # 스키마를 만든다 — 주인의 "$user" 미끼
+    ],
+)
+def test_the_runner_refuses_a_role_that_can_create_anything(role, grant, named):
     dsn, _ = role
     owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
-    owner(sql.SQL("GRANT CREATE ON SCHEMA public TO {}").format(sql.Identifier(ROLE)))
-    with pytest.raises(migrations.RoleRefused, match="원장의 스키마 public 에 CREATE 를 가진다"):
+    owner(sql.SQL(grant).format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused, match=f"이 {named} 에 CREATE 를 가진다"):
         migrations.grant_service(DSN, dsn)
     assert not bundled(ROLE)
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        ["CREATE TABLE t_d80_owned (id int)", "ALTER TABLE t_d80_owned OWNER TO {}"],
+        # 읽기 전용으로 만들려고 제 권한을 거둔 주인 — 표 권한은 0 이지만 지우고 다시 줄 수 있다(리뷰 3판 실측)
+        ["CREATE TABLE t_d80_owned (id int)", "ALTER TABLE t_d80_owned OWNER TO {}", "REVOKE ALL ON t_d80_owned FROM {}"],
+        ["CREATE SCHEMA t_d80_owned AUTHORIZATION {}", "REVOKE ALL ON SCHEMA t_d80_owned FROM {}"],
+    ],
+)
+def test_the_runner_refuses_a_role_that_owns_anything(role, setup):
+    dsn, _ = role
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    for statement in setup:
+        owner(sql.SQL(statement).format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused, match="t_d80_owned 의 주인이다"):
+        migrations.grant_service(DSN, dsn)
+    assert not bundled(ROLE)
+
+
+@pytest.fixture
+def decoy(role):
+    """주인의 이름으로 된 스키마(`"$user"`)에 미끼 원장 — 다른 역할(`OTHER`)이 만든다. `role` 의 뒷정리(이름으로 푸는
+    DELETE)보다 먼저 미끼를 지운다 — 남아 있으면 그 DELETE 가 미끼를 친다."""
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(OTHER)))
+    owner(sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}").format(sql.Identifier(OWNER), sql.Identifier(OTHER)))
+    for table in migrations.APPEND_ONLY:
+        owner(sql.SQL("CREATE TABLE {}.{} (id int)").format(sql.Identifier(OWNER), sql.Identifier(table)))
+        owner(sql.SQL("ALTER TABLE {}.{} OWNER TO {}").format(sql.Identifier(OWNER), sql.Identifier(table), sql.Identifier(OTHER)))
+    yield role
+    drop(OTHER)
+
+
+def test_the_runner_measures_the_real_ledger_past_a_decoy(decoy):
+    """주인의 search_path 로 표를 풀면 미끼를 잰다 — 진짜 원장에 UPDATE 가 있는 역할이 받아들여졌다(리뷰 3판 실측)."""
+    dsn, _ = decoy
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    owner(sql.SQL("GRANT UPDATE ON public.kb_events TO {}").format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused, match="public.kb_events UPDATE"):
+        migrations.grant_service(DSN, dsn)
+
+
+def test_migrations_never_touch_a_decoy_in_the_owners_schema(decoy):
+    """마이그레이션은 `public` 에서만 돈다 — 주인의 이름으로 된 스키마의 미끼를 고치지 않는다(고치다 심은 함수를 불렀다)."""
+    migrations.apply(DSN)
+    columns = owner(
+        "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped",
+        (f"{OWNER}.kb_events",),
+    )
+    assert columns == [("id",)]
 
 
 def test_the_runner_refuses_even_its_own_role_when_public_can_create(role, public_create):
@@ -387,12 +451,14 @@ def test_the_runner_refuses_even_its_own_role_when_public_can_create(role, publi
 
 def test_the_runner_never_calls_a_function_the_role_planted(role):
     """그 역할이 `public` 에 `pg_has_role(text, oid, text)` 를 심어 두면, 묶지 않은 확인 질의가 그것을 superuser 로
-    불렀다(리뷰 2판 실측 — 함수 본문은 무엇이든 주인으로 돈다). 러너는 그 세션의 이름 공간을 `pg_catalog` 로 묶는다."""
+    불렀다(리뷰 2판 실측 — 함수 본문은 무엇이든 주인으로 돈다). 러너는 그 세션의 이름 공간을 `pg_catalog` 로 묶는다.
+
+    부른 흔적은 시퀀스로 남긴다 — 거절이 트랜잭션을 되돌려 표에 넣은 행은 지워진다. `nextval` 은 되돌리지 않는다."""
     dsn, password = role
     owner(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(password)))
     owner(sql.SQL("GRANT CREATE ON SCHEMA public TO {}").format(sql.Identifier(ROLE)))
     with psycopg.connect(dsn, autocommit=True) as planter:
-        planter.execute("CREATE TABLE public.t_d80_probe (who text)")
+        planter.execute("CREATE SEQUENCE public.t_d80_probe")
         for name, args in [
             ("pg_has_role", "text, oid, text"),
             ("has_schema_privilege", "text, oid, text"),
@@ -401,8 +467,8 @@ def test_the_runner_never_calls_a_function_the_role_planted(role):
         ]:
             planter.execute(
                 f"CREATE FUNCTION public.{name}({args}) RETURNS boolean LANGUAGE sql "
-                "AS $$ INSERT INTO public.t_d80_probe VALUES (current_user) RETURNING false $$"
+                "AS $$ SELECT nextval('public.t_d80_probe') < 0 $$"
             )
     with pytest.raises(migrations.RoleRefused):
         migrations.grant_service(DSN, dsn)
-    assert owner("SELECT who FROM public.t_d80_probe") == []
+    assert owner("SELECT is_called FROM public.t_d80_probe") == [(False,)]
