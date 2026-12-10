@@ -1762,18 +1762,23 @@ const CASES = [
     expect: 'fail',
     mentions: ['임의로 뒤집지 않는다', 'D53 에서 끊긴다'],
     mutate: (dir) =>
-      edit(dir, 'CLAUDE.md', (t) =>
-        t.replace(
-          '  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26, D72는 2026-11-22, D73–D74는 2026-12-08, D75는 2026-12-09, D76–D80은 2026-12-10 확정. 임의로 뒤집지 않는다.',
-          '  D35–D46은 2026-09-02, D47–D53은 2026-09-03' + NL + '  확정. 임의로 뒤집지 않는다.'
-        )
-      ),
+      edit(dir, 'CLAUDE.md', (t) => {
+        // 2026-12-10 9단계 ② 가 날짜 연대기를 한 줄로 줄였다 — 닻은 그 한 줄이다.
+        const now = '- ADR의 결정은 D1–D80 까지 확정. 임의로 뒤집지 않는다'
+        if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
+        return t.replace(now, '- ADR의 결정은 D1–D53 까지' + NL + '  확정. 임의로 뒤집지 않는다')
+      }),
   },
   {
     id: '65 확정 열거가 마지막 D 에서 끊기면 운다',
     expect: 'fail',
     mentions: ['임의로 뒤집지 않는다', '에서 끊긴다'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace(', D76–D80은 2026-12-10 확정', ' 확정')),
+    mutate: (dir) =>
+      edit(dir, 'CLAUDE.md', (t) => {
+        const now = 'D1–D80 까지 확정'
+        if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
+        return t.replace(now, 'D1–D79 까지 확정')
+      }),
   },
   {
     // 대조군 둘. **ADR 에 결정을 더하면 세 사본이 함께 따라와야 한다.**
