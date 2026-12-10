@@ -315,6 +315,11 @@ const HTML_TYPE7 =
   /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$/
 const ATX_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/
 const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
+// 링크 참조 정의 한 줄(`[a]: /u`, 제목 선택). 각주 정의(`[^1]:`)는 컨테이너라 아니다. 이것만으로 된 문단은 문단이 아니다 —
+// 뒤 `===` 는 글이고 `---` 는 수평선이다(GitHub). 밑줄로 받으면 뒤 들여 쓴 이음 줄을 코드로 숨겼다 (4차 리뷰, 144zzr).
+// 넓게 잡아도 밑줄을 받지 않는 쪽이라 틀려도 경보 쪽이다. 여러 줄에 걸친 정의는 모른다(밑줄로 받는다 — 전과 같다)
+const LINK_REF_DEF = /^[ \t]*\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
+const CONTAINER_MARKS = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)))*/
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 // 문단 안에서 새 블록을 여는 줄. 그 밖의 줄 — 들여 쓴 줄 · 1 이 아닌 번호 목록 · 7 꼴 태그 줄 — 은 문단을 잇는다
@@ -602,7 +607,8 @@ function scanBlocks(lines, start = 0) {
           continue
         }
       }
-      if (UNDERLINE.test(body) && paraStart >= 0) {
+      const refsOnly = paraStart >= 0 && lines.slice(paraStart, i).every((l) => LINK_REF_DEF.test(l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')))
+      if (UNDERLINE.test(body) && paraStart >= 0 && !refsOnly) {
         setext[i] = paraStart + 1   // setext 밑줄 — 위 문단이 헤딩이 된다 (headingsOf)
         inPara = false
         pc = null
@@ -660,8 +666,9 @@ function scanBlocks(lines, start = 0) {
       if (!isBlockStart(row)) continue   // 표의 행
     }
     table = null
-    // 목록 항목·인용·헤딩 줄은 표 머리가 아니다 — 목록 항목의 내용은 표 머리일 수 있다 (아래, 129w·129x)
-    if (!isBlockStart(line) && tableHead(i, line, null)) {
+    // 목록 항목·인용·헤딩 줄은 표 머리가 아니다 — 목록 항목의 내용은 표 머리일 수 있다 (아래, 129w·129x).
+    // 블록 시작은 위의 이음 판정처럼 항목의 몸으로 본다 — 원 줄로 보면 깊이 들여 쓴 항목 줄을 표 머리로 읽었다 (4차 리뷰, 144zzo)
+    if (!relStart && tableHead(i, line, null)) {
       table = { c: itemC() }   // 표의 머리 — 다음 줄(구분 줄)부터 빈 줄·새 블록·컨테이너 밖 줄 전까지가 행이다
       if (indentOf(line) === 0) list = listCtx[i] = false
       continue
@@ -690,10 +697,12 @@ function scanBlocks(lines, start = 0) {
         const qc = { kind: 'quote', offset: inner }
         const qb = afterQuote(body, inner)
         const qf = fenceStep(null, qb)
+        const qh = htmlStart(qb, false)   // `- > <div>` — 문단으로 치면 블록 안의 `>⇥```` 가 펜스를 열었다 (4차 리뷰, 144zzp)
         if (qf.mark) {
           fence[i] = true
           f = { fence: qf.fence, c: qc }
-        } else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
+        } else if (qh) openHtml(i, qh, qc, qb)
+        else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
           qList = true
           startPara(i, { ...qc, list: true }, true)
         } else startPara(i, qc, true)
@@ -731,7 +740,10 @@ function scanBlocks(lines, start = 0) {
       if (qh) openHtml(i, qh, c, qb)
       else if (tableHead(i, qb, c)) table = { c }   // 인용 첫 줄의 표 — `>` 없는 줄은 행도 이음도 아니다 (143 계열)
       else if (startsParagraph(qb)) startPara(i, c)
-      else if (LIST_ITEM.test(qb) || qb.startsWith('>')) startPara(i, c, true)   // `> - 항목`·`> > 인용` (144a·144l)
+      // `> - 항목`·`> > 인용` (144a·144l). 인용 안 목록은 항목의 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — `- > - 항목` 과
+      // 같다. 열면 항목 안 펜스(GitHub 은 다음 줄에서 닫는다)를 뒤 산문까지 잇는다 (4차 리뷰, 144zzq)
+      else if (LIST_ITEM.test(qb)) startPara(i, { ...c, list: true }, true)
+      else if (qb.startsWith('>')) startPara(i, c, true)
       continue
     }
     // 항목 안의 문단은 항목의 몸으로 가른다 — 줄 머리 네 칸은 항목 안에서는 들여쓰기가 아니다 (144f·144g)
