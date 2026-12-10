@@ -249,6 +249,7 @@ def test_the_diff_applies_without_git(current, proposed):
         ("docs/d\x7fx.md", '"a/docs/d\\177x.md"'),
         ("docs/v\x0bf\x0cr\rx.md", '"a/docs/v\\vf\\fr\\rx.md"'),
         ("docs/a b\tc.md", '"a/docs/a b\\tc.md"\t'),  # 둘 다 — 인용하고 탭
+        ("docs/x\x85y.md", "a/docs/x\x85y.md"),  # C1(NEL)은 비ASCII 라 인용하지 않는다
     ],
 )
 def test_the_diff_header_names_the_path_as_git_does(path, header):
@@ -260,7 +261,8 @@ def test_the_diff_header_names_the_path_as_git_does(path, header):
 @pytest.mark.skipif(_GIT is None, reason="git 이 없다")
 @pytest.mark.parametrize(
     "path", ["docs/a.md", "docs/한글.md", "docs/a b.md", "docs/x\ty.md", "docs/x\ny.md", 'docs/"q".md',
-             "docs/b\\s.md", "docs/e\x1bx.md", "docs/v\x0bf\x0cr\rx.md", "docs/a b\tc.md", "docs/1 2026-01-01 00:00:00"]
+             "docs/b\\s.md", "docs/e\x1bx.md", "docs/v\x0bf\x0cr\rx.md", "docs/a b\tc.md", "docs/1 2026-01-01 00:00:00",
+             "docs/x\x85y.md"]
 )
 def test_git_reads_the_header_back_as_the_same_path(tmp_path, path):
     """파일을 만들지 않고 git 이 **어느 경로로 읽는지**만 본다 — 탭·따옴표가 든 이름은 NTFS 에 못 만든다.

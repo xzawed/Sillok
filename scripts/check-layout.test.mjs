@@ -1578,6 +1578,26 @@ const CASES = [
     mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('  **면제는 D30 앞의 절만 될 수 있다**', '  예 <!-- **면제는 D30 앞의 절만 될 수 있다**')),
   },
   {
+    // 수 대조는 양쪽이다 — 적힌 수가 이름 수보다 커도 운다 (2026-12-10 교차검증: `<` 만 보게 바꿔도 57h 는 초록이었다)
+    id: '57zs 적힌 수가 이름 수보다 크면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 수(다섯)와 이름 수(4)가 다르다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('면제는 정확히 넷이다', '면제는 정확히 다섯이다')),
+  },
+  {
+    // D62 절은 다음 `###` 에서 끝난다 — 면제 문장을 `### D63` 아래로 옮기면 운다
+    // (2026-12-10 교차검증: 절 끝을 `##` 로만 보게 바꿔도 57k 는 초록이었다 — 57k 는 문장을 ADR 끝으로 옮긴다)
+    id: '57zt 면제 문장을 바로 다음 결정(D63) 아래로 옮기면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 1개를'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => {
+        const line = '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.'
+        const head = '### D63 배포된 SKILL 사본의 노후'
+        return t.replace(line, '').replace(head, head + NL + NL + line.trim())
+      }),
+  },
+  {
     id: '57zb 면제된 절의 펜스 속 예시 표는 낡은 면제가 아니다',
     expect: 'pass',
     mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(/^## D26 [^\n]*$/m, (h) => h.replace(/\r$/, '') + NL + NL + '```text' + NL + '### D26 선택지' + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + '```' + NL)),
@@ -3303,6 +3323,34 @@ const CASES = [
     expect: 'fail',
     mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
     mutate: append('docs/spec.md', NL + '> - 항목' + NL + '> ===' + NL + '>     이 PR 은 산문이다' + NL),
+  },
+  {
+    // 각주 정의의 몸은 네 칸이다 — 빈 줄 뒤 여섯 칸 줄은 각주의 문단(네 칸 + 두 칸)이라 운다. GitHub 은 <p> 로 그린다
+    // (2026-12-10 교차검증: 각주 폭을 2 로 바꿔도 144e 는 초록이었다 — 144e 는 네 칸 줄만 본다)
+    id: '144zn 각주 정의 뒤 빈 줄 다음 여섯 칸 줄은 각주의 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '본문[^n1]' + NL + NL + '[^n1]: 주석' + NL + NL + '      이 PR 은 각주의 문단이다' + NL),
+  },
+  {
+    // 144zn 의 대조군 — 여덟 칸(네 칸 + 네 칸)은 각주 안의 코드다. GitHub 은 <pre> 로 그린다
+    id: '144zo 각주 정의 뒤 빈 줄 다음 여덟 칸 줄은 각주 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문[^n1]' + NL + NL + '[^n1]: 주석' + NL + NL + '        이 PR 은 각주 안의 코드다' + NL),
+  },
+  {
+    // 인용 안 들여 쓴 코드는 `>` 뒤 네 칸 미만인 줄에서 끝난다 — 그 줄은 인용의 문단이라 운다. GitHub 은 <p> 로 그린다
+    // (2026-12-10 교차검증: 인용 코드가 이어지는 문턱을 1 로 바꿔도 하네스가 초록이었다)
+    id: '144zp 인용 안 코드 뒤 > 두 칸 줄은 인용의 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> 인용' + NL + '>' + NL + '>     코드' + NL + '>  이 PR 은 인용의 문단이다' + NL),
+  },
+  {
+    // 144zp 의 대조군 — `>` 뒤 여섯 칸은 네 칸 넘게 들여 쓴 코드의 이음이다. GitHub 은 <pre> 안에 둔다
+    id: '144zq 인용 안 코드 뒤 > 여섯 칸 줄은 코드의 이음이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> 인용' + NL + '>' + NL + '>     코드' + NL + '>      이 PR 은 코드다' + NL),
   },
 ]
 
