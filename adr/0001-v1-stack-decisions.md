@@ -3311,6 +3311,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | 사본 | 복제된 값 |
 |---|---|
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
+| [docs/spec.md](../docs/spec.md) | 목표·세 층·비목표·미룸에 든 결정 — `save_doc` 는 제안만(D3), 자동 승격 없음(D11), 웹 UI·n8n 은 v1 밖(D12 · `나중에 바꿔도 되는 것`), `DB를 만지는 유일한 문` 의 단위는 함수(D19·D45·D46), 목록 API 없음(D58) 등. 이 목록은 완결이 아니다 — 무엇을 꼽는가는 spec 이, 꼽힌 항목 중 이 파일이 정한 값은 이 파일이 소유한다 |
 | [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙 셋(D65 · D48·D49 · D66), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71) |
 | [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식과 요청·응답 JSON 예시는 그쪽이 정본** (감사 F042) — D21 의 `INTERNAL` 봉투와 D48 의 질의 로그 예는 이 파일의 값이다 |

@@ -9,10 +9,12 @@ module: null
 
 상위: [plan.md](plan.md) · [README](../README.md)
 
-진행 상태는 여기서 관리하지 않는다 — [plan.md](plan.md) §7과 §9가 소유한다.
+작업 순서·진행 상태·v1 완료 조건은 여기서 관리하지 않는다 — [plan.md](plan.md) §7·§9가 소유한다.
 
-> 이 문서는 배경이다. 값이 [plan.md](plan.md)나
-> [adr/0001-v1-stack-decisions.md](../adr/0001-v1-stack-decisions.md)와 다르면 그 둘이 이긴다.
+> 이 문서가 정본으로 갖는 것은 **문제·목표, 세 층 구조, 비목표·명시적으로 미룸, 은유**다 ([문서 지도](conventions.md#문서-지도)) —
+> 무엇을 문제로 보고 무엇을 목표·비목표·미룸으로 꼽으며 층을 어떻게 나누는가. **꼽힌 항목이 ADR 이 정한 값이면 `Dnn` 을 달지 않았어도 그 값은 사본이다.**
+> 그 밖의 값도 사본이다 — 다르면 지도에서 그 값을 소유한 문서가, 소유자가 없으면 [plan.md](plan.md)나
+> [adr/0001-v1-stack-decisions.md](../adr/0001-v1-stack-decisions.md)가 이긴다.
 
 ## 문제
 
@@ -42,7 +44,7 @@ module: null
 - 전사 검색(슬랙, 드라이브, 위키 SaaS)을 대체하지 않는다.
 - 공개 라이브러리 문서 서비스(Context7류)를 대체하지 않는다.
 - 지식그래프, LangGraph 멀티에이전트를 전제로 하지 않는다.
-- AI가 Git에 문서를 직접 커밋하지 않는다. `save_doc`는 제안만.
+- AI가 Git에 문서를 직접 커밋하지 않는다. `save_doc`는 제안만 (D3).
 
 ## 은유
 
@@ -73,15 +75,12 @@ CLI `sillok ingest`도 같은 앱의 [2] 함수를 인프로세스로 호출한�
 
 Plugin은 특정 IDE 포장이다. v1에서 만들지 않는다.
 
-n8n은 색인·배치 보조로 쓸 수 있으나 v1에서는 만들지 않는다. AI 질의의 본체가 아니다.
+n8n은 색인·배치 보조로 쓸 수 있으나 v1에서는 만들지 않는다 ([ADR](../adr/0001-v1-stack-decisions.md#나중에-바꿔도-되는-것-v1-비범위)). AI 질의의 본체가 아니다.
 
-## 저장 원칙 (요약)
+## 저장 원칙
 
-상세는 [skills/sillok-storage/SKILL.md](skills/sillok-storage/SKILL.md).
-
-- 시간축이 있으면 이벤트, 현재형 규범이면 Git 문서.
-- 과정과 횟수는 DB, 결론만 Git.
-- 같은 원인이 반복되면 v1은 `repeat_causes` 통계와 승격 *제안*까지만 한다. Git 자동 승격 없음.
+무엇이 문서가 되고 무엇이 이벤트가 되는가는 [skills/sillok-storage/SKILL.md](skills/sillok-storage/SKILL.md)의
+결정 트리가 소유한다 — 여기에 요약을 두지 않는다.
 
 ## 토큰 전제
 
@@ -89,23 +88,8 @@ n8n은 색인·배치 보조로 쓸 수 있으나 v1에서는 만들지 않는�
 
 - 한 질의에 모델이 보는 양은 top-k 청크 + 이벤트 요약이다.
 - 통계 질문은 집계 숫자만 반환한다.
-- “관련 문서 전부”를 기본 반환하면 Sillok이 아니다.
-
-## 성공 조건 (v1)
-
-> 정본: [plan.md](plan.md) §9 — 값이 다르면 정본이 이긴다.
-
-여기에 목록을 복제하지 않는다.
-목록·타임라인 엔드포인트를 만들지 않는다는 결정은 **D58** 이다 (Q13을 닫았다).
-
-## 1차 산출물
-
-1. 스키마 마이그레이션
-2. Knowledge Service
-3. MCP 서버
-4. Skill 파일 ([skills/sillok-storage/](skills/sillok-storage/)를 대상 프로젝트에 복사)
-5. JSON 현황 API (`GET /v1/status`). 웹 페이지는 v1 이후
+- “관련 문서 전부”를 기본 반환하면 Sillok이 아니다 — 그 금지의 정본은 [plan.md](plan.md) §10이다.
 
 ## 명시적으로 미룸
 
-자동 승격, 다중 조직 권한, IDE Plugin, 복잡한 대시보드, PDF/스캔 ingest.
+자동 승격(D11), 다중 조직 권한, IDE Plugin, GitHub App, 복잡한 대시보드, PDF/스캔 ingest.
