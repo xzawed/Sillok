@@ -812,8 +812,8 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 
 | 코드 | HTTP | 언제 |
 |---|---|---|
-| `VALIDATION` | 422 | 빠졌거나 형식이 틀린 필드, 모르는 필드, 천장을 넘는 값, 로컬 모드의 루프백이 아닌 `Host` |
-| `UNAUTHORIZED` | 401 | 토큰이 설정됐는데 `Authorization: Bearer` 헤더가 없거나 다르다 |
+| `VALIDATION` | 422 | 빠졌거나 형식이 틀린 필드, 모르는 필드, 천장을 넘는 값, 로컬 모드의 루프백이 아닌 `Host`·`Origin`, JSON 으로 선언되지 않은 `/v1` POST 본문 |
+| `UNAUTHORIZED` | 401 | 토큰이 설정됐는데 `Authorization: Bearer` 헤더가 없거나 다르거나 둘 이상이다 |
 | `NOT_FOUND` | 404 | 하나를 지목한 조회에 답이 없다. 집합 질의는 대신 빈 결과다 |
 | `CONFLICT` | 409 | 같은 project를 이미 색인하고 있거나, `save_doc`의 `base_hash`가 맞지 않는다 |
 | `INTERNAL` | 500 | 서버 결함. 문구는 언제나 고정 문자열 `internal error` |

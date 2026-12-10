@@ -24,6 +24,7 @@ import { execFileSync } from 'node:child_process'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SKIP = new Set(['.git', '.venv', 'venv', 'node_modules', '__pycache__', '.pytest_cache'])
 const NL = String.fromCharCode(10)   // 백슬래시 리터럴을 앵커로 쓰지 않기 위한 상수
+const CRLF = String.fromCharCode(13, 10)   // Windows 작업 트리(`core.autocrlf=true`)의 줄 끝
 const F3 = '`'.repeat(3)
 const BS = String.fromCharCode(92)   // 역슬래시 — 이스케이프 주입용 (NL 과 같은 까닭)
 const F4 = '`'.repeat(4)
@@ -1578,6 +1579,26 @@ const CASES = [
     mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('  **면제는 D30 앞의 절만 될 수 있다**', '  예 <!-- **면제는 D30 앞의 절만 될 수 있다**')),
   },
   {
+    // 수 대조는 양쪽이다 — 적힌 수가 이름 수보다 커도 운다 (2026-12-10 교차검증: `<` 만 보게 바꿔도 57h 는 초록이었다)
+    id: '57zs 적힌 수가 이름 수보다 크면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 수(다섯)와 이름 수(4)가 다르다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('면제는 정확히 넷이다', '면제는 정확히 다섯이다')),
+  },
+  {
+    // D62 절은 다음 `###` 에서 끝난다 — 면제 문장을 `### D63` 아래로 옮기면 운다
+    // (2026-12-10 교차검증: 절 끝을 `##` 로만 보게 바꿔도 57k 는 초록이었다 — 57k 는 문장을 ADR 끝으로 옮긴다)
+    id: '57zt 면제 문장을 바로 다음 결정(D63) 아래로 옮기면 운다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다 — 본문(펜스·주석 밖)에서 1개를'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => {
+        const line = '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.'
+        const head = '### D63 배포된 SKILL 사본의 노후'
+        return t.replace(line, '').replace(head, head + NL + NL + line.trim())
+      }),
+  },
+  {
     id: '57zb 면제된 절의 펜스 속 예시 표는 낡은 면제가 아니다',
     expect: 'pass',
     mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(/^## D26 [^\n]*$/m, (h) => h.replace(/\r$/, '') + NL + NL + '```text' + NL + '### D26 선택지' + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + '```' + NL)),
@@ -2364,7 +2385,8 @@ const CASES = [
   },
   // 두 겹 이상의 컨테이너는 모델링하지 않는다 — 그 안에서 열린 HTML 블록은 모르는 꼴이다.
   ...[
-    ['129p', '- > <div>', '- > <div>' + NL + '  > ## 중첩 절'],
+    // `- > <div>` 는 이제 안다(144zzp·129p2) — 아직 모르는 꼴은 인용 안 목록 항목의 HTML 이다
+    ['129p', '- > - <div>', '- > - <div>' + NL + '  >   ## 중첩 절'],
     // 목록·인용 안의 setext 도 헤딩이다.
     ['129f', '- 목중복', '- 목중복' + NL + '  ---'],
     ['129g', '> 인용 제목', '> 인용 제목' + NL + '> ---'],
@@ -2376,6 +2398,13 @@ const CASES = [
     mentions: [`docs/spec.md : 조각 링크 #세-층 — docs/spec.md 의 헤딩 "${shown}" 은 앵커를 계산할 줄 모르는 꼴이다`],
     mutate: append('docs/spec.md', NL + block + NL + NL + '[a](#세-층)' + NL),
   })),
+  {
+    // 4차 리뷰 — 항목 첫 줄 인용의 HTML 블록(`- > <div>`)은 이제 HTML 로 읽는다. 그 안의 `##` 는 헤딩이 아니다(GitHub 렌더)
+    id: '129p2 항목 첫 줄 인용의 HTML 블록 안 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #중첩-절'],
+    mutate: append('docs/spec.md', NL + '- > <div>' + NL + '  > ## 중첩 절' + NL + NL + '[a](#중첩-절)' + NL),
+  },
   {
     // GitHub(cmark-gfm)의 블록 태그 목록에는 `source` 가 있다 — 문단을 끊고 HTML 블록을 연다.
     id: '129i source 태그 블록 안의 헤딩을 가리키는 조각은 운다',
@@ -3303,6 +3332,306 @@ const CASES = [
     expect: 'fail',
     mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
     mutate: append('docs/spec.md', NL + '> - 항목' + NL + '> ===' + NL + '>     이 PR 은 산문이다' + NL),
+  },
+  {
+    // 각주 정의의 몸은 네 칸이다 — 빈 줄 뒤 여섯 칸 줄은 각주의 문단(네 칸 + 두 칸)이라 운다. GitHub 은 <p> 로 그린다
+    // (2026-12-10 교차검증: 각주 폭을 2 로 바꿔도 144e 는 초록이었다 — 144e 는 네 칸 줄만 본다.
+    //  리뷰: 여섯 칸이면 폭 3 은 놓친다 — 경계인 일곱 칸(몸에서 세 칸)으로 잰다. GitHub 은 <p> 로 그린다)
+    id: '144zn 각주 정의 뒤 빈 줄 다음 일곱 칸 줄은 각주의 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '본문[^n1]' + NL + NL + '[^n1]: 주석' + NL + NL + '       이 PR 은 각주의 문단이다' + NL),
+  },
+  {
+    // 144zn 의 대조군 — 여덟 칸(네 칸 + 네 칸)은 각주 안의 코드다. GitHub 은 <pre> 로 그린다
+    id: '144zo 각주 정의 뒤 빈 줄 다음 여덟 칸 줄은 각주 안의 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문[^n1]' + NL + NL + '[^n1]: 주석' + NL + NL + '        이 PR 은 각주 안의 코드다' + NL),
+  },
+  {
+    // 인용 안 들여 쓴 코드는 `>` 뒤 네 칸 미만인 줄에서 끝난다 — 그 줄은 인용의 문단이라 운다. GitHub 은 <p> 로 그린다
+    // (2026-12-10 교차검증: 인용 코드가 이어지는 문턱을 1 로 바꿔도 하네스가 초록이었다.
+    //  리뷰: `>` 뒤 두 칸이면 문턱 3 은 놓친다 — 경계인 네 칸(선택 공백을 빼면 세 칸)으로 잰다. GitHub 은 <p> 로 그린다)
+    id: '144zp 인용 안 코드 뒤 > 네 칸 줄은 인용의 문단이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> 인용' + NL + '>' + NL + '>     코드' + NL + '>    이 PR 은 인용의 문단이다' + NL),
+  },
+  {
+    // 144zp 의 대조군 — `>` 뒤 여섯 칸은 네 칸 넘게 들여 쓴 코드의 이음이다. GitHub 은 <pre> 안에 둔다
+    id: '144zq 인용 안 코드 뒤 > 여섯 칸 줄은 코드의 이음이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> 인용' + NL + '>' + NL + '>     코드' + NL + '>      이 PR 은 코드다' + NL),
+  },
+  {
+    // 2026-12-10 교차검증 리뷰 — 항목 안 인용의 문단 뒤 `  >     글` 은 그 문단의 이음이다(GitHub <p>).
+    // 게이트는 유령 문단의 컨테이너를 목록으로 두어 `>` 를 새 인용으로 읽고 몸을 코드로 숨겼다(조용한 누락)
+    id: '144zr 항목 안 인용 문단 뒤 > 깊은 줄은 인용 문단의 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '  >     이 PR 은 인용 문단의 이음이다' + NL),
+  },
+  {
+    // 144zr 의 번호 목록 꼴 — 몸 칸이 셋이다
+    id: '144zs 번호 항목 안 인용 문단 뒤 > 깊은 줄도 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '1. > 인용' + NL + '   >      이 PR 은 인용 문단의 이음이다' + NL),
+  },
+  {
+    // 세 겹(`- > - 항목`) — 옛 게이트는 이것도 숨겼다. 안쪽 항목의 문단을 잇는 줄이다 (GitHub <p>)
+    id: '144zt 항목 안 인용 안 항목 뒤 깊은 줄도 이음이라 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > - 항목' + NL + '  >       이 PR 은 항목 문단의 이음이다' + NL),
+  },
+  {
+    // 144zr 의 대조군 — 인용 빈 줄(`  >`)이 문단을 닫은 뒤의 깊은 줄은 인용 안의 코드다 (GitHub <pre>)
+    id: '144zu 항목 안 인용의 빈 줄 뒤 깊은 줄은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '  >' + NL + '  >     이 PR 은 인용 안 코드다' + NL),
+  },
+  {
+    // 컨테이너가 항목 칸을 안다 — 네 칸 안쪽 항목의 인용 안 펜스는 펜스다 (GitHub <pre>). 칸을 모르면 `    >` 줄을
+    // 인용으로 못 읽어 게으른 문단으로 친다
+    id: '144zv 안쪽 항목 안 인용 문단 뒤의 펜스는 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  - > 인용' + NL + '    > ```' + NL + '    > 이 PR 은 펜스 안이다' + NL + '    > ```' + NL),
+  },
+  {
+    // 재리뷰(38ab4c1) — 항목 첫 줄의 인용 몸이 펜스면 펜스다. 문단으로 치면 닫는 줄이 펜스를 열어 뒤 산문을 숨겼다.
+    // 옛 게이트는 몸 칸 4 이상을 우연히 산문으로 남겼고, 인용이 항목 칸을 알게 되면서 숨기기 시작했다 (회귀)
+    id: '144zw 중첩 항목 첫 줄의 인용 펜스 뒤 산문은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  - > ' + '```' + NL + '    > code' + NL + '    > ' + '```' + NL + '    > 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 144zw 의 몸 칸 2 판 — 옛 게이트도 숨겼다
+    id: '144zx 항목 첫 줄의 인용 펜스 뒤 산문은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > ' + '```' + NL + '  > code' + NL + '  > ' + '```' + NL + '  > 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 재리뷰 — 항목 안 인용의 HTML 블록 뒤 빈 줄에서 게이트가 죽었다(TypeError). 죽지 않고 뒤 산문을 본다
+    id: '144zy 항목 안 인용의 HTML 블록 뒤 빈 줄에서 죽지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '  > <div>' + NL + NL + '이 PR 은 산문이다' + NL),
+  },
+  {
+    // 재리뷰 — 몸 칸은 절대 칸이다. `  ⇥>` 는 네 칸이라 바깥 항목의 새 인용이다(GitHub 산문). 탭을 네 칸으로 세면 여섯 칸이라
+    // 안쪽 인용의 펜스 안으로 읽었다
+    id: '144zz 탭으로 들여 쓴 > 줄은 칸으로 재어 바깥 인용이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  -   > 인용' + NL + '      > ' + '```' + NL + '      > code' + NL + '  \t> 이 PR 은 바깥 인용이다' + NL),
+  },
+  {
+    // 재리뷰 — 항목 안에서 들여 쓴 인용의 펜스는 0열 `>` 줄(GitHub 에서는 새 인용)에서 끝난다
+    id: '144zza 항목 안 인용 펜스는 0열 인용 줄에서 끝난다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + '  > ' + '```' + NL + '  > code' + NL + '> 이 PR 은 새 인용이다' + NL),
+  },
+  {
+    // 재리뷰 — 144b 의 세 겹 판. 인용 빈 줄 뒤의 깊은 줄은 인용 안 항목의 문단이다(GitHub 산문)
+    id: '144zzb 항목 안 인용 안 항목의 인용 빈 줄 뒤 깊은 줄은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > - 항목' + NL + '  >' + NL + '  >     이 PR 은 항목 문단이다' + NL),
+  },
+  {
+    // 144zx 의 대조군 — 항목 첫 줄의 인용 펜스 안은 코드다 (GitHub <pre>)
+    id: '144zzc 항목 첫 줄의 인용 펜스 안은 코드다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- > ' + '```' + NL + '  > 이 PR 은 펜스 안이다' + NL + '  > ' + '```' + NL),
+  },
+  {
+    // 재리뷰 — 목록 칸도 절대 칸이다. `  ⇥` 는 네 칸이라 안쪽 항목(몸 칸 6) 밖이다 — 펜스와 항목이 닫히고 바깥 항목의 문단이다
+    // (GitHub 산문). 탭을 네 칸으로 세면 여섯 칸이라 펜스 안으로 읽었다 — #90 부터 있던 조용한 누락
+    id: '144zzd 탭으로 들여 쓴 줄은 칸으로 재어 안쪽 항목 밖이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  -   ' + '```' + NL + '      code' + NL + '  \t이 PR 은 바깥 항목 문단이다' + NL),
+  },
+  {
+    // 재리뷰 — 항목 첫 줄의 인용 몸이 목록 항목이면(`- > - ```…`) 그 몸 칸을 모른다. 뒤의 `  >   ```` 에서 펜스를 열면
+    // 닫는 줄을 여는 줄로 읽어 뒤 산문을 숨긴다 — 열지 않는다(틀려도 경보 쪽)
+    id: '144zze 항목 안 인용 안 목록의 펜스 뒤 산문은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > - ' + '```' + NL + '  >   x' + NL + '  >   ' + '```' + NL + '  >   이 PR 은 산문이다' + NL),
+  },
+  {
+    // 144zzd 의 대조군 — 빈 줄 뒤 `  ⇥` 줄은 네 칸이라 안쪽 항목(몸 칸 6)을 닫고 바깥 항목 안의 펜스를 연다(GitHub <pre>).
+    // 항목 닫기를 탭=4칸으로 재면 안쪽 항목에 남아 펜스가 다음 줄에서 끝나 그 안 글을 산문으로 읽는다(경보 쪽 고장)
+    id: '144zzf 빈 줄 뒤 탭으로 들여 쓴 펜스는 바깥 항목의 펜스다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  -   하위' + NL + NL + '  \t' + '```' + NL + '  \t이 PR 은 펜스 안이다' + NL + '  \t' + '```' + NL),
+  },
+  {
+    // 3차 리뷰 — `  >⇥  이 PR` 의 탭은 3열에서 4열까지 한 칸이라 몸 들여쓰기는 두 칸, 인용 문단의 이음이다(GitHub 산문).
+    // 항목 칸을 뗀 줄로 재면 탭을 0열 인용의 것으로 보아 네 칸으로 세고 코드로 숨겼다 — 3926792 의 회귀
+    id: '144zzg 항목 안 인용의 탭은 항목 칸을 더해 센다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- a' + NL + '' + NL + '  >     코드' + NL + '  >\t  이 PR 은 인용 문단이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 144zzg 와 같은 셈을 표 분기도 한다. 표 뒤 `  >⇥  이 PR` 은 표의 행(GitHub 산문)이다
+    id: '144zzh 항목 안 인용 표 뒤의 탭도 항목 칸을 더해 센다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- a' + NL + '' + NL + '  > | x |' + NL + '  > | - |' + NL + '  >\t  이 PR 은 인용 문단이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `   - 항목` 의 몸은 5열이라 `     > 인용` 은 항목 안 인용이다. 원 줄의 `^ {0,3}>` 로 가리면 놓치고
+    // 뒤 네 칸 줄을 코드로 숨겼다(GitHub 은 인용 문단의 게으른 이음) — 세 판 모두 있던 누락
+    id: '144zzi 네 칸 넘게 들여 쓴 항목 안 인용의 게으른 이음은 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '   - 항목' + NL + '     > 인용' + NL + '    이 PR 은 게으른 이음이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 144zzi 의 탭 판. ` ⇥` 는 네 칸이라 항목(몸 5열) 밖이다 — 항목을 칸으로 닫으면서 드러난 회귀
+    id: '144zzi2 탭으로 들여 쓴 게으른 이음도 산문이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '   - 항목' + NL + '     > 인용' + NL + ' \t이 PR 은 게으른 이음이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `- > 인용` 뒤 `    ```` 는 항목 몸 두 칸의 펜스다(GitHub). 원 줄로 블록 시작을 보면 네 칸이라
+    // 인용 문단의 이음으로 읽고, 뒤 `  ```` 를 여는 펜스로 읽어 산문을 숨겼다 — 38ab4c1 부터의 회귀
+    id: '144zzj 항목 첫 줄 인용 뒤 항목 몸의 펜스는 이음이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > 인용' + NL + '    ```' + NL + '    코드' + NL + '  ```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 144zzj 의 HTML 판. 항목 몸 두 칸의 `<div>` 는 HTML 블록이고 빈 줄 없이 이어진 펜스 줄도 그 안이다
+    id: '144zzj2 항목 첫 줄 인용 뒤 항목 몸의 HTML 도 이음이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > a' + NL + '    <div>' + NL + '  ```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `>⇥```` 의 탭은 `>` 뒤 선택 공백 한 칸과 두 칸이라 펜스다(GitHub). `> ?` 로 떼면 탭이 남아 네 칸 들여 쓴
+    // 줄로 보고 펜스를 열지 않은 채 뒤 `> ```` 를 여는 펜스로 읽어 산문을 숨겼다 — 세 판 모두 있던 누락
+    id: '144zzk 인용 표지 뒤 탭의 펜스는 펜스다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '>\t```' + NL + '> code' + NL + '> ```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 펜스 안 줄의 몸(bodyIn)도 같은 셈이다. `>⇥```` 가 펜스를 닫는다
+    id: '144zzk2 인용 표지 뒤 탭의 닫는 펜스는 펜스를 닫는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> ```' + NL + '> code' + NL + '>\t```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 항목 첫 줄 인용(`- >⇥````)도 같은 셈이다
+    id: '144zzk3 항목 첫 줄 인용 표지 뒤 탭의 펜스도 펜스다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- >\t```' + NL + '  > code' + NL + '  > ```' + NL + '  > 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — `> <pre>` 는 1 꼴이라 `</pre>` 까지지만 인용이 `>` 없는 빈 줄에서 끝나면 같이 끝난다(GitHub).
+    // 이어 가면 다음 인용의 펜스를 HTML 로 먹고 닫는 펜스를 여는 펜스로 읽었다 — 세 판 모두 있던 누락
+    id: '144zzl 인용 안 HTML 블록은 빈 줄에서 인용과 같이 끝난다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> <pre>' + NL + '' + NL + '> ```' + NL + '> </pre>' + NL + '> ```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 3차 리뷰 — 항목 몸 두 칸의 `<div>` 는 빈 줄까지 HTML 블록이다(GitHub). 문단으로 치면 블록 안 `  ```` 가 펜스를
+    // 열어 뒤 산문을 숨겼다 — 세 판 모두 있던 누락
+    id: '144zzm 항목 안 깊이 들여 쓴 HTML 블록 안의 펜스 줄은 펜스가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- a' + NL + '' + NL + '    <div>' + NL + '  ```' + NL + '  이 PR 은 산문이다' + NL),
+  },
+  {
+    // 144zzf 의 빈 줄 없는 판(3차 리뷰 MINOR-2) — `  ⇥```` 는 안쪽 항목 밖이고 바깥 항목 몸의 펜스라 문단을 끊는다(GitHub <pre>).
+    // 원 줄로 블록 시작을 보면 탭 때문에 펜스를 못 보고 이음으로 읽어 그 안 글을 산문으로 울었다(경보 쪽)
+    id: '144zzn 빈 줄 없이 탭으로 들여 쓴 펜스도 바깥 항목의 펜스다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 상위' + NL + '  -   하위' + NL + '  \t```' + NL + '  \t이 PR 은 펜스 안이다' + NL + '  \t```' + NL),
+  },
+  {
+    // 4차 리뷰 — `      - c` 는 안쪽 항목(몸 칸 7) 안의 새 항목이고 뒤 `  | - |` 는 표 구분 줄이 아니다(GitHub 산문).
+    // 원 줄로 블록 시작을 보면 여섯 칸이라 표 머리로 읽어 바깥 항목까지 닫고 뒤 탭 줄을 코드로 숨겼다 — 94198a8 의 회귀
+    id: '144zzo 깊이 들여 쓴 항목 줄은 표 머리가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + ' - a' + NL + '   -    b' + NL + '      - c' + NL + '  | - |' + NL + '' + NL + '  \t이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — 144zzo 의 HTML 판
+    id: '144zzo2 항목 몸 HTML 시작 줄도 표 머리가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > a' + NL + ' \t</script>' + NL + '   | - |' + NL + '      이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — `- > <div>` 는 HTML 블록이고 `  >⇥```` 도 그 안이다(GitHub 산문). 문단으로 치면 펜스를 열어 뒤 산문을 숨겼다
+    id: '144zzp 항목 첫 줄 인용의 HTML 블록 안 펜스 줄은 펜스가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > <div>' + NL + '  >\t```' + NL + '  > 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — 144zzp 의 공백 판. 두 판 모두 숨기던 누락이다
+    id: '144zzp2 공백 판도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '- > <div>' + NL + '  > ```' + NL + '  > 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — `> - a` 뒤 `>⇥```` 는 항목 안 펜스라 다음 줄(항목 밖)에서 닫힌다(GitHub 산문). 몸 칸을 모르니 열지 않는다
+    id: '144zzq 인용 안 목록 뒤 펜스는 열지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> - a' + NL + '>\t```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — 144zzq 의 공백 판. 두 판 모두 숨기던 누락이다. 대가로 `> - a` 뒤 0열 `> ```` 의 펜스 안 글은 운다(경보 쪽)
+    id: '144zzq2 공백 판도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> - a' + NL + '>   ```' + NL + '> 이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — `[a]: /u` 는 문단이 아니라 뒤 `===` 는 글이고 들여 쓴 줄은 그 문단의 이음이다(GitHub 산문).
+    // 밑줄로 받으면 문단이 끝나 들여 쓴 줄을 코드로 숨겼다 — #89 부터 모든 판에 있던 누락
+    id: '144zzr 링크 참조 정의 뒤 === 는 밑줄이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '[a]: /u' + NL + '===' + NL + '    이 PR 은 산문이다' + NL),
+  },
+  {
+    // 4차 리뷰 — 144zzr 의 인용 판
+    id: '144zzr2 인용 안 링크 참조 정의 뒤도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', NL + '> [a]: /u "제목"' + NL + '> ===' + NL + '>     이 PR 은 산문이다' + NL),
+  },
+  {
+    // 144zzr 의 CRLF 판 — Windows 작업 트리(`core.autocrlf=true`)의 줄이다. 정의 판정이 줄 끝 `\r` 을 떼지 않아
+    // CRLF 에서만 수정이 듣지 않던 것을 합성 문자열 오라클이 잡았다(하네스의 NL 은 LF 다)
+    id: '144zzr4 CRLF 줄의 링크 참조 정의 뒤도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 머지 후 의미를 잃는 지시어 "이 PR"'],
+    mutate: append('docs/spec.md', CRLF + '[a]: /u' + CRLF + '===' + CRLF + '    이 PR 은 산문이다' + CRLF),
+  },
+  {
+    // 144zzr 의 대조군 — 정의가 아닌 글(`[a]: /u 끝`)이면 밑줄이라 헤딩이 되고 바로 뒤 들여 쓴 줄은 코드다(GitHub <pre>)
+    id: '144zzr3 글 문단 뒤 === 는 밑줄이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a]: /u 끝' + NL + '===' + NL + '    이 PR 은 코드다' + NL),
   },
 ]
 

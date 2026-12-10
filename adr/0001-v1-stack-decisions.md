@@ -771,7 +771,7 @@ gh api repos/xzawed/Sillok/readme -H "Accept: application/vnd.github.html+json"
 | D30 | A | `.md` 만 · 정규화한 텍스트의 SHA-256 · `commit_sha` 는 비운다 · 전체 스캔이 곧 삭제 판정 · 헤딩 다음 블록 경계로 청크 | Q6 |
 
 **같은 커밋을 두 OS 에서 색인하면 문서 전부가 `변경`으로 판정된다.** 이 저장소의 마크다운은
-인덱스가 LF 이고 작업 트리가 CRLF 다 — `.gitattributes` 가 `*.py`·`*.sql`·`*.yml` 은 LF 로 고정하는데
+인덱스가 LF 이고, `core.autocrlf=true` 로 꺼낸 Windows 작업 트리에서는 CRLF 다 — `.gitattributes` 가 `*.py`·`*.sql`·`*.yml` 은 LF 로 고정하는데
 `*.md` 에는 규칙이 없다. 그런데 D9 색인 대상이 정확히 그 `*.md` 다.
 `해시 비교 후 변경분만`([service-and-mcp.md](../docs/service-and-mcp.md) §색인)이라는 계약이
 무엇의 해시인지 정하지 않은 채로 있으면, 리눅스 컨테이너에서 한 번 색인하고 Windows 호스트에서
@@ -2532,7 +2532,7 @@ SHA-256, **소문자 16진 64자**. 대문자, 접두사 없는 64자, 다른 �
 
 **해시와 diff 는 같은 텍스트를 봐야 한다.** 아니면 응답이 자기모순이 된다 —
 `base_hash` 는 맞다고 하면서 diff 는 전 줄이 바뀐 것으로 나오는 답이 가능해진다.
-작업 트리가 CRLF 인 배치에서 실제로 그렇게 된다 (이 저장소가 그렇다).
+작업 트리가 CRLF 인 배치에서 실제로 그렇게 된다 (`core.autocrlf=true` 로 꺼낸 Windows 작업 트리가 그렇다).
 
 그 텍스트는 D30 의 정규화를 거친 것이다 — 선행 BOM 제거, CRLF 와 홀로 있는 CR 을 LF 로.
 이 저장소에 정의된 "내용" 은 그것 하나뿐이고 `content_hash` 가 그 함수다.
@@ -2559,7 +2559,7 @@ SHA-256, **소문자 16진 64자**. 대문자, 접두사 없는 64자, 다른 �
 
 **diff 는 정규화한 텍스트의 diff 다.** 원본이 다르면 `git apply` 가 들지 않을 수 있다 — 줄 끝 변환
 (`core.autocrlf`·`text` 속성)이 없으면 CR 이 든 파일에는 들지 않고, BOM 이 든 파일에는 첫 줄을 맥락에 넣는 hunk 가
-들지 않는다. 변환이 켜진 작업 트리(이 저장소가 그렇다)에서는 CRLF 파일에도 들고 CRLF 로 남는다 (2026-12-09 리뷰의 실측).
+들지 않는다. 변환이 켜진 작업 트리(`core.autocrlf=true` 인 Windows 작업 트리 — 저장소는 `.md` 의 줄 끝을 정하지 않는다)에서는 CRLF 파일에도 들고 CRLF 로 남는다 (2026-12-09 리뷰의 실측).
 머리의 경로는 `core.quotePath=false` 인 git 이 쓰는 대로 쓴다 — ASCII 제어문자(C0·DEL)·`"`·역슬래시가 든 경로는
 C 인용, 공백이 든 경로는 끝에 탭, 비ASCII 는 날것. 그대로 쓰면 탭이 든 경로의 diff 가 **다른 파일**에 적용된다.
 
@@ -3314,14 +3314,14 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
 | [CLAUDE.md](../CLAUDE.md) | 확정 스택 표 (도구 컨텍스트용 미러), Q32 요약 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71) |
-| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70). **`heading_path` 형식은 그쪽이 정본** |
+| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75). **`heading_path` 형식은 그쪽이 정본** |
 | [docs/skills/sillok-storage/SKILL.md](../docs/skills/sillok-storage/SKILL.md) | 이벤트 필드 천장의 수 (D25·D58·D68). 수의 정본은 이 파일이고, 거절 규칙의 서술은 SKILL 이 소유한다 |
 | [scripts/check-layout.mjs](../scripts/check-layout.mjs) | ingest 확장자 필터 `.md` (D30 이 정본), `skipped[]` 사유 셋의 출력 (D30 · D70) |
 | [docs/conventions.md](../docs/conventions.md) | 게이트의 색인 제외 사유 셋 (D30 · D70) |
 | [migrations/002_schema.sql](../migrations/002_schema.sql) | `kb_ingest_runs.status` 값 주석 (D32) |
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
-| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 라이선스 배지와 라이선스 절(D72) |
+| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
 | [Dockerfile](../Dockerfile) | 파이썬 버전과 digest·uv 의 판과 digest(D18), runtime 의 PATH·CMD |
 | [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다. 패키지 메타데이터의 `license`(D72) |
