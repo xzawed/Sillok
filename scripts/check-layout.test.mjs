@@ -592,20 +592,7 @@ const CASES = [
     mentions: ['폐기된 문구', needle],
     mutate: (dir) => edit(dir, rel, (t) => t.replace(now, before)),
   })),
-  // 2026-12-10 T절(Q44–Q47)을 열면서 낡은 현재형 셋. 위와 같은 모양 — 고친 자리에 옛 문장을 그대로 되돌린다.
-  ...[
-    ['25y', 'CLAUDE.md', '**열린 Q 는 T절의 Q47 하나(보안)다** — 단계를 막지 않는다.', '**열린 Q 는 없다** — Q43 까지 D76 이 닫았다.', '**열린 Q 는 없다**'],
-    ['25z', 'CLAUDE.md', '**지금 열린 질문은 T절의 Q47 하나(보안)다** —', '**지금 열린 질문은 하나도 없다** —', '지금 열린 질문은 하나도 없다'],
-    ['25za', 'docs/open-questions.md', '> D76 이 Q43 을 닫은 뒤 이 파일에 열린 항목은 다시 하나도 없었다.', '> **이 파일에 열린 항목은 다시 하나도 없다.**', '열린 항목은 다시 하나도 없다'],
-  ].map(([id, rel, now, before, needle]) => ({
-    id: `${id} T절이 열리면서 낡은 ${rel} 의 현재형이 되살아나면 운다`,
-    expect: 'fail',
-    mentions: ['폐기된 문구', needle],
-    mutate: (dir) => edit(dir, rel, (t) => {
-      if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
-      return t.replace(now, before)
-    }),
-  })),
+  // 2026-12-10 T절(Q44–Q47)을 열면서 둔 현재형 셋(25y·25z·25za)은 같은 날 D80 이 Q47 을 닫아 다시 참이 됐다 — 등록과 함께 뺐다.
   {
     // 2026-09-06 감사가 고친 넷의 **대조군**. 넷 다 문맥에 따라 참이 되므로 RETIRED 에 넣지 않았다.
     // 그래서 이 넷은 통과해야 한다 — 누가 다시 등록하면 여기가 붉어져 거짓 양성을 드러낸다.
@@ -1644,8 +1631,8 @@ const CASES = [
   {
     id: '57zg 앞 공백 한 칸의 ## 제목도 절이라 표가 없으면 운다',
     expect: 'fail',
-    mentions: ['## D80 절에 선택지(또는 버린 안) 표가 없다'],
-    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D80 시험 결정' + NL + NL + '본문.' + NL),
+    mentions: ['## D81 절에 선택지(또는 버린 안) 표가 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D81 시험 결정' + NL + NL + '본문.' + NL),
   },
   {
     id: '57zh 같은 번호의 ## 절이 둘이면 운다',
@@ -1742,14 +1729,14 @@ const CASES = [
     expect: 'fail',
     mentions: ['다음 번호는 D', 'docs/open-questions.md'],
     mutate: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D80 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D81 이후로', 'D60 이후로')),
   },
   {
     // 대조군. **번호가 앞서 가도 틀린 것이다** — `다음 번호` 는 하나뿐이라서다.
     id: '63 다음 D 번호가 앞서 가도 운다',
     expect: 'fail',
     mentions: ['다음 번호는 D', 'CLAUDE.md'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D80 이후로', 'D99 이후로')),
+    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D81 이후로', 'D99 이후로')),
   },
   {
     // 같은 몰의 두 번째 굴. 열거가 일찍 끊기면 그 뒤 결정이 `임의로 뒤집지 않는다` 밖에 남는다.
@@ -1763,7 +1750,7 @@ const CASES = [
     mutate: (dir) =>
       edit(dir, 'CLAUDE.md', (t) =>
         t.replace(
-          '  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26, D72는 2026-11-22, D73–D74는 2026-12-08, D75는 2026-12-09, D76–D79는 2026-12-10 확정. 임의로 뒤집지 않는다.',
+          '  D35–D46은 2026-09-02, D47–D64는 2026-09-03, D65는 2026-09-05, D66은 2026-09-12, D67–D71은 2026-09-26, D72는 2026-11-22, D73–D74는 2026-12-08, D75는 2026-12-09, D76–D80은 2026-12-10 확정. 임의로 뒤집지 않는다.',
           '  D35–D46은 2026-09-02, D47–D53은 2026-09-03' + NL + '  확정. 임의로 뒤집지 않는다.'
         )
       ),
@@ -1772,17 +1759,17 @@ const CASES = [
     id: '65 확정 열거가 마지막 D 에서 끊기면 운다',
     expect: 'fail',
     mentions: ['임의로 뒤집지 않는다', '에서 끊긴다'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace(', D76–D79는 2026-12-10 확정', ' 확정')),
+    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace(', D76–D80은 2026-12-10 확정', ' 확정')),
   },
   {
     // 대조군 둘. **ADR 에 결정을 더하면 세 사본이 함께 따라와야 한다.**
     // 마지막 `## Dnn` 만 바꾸면 셋이 한꺼번에 낡는다 — 그때 울어야 한다.
     id: '64 ADR 에 D 를 더하고 사본을 안 고치면 운다',
     expect: 'fail',
-    mentions: ['다음 번호는 D81'],
+    mentions: ['다음 번호는 D82'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D80 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
+        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D81 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
       ),
   },
   {
@@ -3734,13 +3721,13 @@ const META = [
     disable: (s) =>
       s.replace('if (mentioned.length && Math.max(...mentioned) !== next - 1) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'CLAUDE.md', (t) => t.replace(', D76–D79는 2026-12-10 확정', ' 확정')),
+      edit(dir, 'CLAUDE.md', (t) => t.replace(', D76–D80은 2026-12-10 확정', ' 확정')),
   },
   {
     id: 'M22 검사 21(다음 D 번호)을 끄면 낡은 번호가 통과한다',
     disable: (s) => s.replace('if (Number(m[1]) !== next) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D80 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D81 이후로', 'D60 이후로')),
   },
   {
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',

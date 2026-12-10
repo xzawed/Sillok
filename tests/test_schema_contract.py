@@ -12,6 +12,8 @@
 3. enum 주석(`-- a | b | c`) == 코드의 집합. CHECK 가 없으므로(D25) 집합의 주인은 코드다 —
    주석은 그 사본이고, 사본은 검사가 없으면 조용히 낡는다
 
+역할과 권한(D80)도 같은 두 쌍을 탄다 — 정본 == 마이그레이션, 마이그레이션 == 카탈로그의 ACL.
+
 파서는 그 자체가 새 결함 표면이다(`test_migrations.py` 의 인덱스 파서와 같은 이유).
 **모르는 문장은 건너뛰지 않고 멈춘다** — `DROP COLUMN` 을 못 읽고 지나가면 1 이 거짓 초록이 된다.
 """
@@ -58,17 +60,34 @@ _INDEX = re.compile(
     r"CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)\s+ON\s+(.*)", re.I | re.S
 )
 _CONSTRAINT_HEADS = {"UNIQUE", "PRIMARY", "CHECK", "FOREIGN", "CONSTRAINT", "EXCLUDE"}
+# D80. 역할을 만드는 꼴은 이것 하나다 — 이름이 있으면 건너뛰는 DO 블록. 다른 DO 본문은 모르는 문장으로 멈춘다.
+_ROLE = re.compile(
+    r"DO\s+\$\$\s*BEGIN\s+IF\s+NOT\s+EXISTS\s*\(\s*SELECT\s+FROM\s+pg_roles\s+WHERE\s+rolname\s*=\s*"
+    r"'([a-z_][a-z0-9_]*)'\s*\)\s*THEN\s+CREATE\s+ROLE\s+([a-z_][a-z0-9_]*)\s+NOLOGIN\s*;\s*END\s+IF\s*;\s*END\s*\$\$",
+    re.I,
+)
+# `ALL`·`ALL TABLES IN SCHEMA`·`WITH GRANT OPTION` 은 이 꼴에 안 맞아 모르는 문장으로 멈춘다 — 무엇을 줬는지 글자로 읽히게 쓴다.
+_GRANT = re.compile(
+    r"GRANT\s+([A-Za-z]+(?:\s*,\s*[A-Za-z]+)*)\s+ON\s+(?:TABLE\s+|(SEQUENCE)\s+)?"
+    r"([a-z_][a-z0-9_]*(?:\s*,\s*[a-z_][a-z0-9_]*)*)\s+TO\s+([a-z_][a-z0-9_]*)",
+    re.I,
+)
+_PRIVILEGES = {
+    "TABLE": {"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"},
+    "SEQUENCE": {"USAGE", "SELECT", "UPDATE"},
+}
 _IDENT = re.compile(r"[a-z_][a-z0-9_]*")
 
 
 def scan(sql: str) -> tuple[str, list[tuple[int, str]]]:
     """주석을 떼어 낸다. 돌려주는 것은 (코드, [(코드 안의 자리, 주석 본문)]).
 
-    따옴표 안의 `--`·`;` 는 주석·문장 끝이 아니다. 달러 인용과 따옴표 식별자는 v1 에 없으므로
-    추측하지 않고 멈춘다.
+    따옴표 안의 `--`·`;` 는 주석·문장 끝이 아니다. 따옴표 식별자는 v1 에 없으므로 추측하지 않고 멈춘다.
+    **달러 인용은 태그 없는 `$$…$$` 만 받는다** (D80 의 역할 만들기) — 본문을 통째로 코드로 넘기고,
+    그 문장이 무엇인지는 parse_schema 가 글자 꼴로 알아본다. 모르는 본문은 거기서 멈춘다.
     """
-    if "$$" in sql:
-        raise AssertionError("달러 인용은 v1 DDL 에 없다")
+    if re.search(r"\$[A-Za-z_][A-Za-z0-9_]*\$", sql):
+        raise AssertionError("태그 달린 달러 인용은 v1 DDL 에 없다")
     code: list[str] = []
     comments: list[tuple[int, str]] = []
     i, n, quoted = 0, len(sql), False
@@ -85,6 +104,12 @@ def scan(sql: str) -> tuple[str, list[tuple[int, str]]]:
             i += 1
         elif ch == '"':
             raise AssertionError("따옴표 식별자는 v1 DDL 에 없다")
+        elif sql.startswith("$$", i):
+            end = sql.find("$$", i + 2)
+            if end == -1:
+                raise AssertionError("닫히지 않은 달러 인용")
+            code.extend(sql[i : end + 2])  # 글자 하나가 자리 하나다 — 주석의 자리를 세는 기준이다
+            i = end + 2
         elif sql.startswith("--", i):
             end = sql.find("\n", i)
             end = n if end == -1 else end
@@ -110,14 +135,22 @@ def _statements(code: str) -> list[tuple[int, int, str]]:
 
     끝은 `;` 가 있는 **줄의 끝**이다 — `ADD COLUMN … ;  -- a | b` 처럼 `;` 뒤에 단 주석도 그 문장의 것이다.
     """
-    out, start, quoted = [], 0, False
-    for i, ch in enumerate(code):
-        if ch == "'":
+    out, start, quoted, dollar, i = [], 0, False, False, 0
+    while i < len(code):
+        ch = code[i]
+        if not quoted and code.startswith("$$", i):
+            dollar = not dollar  # 달러 본문 안의 `;`·`'` 는 그 본문의 것이다
+            i += 2
+            continue
+        if dollar:
+            pass
+        elif ch == "'":
             quoted = not quoted  # `''` 는 두 번 뒤집혀 제자리다
         elif ch == ";" and not quoted:
             eol = code.find("\n", i)
             out.append((start, len(code) if eol == -1 else eol, code[start:i]))
             start = i + 1
+        i += 1
     if code[start:].strip():
         raise AssertionError(f"`;` 로 끝나지 않은 문장: {code[start:].strip()[:60]}")
     return [s for s in out if s[2].strip()]
@@ -174,6 +207,8 @@ class Schema(NamedTuple):
     enums: dict[tuple[str, str], frozenset[str]]
     indexes: dict[str, str]  # 이름 → `[UNIQUE ]ON …` 정의
     extensions: frozenset[str]
+    roles: frozenset[str]  # D80
+    grants: frozenset[tuple[str, str, str, str]]  # (TABLE|SEQUENCE, 객체, 역할, 권한)
 
 
 def parse_schema(sql: str) -> Schema:
@@ -186,6 +221,8 @@ def parse_schema(sql: str) -> Schema:
     tables: dict[str, dict] = {}
     indexes: dict[str, str] = {}
     extensions: set[str] = set()
+    roles: set[str] = set()
+    grants: set[tuple[str, str, str, str]] = set()
     anchors: list[tuple[int, int, int, str, str | None]] = []  # (문장 시작, 끝, 자리, 표, 컬럼)
     for s, e, text in _statements(code):
         stripped = text.strip()
@@ -235,6 +272,37 @@ def parse_schema(sql: str) -> Schema:
             tables[name]["columns"][col] = definition
             anchors.append((s, e, head, name, col))
             continue
+        if m := _ROLE.fullmatch(stripped):
+            if m.group(1) != m.group(2):
+                raise AssertionError(f"찾는 역할과 만드는 역할이 다르다: {m.group(1)} / {m.group(2)}")
+            if m.group(1) in roles:
+                raise AssertionError(f"같은 역할을 두 번 만든다: {m.group(1)}")
+            roles.add(m.group(1))
+            anchors.append((s, e, head, "", None))
+            continue
+        if m := _GRANT.fullmatch(stripped):
+            kind = "SEQUENCE" if m.group(2) else "TABLE"
+            role = m.group(4)
+            if role not in roles:
+                raise AssertionError(f"만들지 않은 역할에 준다: {role}")
+            serials = {
+                f"{t}_{c}_seq"
+                for t, spec in tables.items()
+                for c, d in spec["columns"].items()
+                if d.split(" ", 1)[0] in ("bigserial", "serial")
+            }
+            for target in (o.strip() for o in m.group(3).split(",")):
+                if target not in (serials if kind == "SEQUENCE" else tables):
+                    raise AssertionError(f"없는 {kind} 에 준다: {target}")
+                for privilege in (p.strip().upper() for p in m.group(1).split(",")):
+                    if privilege not in _PRIVILEGES[kind]:
+                        raise AssertionError(f"{kind} 에 줄 수 없는 권한이다: {privilege}")
+                    key = (kind, target, role, privilege)
+                    if key in grants:
+                        raise AssertionError(f"같은 권한을 두 번 준다: {key}")
+                    grants.add(key)
+            anchors.append((s, e, head, "", None))
+            continue
         raise AssertionError(f"모르는 문장이다 — 건너뛰지 않는다: {stripped[:60]}")
 
     enums: dict[tuple[str, str], frozenset[str]] = {}
@@ -254,7 +322,7 @@ def parse_schema(sql: str) -> Schema:
         if key in enums:
             raise AssertionError(f"한 컬럼에 enum 주석이 둘: {key}")
         enums[key] = frozenset(v.strip() for v in m.group(1).split("|"))
-    return Schema(tables, enums, indexes, frozenset(extensions))
+    return Schema(tables, enums, indexes, frozenset(extensions), frozenset(roles), frozenset(grants))
 
 
 def sql_blocks(markdown: str) -> str:
@@ -289,8 +357,26 @@ ALTER TABLE t ADD COLUMN IF NOT EXISTS n int NOT NULL DEFAULT 0;  -- p | q
 """
 
 
+ROLE_R = "DO $$\nBEGIN\n  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'r') THEN\n    CREATE ROLE r NOLOGIN;\n  END IF;\nEND\n$$;\n"
+
+
+def test_parser_reads_roles_and_grants():
+    """D80. DO 본문 안의 `;`·`'` 는 문장을 자르지 않는다. 한 GRANT 의 권한·표는 낱낱으로 펼친다."""
+    schema = parse_schema(
+        "CREATE TABLE t (id bigserial, a int);\nCREATE TABLE u (id int);\n" + ROLE_R
+        + "GRANT SELECT, insert ON t, u TO r;\nGRANT USAGE ON SEQUENCE t_id_seq TO r;\n"
+    )
+    assert schema.roles == {"r"}
+    assert schema.grants == {
+        ("TABLE", "t", "r", "SELECT"), ("TABLE", "t", "r", "INSERT"),
+        ("TABLE", "u", "r", "SELECT"), ("TABLE", "u", "r", "INSERT"),
+        ("SEQUENCE", "t_id_seq", "r", "USAGE"),
+    }
+
+
 def test_parser_reads_columns_constraints_and_comments():
-    tables, enums, indexes, extensions = parse_schema(SAMPLE)
+    tables, enums, indexes, extensions, roles, grants = parse_schema(SAMPLE)
+    assert (roles, grants) == (frozenset(), frozenset())
     assert tables == {
         "t": {
             "columns": {
@@ -333,6 +419,23 @@ def test_spacing_does_not_matter_but_a_token_does():
         "CREATE TABLE t (a int)",
         "CREATE TABLE t (a int);\nCREATE INDEX CONCURRENTLY i ON t (a);",
         "CREATE EXTENSION vector WITH SCHEMA public;",
+        # D80 — 역할·권한은 아래 ROLES 의 꼴만 읽는다
+        "CREATE ROLE r NOLOGIN;",
+        "DO $$ BEGIN DROP TABLE t; END $$;",
+        "DO $x$ BEGIN NULL; END $x$;",
+        "DO $$ BEGIN NULL; END;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT ALL ON t TO r;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON ALL TABLES IN SCHEMA public TO r;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON t TO r WITH GRANT OPTION;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT UPDATE (id) ON t TO r;",  # 컬럼 권한
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT USAGE ON t TO r;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON nope TO r;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT USAGE ON SEQUENCE nope_id_seq TO r;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON t TO other;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON t TO r;\nGRANT SELECT ON t TO r;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "REVOKE SELECT ON t FROM r;",
+        ROLE_R + ROLE_R,
+        ROLE_R.replace("CREATE ROLE r", "CREATE ROLE q"),
     ],
 )
 def test_an_unknown_statement_stops_the_parser(sql):
@@ -377,10 +480,10 @@ def test_an_enum_comment_must_belong_to_one_column(sql):
 
 def test_enum_values_are_wider_than_lowercase_words():
     """새 enum 주석이 숫자나 `-` 를 품어도 enum 으로 읽혀야 대조 안에 선다."""
-    _, enums, _, _ = parse_schema("CREATE TABLE t (\n  a int,  -- p1 | p2\n  b int  -- low-ish | High.x\n);")
+    _, enums, *_ = parse_schema("CREATE TABLE t (\n  a int,  -- p1 | p2\n  b int  -- low-ish | High.x\n);")
     assert enums == {("t", "a"): {"p1", "p2"}, ("t", "b"): {"low-ish", "High.x"}}
     # 괄호 하나짜리 덧말은 꼬리로 받는다 — 정본의 `-- http | mcp  (D49. …)` 꼴이다
-    _, enums, _, _ = parse_schema("CREATE TABLE t (\n  a int  -- x | y  (D1. 덧말 — 끝)\n);")
+    _, enums, *_ = parse_schema("CREATE TABLE t (\n  a int  -- x | y  (D1. 덧말 — 끝)\n);")
     assert enums == {("t", "a"): {"x", "y"}}
 
 
@@ -405,7 +508,7 @@ def test_a_pipe_comment_that_is_not_an_enum_stops_the_parser(comment):
 
 
 def test_prose_comments_are_not_enums():
-    tables, enums, _, _ = parse_schema(
+    tables, enums, *_ = parse_schema(
         "CREATE TABLE t (\n  e vector(3),  -- text-embedding-3-small\n  f int  -- D49. 돌려준 행 수\n);"
     )
     assert set(tables["t"]["columns"]) == {"e", "f"} and enums == {}
@@ -416,7 +519,7 @@ def test_the_migrations_parse_to_the_five_tables():
 
     `ADD COLUMN` 세 개가 실제로 자기 표에 붙었는지도 본다 (003·004·006).
     """
-    tables, _, _, _ = parse_schema(migration_sql())
+    tables, *_ = parse_schema(migration_sql())
     assert set(tables) == {"kb_documents", "kb_chunks", "kb_events", "kb_ingest_runs", "kb_query_logs"}
     assert "files_deleted" in tables["kb_ingest_runs"]["columns"]
     assert tables["kb_events"]["columns"]["tsv"].startswith("tsvector GENERATED ALWAYS AS")
@@ -472,6 +575,32 @@ def test_the_canonical_indexes_are_what_the_migrations_build():
     assert {name: d for name, d in canonical.items() if name not in hnsw} == built
 
 
+@needs_repo_docs
+def test_the_canonical_roles_and_grants_are_what_the_migrations_build():
+    """D80. 정본의 역할·권한 == 마이그레이션의 것. 권한 하나가 갈라지면 `api` 가 그 표에서 죽거나 원장을 고친다."""
+    canonical = parse_schema(canonical_sql())
+    built = parse_schema(migration_sql())
+    assert canonical.grants, "정본에서 권한을 하나도 못 읽었다 — 대조가 공허하다"
+    assert (canonical.roles, canonical.grants) == (built.roles, built.grants)
+
+
+def test_the_service_role_covers_every_table_and_never_changes_the_ledger():
+    """D80. 권한 묶음은 러너가 넣는 그 이름 하나이고, 표와 시리얼마다 권한이 있다 — 표를 더하고 권한을 빠뜨리면
+    여기서 운다. 원장(`kb_events`)과 질의 원장(`kb_query_logs`)은 읽기와 더하기뿐이다 (D59·D51)."""
+    schema = parse_schema(migration_sql())
+    assert schema.roles == {migrations.SERVICE_ROLE}
+    serials = {
+        f"{t}_{c}_seq" for t, spec in schema.tables.items() for c, d in spec["columns"].items() if d.startswith("bigserial")
+    }
+    assert {o for k, o, _, _ in schema.grants if k == "TABLE"} == set(schema.tables)
+    assert {o for k, o, _, _ in schema.grants if k == "SEQUENCE"} == serials
+    for table in ("kb_events", "kb_query_logs"):
+        assert {p for _, o, _, p in schema.grants if o == table} == {"SELECT", "INSERT"}, table
+    # 러너가 재는 것(`LEDGER_WRITES`)은 표 권한 중 읽기·더하기 말고 전부다 — 하나가 빠지면 그 권한은 재지 않는다
+    assert set(migrations.LEDGER_WRITES) == _PRIVILEGES["TABLE"] - {"SELECT", "INSERT"}
+    assert set(migrations.APPEND_ONLY) == {"kb_events", "kb_query_logs"}
+
+
 # --- 2. 마이그레이션 == 카탈로그 ---------------------------------------------------------
 
 _ALIASES = {"bigserial": "bigint", "serial": "integer", "int": "integer", "timestamptz": "timestamp with time zone"}
@@ -525,7 +654,7 @@ def test_the_live_catalog_is_what_the_migrations_declare():
     live: dict[str, dict[str, tuple]] = {}
     for table, column, typ, not_null, has_default, generated in rows:
         live.setdefault(table, {})[column] = (typ, not_null, has_default, generated)
-    tables, _, _, _ = parse_schema(migration_sql())
+    tables, *_ = parse_schema(migration_sql())
     declared = {t: {c: shape(d) for c, d in spec["columns"].items()} for t, spec in tables.items()}
     assert live == declared
 
@@ -537,6 +666,37 @@ def test_the_live_extensions_are_what_the_migrations_declare():
     with psycopg.connect(DSN) as conn:
         live = {row[0] for row in conn.execute("SELECT extname FROM pg_extension").fetchall()}
     assert live - {"plpgsql"} == parse_schema(migration_sql()).extensions
+
+
+@needs_db
+def test_the_live_grants_are_what_the_migrations_declare():
+    """D80. 카탈로그의 ACL 을 펼친 것 == 마이그레이션이 준 것. 우리 표에 PUBLIC 의 권한은 없다."""
+    migrations.apply(DSN)
+    with psycopg.connect(DSN) as conn:
+        rows = conn.execute(
+            """
+            SELECT CASE c.relkind WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, c.relname,
+                   coalesce(r.rolname, 'PUBLIC'), a.privilege_type
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            CROSS JOIN LATERAL aclexplode(c.relacl) a
+            LEFT JOIN pg_roles r ON r.oid = a.grantee
+            WHERE n.nspname = current_schema() AND c.relname LIKE 'kb\\_%' AND a.grantee <> c.relowner
+            """
+        ).fetchall()
+        columns = conn.execute(
+            """
+            SELECT c.relname, t.attname, coalesce(r.rolname, 'PUBLIC'), a.privilege_type
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_attribute t ON t.attrelid = c.oid
+            CROSS JOIN LATERAL aclexplode(t.attacl) a
+            LEFT JOIN pg_roles r ON r.oid = a.grantee
+            WHERE n.nspname = current_schema() AND c.relname LIKE 'kb\\_%'
+            """
+        ).fetchall()
+    assert set(rows) == parse_schema(migration_sql()).grants
+    assert columns == []  # 마이그레이션은 컬럼 권한을 주지 않는다 — 파서도 그 꼴에서 멈춘다. 표 ACL 만 펼치면 못 본다
 
 
 # --- 3. enum 주석 == 코드 --------------------------------------------------------------
@@ -577,7 +737,7 @@ def test_the_source_literals_are_found():
 
 @needs_repo_docs
 def test_the_canonical_enum_comments_are_the_code_sets():
-    _, enums, _, _ = parse_schema(canonical_sql())
+    _, enums, *_ = parse_schema(canonical_sql())
     assert set(enums) == set(CODE_SETS), "enum 주석과 코드 집합의 자리가 다르다"
     for key, values in enums.items():
         assert values == CODE_SETS[key], key
@@ -585,7 +745,7 @@ def test_the_canonical_enum_comments_are_the_code_sets():
 
 def test_the_migration_enum_comments_are_the_code_sets():
     """마이그레이션에 남은 같은 주석도 사본이다. 있는 자리는 전부 코드와 같아야 한다."""
-    _, enums, _, _ = parse_schema(migration_sql())
+    _, enums, *_ = parse_schema(migration_sql())
     assert enums, "마이그레이션에서 enum 주석을 하나도 못 읽었다"
     for key, values in enums.items():
         assert key in CODE_SETS, key

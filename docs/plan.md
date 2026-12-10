@@ -78,7 +78,7 @@ AI는 MCP로 행 몇 개만 읽고 쓴다. 문서를 대화에 통째로 넣지 
 | 본문 언어 | 한·영 혼용, tsvector `simple` |
 | 공개 | 공개 저장소 (D26). `개인 도구`라는 성격은 그대로다 |
 | 런타임 | CPython 3.12, uv, pytest (D18) |
-| 환경변수 | `DATABASE_URL` 하나 + `SILLOK_*` 4개 + `OPENAI_API_KEY` (D16) → [.env.example](../.env.example) |
+| 환경변수 | `DATABASE_URL` 하나 + `SILLOK_*` 5개 + `OPENAI_API_KEY` (D16·D80) → [.env.example](../.env.example) |
 | 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전에 멱등 적용 (D17) |
 | ingest 경로 | CLI가 Service 함수를 인프로세스 호출. **CLI는 자기 SQL을 갖지 않는다** (D19) |
 

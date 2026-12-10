@@ -840,6 +840,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | 이름 | 기본값 | 역할 |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://sillok:sillok@127.0.0.1:5432/sillok` | 앱 DSN. URL 하나로 둔다 |
+| `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 마이그레이션 러너의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값을 두면 `DATABASE_URL` 은 Service 의 역할이다 (D80) |
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 api는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다 |
@@ -871,6 +872,7 @@ docker compose exec api sillok ingest --project sillok
 | 층 | 통제 |
 |---|---|
 | 네트워크 | `127.0.0.1:8080`만 게시한다. Postgres는 내부 네트워크에서만 닿는다 |
+| DB 역할 | Compose의 api는 요청을 `sillok_api`로 처리한다 — 원장은 읽고 더하기만 한다. 러너만 표의 주인으로 붙고, Service 의 역할이 다른 역할에 들었거나, 큰 객체·기본 권한·임시 객체 말고 무엇의 주인이거나, CREATE 가 있거나, 원장에 읽기·더하기 밖의 권한을 가지면 뜨지 않는다 |
 | 로컬 모드 | 토큰이 없으면 모든 경로가 루프백 `Host`만 받고, `Origin`도 루프백일 때만 받는다 — 브라우저 DNS 리바인딩을 막는 경계다. `Origin` 없이 브라우저가 `Sec-Fetch-Site: cross-site` 로 표시한 요청도 거절한다(링크를 눌러 연 최상위 이동은 받는다). 두 모드에서 앱이 내는 모든 응답에 `nosniff`·`Cross-Origin-Resource-Policy: same-origin` 을 단다 |
 | 노출 모드 | `SILLOK_BEARER_TOKEN`이 있으면 `/mcp`를 포함한 모든 HTTP 요청이 Bearer 헤더를 요구한다. `127.0.0.1` 밖으로 게시하기 **전에** 둔다. 없으면 `sillok serve --host` 가 루프백 밖 주소를 거절한다 |
 | 컨테이너 | 비루트(uid 10001), 읽기 전용 루트 파일시스템, capability 전부 제거, 권한 상승 금지, workspace 읽기 전용 마운트 |

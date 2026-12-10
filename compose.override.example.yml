@@ -4,6 +4,9 @@
 #
 # compose.override.yml 은 .gitignore 에 있다. 커밋하지 않는다.
 #
+# **켜 두는 동안 이 PC 의 아무 프로세스나 POSTGRES_USER(표의 주인·superuser, 기본 암호 sillok)로 붙는다** —
+# 원장을 고치거나 지울 수 있다. api 의 역할은 그러지 못하지만(D80) 이 포트는 주인의 문이다. 쓸 때만 켠다.
+#
 # 왜 기본 compose 에 없는가: D16 이 5432 미게시를 정했다. Compose 위생이지
 # D19 가 강제하는 것은 아니지만, 열어 두면 사람이 psql 로 들어오는 길이 상시 열린다.
 #

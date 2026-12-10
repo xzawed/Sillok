@@ -10,6 +10,12 @@ import pytest
 from sillok import cli
 
 
+@pytest.fixture(autouse=True)
+def _one_role(monkeypatch):
+    """D80. 이 파일은 역할 하나를 전제한다 — 셸에 러너의 DSN 이 있어도 검사가 그리로 가지 않는다."""
+    monkeypatch.delenv("SILLOK_MIGRATION_DATABASE_URL", raising=False)
+
+
 def test_unreachable_db_fails_fast_with_a_message(capsys, monkeypatch):
     """무한 대기 대신 exit 1 과 읽을 수 있는 메시지.
 
@@ -238,6 +244,70 @@ def test_serve_binds_a_non_loopback_host_flag_when_a_token_is_set(monkeypatch):
     monkeypatch.setenv("SILLOK_BEARER_TOKEN", "secret-token")
     assert cli.main(["serve", "--host", "0.0.0.0"]) == 0
     assert bound == ["0.0.0.0"]
+
+
+# --- D80: 러너는 소유자로 돌고, 역할이 둘이면 Service 의 역할을 넣는다 -------------------------------------
+
+APP = "postgresql://sillok_api:pw@127.0.0.1:1/sillok"
+OWNER = "postgresql://sillok:pw@127.0.0.1:1/sillok"
+
+
+def _runner_spies(monkeypatch):
+    import anyio
+    import uvicorn
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(cli.migrations, "apply", lambda dsn, **kw: calls.append(("apply", dsn, kw)) or [])
+    monkeypatch.setattr(cli.migrations, "grant_service", lambda owner, app: calls.append(("grant", owner, app)) or "r")
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append(("bind",)))
+    monkeypatch.setattr(anyio, "run", lambda *a, **kw: calls.append(("stdio",)))
+    monkeypatch.setenv("DATABASE_URL", APP)
+    return calls
+
+
+@pytest.mark.parametrize(("command", "opened"), [("migrate", []), ("serve", [("bind",)]), ("mcp", [("stdio",)])])
+def test_every_entry_point_migrates_as_the_owner_then_puts_the_service_role(command, opened, monkeypatch):
+    calls = _runner_spies(monkeypatch)
+    monkeypatch.setenv("SILLOK_MIGRATION_DATABASE_URL", OWNER)
+    assert cli.main([command]) == 0
+    assert calls == [("apply", OWNER, {"name": "SILLOK_MIGRATION_DATABASE_URL"}), ("grant", OWNER, APP), *opened]
+
+
+@pytest.mark.parametrize(("command", "opened"), [("migrate", []), ("serve", [("bind",)]), ("mcp", [("stdio",)])])
+def test_without_a_runner_dsn_one_role_does_everything(command, opened, monkeypatch):
+    """역할 하나(호스트 실행의 기본)는 D80 이전과 같다 — 넣을 역할이 없다."""
+    calls = _runner_spies(monkeypatch)
+    assert cli.main([command]) == 0
+    assert calls == [("apply", APP, {}), *opened]
+
+
+@pytest.mark.parametrize("command", ["migrate", "serve", "mcp"])
+def test_a_refused_service_role_stops_every_entry_point_before_it_opens(command, capsys, monkeypatch):
+    calls = _runner_spies(monkeypatch)
+    monkeypatch.setenv("SILLOK_MIGRATION_DATABASE_URL", OWNER)
+
+    def refuse(owner, app):
+        raise cli.migrations.RoleRefused("DATABASE_URL 의 역할 'sillok' 이 superuser 다 — 손대지 않는다 (D80)")
+
+    monkeypatch.setattr(cli.migrations, "grant_service", refuse)
+    assert cli.main([command]) == 1
+    assert ("bind",) not in calls and ("stdio",) not in calls
+    assert "D80" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["migrate", "serve", "mcp"])
+def test_a_failed_migration_stops_every_entry_point_with_its_file_name(command, capsys, monkeypatch):
+    """파일 하나가 실패하면 그 파일 이름과 가린 문구로 종료 코드 1 이다 — 트레이스백이 아니다.
+    역할 하나 모드에서 `007` 이 역할을 만들지 못한 것이 이 길이다 (D80 리뷰 실측)."""
+    calls = _runner_spies(monkeypatch)
+
+    def fail(dsn, **kwargs):
+        raise cli.migrations.MigrationFailed("007_service_role.sql 을 적용하지 못했다: permission denied to create role (D17)")
+
+    monkeypatch.setattr(cli.migrations, "apply", fail)
+    assert cli.main([command]) == 1
+    assert ("bind",) not in calls and ("stdio",) not in calls
+    assert "007_service_role.sql" in capsys.readouterr().err
 
 
 def test_ingest_refuses_a_unc_workspace_before_it_resolves_or_reaches_the_db(capsys, monkeypatch):
