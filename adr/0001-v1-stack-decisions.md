@@ -425,17 +425,7 @@ D17이 `세 번째 컨테이너 없음`으로 마이그레이션 전용 컨테�
 
 ### D23 `event_stats` 응답
 
-```json
-{
-  "total": 12,
-  "by_kind": { "failure": 7, "success": 4, "incident": 1 },
-  "by_result": { "failure": 6, "success": 5, "partial": 1 },
-  "by_module": { "auth": 4, "billing": 2 },
-  "by_module_omitted": 0,
-  "repeat_causes": [{ "module": "auth", "root_cause": "pool exhausted", "count": 3 }],
-  "avg_resolution_seconds": 3600
-}
-```
+응답 JSON 전문은 [service-and-mcp.md 의 통계](../docs/service-and-mcp.md#통계)가 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 **`repeat_causes`에 `module`이 들어간다.** Skill의 결정 트리가 `project+module+root_cause`로 반복을 세는데
 (`SKILL.md` 5번), 응답이 `root_cause`만 묶으면 `?module=` 없이 부른 결과가 그 트리와 어긋난다 —
@@ -982,14 +972,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
 [service-and-mcp.md](../docs/service-and-mcp.md) §색인은 8개 엔드포인트 중 **유일하게 응답 예시가 없는 자리**였다.
 이 결정이 채운다. Service 함수는 같은 dict 를 돌려주고 CLI 는 그것을 한 줄로 찍는다.
 
-```json
-{ "ok": true, "data": {
-  "run_id": 7, "project": "sillok", "status": "ok", "commit_sha": "",
-  "files_seen": 10, "files_changed": 3, "files_deleted": 0, "chunks_upserted": 41,
-  "chunks_embedded": 0, "chunks_pending": 151,
-  "skipped": [{ "path": "docs/skills/sillok-storage/example.json", "reason": "not-md" }]
-} }
-```
+그 예시의 전문은 [service-and-mcp.md 의 색인](../docs/service-and-mcp.md#색인)이 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 - `files_seen` 은 스캔이 본 `.md` 수다. `skipped` 는 여기에 포함하지 않는다.
 - `files_changed` 는 새로 넣은 것 + 해시가 다른 것이다. **삭제는 포함하지 않는다** — `files_deleted` 가 센다.
@@ -1198,6 +1181,8 @@ INSERT INTO probe (v) VALUES (%s::vector)   -- v 는 "[0.5,0.25,0,...]" 문자�
   "last_ingest_at": "2026-09-01T09:00:00+00:00",
   "zero_hit_queries": 0, "chunks_without_embedding": 340 }
 ```
+
+응답 모양 전체는 [service-and-mcp.md 의 상태](../docs/service-and-mcp.md#상태)가 소유한다 — 위는 `chunks` 와 `chunks_without_embedding` 이 같을 때를 보이는 그림이다.
 
 - 값은 `embedding IS NULL` 인 **청크** 수다. 이벤트는 세지 않는다 (아래 `닫지 않는 것`)
 - `chunks` 와 같으면 그 project 는 벡터가 하나도 없다 — 키 없이 색인했다는 뜻이다
@@ -2334,10 +2319,7 @@ D9 경로 규칙(`docs/**` · 루트 `README*` · `adr/**`)과 D30의 `.md`를 *
 
 **응답은 파일이 아니라 창(window)이다.** 최대 4000자 — D30의 청크 하드 상한과 같은 값이다.
 
-```json
-{ "project": "sillok", "path": "docs/plan.md", "text": "…",
-  "offset": 0, "next_offset": 3980, "total_bytes": 24117, "truncated": true }
-```
+창의 JSON 전문은 [service-and-mcp.md 의 단건](../docs/service-and-mcp.md#단건)이 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 `offset`·`next_offset`·`total_bytes`는 **바이트**다. 바이트 offset으로 `seek`하고 `4000*4 + 3`바이트를
 읽어 증분 디코더로 UTF-8을 풀고, 끝의 불완전한 시퀀스를 버린 뒤 4000자로 자른다.
@@ -2407,14 +2389,7 @@ v1이 노리는 배치는 "작업 중인 저장소 하나 + 그 저장소의 지
 
 `POST /v1/docs/proposals`
 
-```json
-{ "project": "sillok", "path": "docs/plan.md", "body": "…전체 새 본문…", "base_hash": "sha256:…" }
-```
-
-```json
-{ "proposal": { "project": "sillok", "path": "docs/plan.md",
-                "exists": true, "diff": "--- a/docs/plan.md\n+++ b/…", "body": "…" } }
-```
+요청·응답 JSON 전문은 [service-and-mcp.md 의 저장](../docs/service-and-mcp.md#저장)이 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 - `path`는 D36과 **같은 판정**을 받는다 — `kb_documents`에 행이 있어야 한다.
   새 문서 제안은 v1 비범위다. 없는 경로면 404다
@@ -2523,7 +2498,7 @@ D36·D38 이 가장자리 절을 따로 둔 이유와 같은 부류이고, 이�
 | `embedding` | 뺀다. v1 은 이벤트를 임베딩하지 않는다 (D34) — 언제나 `null` 인 1536칸을 나를 이유가 없다 |
 
 `data` 는 **평평하다.** `{"event": {…}}` 로 한 겹 싸지 않는다 — 같은 부류인 `get_file`(D36)의
-응답 예시가 평평하고, 지목 조회 둘이 서로 다른 모양을 갖는 것이 이 표면의 유일한 차이가 된다.
+응답도 평평하고([service-and-mcp.md 의 단건](../docs/service-and-mcp.md#단건) 예시), 지목 조회 둘이 서로 다른 모양을 갖는 것이 이 표면의 유일한 차이가 된다.
 
 시각은 ISO-8601 문자열이다. `kb_status` 의 `last_ingest_at` 과 `search_events` 의
 `occurred_at` 이 이미 그 형식이고, 여기서만 다른 형식을 쓸 이유가 없다.
@@ -2534,7 +2509,7 @@ D36·D38 이 가장자리 절을 따로 둔 이유와 같은 부류이고, 이�
 
 ### D40 `base_hash` 의 와이어 형식
 
-**`sha256:` 접두사를 요구한다.** D38 과 [service-and-mcp.md](../docs/service-and-mcp.md) 의
+**`sha256:` 접두사를 요구한다.** [service-and-mcp.md 의 저장](../docs/service-and-mcp.md#저장) 의
 요청 예시가 `"base_hash": "sha256:…"` 이고, 생략표는 콜론 **뒤**에만 있다.
 `"body": "…전체 새 본문…"` 처럼 전체가 생략표인 자리와 다르다 — 접두사는 적힌 글자다.
 
@@ -2602,7 +2577,7 @@ C 인용, 공백이 든 경로는 끝에 탭, 비ASCII 는 날것. 그대로 쓰
 | 결정 | A | B | C | 버린 이유 |
 |---|---|---|---|---|
 | D39 응답 필드 | **행 − 파생 − 미충전** | 모든 컬럼 | `search_events` 의 8개 | B는 언제나 `null` 인 벡터 1536칸과 생성 컬럼을 나른다. C는 `root_cause`·`resolution` 을 빼는데, 그 둘을 보라고 만든 표면이다 |
-| D40 접두사 | **`sha256:` 필수** | 접두사 없는 16진 | 둘 다 받는다 | B는 문서 예시 둘을 거짓으로 만든다. C는 "같은 해시" 규칙을 하나 더 만든다 |
+| D40 접두사 | **`sha256:` 필수** | 접두사 없는 16진 | 둘 다 받는다 | B는 문서의 요청 예시를 거짓으로 만든다. C는 "같은 해시" 규칙을 하나 더 만든다 |
 | D41 현재 내용 | **정규화한 텍스트** | 원본 바이트 | 해시만 정규화 | B는 CRLF 작업 트리에서 전 줄이 바뀐 diff 를 낸다. C는 `base_hash` 가 맞는데 diff 가 전 줄 변경인 자기모순을 허용한다 |
 
 ### D39–D41 이 닫지 않는 것
@@ -3338,7 +3313,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
 | [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙 셋(D65 · D48·D49 · D66), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71) |
-| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식은 그쪽이 정본** |
+| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식과 요청·응답 JSON 예시는 그쪽이 정본** (감사 F042) — D21 의 `INTERNAL` 봉투와 D48 의 질의 로그 예는 이 파일의 값이다 |
 | [docs/skills/sillok-storage/SKILL.md](../docs/skills/sillok-storage/SKILL.md) | 이벤트 필드 천장의 수 (D25·D58·D68). 수의 정본은 이 파일이고, 거절 규칙의 서술은 SKILL 이 소유한다 |
 | [scripts/check-layout.mjs](../scripts/check-layout.mjs) | ingest 확장자 필터 `.md` (D30 이 정본), `skipped[]` 사유 셋의 출력 (D30 · D70) |
 | [docs/conventions.md](../docs/conventions.md) | 게이트의 색인 제외 사유 셋 (D30 · D70) |

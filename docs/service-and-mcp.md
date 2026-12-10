@@ -200,7 +200,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 `tsv`는 생성 컬럼이라, `embedding`은 v1이 채우지 않으므로(D34) 싣지 않는다.
 시각은 ISO-8601 문자열이다.
 
-`get_file`의 응답 `data`도 평평하다 (D36).
+`get_file`의 응답 `data`도 평평하다 (D39).
 
 ```json
 { "project": "sillok", "path": "docs/plan.md", "text": "…",
