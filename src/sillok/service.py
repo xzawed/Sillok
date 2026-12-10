@@ -1356,6 +1356,20 @@ def _event_search_filters(body: dict[str, Any], project: str) -> tuple[str, dict
     return " AND ".join(where), params
 
 
+def _parse_event_query(cur: psycopg.Cursor, query: str) -> None:
+    """질의만 먼저 파싱한다 — Postgres 가 해석하지 못하는 질의는 입력 오류다 (D76).
+
+    `websearch_to_tsquery` 는 피연산자 없이 이어진 `-` 가 서른셋이면 `tsquery stack too small`(`XX000`)을 던진다
+    (2026-12-10 실측, 16.15). 그 예외가 본 질의에서 나면 D21 이 `INTERNAL` 로 접는다 — D33 이 `to_tsquery` 를
+    버린 까닭(오타가 서버 장애로 보인다)이 되살아난다. 이 문장은 표를 읽지 않으므로 여기서 난 **내부 오류**는
+    질의의 것이다. 그것만 접는다 — 끊긴 연결 같은 다른 오류와 본 질의의 오류는 그대로 올린다.
+    """
+    try:
+        cur.execute(f"SELECT websearch_to_tsquery('{TS_CONFIG}', %(query)s)", {"query": query})
+    except psycopg.errors.InternalError_:
+        raise ValidationFailed("query could not be parsed") from None
+
+
 def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict[str, Any]:
     """이벤트 검색 (D33 · D34). **v1 은 이벤트를 임베딩하지 않는다** — 키워드만이다.
 
@@ -1385,6 +1399,7 @@ def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> di
                 {**params, "top_k": top_k},
             ).fetchall()
         else:
+            _parse_event_query(cur, query)
             rows = cur.execute(
                 f"""
                 SELECT {fields},

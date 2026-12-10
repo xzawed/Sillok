@@ -1630,8 +1630,8 @@ const CASES = [
   {
     id: '57zg 앞 공백 한 칸의 ## 제목도 절이라 표가 없으면 운다',
     expect: 'fail',
-    mentions: ['## D76 절에 선택지(또는 버린 안) 표가 없다'],
-    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D76 시험 결정' + NL + NL + '본문.' + NL),
+    mentions: ['## D77 절에 선택지(또는 버린 안) 표가 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D77 시험 결정' + NL + NL + '본문.' + NL),
   },
   {
     id: '57zh 같은 번호의 ## 절이 둘이면 운다',
@@ -1728,14 +1728,14 @@ const CASES = [
     expect: 'fail',
     mentions: ['다음 번호는 D', 'docs/open-questions.md'],
     mutate: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D76 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D77 이후로', 'D60 이후로')),
   },
   {
     // 대조군. **번호가 앞서 가도 틀린 것이다** — `다음 번호` 는 하나뿐이라서다.
     id: '63 다음 D 번호가 앞서 가도 운다',
     expect: 'fail',
     mentions: ['다음 번호는 D', 'CLAUDE.md'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D76 이후로', 'D99 이후로')),
+    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D77 이후로', 'D99 이후로')),
   },
   {
     // 같은 몰의 두 번째 굴. 열거가 일찍 끊기면 그 뒤 결정이 `임의로 뒤집지 않는다` 밖에 남는다.
@@ -1765,10 +1765,10 @@ const CASES = [
     // 마지막 `## Dnn` 만 바꾸면 셋이 한꺼번에 낡는다 — 그때 울어야 한다.
     id: '64 ADR 에 D 를 더하고 사본을 안 고치면 운다',
     expect: 'fail',
-    mentions: ['다음 번호는 D77'],
+    mentions: ['다음 번호는 D78'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D76 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
+        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D77 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
       ),
   },
   {
@@ -3726,7 +3726,7 @@ const META = [
     id: 'M22 검사 21(다음 D 번호)을 끄면 낡은 번호가 통과한다',
     disable: (s) => s.replace('if (Number(m[1]) !== next) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D76 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D77 이후로', 'D60 이후로')),
   },
   {
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',

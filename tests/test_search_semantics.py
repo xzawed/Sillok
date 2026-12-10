@@ -291,3 +291,79 @@ def test_service_key_sets_match_the_tool_signatures(client):
         "get_file": set(service.GET_FILE_KEYS),
         "get_event": set(service.GET_EVENT_KEYS) | {"event_id"},
     }
+
+
+
+# --- D76 파싱 실패만 VALIDATION 으로 접는다 -------------------------------------------------------
+
+
+class _Cursor:
+    """`fail(sql)` 이 참인 문장에서 `exc` 를 던진다. 나머지 문장은 빈 결과다."""
+
+    def __init__(self, fail, exc):
+        self.fail, self.exc, self.sql = fail, exc, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.sql.append(" ".join(sql.split()))
+        if self.fail(self.sql[-1]):
+            raise self.exc
+        return self
+
+    def fetchall(self):
+        return []
+
+
+def _fake_db(monkeypatch, fail, exc):
+    cur = _Cursor(fail, exc)
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def cursor(self):
+            return cur
+
+    monkeypatch.setattr(service, "connect", lambda *a, **k: _Conn())
+    return cur
+
+
+def _parse_only(sql):
+    return sql.startswith("SELECT websearch_to_tsquery(")
+
+
+def test_a_parser_failure_is_validation(monkeypatch):
+    """D76 — 질의만 파싱하는 문장은 표를 읽지 않는다. 거기서 난 내부 오류는 질의의 것이다."""
+    _fake_db(monkeypatch, _parse_only, psycopg.errors.InternalError_("tsquery stack too small"))
+    with pytest.raises(service.ValidationFailed, match=r"^query could not be parsed$"):
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "-" * 33})
+
+
+def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
+    """접는 자리는 파싱 문장 하나다 — 표를 읽는 본 질의의 내부 오류까지 입력 탓으로 돌리지 않는다 (D76)."""
+    cur = _fake_db(monkeypatch, lambda sql: "FROM kb_events" in sql, psycopg.errors.InternalError_("boom"))
+    with pytest.raises(psycopg.errors.InternalError_):
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
+    assert any(_parse_only(s) for s in cur.sql), "본 질의 앞에 파싱 문장이 돌아야 한다"
+
+
+def test_a_connection_failure_on_the_parse_step_is_not_validation(monkeypatch):
+    """파싱 문장에서도 내부 오류(`XX000`)가 아닌 것 — 끊긴 연결 같은 — 은 입력 오류가 아니다 (D76)."""
+    _fake_db(monkeypatch, _parse_only, psycopg.OperationalError("server closed the connection"))
+    with pytest.raises(psycopg.OperationalError):
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
+
+
+def test_a_filter_only_search_skips_the_parse_step(monkeypatch):
+    """질의가 없으면 파싱할 것도 없다 — 문장이 하나 늘지 않는다."""
+    cur = _fake_db(monkeypatch, lambda sql: False, None)
+    service.search_events(DEAD_DSN, {"project": "t_semantics"})
+    assert not any(_parse_only(s) for s in cur.sql)

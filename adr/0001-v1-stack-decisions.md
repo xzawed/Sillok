@@ -28,6 +28,7 @@ module: null
 · D73 **2026-12-08 확정** (Q40 — MCP 의 두 세대를 다 섬기고, 도구 말고는 아무것도 광고하지 않는다)
 · D74 **2026-12-08 확정** (Q41 — 손과 같은 증거를 CI 가 돌고 그것이 머지를 막는다. D56 의 `CI 를 두지 않는다` 를 개정)
 · D75 **2026-12-09 확정** (Q42 — `project` 는 제어문자를 받지 않는다. D25 의 `그 외에는 그대로 저장한다` 를 개정)
+· D76 **2026-12-10 확정** (Q43 — Postgres 가 해석하지 못하는 이벤트 질의는 `VALIDATION` 이다. 500 이 아니다)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -3314,7 +3315,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
 | [CLAUDE.md](../CLAUDE.md) | 확정 스택 표 (도구 컨텍스트용 미러), Q32 요약 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71) |
-| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75). **`heading_path` 형식은 그쪽이 정본** |
+| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식은 그쪽이 정본** |
 | [docs/skills/sillok-storage/SKILL.md](../docs/skills/sillok-storage/SKILL.md) | 이벤트 필드 천장의 수 (D25·D58·D68). 수의 정본은 이 파일이고, 거절 규칙의 서술은 SKILL 이 소유한다 |
 | [scripts/check-layout.mjs](../scripts/check-layout.mjs) | ingest 확장자 필터 `.md` (D30 이 정본), `skipped[]` 사유 셋의 출력 (D30 · D70) |
 | [docs/conventions.md](../docs/conventions.md) | 게이트의 색인 제외 사유 셋 (D30 · D70) |
@@ -4076,6 +4077,42 @@ CI 로그에는 GitHub 가 늘 더하는 `metadata: read` 와 함께 두 줄이 
   `get_event` 도 `project` 를 받고(D35) 그 값이 `VALIDATION` 이다. 남는 길은 운영자의 SQL 이다
 - **다른 텍스트 필드(`title`·`module` 등)의 제어문자는 범위 밖이다.** `project` 만 식별자다 (D25)
 
+## D76 — Q43 의 답: Postgres 가 해석하지 못하는 이벤트 질의는 `VALIDATION` 이다 (2026-12-10 확정)
+
+[open-questions.md](../docs/open-questions.md) S절 Q43 을 닫는다. **단계를 막지 않는다** — 열 단계는 이미 구현됐다.
+
+| ID | 선택 | 결정 내용 | 닫은 질문 |
+|---|---|---|---|
+| D76 | A | `search_events` 는 `query` 가 있으면 본 질의 앞에서 `websearch_to_tsquery` 로 질의**만** 파싱한다. 그 문장에서 난 Postgres 내부 오류(SQLSTATE `XX000`)는 `VALIDATION` `query could not be parsed` 다 — 고정 문구이고 Postgres 의 문구를 싣지 않는다. 그 문장의 다른 오류(끊긴 연결 등)와 본 질의의 오류는 그대로 올라가 `INTERNAL` 이다 (D21). `VALIDATION` 이므로 원장에 남지 않는다 (D50). 모든 얼굴에 같다 — 한 함수다 | Q43 |
+
+### 왜 — 교차검증이 잰 것
+
+2026-12-10 격리 스택(PostgreSQL 16)에서 `-` 서른셋은 500 이었고 서른둘은 0건이었다(부정만 있는 질의, D69 ⑤).
+공백·괄호가 끼어도, 뒤에 낱말이 와도 같다. 2000자 안의 질의 3958종(연산자 글자의 조합과 무작위 열)을 흔들어 보니
+Postgres 가 낸 오류는 `XX000 tsquery stack too small` 한 가지였다. 고친 뒤 `search_events` 는 그 질의를 빠짐없이 `VALIDATION` 으로,
+나머지를 결과로 냈다 — 어긋남 0.
+D33 이 `to_tsquery` 를 버린 까닭(사용자의 오타가 서버 장애로 보인다)이 websearch 에 좁게 남아 있던 자리다.
+
+### D76 선택지
+
+| A | B | C | 버린 이유 |
+|---|---|---|---|
+| **`VALIDATION` 422, 고정 문구** | 빈 결과 `{ "results": [] }` | 앞에서 `-` 의 연속을 세어 거절 | B 는 파싱되지 않은 질의를 술어를 적용한 0건 미스로 원장에 남긴다 — D50 이 실패를 0건에 섞지 않으려고 버린 바로 그것이다. C 는 넘어진 지점(서른셋)을 상수로 베낀다 — Postgres 판마다 다를 수 있고, 같은 오류를 내는 다른 꼴을 놓친다 |
+
+### 구현에서 버린 것
+
+| 안 | 버린 이유 |
+|---|---|
+| 본 질의를 감싸 `XX000` 을 접는다 | 표를 읽다 난 진짜 내부 오류까지 입력 탓이 된다. 파싱 문장은 표를 읽지 않으므로 거기서 난 내부 오류만 질의의 것이다 |
+| 파싱 문장의 모든 `psycopg.Error` 를 접는다 | 끊긴 연결·시간 초과가 `VALIDATION` 이 된다 — 그대로 다시 보내면 될 요청을 클라이언트가 고치려 든다 |
+| Postgres 의 오류 문구를 응답에 싣는다 | 서버 내부 문구다. `INTERNAL` 이 문구를 싣지 않는 것과 같은 이유다 |
+
+### D76 이 닫지 않는 것
+
+- **질의가 있는 이벤트 검색은 문장이 하나 는다** — 본 질의 앞의 파싱 한 번이다. 질의 없는 필터 검색은 늘지 않는다
+- **문서 검색은 해당 없다** — `plainto_tsquery` 는 연산자를 읽지 않는다 (D33). 같은 입력이 200 이다
+- **2000자 밖은 D68 이 먼저 거절한다.** 이 결정은 그 안의 질의만 본다
+
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
 - D2를 Voyage / Gemini / Qwen3 / xAI로 교체 → **스키마 변경 + 전체 재색인**이 따라온다
@@ -4086,7 +4123,7 @@ CI 로그에는 GitHub 가 늘 더하는 `metadata: read` 와 함께 두 줄이 
 
 ## 미기록
 
-D76 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
+D77 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
 
 > 아래 닫힘 이력은 사본이다. 정본: [docs/open-questions.md](../docs/open-questions.md) — 어느 Q 가 어느 D 로 닫혔는지는
 > 그 파일이 소유하고, 값이 다르면 정본이 이긴다 (감사 F040). 이 절은 그 이력의 일부만 옮긴다.

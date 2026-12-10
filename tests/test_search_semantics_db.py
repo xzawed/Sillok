@@ -132,3 +132,34 @@ def test_event_stats_since_is_inclusive(clean, db):
     _add(db, "경계", occurred_at=at)
     since = datetime(2026, 4, 1, tzinfo=timezone.utc)
     assert service.event_stats(DSN, PROJECT, since=since)["total"] == 1
+
+
+# --- D76 Postgres 가 해석하지 못하는 질의 ------------------------------------------------------
+
+# 2026-12-10 실측: `websearch_to_tsquery` 는 피연산자 없이 이어진 `-` 가 서른셋이면 `tsquery stack too small` 을 던졌다.
+# 공백·괄호는 끼어도 같고, 뒤에 낱말이 와도 같다. D21 이 그것을 `INTERNAL` 500 으로 접었다.
+UNPARSABLE = ["-" * 33, "- " * 40, "(-" * 40, "-" * 40 + " 낱말", "-" * 2000]
+
+
+@pytest.mark.parametrize("query", UNPARSABLE, ids=["dash33", "spaced", "paren", "then-word", "ceiling"])
+def test_a_query_postgres_cannot_parse_is_validation_not_internal(clean, db, query):
+    """D33 이 `to_tsquery` 를 버린 까닭(오타가 서버 장애로 보인다)이 websearch 에서 되살아난 자리다 (D76)."""
+    _add(db, "낱말")
+    with pytest.raises(service.ValidationFailed, match=r"^query could not be parsed$"):
+        _events({"query": query})
+    # 거절은 원장에 남지 않는다 — 술어를 적용한 0건 미스가 아니다 (D50·D76)
+    n = db.execute("SELECT count(*) AS n FROM kb_query_logs WHERE project = %s", (PROJECT,)).fetchone()["n"]
+    assert n == 0
+
+
+def test_what_postgres_parses_is_still_searched(clean, db):
+    """경계의 대조군 — 서른둘은 파싱된다(부정만 있어 0건, D69 ⑤). 피연산자가 낀 부정은 몇 개든 검색된다."""
+    kept = _add(db, "낱말")
+    assert _events({"query": "-" * 32}) == []
+    assert [r["id"] for r in _events({"query": "낱말 " + "-없는것 " * 200})] == [kept]
+
+
+@pytest.mark.parametrize("query", UNPARSABLE, ids=["dash33", "spaced", "paren", "then-word", "ceiling"])
+def test_doc_search_does_not_read_operators_at_all(clean, query):
+    """문서 검색은 `plainto_tsquery` 다 (D33) — 같은 입력이 결과(0건)다. D76 은 이벤트 검색만의 결정이다."""
+    assert service.search_docs(DSN, {"project": PROJECT, "query": query})["results"] == []
