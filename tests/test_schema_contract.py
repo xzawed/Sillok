@@ -427,6 +427,7 @@ def test_spacing_does_not_matter_but_a_token_does():
         "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT ALL ON t TO r;",
         "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON ALL TABLES IN SCHEMA public TO r;",
         "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON t TO r WITH GRANT OPTION;",
+        "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT UPDATE (id) ON t TO r;",  # 컬럼 권한
         "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT USAGE ON t TO r;",
         "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT SELECT ON nope TO r;",
         "CREATE TABLE t (id bigserial);\n" + ROLE_R + "GRANT USAGE ON SEQUENCE nope_id_seq TO r;",
@@ -595,7 +596,9 @@ def test_the_service_role_covers_every_table_and_never_changes_the_ledger():
     assert {o for k, o, _, _ in schema.grants if k == "SEQUENCE"} == serials
     for table in ("kb_events", "kb_query_logs"):
         assert {p for _, o, _, p in schema.grants if o == table} == {"SELECT", "INSERT"}, table
-    assert not set(migrations.LEDGER_WRITES) & {p for _, o, _, p in schema.grants if o == "kb_events"}
+    # 러너가 재는 것(`LEDGER_WRITES`)은 표 권한 중 읽기·더하기 말고 전부다 — 하나가 빠지면 그 권한은 재지 않는다
+    assert set(migrations.LEDGER_WRITES) == _PRIVILEGES["TABLE"] - {"SELECT", "INSERT"}
+    assert set(migrations.APPEND_ONLY) == {"kb_events", "kb_query_logs"}
 
 
 # --- 2. 마이그레이션 == 카탈로그 ---------------------------------------------------------
@@ -681,7 +684,19 @@ def test_the_live_grants_are_what_the_migrations_declare():
             WHERE n.nspname = current_schema() AND c.relname LIKE 'kb\\_%' AND a.grantee <> c.relowner
             """
         ).fetchall()
+        columns = conn.execute(
+            """
+            SELECT c.relname, t.attname, coalesce(r.rolname, 'PUBLIC'), a.privilege_type
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_attribute t ON t.attrelid = c.oid
+            CROSS JOIN LATERAL aclexplode(t.attacl) a
+            LEFT JOIN pg_roles r ON r.oid = a.grantee
+            WHERE n.nspname = current_schema() AND c.relname LIKE 'kb\\_%'
+            """
+        ).fetchall()
     assert set(rows) == parse_schema(migration_sql()).grants
+    assert columns == []  # 마이그레이션은 컬럼 권한을 주지 않는다 — 파서도 그 꼴에서 멈춘다. 표 ACL 만 펼치면 못 본다
 
 
 # --- 3. enum 주석 == 코드 --------------------------------------------------------------

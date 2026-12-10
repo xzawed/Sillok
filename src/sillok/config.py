@@ -24,12 +24,8 @@ class Config:
     bearer_token: str
     openai_api_key: str
     # D80. 비면 러너가 `DATABASE_URL` 로 돈다(역할 하나). 값이 있으면 러너만 이것으로 붙고 `DATABASE_URL` 은 Service 의 역할이다.
+    # 그 갈래는 `cli._migrate` 한 곳에 있다.
     migration_database_url: str = ""
-
-    @property
-    def migration_dsn(self) -> str:
-        """러너(D17)가 붙는 DSN — 표의 주인이다 (D80)."""
-        return self.migration_database_url or self.database_url
 
     @property
     def auth_required(self) -> bool:

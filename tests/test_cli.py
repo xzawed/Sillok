@@ -295,6 +295,21 @@ def test_a_refused_service_role_stops_every_entry_point_before_it_opens(command,
     assert "D80" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["migrate", "serve", "mcp"])
+def test_a_failed_migration_stops_every_entry_point_with_its_file_name(command, capsys, monkeypatch):
+    """파일 하나가 실패하면 그 파일 이름과 가린 문구로 종료 코드 1 이다 — 트레이스백이 아니다.
+    역할 하나 모드에서 `007` 이 역할을 만들지 못한 것이 이 길이다 (D80 리뷰 실측)."""
+    calls = _runner_spies(monkeypatch)
+
+    def fail(dsn, **kwargs):
+        raise cli.migrations.MigrationFailed("007_service_role.sql 을 적용하지 못했다: permission denied to create role (D17)")
+
+    monkeypatch.setattr(cli.migrations, "apply", fail)
+    assert cli.main([command]) == 1
+    assert ("bind",) not in calls and ("stdio",) not in calls
+    assert "007_service_role.sql" in capsys.readouterr().err
+
+
 def test_ingest_refuses_a_unc_workspace_before_it_resolves_or_reaches_the_db(capsys, monkeypatch):
     """D78 의 CLI 얼굴 — HTTP 본문과 같은 함수다 (D20). 종료 코드 1 과 같은 문구이고, 풀지도 DB 에 붙지도 않는다."""
     from sillok import service

@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import re
 import secrets
+import threading
 
 import psycopg
 import psycopg.conninfo
@@ -198,20 +200,142 @@ def test_the_runner_refuses_a_superuser_without_touching_it(role):
     assert granted == 0
 
 
+def bundled(name: str) -> bool:
+    """묶음에 **넣었는가** — `pg_has_role` 은 superuser 를 모든 역할의 구성원으로 쳐서 넣기를 가리지 못한다."""
+    [(count,)] = owner(
+        "SELECT count(*) FROM pg_auth_members WHERE member = to_regrole(%s) AND roleid = to_regrole(%s)",
+        (name, migrations.SERVICE_ROLE),
+    )
+    return count > 0
+
+
 @pytest.mark.parametrize(
     ("grant", "held"),
     [
-        ("GRANT UPDATE ON kb_events TO {}", "UPDATE"),
-        ("GRANT DELETE, TRUNCATE ON kb_events TO {}", "DELETE, TRUNCATE"),
-        ("GRANT pg_write_all_data TO {}", "UPDATE, DELETE"),
+        ("GRANT UPDATE ON kb_events TO {}", "kb_events UPDATE"),
+        ("GRANT DELETE, TRUNCATE ON kb_events TO {}", "kb_events DELETE, kb_events TRUNCATE"),
+        ("GRANT UPDATE (title) ON kb_events TO {}", "kb_events UPDATE"),  # 컬럼 권한 — 표 권한만 재면 지나갔다
+        ("GRANT REFERENCES (id) ON kb_events TO {}", "kb_events REFERENCES"),
+        ("GRANT TRIGGER ON kb_events TO {}", "kb_events TRIGGER"),
+        ("GRANT UPDATE, DELETE ON kb_query_logs TO {}", "kb_query_logs DELETE, kb_query_logs UPDATE"),
     ],
 )
 def test_the_runner_refuses_a_role_that_can_still_change_the_ledger(role, grant, held):
-    """방법이 아니라 결과를 잰다 — 누가 따로 준 권한도, 원장을 쓰는 다른 묶음도 같은 거절이다."""
+    """원장 둘에 읽기·더하기 밖의 권한이 하나라도 있으면 멈춘다 — 컬럼에 준 것도. 넣은 것은 되돌린다."""
     dsn, password = role
     owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
     owner(sql.SQL(grant).format(sql.Identifier(ROLE)))
     with pytest.raises(migrations.RoleRefused) as exc:
         migrations.grant_service(DSN, dsn)
-    assert f"kb_events 에 {held} 를 가진다" in str(exc.value)
+    assert f"이 {held} 를 가진다" in str(exc.value)
     assert password not in str(exc.value)
+    assert not bundled(ROLE)
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        "GRANT pg_write_all_data TO {}",
+        "GRANT pg_execute_server_program TO {}",  # COPY … TO PROGRAM — Q47 이 짚은 길
+        f"GRANT {OWNER} TO {{}} WITH INHERIT FALSE",  # 상속하지 않아도 SET ROLE 로 주인이 된다
+        "GRANT pg_read_all_data TO {}",  # 쓰지 못해도 같다 — 묶음 말고는 어떤 역할에도 들지 않는다
+    ],
+)
+def test_the_runner_refuses_a_member_of_any_other_role(role, grant):
+    """권한의 결과만 재면 `SET ROLE` 의 길을 못 본다 — 리뷰가 NOINHERIT 구성원과 `pg_execute_server_program` 으로
+    지나갔다. 그래서 구성원 자격 자체를 본다."""
+    dsn, password = role
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    owner(sql.SQL(grant).format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused) as exc:
+        migrations.grant_service(DSN, dsn)
+    named = re.search(r"이 (.+) 의 구성원이다", str(exc.value))
+    assert named and grant.split()[1] in named.group(1).split(", ")  # 주인이면 pg_database_owner 도 따라 나온다
+    assert password not in str(exc.value)
+    assert not bundled(ROLE)
+
+
+def test_a_refused_role_is_left_as_it_was(role):
+    """거절은 원자적이다 — 로그인하지 않던 역할에 로그인도 DSN 의 암호도 구성원 자격도 남기지 않는다.
+    첫 판은 넣고 커밋한 뒤에 재서, 거절한 그 역할이 DSN 의 암호로 열려 있었다(리뷰 실측)."""
+    dsn, _ = role
+    owner(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(ROLE)))
+    owner(sql.SQL("GRANT UPDATE ON kb_events TO {}").format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused):
+        migrations.grant_service(DSN, dsn)
+    [(login, password)] = owner("SELECT rolcanlogin, rolpassword IS NOT NULL FROM pg_authid WHERE rolname = %s", (ROLE,))
+    assert (login, password, bundled(ROLE)) == (False, False, False)
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        ["CREATE ROLE {} LOGIN NOINHERIT"],
+        ["CREATE ROLE {} LOGIN", f"GRANT {migrations.SERVICE_ROLE} TO {{}} WITH INHERIT FALSE"],  # 손으로 넣은 구성원
+    ],
+)
+def test_a_noinherit_role_still_gets_the_bundle(role, setup):
+    """NOINHERIT 역할은 기본으로 묶음의 권한을 상속하지 않는다 — 넣기만 하면 뜬 뒤 첫 요청이 permission denied 였다
+    (리뷰 실측). 러너는 `INHERIT TRUE` 로 넣는다 — 이미 상속하지 않는 구성원이면 그 선택지를 고친다(PG16 실측)."""
+    dsn, _ = role
+    for statement in setup:
+        owner(sql.SQL(statement).format(sql.Identifier(ROLE)))
+    migrations.grant_service(DSN, dsn)
+    assert service.save_event(dsn, event())["id"]
+    assert service.kb_status(dsn, PROJECT)["events"] == 1
+
+
+def test_the_runner_refuses_a_service_dsn_on_another_database(role):
+    """`DATABASE_URL` 이 원장이 없는 DB 를 가리키면 멈춘다 — 잴 표가 없다고 트레이스백을 내지 않는다."""
+    dsn, password = role
+    elsewhere = psycopg.conninfo.make_conninfo(dsn, dbname="postgres")
+    with pytest.raises(migrations.RoleRefused) as exc:
+        migrations.grant_service(DSN, elsewhere)
+    assert "'postgres' 가 러너의 DB" in str(exc.value)
+    assert password not in str(exc.value)
+
+
+# --- 러너 둘 ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("step", ["apply", "grant"])
+def test_a_runner_waits_for_another_runner(role, step):
+    """러너는 주인의 연결에서 같은 advisory 락을 잡는다 — 누가 쥐고 있으면 기다리고, 놓으면 끝낸다."""
+    dsn, _ = role
+    done: list[bool] = []
+
+    def run() -> None:
+        migrations.apply(DSN) if step == "apply" else migrations.grant_service(DSN, dsn)
+        done.append(True)
+
+    with psycopg.connect(DSN, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (migrations.MIGRATION_LOCK_KEY,))
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(1.5)
+        assert worker.is_alive() and not done  # 기다린다
+        holder.execute("SELECT pg_advisory_unlock(%s)", (migrations.MIGRATION_LOCK_KEY,))
+        worker.join(60)
+    assert done == [True]
+
+
+def test_runners_started_together_all_succeed(role):
+    """`sillok mcp` 둘이 함께 뜨거나 `api` 가 도는 중에 `sillok migrate` 를 돌리면 러너 둘이 겹친다.
+    락이 없을 때 같은 카탈로그 행을 함께 고치다 `tuple concurrently updated` 로 죽었다(리뷰 실측 — 4 × 25 회에 16 번)."""
+    dsn, _ = role
+    failures: list[str] = []
+
+    def run() -> None:
+        try:
+            for _ in range(6):
+                migrations.apply(DSN)
+                migrations.grant_service(DSN, dsn)
+        except Exception as exc:  # noqa: BLE001 — 무엇이든 실패다
+            failures.append(f"{type(exc).__name__}: {exc}")
+
+    workers = [threading.Thread(target=run) for _ in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(180)
+    assert failures == []

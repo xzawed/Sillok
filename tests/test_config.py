@@ -20,12 +20,10 @@ def test_defaults_match_the_adr():
     assert cfg.migration_database_url == ""
 
 
-def test_the_runner_dsn_falls_back_to_the_app_dsn():
-    """D80. 비면 역할 하나다 — 러너도 Service 도 `DATABASE_URL` 로 붙는다. 값이 있으면 러너만 그것으로 붙는다."""
-    one = config.load({"DATABASE_URL": "postgresql://a@h/d"})
-    assert one.migration_dsn == "postgresql://a@h/d"
+def test_the_runner_dsn_is_read_as_given():
+    """D80. 비었을 때 무엇으로 도는지는 `cli._migrate` 한 곳이 정한다(`tests/test_cli.py`) — 여기는 값을 옮기기만 한다."""
     two = config.load({"DATABASE_URL": "postgresql://a@h/d", "SILLOK_MIGRATION_DATABASE_URL": "postgresql://o@h/d"})
-    assert (two.database_url, two.migration_dsn) == ("postgresql://a@h/d", "postgresql://o@h/d")
+    assert (two.database_url, two.migration_database_url) == ("postgresql://a@h/d", "postgresql://o@h/d")
 
 
 def test_the_key_is_read_as_given():

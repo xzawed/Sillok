@@ -162,8 +162,8 @@ def _migrate(cfg: config.Config) -> list:
     return applied
 
 
-# 러너가 거절을 알리는 두 꼴. 둘 다 사람이 읽는 문구이고 암호가 없다.
-_MIGRATE_FAILED = (migrations.ConnectionFailed, migrations.RoleRefused)
+# 러너가 거절을 알리는 세 꼴. 다 사람이 읽는 문구이고 암호가 없다.
+_MIGRATE_FAILED = (migrations.ConnectionFailed, migrations.RoleRefused, migrations.MigrationFailed)
 
 
 def main(argv: list[str] | None = None) -> int:

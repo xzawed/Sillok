@@ -685,6 +685,19 @@ def test_live_indexes_are_exactly_what_migrations_declare(applied, conn):
 
 
 @needs_db
+def test_a_failing_migration_names_its_file_and_hides_the_dsn(tmp_path):
+    """실패한 파일 하나는 롤백되고 `MigrationFailed` 다 — 파일 이름과 드라이버 문구이고 DSN 의 암호는 없다."""
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "002_bad.sql").write_text("SELEC 1;", encoding="utf-8")
+    with pytest.raises(migrations.MigrationFailed) as caught:
+        migrations.apply(DSN, tmp_path)
+    message = str(caught.value)
+    assert "002_bad.sql" in message and "syntax error" in message
+    password = psycopg.conninfo.conninfo_to_dict(DSN).get("password")
+    assert not password or password not in message
+
+
+@needs_db
 def test_document_identity_is_project_repo_path(applied, conn):
     """재색인 단위가 (project, repo, path) 라는 계약을 DB 가 강제하는지 본다."""
     conn.execute(

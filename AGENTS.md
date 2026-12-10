@@ -186,7 +186,8 @@ DECIDED: no web UI in v1 (JSON status API only)
 DECIDED: python 3.12 + uv + pytest
 DECIDED: env = DATABASE_URL + SILLOK_{HOST,PORT,WORKSPACE,BEARER_TOKEN,MIGRATION_DATABASE_URL} + OPENAI_API_KEY (D16, D80)
 DECIDED: api serves requests as a non-owner role that can only SELECT/INSERT kb_events; only the migration runner
-         connects as the table owner, and it refuses to start if the service role can UPDATE/DELETE/TRUNCATE the ledger (D80)
+         connects as the table owner, and it refuses to start if the service role belongs to any other role or holds
+         any privilege beyond SELECT/INSERT (column privileges included) on kb_events or kb_query_logs (D80)
 DECIDED: migrations = versioned raw .sql, idempotent, applied on serve startup before bind
 DECIDED: sillok ingest calls Service functions in-process; the CLI owns no SQL
 DECIDED: POST /v1/ingest = same function over HTTP; operator entry point is the CLI

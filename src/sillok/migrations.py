@@ -7,8 +7,8 @@ CLI 가 자기 SQL 계층을 갖는 것이다. 러너는 하나이고 진입점�
 DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrations/*.sql 을 읽어 실행한다.
 
 **역할이 둘일 수 있다 (D80).** `apply` 는 소유자의 DSN 으로 돈다 — `SILLOK_MIGRATION_DATABASE_URL`, 비면 `DATABASE_URL`.
-그 변수가 있으면 `grant_service` 가 `DATABASE_URL` 의 역할을 `007` 의 권한 묶음에 넣고, 그 역할로 붙어
-원장을 고칠 수 없는지 잰 뒤에야 기동이 이어진다. 역할 이름과 암호는 DSN 에서 오므로 이 SQL 만은 여기서 만든다.
+그 변수가 있으면 `grant_service` 가 `DATABASE_URL` 의 역할을 `007` 의 권한 묶음에 넣고, 그 역할이
+원장을 고칠 수 없는지 커밋 전에 잰 뒤에야 기동이 이어진다. 역할 이름과 암호는 DSN 에서 오므로 이 SQL 만은 여기서 만든다.
 
 버전 추적 테이블은 두지 않는다. D17 이 멱등(IF NOT EXISTS)을 재기동 안전의
 수단으로 정했기 때문이다. 되돌릴 수 없는 변경이 필요해지면 그때 결정하고 ADR 에 기록한다.
@@ -67,8 +67,13 @@ _PIECE_MIN = 3
 
 # `007` 이 만드는 권한 묶음 (D80). 이름은 그 파일과 docs/data-model.md 의 것과 같아야 한다.
 SERVICE_ROLE = "sillok_service"
-# Service 의 역할이 원장에 가지면 안 되는 권한 (D59·D80). 러너는 역할을 넣은 뒤 그 역할로 붙어 이것을 잰다.
-LEDGER_WRITES = ("UPDATE", "DELETE", "TRUNCATE")
+# Service 의 역할이 이 두 표에 가지면 안 되는 권한 (D51·D59·D80) — 표 권한 중 읽기와 더하기 말고 전부다(PG16).
+APPEND_ONLY = ("kb_events", "kb_query_logs")
+LEDGER_WRITES = ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES")
+# 러너 둘이 동시에 뜨면 같은 카탈로그 행(GRANT 의 ACL·역할)을 함께 고치다 `tuple concurrently updated` 로 죽었다
+# (2026-12-10 리뷰 실측 — 4 프로세스 × 25 회에 16 번). 적용과 넣기를 주인의 연결에서 세션 advisory 락 하나로 줄 세운다.
+# 키 하나(bigint)의 공간은 ingest 의 키 둘(int4 둘, D32)의 공간과 겹치지 않는다. 값은 "SILLOK" 의 ASCII 다.
+MIGRATION_LOCK_KEY = 0x53494C4C4F4B
 
 
 class ConnectionFailed(RuntimeError):
@@ -170,6 +175,10 @@ class RoleRefused(RuntimeError):
     """D80. `DATABASE_URL` 의 역할을 Service 의 역할로 쓰지 않는다. 메시지에는 암호가 없다."""
 
 
+class MigrationFailed(RuntimeError):
+    """마이그레이션 파일 하나가 실패했다 — 그 파일은 롤백됐다. 메시지는 파일 이름과 가린 드라이버 문구다."""
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -233,32 +242,47 @@ def _connect(dsn: str, name: str) -> psycopg.Connection:
         ) from None  # 원래 문구는 암호 조각을 되읊을 수 있다 — 사슬로도 남기지 않는다
 
 
+def _lock(conn: psycopg.Connection) -> None:
+    """D80. 러너 하나씩 — 세션 advisory 락이다. 트랜잭션을 열어 둔 채면 파일마다의 트랜잭션이 저장점이 되므로 커밋한다."""
+    conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+    conn.commit()
+
+
 def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -> list[Migration]:
     """모든 마이그레이션을 순서대로 적용하고 적용한 목록을 돌려준다.
 
-    파일 하나가 트랜잭션 하나다. 중간에 실패하면 그 파일만 롤백되고 예외가 오른다.
+    파일 하나가 트랜잭션 하나다. 중간에 실패하면 그 파일만 롤백되고 `MigrationFailed` 가 오른다 — 파일 이름과
+    가린 드라이버 문구다(예전에는 드라이버 예외가 트레이스백째 올라갔다).
     `dsn` 은 소유자의 것이다 (D80). `name` 은 그 DSN 을 준 환경변수로, 읽지 못하는 DSN 의 문구에만 쓴다.
     """
     migrations = discover(directory)
     with _connect(dsn, name) as conn:
+        _lock(conn)
         for migration in migrations:
             text = migration.path.read_text(encoding="utf-8")
             log.info("실행 %s", migration.name)
-            with conn.transaction():
-                conn.execute(text)
+            try:
+                with conn.transaction():
+                    conn.execute(text)
+            except psycopg.Error as exc:
+                raise MigrationFailed(
+                    f"{migration.name} 을 적용하지 못했다: {scrub_driver_text(str(exc).strip(), dsn)} (D17)"
+                ) from None
     return migrations
 
 
 def grant_service(owner_dsn: str, service_dsn: str) -> str:
     """D80. `service_dsn`(`DATABASE_URL`)의 역할을 로그인하는 `sillok_service` 구성원으로 만들고 그 이름을 돌려준다.
 
-    순서가 계약이다.
-    1. 그 역할이 러너의 역할과 같거나 superuser 면 **손대지 않고** 멈춘다 — 소유자의 암호를 바꾸거나
+    순서가 계약이다. 2–4 는 주인의 연결에서 **한 트랜잭션**이다 — 거절하면 로그인도 암호도 구성원 자격도 남지 않는다.
+    1. 러너와 같은 advisory 락을 잡는다 — 동시에 뜬 둘이 같은 역할 행을 함께 고치다 죽었다(리뷰 실측)
+    2. 그 역할이 러너의 역할과 같거나 superuser 면 **손대지 않고** 멈춘다 — 주인의 암호를 바꾸거나
        superuser 를 묶음에 넣어 봐야 아무것도 막지 못한다
-    2. 없으면 만들고 있으면 고친다 — 로그인과 DSN 의 암호. 암호는 서버에 맞춰 이 쪽에서 해시해 보낸다
-       (`PQencryptPasswordConn`) — 문장이 서버 로그에 남아도 평문이 없다
-    3. **그 역할로 붙어** `kb_events` 의 수정·삭제·비우기 권한을 잰다. 하나라도 있으면 멈춘다 — 표의 주인이거나,
-       `pg_write_all_data` 같은 다른 묶음에 들었거나, 누가 따로 준 권한이다. 방법이 아니라 결과를 잰다
+    3. 없으면 만들고 있으면 고친다 — 로그인과 DSN 의 암호. 암호는 서버에 맞춰 이쪽에서 해시해 보낸다
+       (`PQencryptPasswordConn`) — 문장이 서버 로그에 남아도 평문이 없다. 묶음에는 `INHERIT TRUE` 로 넣는다 —
+       NOINHERIT 역할이면 묶음의 권한이 닿지 않아 Service 가 permission denied 로 죽었다(리뷰 실측)
+    4. 커밋 전에 그 역할을 잰다(`_service_role_problems`) — 하나라도 걸리면 되돌리고 멈춘다
+    5. 커밋한 뒤 그 DSN 으로 붙어 본다 — DSN 의 암호가 걸렸는지, 러너와 같은 DB 인지다. 서버가 같은지는 보지 않는다
     """
     try:
         params = psycopg.conninfo.conninfo_to_dict(service_dsn)
@@ -272,7 +296,8 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
         )
     password = params.get("password")
     with _connect(owner_dsn, "SILLOK_MIGRATION_DATABASE_URL") as conn:
-        owner = conn.execute("SELECT current_user").fetchone()[0]
+        _lock(conn)
+        owner, database = conn.execute("SELECT current_user, current_database()").fetchone()
         if user == owner:
             raise RoleRefused(
                 f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션의 역할과 같다 — 원장을 고칠 수 있는 역할이다. "
@@ -290,23 +315,64 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
         try:
             with conn.transaction():
                 conn.execute(statement)
-                conn.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(SERVICE_ROLE), sql.Identifier(user)))
+                conn.execute(
+                    sql.SQL("GRANT {} TO {} WITH INHERIT TRUE").format(
+                        sql.Identifier(SERVICE_ROLE), sql.Identifier(user)
+                    )
+                )
+                problem = _service_role_problems(conn, user)
+                if problem:
+                    raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")  # 트랜잭션째 되돌린다
         except psycopg.Error as exc:
             raise RoleRefused(
                 f"Service 의 역할 {user!r} 을 만들 수 없다: {scrub_driver_text(str(exc).strip(), service_dsn)} (D80)"
             ) from None
     log.info("Service 역할 %s", user)
     with _connect(service_dsn, "DATABASE_URL") as conn:
-        held = [
-            row[0]
-            for row in conn.execute(
-                "SELECT p FROM unnest(%s::text[]) AS p WHERE has_table_privilege('kb_events', p)",
-                (list(LEDGER_WRITES),),
-            ).fetchall()
-        ]
-    if held:
+        seen = conn.execute("SELECT current_database()").fetchone()[0]
+    if seen != database:
         raise RoleRefused(
-            f"DATABASE_URL 의 역할 {user!r} 이 kb_events 에 {', '.join(held)} 를 가진다 — 원장은 고치지 않는다 (D59·D80). "
-            "표의 주인이 아닌지, 다른 역할에 들지 않았는지 본다"
+            f"DATABASE_URL 의 DB {seen!r} 가 러너의 DB {database!r} 와 다르다 — 원장이 있는 DB 에 붙지 않는다 (D80)"
         )
     return user
+
+
+def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
+    """D80. 주인의 연결에서 그 역할을 잰다 — 결과(권한)와 `SET ROLE` 의 길(구성원 자격)을 둘 다 본다.
+
+    표 권한만 재던 첫 판을 리뷰가 셋으로 지나갔다 — 컬럼 권한(`GRANT UPDATE (title)`), NOINHERIT 구성원
+    (`SET ROLE` 뒤 주인), `pg_execute_server_program`(`COPY … TO PROGRAM`). 그래서
+    - 묶음 말고 **어떤 역할의 구성원이어도** 거절한다 — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
+    - 원장 둘에 읽기·더하기 밖의 권한이 있는지 본다 — 컬럼에도 줄 수 있는 둘(`UPDATE`·`REFERENCES`)은 **컬럼까지**
+    표 이름은 주인의 `search_path` 로 푼다(`::regclass`) — 마이그레이션이 표를 만든 바로 그 자리다.
+    """
+    others = [
+        r[0]
+        for r in conn.execute(
+            "SELECT rolname FROM pg_roles WHERE rolname <> ALL(%s) AND pg_has_role(%s, oid, 'MEMBER') ORDER BY rolname",
+            ([user, SERVICE_ROLE], user),
+        ).fetchall()
+    ]
+    if others:
+        return (
+            f"이 {', '.join(others)} 의 구성원이다 — Service 의 역할은 {SERVICE_ROLE} 말고 어떤 역할에도 들지 않는다 "
+            "(SET ROLE 로 그 권한을 쓴다, D80)"
+        )
+    writes = [
+        r[0]
+        for r in conn.execute(
+            """
+            SELECT t || ' ' || p FROM unnest(%(tables)s::text[]) AS t CROSS JOIN unnest(%(privs)s::text[]) AS p
+            WHERE CASE WHEN p IN ('UPDATE', 'REFERENCES') THEN has_any_column_privilege(%(user)s, t::regclass, p)
+                       ELSE has_table_privilege(%(user)s, t::regclass, p) END
+            ORDER BY 1
+            """,
+            {"tables": list(APPEND_ONLY), "privs": list(LEDGER_WRITES), "user": user},
+        ).fetchall()
+    ]
+    if writes:
+        return (
+            f"이 {', '.join(writes)} 를 가진다 — 원장은 읽고 더하기만 한다 (D51·D59·D80). "
+            "표의 주인이 아닌지, 따로 준 권한(컬럼 권한 포함)이 없는지 본다"
+        )
+    return None
