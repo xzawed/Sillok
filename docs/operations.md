@@ -190,7 +190,7 @@ docker compose -p other-repo \
 
 그 스택을 백업·복원하려면 위 `이벤트 백업` 절이 적은 대로 `COMPOSE_PROJECT_NAME` 과 `COMPOSE_FILE` 을
 먼저 내보낸다 — 그러면 이 파일의 `docker compose` 줄이 그 스택을 따른다.
-**값 둘은 따라오지 않는다** — 복원 블록의 `PROJECT` 와 판정 `curl` 의 포트는 그 스택의 것(`other-repo` · `8090`)으로 바꾼다.
+**따라오지 않는 값이 있다** — 복원 블록의 `PROJECT`, 판정 `curl` 의 포트와 `project` 는 그 스택의 것(`other-repo` · `8090`)으로 바꾼다.
 그대로 두면 다른 나무를 `sillok` 으로 색인하고, 판정은 첫 스택의 수를 읽는다.
 
 ## 재기동
