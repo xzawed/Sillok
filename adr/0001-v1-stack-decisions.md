@@ -1182,7 +1182,7 @@ INSERT INTO probe (v) VALUES (%s::vector)   -- v 는 "[0.5,0.25,0,...]" 문자�
   "zero_hit_queries": 0, "chunks_without_embedding": 340 }
 ```
 
-응답 모양 전체는 [service-and-mcp.md 의 상태](../docs/service-and-mcp.md#상태)가 소유한다 — 위는 두 수가 같을 때를 보이는 그림이다.
+응답 모양 전체는 [service-and-mcp.md 의 상태](../docs/service-and-mcp.md#상태)가 소유한다 — 위는 `chunks` 와 `chunks_without_embedding` 이 같을 때를 보이는 그림이다.
 
 - 값은 `embedding IS NULL` 인 **청크** 수다. 이벤트는 세지 않는다 (아래 `닫지 않는 것`)
 - `chunks` 와 같으면 그 project 는 벡터가 하나도 없다 — 키 없이 색인했다는 뜻이다
