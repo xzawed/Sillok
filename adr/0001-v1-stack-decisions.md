@@ -425,17 +425,7 @@ D17이 `세 번째 컨테이너 없음`으로 마이그레이션 전용 컨테�
 
 ### D23 `event_stats` 응답
 
-```json
-{
-  "total": 12,
-  "by_kind": { "failure": 7, "success": 4, "incident": 1 },
-  "by_result": { "failure": 6, "success": 5, "partial": 1 },
-  "by_module": { "auth": 4, "billing": 2 },
-  "by_module_omitted": 0,
-  "repeat_causes": [{ "module": "auth", "root_cause": "pool exhausted", "count": 3 }],
-  "avg_resolution_seconds": 3600
-}
-```
+응답 JSON 전문은 [service-and-mcp.md 의 통계](../docs/service-and-mcp.md#통계)가 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 **`repeat_causes`에 `module`이 들어간다.** Skill의 결정 트리가 `project+module+root_cause`로 반복을 세는데
 (`SKILL.md` 5번), 응답이 `root_cause`만 묶으면 `?module=` 없이 부른 결과가 그 트리와 어긋난다 —
@@ -982,14 +972,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
 [service-and-mcp.md](../docs/service-and-mcp.md) §색인은 8개 엔드포인트 중 **유일하게 응답 예시가 없는 자리**였다.
 이 결정이 채운다. Service 함수는 같은 dict 를 돌려주고 CLI 는 그것을 한 줄로 찍는다.
 
-```json
-{ "ok": true, "data": {
-  "run_id": 7, "project": "sillok", "status": "ok", "commit_sha": "",
-  "files_seen": 10, "files_changed": 3, "files_deleted": 0, "chunks_upserted": 41,
-  "chunks_embedded": 0, "chunks_pending": 151,
-  "skipped": [{ "path": "docs/skills/sillok-storage/example.json", "reason": "not-md" }]
-} }
-```
+그 예시는 이제 [service-and-mcp.md 의 색인](../docs/service-and-mcp.md#색인)이 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 - `files_seen` 은 스캔이 본 `.md` 수다. `skipped` 는 여기에 포함하지 않는다.
 - `files_changed` 는 새로 넣은 것 + 해시가 다른 것이다. **삭제는 포함하지 않는다** — `files_deleted` 가 센다.
@@ -2334,10 +2317,7 @@ D9 경로 규칙(`docs/**` · 루트 `README*` · `adr/**`)과 D30의 `.md`를 *
 
 **응답은 파일이 아니라 창(window)이다.** 최대 4000자 — D30의 청크 하드 상한과 같은 값이다.
 
-```json
-{ "project": "sillok", "path": "docs/plan.md", "text": "…",
-  "offset": 0, "next_offset": 3980, "total_bytes": 24117, "truncated": true }
-```
+창의 JSON 전문은 [service-and-mcp.md 의 단건](../docs/service-and-mcp.md#단건)이 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 `offset`·`next_offset`·`total_bytes`는 **바이트**다. 바이트 offset으로 `seek`하고 `4000*4 + 3`바이트를
 읽어 증분 디코더로 UTF-8을 풀고, 끝의 불완전한 시퀀스를 버린 뒤 4000자로 자른다.
@@ -2407,14 +2387,7 @@ v1이 노리는 배치는 "작업 중인 저장소 하나 + 그 저장소의 지
 
 `POST /v1/docs/proposals`
 
-```json
-{ "project": "sillok", "path": "docs/plan.md", "body": "…전체 새 본문…", "base_hash": "sha256:…" }
-```
-
-```json
-{ "proposal": { "project": "sillok", "path": "docs/plan.md",
-                "exists": true, "diff": "--- a/docs/plan.md\n+++ b/…", "body": "…" } }
-```
+요청·응답 JSON 전문은 [service-and-mcp.md 의 저장](../docs/service-and-mcp.md#저장)이 소유한다 — 여기에 사본을 두지 않는다 (감사 F042).
 
 - `path`는 D36과 **같은 판정**을 받는다 — `kb_documents`에 행이 있어야 한다.
   새 문서 제안은 v1 비범위다. 없는 경로면 404다
@@ -3338,7 +3311,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
 | [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙 셋(D65 · D48·D49 · D66), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71) |
-| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식은 그쪽이 정본** |
+| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식과 요청·응답 JSON 예시는 그쪽이 정본** (감사 F042) |
 | [docs/skills/sillok-storage/SKILL.md](../docs/skills/sillok-storage/SKILL.md) | 이벤트 필드 천장의 수 (D25·D58·D68). 수의 정본은 이 파일이고, 거절 규칙의 서술은 SKILL 이 소유한다 |
 | [scripts/check-layout.mjs](../scripts/check-layout.mjs) | ingest 확장자 필터 `.md` (D30 이 정본), `skipped[]` 사유 셋의 출력 (D30 · D70) |
 | [docs/conventions.md](../docs/conventions.md) | 게이트의 색인 제외 사유 셋 (D30 · D70) |
