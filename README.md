@@ -919,51 +919,8 @@ Backup, restore, restart and recovery steps are in [docs/operations.md](docs/ope
 ### Serve another repository
 
 Serving a second repository means replicating the **whole stack** — its own database, tree and port.
-
-<details>
-<summary>Bringing up a stack for another repository</summary>
-
-The committed Compose file is never edited. Point it at the other tree with a local override:
-
-```yaml
-services:
-  api:
-    ports: !override
-      - "127.0.0.1:8090:8080"
-    volumes:
-      - /absolute/path/to/other-repo:/workspace:ro
-```
-
-```bash
-docker compose -p other-repo \
-  -f /path/to/sillok/docker-compose.yml \
-  -f other-repo.override.yml \
-  up -d --wait
-docker compose -p other-repo \
-  -f /path/to/sillok/docker-compose.yml \
-  -f other-repo.override.yml \
-  exec api sillok ingest --project other-repo
-```
-
-`!override` is load-bearing. Compose **appends** a second file's `ports` instead of replacing them,
-so without it the committed `127.0.0.1:8080` survives and the port is already taken.
-`volumes` merge by mount path, so the new tree replaces `/workspace` without it.
-Run the same command with `config` in place of `up -d --wait` to see the merged result first.
-
-Naming any `-f` also turns off the automatic pickup of `compose.override.yml`.
-That file is a machine-local exception, not part of this recipe —
-adding it to the chain applies it to the whole stack, `db` included,
-and naming a path that does not exist makes Compose refuse to start at all.
-
-`-p` gives the stack its own network, volume and database.
-That separation, not the label, is what keeps the two apart.
-Once its ingest run finishes, its search, files, statistics and MCP entrance answer for that tree,
-while the first stack carries on untouched.
-
-To back up or restore that stack, export `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` first.
-The runbook blocks then follow that stack — see [docs/operations.md](docs/operations.md).
-
-</details>
+The recipe, and how to back that stack up, is in
+[docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택).
 
 ### Troubleshooting
 
@@ -1058,7 +1015,7 @@ The design documents are written in Korean.
 | [docs/conventions.md](docs/conventions.md) | Document map, conflict resolution, the documentation gate |
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | Problem framing · schema · API and MCP contract |
 | [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | The storage decision tree — which writes become documents and which become events |
-| [docs/operations.md](docs/operations.md) | Backup, restore and restart. Events are the only backup target |
+| [docs/operations.md](docs/operations.md) | Backup, restore and restart, and a stack for another repository. Events are the only backup target |
 | [docs/open-questions.md](docs/open-questions.md) | Spec gaps — the open questions, and which decision closed each closed one |
 | [AGENTS.md](AGENTS.md) | How a change ships, and what counts as evidence |
 

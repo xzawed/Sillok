@@ -918,52 +918,8 @@ Claude Code에는 `claude mcp add`에 `--header "Authorization: Bearer <token>"`
 ### 다른 저장소 섬기기
 
 두 번째 저장소를 섬기려면 **스택 전체**를 복제합니다 — 자체 DB와 나무와 포트입니다.
-
-<details>
-<summary>다른 저장소용 스택을 띄우기</summary>
-
-커밋된 Compose 파일은 고치지 않습니다. 로컬 오버라이드로 다른 나무를 가리킵니다.
-
-```yaml
-services:
-  api:
-    ports: !override
-      - "127.0.0.1:8090:8080"
-    volumes:
-      - /다른/저장소/절대경로:/workspace:ro
-```
-
-```bash
-docker compose -p other-repo \
-  -f /경로/sillok/docker-compose.yml \
-  -f other-repo.override.yml \
-  up -d --wait
-docker compose -p other-repo \
-  -f /경로/sillok/docker-compose.yml \
-  -f other-repo.override.yml \
-  exec api sillok ingest --project other-repo
-```
-
-`!override`가 무게를 지고 있습니다.
-Compose는 두 번째 파일의 `ports`를 바꿔치지 않고 **이어 붙이므로**,
-없으면 커밋된 `127.0.0.1:8080`이 살아남아 포트가 이미 잡혀 있습니다.
-`volumes`는 마운트 경로로 합쳐지므로 그것 없이도 새 나무가 `/workspace`를 대신합니다.
-같은 명령에서 `up -d --wait` 대신 `config`를 주면 합쳐진 결과를 먼저 볼 수 있습니다.
-
-`-f`를 하나라도 명시하면 `compose.override.yml`의 자동 로드도 꺼집니다.
-그 파일은 이 레시피의 일부가 아니라 머신별 예외입니다 —
-체인에 넣으면 `db`를 포함한 스택 전체에 적용되고,
-없는 경로를 적으면 Compose가 아예 기동을 거절합니다.
-
-`-p`가 그 스택에 자체 네트워크와 볼륨과 DB를 줍니다.
-둘을 갈라 두는 것은 라벨이 아니라 그 분리입니다.
-그 스택의 ingest run이 끝나면 검색·파일·통계·MCP 입구가 그 나무에 대해 답하고,
-첫 스택은 그대로 돕니다.
-
-그 스택을 백업·복원하려면 먼저 `COMPOSE_PROJECT_NAME`과 `COMPOSE_FILE`을 내보냅니다.
-그러면 운영 절차의 블록이 그 스택을 따릅니다 — [docs/operations.md](docs/operations.md)를 봅니다.
-
-</details>
+띄우는 절차와 그 스택의 백업은
+[docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택)에 있습니다.
 
 ### 문제 해결
 
@@ -1059,7 +1015,7 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 | [docs/conventions.md](docs/conventions.md) | 문서 지도, 충돌 판정, 문서 게이트 |
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | 문제 정의 · 스키마 · API와 MCP 계약 |
 | [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | 저장 위치 결정 트리 — 무엇이 문서가 되고 무엇이 이벤트가 되는가 |
-| [docs/operations.md](docs/operations.md) | 백업·복구·재기동. 백업 대상은 이벤트 원장뿐 |
+| [docs/operations.md](docs/operations.md) | 백업·복구·재기동, 다른 저장소용 스택. 백업 대상은 이벤트 원장뿐 |
 | [docs/open-questions.md](docs/open-questions.md) | 명세 공백 — 열린 질문, 그리고 닫힌 질문마다 그것을 닫은 결정 |
 | [AGENTS.md](AGENTS.md) | 한 변경이 나가는 절차와 무엇이 증거인가 |
 
