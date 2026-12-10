@@ -431,9 +431,11 @@ def test_the_runner_measures_the_real_ledger_past_a_decoy(decoy):
         migrations.grant_service(DSN, dsn)
 
 
-def test_migrations_never_touch_a_decoy_in_the_owners_schema(decoy):
-    """마이그레이션은 `public` 에서만 돈다 — 주인의 이름으로 된 스키마의 미끼를 고치지 않는다(고치다 심은 함수를 불렀다)."""
-    migrations.apply(DSN)
+def test_migrations_stop_before_a_ledger_outside_public(decoy):
+    """마이그레이션은 `public` 에서만 돈다 — 주인의 이름으로 된 스키마의 미끼를 고치지 않는다(고치다 심은 함수를 불렀다).
+    그런데 그 자리에 옛 원장을 둔 DB 라면 조용히 public 에 새 원장을 만들어 둘로 갈라진다(리뷰 4판) — 그래서 멈춘다."""
+    with pytest.raises(migrations.MigrationFailed, match=f"public 밖에 원장 표가 있다: {OWNER}.kb_events, {OWNER}.kb_query_logs"):
+        migrations.apply(DSN)
     columns = owner(
         "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped",
         (f"{OWNER}.kb_events",),
@@ -449,26 +451,70 @@ def test_the_runner_refuses_even_its_own_role_when_public_can_create(role, publi
     assert not owner("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,))  # 만든 것도 되돌렸다
 
 
-def test_the_runner_never_calls_a_function_the_role_planted(role):
-    """그 역할이 `public` 에 `pg_has_role(text, oid, text)` 를 심어 두면, 묶지 않은 확인 질의가 그것을 superuser 로
-    불렀다(리뷰 2판 실측 — 함수 본문은 무엇이든 주인으로 돈다). 러너는 그 세션의 이름 공간을 `pg_catalog` 로 묶는다.
+@pytest.mark.parametrize(
+    "planted",
+    ["pg_has_role", "has_database_privilege", "has_schema_privilege", "has_table_privilege", "has_any_column_privilege"],
+)
+def test_the_runner_never_calls_a_function_the_role_planted(role, planted):
+    """그 역할이 `public` 에 `pg_has_role(text, oid, text)` 같은 함수를 심어 두면, 묶지 않은 확인 질의가 그것을
+    superuser 로 불렀다(리뷰 2판 실측 — 함수 본문은 무엇이든 주인으로 돈다). 러너는 그 세션의 이름 공간을 `pg_catalog` 로 묶는다.
 
-    부른 흔적은 시퀀스로 남긴다 — 거절이 트랜잭션을 되돌려 표에 넣은 행은 지워진다. `nextval` 은 되돌리지 않는다."""
+    확인이 부르는 함수마다 하나씩 심는다. 심고 나서 CREATE 를 거둔다 — 그래야 확인이 끝까지 돌아 모든 함수에 닿는다
+    (거절이 먼저 나면 뒤의 함수는 불리지 않아 검사가 그것을 못 본다 — 리뷰 4판). 흔적은 남의 시퀀스로 남긴다 —
+    거절의 롤백은 `nextval` 을 되돌리지 않고, 그 역할의 것이면 소유 검사가 먼저 멈춘다."""
     dsn, password = role
     owner(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(password)))
+    owner(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(OTHER)))
+    owner("CREATE SEQUENCE public.t_d80_probe")
+    owner(sql.SQL("ALTER SEQUENCE public.t_d80_probe OWNER TO {}").format(sql.Identifier(OTHER)))
     owner(sql.SQL("GRANT CREATE ON SCHEMA public TO {}").format(sql.Identifier(ROLE)))
     with psycopg.connect(dsn, autocommit=True) as planter:
-        planter.execute("CREATE SEQUENCE public.t_d80_probe")
-        for name, args in [
-            ("pg_has_role", "text, oid, text"),
-            ("has_schema_privilege", "text, oid, text"),
-            ("has_table_privilege", "text, oid, text"),
-            ("has_any_column_privilege", "text, oid, text"),
-        ]:
-            planter.execute(
-                f"CREATE FUNCTION public.{name}({args}) RETURNS boolean LANGUAGE sql "
-                "AS $$ SELECT nextval('public.t_d80_probe') < 0 $$"
-            )
-    with pytest.raises(migrations.RoleRefused):
-        migrations.grant_service(DSN, dsn)
+        planter.execute(
+            f"CREATE FUNCTION public.{planted}(text, oid, text) RETURNS boolean LANGUAGE sql "
+            "AS $$ SELECT nextval('public.t_d80_probe') < 0 $$"
+        )
+    owner(sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}").format(sql.Identifier(ROLE)))
+    assert migrations.grant_service(DSN, dsn) == ROLE  # 함수의 주인인 것은 원장에 닿지 않는다
     assert owner("SELECT is_called FROM public.t_d80_probe") == [(False,)]
+
+
+NAMED = "Sillok-Test-Api"  # 식별자로 풀면 접히거나(대문자) 풀리지 않는다(`-`)
+
+
+def test_the_runner_finds_the_role_by_its_exact_name():
+    """`to_regrole` 은 이름을 식별자로 풀어 `"Rv4-Api"` 를 NULL 로 만들었고, 소유 검사가 꺼진 채 표의 주인을 받아들였다
+    (리뷰 4판 실측 — 그 역할은 제게 권한을 다시 주고 원장을 지웠다)."""
+    password = secrets.token_urlsafe(18)
+    drop(NAMED)
+    try:
+        owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(NAMED)))
+        owner("CREATE TABLE t_d80_owned (id int)")
+        owner(sql.SQL("ALTER TABLE t_d80_owned OWNER TO {}").format(sql.Identifier(NAMED)))
+        owner(sql.SQL("REVOKE ALL ON t_d80_owned FROM {}").format(sql.Identifier(NAMED)))
+        with pytest.raises(migrations.RoleRefused, match="t_d80_owned 의 주인이다"):
+            migrations.grant_service(DSN, dsn_as(NAMED, password))
+    finally:
+        drop(NAMED)
+
+
+def test_what_the_service_dsn_can_make_without_create_does_not_block_the_next_start(role):
+    """CREATE 없이도 만드는 것 — 큰 객체, 제 기본 권한, 임시 표 — 은 원장에 닿지 않는다. 세면 Service 의 DSN 을 쥔
+    쪽이 그것 하나로 다음 기동을 다 막는다(리뷰 4판 실측). 임시 표는 `kb_` 이름이어도 적용을 막지 않는다."""
+    dsn, _ = role
+    migrations.grant_service(DSN, dsn)
+    with psycopg.connect(dsn, autocommit=True) as squatter:
+        squatter.execute("SELECT lo_create(0)")
+        squatter.execute("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
+        squatter.execute("CREATE TEMP TABLE kb_events (id int)")  # 세션이 열려 있는 동안 남는다
+        assert migrations.grant_service(DSN, dsn) == ROLE
+        migrations.apply(DSN)
+
+
+def test_the_runners_own_temp_schema_is_not_a_place_the_role_can_create(role):
+    """러너 세션에 임시 스키마가 있으면 그 세션에서는 TEMP 가 있는 누구나 거기에 CREATE 로 잰다 — 정상 역할을 거절했다
+    (리뷰 4판 실측 "스키마 pg_temp_3"). 러너는 임시 객체를 만들지 않지만, 세션을 다시 쓰는 풀러 뒤에서는 생긴다."""
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    with psycopg.connect(DSN) as conn:
+        conn.execute("CREATE TEMP TABLE t_d80_runner_tmp (id int)")
+        conn.execute(migrations._PINNED_PATH)
+        assert migrations._service_role_problems(conn, ROLE) is None

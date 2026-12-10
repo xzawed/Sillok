@@ -268,10 +268,18 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
     migrations = discover(directory)
     with _connect(dsn, name) as conn:
         try:
-            conn.execute(_MIGRATION_PATH)  # `_lock` 의 commit 으로 세션에 남는다
-            _lock(conn)
+            conn.execute(_PINNED_PATH)
+            stray = [row[0] for row in conn.execute(_STRAY_TABLES).fetchall()]
+            if not stray:
+                conn.execute(_MIGRATION_PATH)  # `_lock` 의 commit 으로 두 SET 이 세션에 남는다
+                _lock(conn)
         except psycopg.Error as exc:  # 기다리다 statement_timeout 등으로 끊겼다
             raise MigrationFailed(f"러너의 락을 잡지 못했다: {_scrub(exc, dsn)} (D17)") from None
+        if stray:
+            raise MigrationFailed(
+                f"public 밖에 원장 표가 있다: {', '.join(stray)} — 마이그레이션은 public 에서만 돈다. "
+                "옮기거나 지운 뒤에 띄운다 (D80)"
+            )
         for migration in migrations:
             text = migration.path.read_text(encoding="utf-8")
             log.info("실행 %s", migration.name)
@@ -287,10 +295,18 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
 # (`pg_has_role` 등)를 `public` 의 같은 이름 함수가 이긴다 — 그 역할이 심은 함수를 러너가 주인으로 부른다
 # (2026-12-10 리뷰 2판 실측, CVE-2018-1058 류). 확인은 표를 이름으로 풀지 않는다 — 카탈로그에서 다 찾는다.
 _PINNED_PATH = "SET search_path = pg_catalog, pg_temp"
-# 마이그레이션은 이름을 붙이지 않은 표를 `public` 에 만든다(정본 DDL 그대로). 주인의 기본 search_path 의 `"$user"` 를
-# 뺀다 — DB 에 CREATE 가 있는 역할이 주인의 이름으로 스키마를 만들어 미끼 표를 두자, 마이그레이션이 그 표를 고치며
-# 심은 함수를 주인으로 불렀다(리뷰 3판 실측).
+# 마이그레이션은 이름을 붙이지 않은 표를 `public` 에 만든다(정본 DDL 그대로). 주인의 search_path(`"$user"`,
+# `ALTER ROLE … SET search_path`)는 쓰지 않는다 — DB 에 CREATE 가 있는 역할이 주인의 이름으로 스키마를 만들어 미끼 표를
+# 두자, 마이그레이션이 그 표를 고치며 심은 함수를 주인으로 불렀다(리뷰 3판 실측).
 _MIGRATION_PATH = "SET search_path = public"
+# 그런데 묶기만 하면 원장을 `"$user"` 스키마에 둔 채 운영하던 DB 에서 원장이 둘로 갈라졌다(리뷰 4판 실측 — Service 는 옛 표,
+# 새 이벤트는 public). 그래서 public 밖에 `kb_` 표가 있으면 적용 전에 멈춘다 — 미끼든 옛 배치든 시끄럽게.
+# 임시 표는 세지 않는다 — 다른 세션의 것이고, 세면 그 이름으로 기동을 막을 수 있다.
+_STRAY_TABLES = r"""
+    SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relname LIKE 'kb\_%' AND c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND n.nspname <> 'public'
+    ORDER BY 1
+"""
 
 
 def grant_service(owner_dsn: str, service_dsn: str) -> str:
@@ -366,12 +382,17 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     리뷰가 세 판에 걸쳐 지나간 길이 이 목록이다 — 1판: 컬럼 권한, NOINHERIT 구성원(`SET ROLE` 뒤 주인),
     `pg_execute_server_program`. 2판: 원장의 스키마에 CREATE(심은 함수를 주인이 부른다)와 그 스키마의 주인(`DROP TABLE`).
     3판: 주인의 이름으로 만든 스키마(`"$user"`)의 미끼 표(이름으로 푼 확인이 미끼를 쟀다), 권한을 스스로 거둔 표의 주인.
+    4판: 역할을 식별자로 풀어(`to_regrole`) 대문자·`-` 든 이름에서 소유 검사가 꺼졌고, 무엇이든 가지면 거절하자
+    CREATE 없이 만드는 것(큰 객체·기본 권한·임시 표)으로 Service 의 DSN 이 다음 기동을 막을 수 있었다.
     그래서 Service 의 역할은
     - 묶음 말고 **어떤 역할의 구성원도 아니다** — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
-    - 이 DB 에서 **아무것도 가지지 않는다** — 주인은 권한을 스스로 거두어도 지우고 다시 줄 수 있다
-    - 이 DB 에 **아무것도 만들 수 없다** — DB 의 CREATE(스키마)도 어느 스키마의 CREATE 도. `PUBLIC` 에 준 것도 같다
+    - 이 DB 의 **표(임시 말고)와 스키마의 주인이 아니다** — 주인은 권한을 스스로 거두어도 지우고 다시 줄 수 있다.
+      역할은 이름 그대로 찾는다(`rolname =`)
+    - 이 DB 에 **CREATE 가 없다** — DB(스키마 만들기)에도 어느 스키마에도. `PUBLIC` 에 준 것도 같다.
+      러너 세션의 임시 스키마는 세지 않는다 — 그 세션에서는 TEMP 가 있는 누구나 CREATE 로 잰다
     - 원장 둘에 읽기·더하기 밖의 권한이 없다 — **어느 스키마든 같은 이름의 표를 다** 잰다(이름으로 풀지 않는다).
-      컬럼에도 줄 수 있는 둘(`UPDATE`·`REFERENCES`)은 컬럼까지
+      컬럼에도 줄 수 있는 둘(`UPDATE`·`REFERENCES`)은 컬럼까지. 임시 표는 빼고 — 그 역할의 세션이 `kb_events` 라는
+      임시 표를 열어 두면 제 표라 권한이 다 있어 다음 기동을 막았다(검사 실측)
     """
     others = [
         r[0]
@@ -390,8 +411,12 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
         for r in conn.execute(
             """
             SELECT pg_describe_object(d.classid, d.objid, d.objsubid) FROM pg_shdepend d
-            WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = to_regrole(%s) AND d.deptype = 'o'
-              AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+            WHERE d.refclassid = 'pg_authid'::regclass AND d.deptype = 'o'
+              AND d.refobjid = (SELECT oid FROM pg_roles WHERE rolname = %s)
+              AND d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND (d.classid = 'pg_namespace'::regclass
+                   OR (d.classid = 'pg_class'::regclass
+                       AND NOT EXISTS (SELECT FROM pg_class c WHERE c.oid = d.objid AND c.relpersistence = 't')))
             ORDER BY 1
             """,
             (user,),
@@ -399,7 +424,7 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     ]
     if owned:
         return (
-            f"이 {', '.join(owned)} 의 주인이다 — Service 의 역할은 아무것도 가지지 않는다. 주인은 권한을 스스로 거두어도 "
+            f"이 {', '.join(owned)} 의 주인이다 — Service 의 역할은 표도 스키마도 가지지 않는다. 주인은 권한을 스스로 거두어도 "
             "지우고 다시 줄 수 있다 — 주인을 마이그레이션의 역할로 옮긴다(ALTER … OWNER TO, D80)"
         )
     creatable = [
@@ -410,14 +435,15 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
             WHERE datname = current_database() AND has_database_privilege(%(user)s, oid, 'CREATE')
             UNION ALL
             (SELECT '스키마 ' || nspname FROM pg_namespace
-             WHERE has_schema_privilege(%(user)s, oid, 'CREATE') ORDER BY nspname)
+             WHERE oid <> pg_my_temp_schema() AND NOT pg_is_other_temp_schema(oid)
+               AND has_schema_privilege(%(user)s, oid, 'CREATE') ORDER BY nspname)
             """,
             {"user": user},
         ).fetchall()
     ]
     if creatable:
         return (
-            f"이 {', '.join(creatable)} 에 CREATE 를 가진다 — Service 의 역할은 이 DB 에 아무것도 만들지 않는다. "
+            f"이 {', '.join(creatable)} 에 CREATE 를 가진다 — Service 의 역할은 이 DB 에 스키마도 표도 함수도 만들지 않는다. "
             "만들 수 있으면 미끼 표나 심은 함수를 주인이 부르게 된다 (D80). PUBLIC 에 준 것이면 "
             "REVOKE CREATE ON SCHEMA … FROM PUBLIC · REVOKE CREATE ON DATABASE … FROM PUBLIC"
         )
@@ -427,7 +453,7 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
             """
             SELECT n.nspname || '.' || c.relname || ' ' || p
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN unnest(%(privs)s::text[]) AS p
-            WHERE c.relname = ANY(%(tables)s::text[]) AND c.relkind IN ('r', 'p')
+            WHERE c.relname = ANY(%(tables)s::text[]) AND c.relkind IN ('r', 'p') AND c.relpersistence <> 't'
               AND CASE WHEN p IN ('UPDATE', 'REFERENCES') THEN has_any_column_privilege(%(user)s, c.oid, p)
                        ELSE has_table_privilege(%(user)s, c.oid, p) END
             ORDER BY 1
