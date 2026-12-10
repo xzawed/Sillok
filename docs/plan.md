@@ -26,15 +26,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   (이 둘이 이긴다)
 서열만으로 판정하면 문서가 늘 때마다 서열을 다시 협상해야 한다.
 계약을 바꾸려면 이 파일과 ADR을 먼저 고치고 나서 하위 문서와 구현을 맞춘다.
 
-| 하위 문서 | 소유 |
-|---|---|
-| [conventions.md](conventions.md) | 문서 지도, 충돌 판정, 정본 표기, 자기 색인, 문서 게이트 |
-| [spec.md](spec.md) | 문제, 목표, 비목표, 세 층 |
-| [data-model.md](data-model.md) | 테이블, 인덱스, DDL, 컬럼 enum |
-| [service-and-mcp.md](service-and-mcp.md) | HTTP·MCP 입출력 계약 |
-| [skills/sillok-storage/SKILL.md](skills/sillok-storage/SKILL.md) | 저장 위치 분류 규칙 |
-| [operations.md](operations.md) | 백업·복구·재기동 절차 (D54) |
-| [open-questions.md](open-questions.md) | 아직 답이 없는 것 |
+하위 문서가 각자 정본으로 소유하는 사실은 [conventions.md 의 문서 지도](conventions.md#문서-지도)가 소유한다 — 여기에 사본을 두지 않는다.
 
 ---
 
