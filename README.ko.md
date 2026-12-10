@@ -1060,7 +1060,7 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | 문제 정의 · 스키마 · API와 MCP 계약 |
 | [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | 저장 위치 결정 트리 — 무엇이 문서가 되고 무엇이 이벤트가 되는가 |
 | [docs/operations.md](docs/operations.md) | 백업·복구·재기동. 백업 대상은 이벤트 원장뿐 |
-| [docs/open-questions.md](docs/open-questions.md) | 아직 답이 없는 것 |
+| [docs/open-questions.md](docs/open-questions.md) | 명세 공백 — 열린 질문, 그리고 닫힌 질문마다 그것을 닫은 결정 |
 | [AGENTS.md](AGENTS.md) | 한 변경이 나가는 절차와 무엇이 증거인가 |
 
 **여기서는 문서가 코드를 이깁니다.** 동작이 계약과 어긋나면 코드가 틀린 것입니다.
