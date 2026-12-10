@@ -1059,7 +1059,7 @@ The design documents are written in Korean.
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | Problem framing · schema · API and MCP contract |
 | [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | The storage decision tree — which writes become documents and which become events |
 | [docs/operations.md](docs/operations.md) | Backup, restore and restart. Events are the only backup target |
-| [docs/open-questions.md](docs/open-questions.md) | What has no answer yet |
+| [docs/open-questions.md](docs/open-questions.md) | Spec gaps — the open questions, and which decision closed each closed one |
 | [AGENTS.md](AGENTS.md) | How a change ships, and what counts as evidence |
 
 **Documents beat code here.** If behaviour and the contract disagree, the code is wrong.
