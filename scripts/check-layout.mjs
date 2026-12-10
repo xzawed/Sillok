@@ -363,15 +363,17 @@ const cellCount = (l) => {
 }
 // 컨테이너 — `{ kind: 'list', offset }` 이면 그만큼 들여 쓴 줄이, `{ kind: 'quote' }` 이면 `>` 로 시작한 줄이 그 안이다.
 // `{ kind: 'quote', offset }` 은 목록 항목 안의 인용(`- > 인용`)이다 — 항목 칸만큼 들여 쓴 뒤 `>` 로 시작한 줄이 그 안이다.
-const inQuoteOf = (c, l) => (c.offset ? (indentOf(l) >= c.offset ? stripCols(l, c.offset) : null) : l)
+// 몸 칸은 절대 칸으로 잰다 — `indentOf` 는 탭을 늘 네 칸으로 세어 `  ⇥>` 를 여섯 칸으로 본다 (재리뷰, 144zz)
+const inQuoteOf = (c, l) => (c.offset ? (colsOf(l) >= c.offset ? stripCols(l, c.offset) : null) : l)
 const fitsIn = (c, l) => {
   if (!c) return true
-  if (c.kind === 'list') return indentOf(l) >= c.offset
+  if (c.kind === 'list') return colsOf(l) >= c.offset   // 절대 칸 — `  ⇥` 는 네 칸이다 (재리뷰, 144zzd)
   const q = inQuoteOf(c, l)
   return q !== null && /^ {0,3}>/.test(q)
 }
 const bodyIn = (c, l) =>
-  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : inQuoteOf(c, l).replace(/^ {0,3}> ?/, '')
+  // 몸 칸 밖의 줄(HTML 블록 뒤 빈 줄 등)은 빈 몸이다 — null 에서 죽었다 (재리뷰, 144zy)
+  !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : (inQuoteOf(c, l) ?? '').replace(/^ {0,3}> ?/, '')
 // HTML 블록 시작. 문단 안이면 7 꼴은 시작이 아니다.
 const htmlStart = (l, inParagraph) => {
   const t = HTML_BLOCK.findIndex(([re]) => re.test(l))
@@ -390,7 +392,8 @@ const isBlockStart = (l) =>
 // 맞는 줄로만 이어진다 — 맞지 않는 줄이 오면 HTML 블록은 닫히고, 문단은 글 줄이면 게으르게 잇고 새 블록이면 끊긴다.
 // 그래서 목록 문단 뒤 0열의 태그 줄은 HTML 블록을 연다(129n). 두 겹 이상은 headingsOf 가 모르는 꼴로 센다(129p).
 // **들여 쓴 코드는 아는 자리에서만 연다.** 두 겹째 컨테이너(`> - 항목`·`- > 인용`·`> > 인용`)의 몸은 열린 문단으로 치고,
-// `- > 인용` 의 문단은 그 항목 안의 인용(`{ kind: 'quote', offset }`)에 둔다 — 뒤의 `>` 줄이 그 문단을 잇는다.
+// 항목 안의 인용(`- > …`, 항목 안에서 1–3 칸 들여 쓴 `>`)은 그 항목 칸을 아는 인용(`{ kind: 'quote', offset }`)이다 —
+// 첫 줄이 글이면 뒤의 `>` 줄이 그 문단을 잇고, 펜스면 펜스다. 인용 몸이 목록 항목이면 그 뒤에서 펜스를 열지 않는다.
 // 인용 안에서 목록을 본 뒤에는 인용 안 들여 쓴 줄을 코드로 읽지 않는다 — 틀려도 경보 쪽으로만 틀린다 (E 리뷰, 144 계열).
 function scanBlocks(lines, start = 0) {
   const n = lines.length
@@ -493,7 +496,7 @@ function scanBlocks(lines, start = 0) {
     let body = line
     const opened = []
     if (!lazy) {
-      while (items.length && indentOf(line) < items.at(-1)) items.pop()
+      while (items.length && colsOf(line) < items.at(-1)) items.pop()
       // 펜스는 가장 안쪽 항목의 몸에서 열린다. 이 줄이 새 항목을 열면(한 줄에 표지가 여럿이면 차례로) 표지 뒤가 몸이다.
       // 문단을 잇는 자리에서는 문단을 끊는 표지만 새 항목이다 — `2.` 같은 번호는 문단의 글이다.
       inner = items.at(-1) ?? 0
@@ -565,8 +568,8 @@ function scanBlocks(lines, start = 0) {
           pc = null
           continue
         }
-        // 인용 안의 펜스는 문단을 끊는다
-        const qf = fenceStep(null, body)
+        // 인용 안의 펜스는 문단을 끊는다 — 항목 첫 줄의 인용 안 목록(`list`) 뒤는 몸 칸을 모르니 열지 않는다
+        const qf = pc.list ? {} : fenceStep(null, body)
         if (qf.mark) {
           fence[i] = true
           f = { fence: qf.fence, c: pc }
@@ -655,16 +658,30 @@ function scanBlocks(lines, start = 0) {
       if (ih) openHtml(i, ih, c, body)
       else if (tableHead(i, body, c)) table = { c }   // 항목 첫 줄이 표 머리다 (129w)
       else if (startsParagraph(body)) startPara(i, c)
-      // `- > 인용` — 항목 안의 인용 문단이다. 컨테이너를 목록으로 두면 뒤의 `  >     글` 을 문단을 끊는 새 인용으로 읽어
-      // 그 몸을 코드로 숨겼다 — GitHub 은 인용 문단의 이음으로 그린다 (2026-12-10 교차검증 리뷰, 144m·144zr)
-      else if (/^ {0,3}>/.test(body)) startPara(i, { kind: 'quote', offset: inner }, true)
+      // `- > 인용` — 항목 안의 인용이다. 컨테이너를 목록으로 두면 뒤의 `  >     글` 을 문단을 끊는 새 인용으로 읽어
+      // 그 몸을 코드로 숨겼다 — GitHub 은 인용 문단의 이음으로 그린다 (2026-12-10 교차검증 리뷰, 144m·144zr).
+      // 첫 줄의 인용 몸도 가른다 — `- > ```` 는 펜스다. 그것을 문단으로 치면 닫는 줄이 펜스를 연다 (재리뷰, 144zw·144zx).
+      // 인용 몸이 목록 항목(`- > - 항목`)이면 그 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — 틀려도 경보 쪽이다
+      else if (/^ {0,3}>/.test(body)) {
+        const qc = { kind: 'quote', offset: inner }
+        const qb = body.replace(/^ {0,3}> ?/, '')
+        const qf = fenceStep(null, qb)
+        if (qf.mark) {
+          fence[i] = true
+          f = { fence: qf.fence, c: qc }
+        } else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
+          qList = true
+          startPara(i, { ...qc, list: true }, true)
+        } else startPara(i, qc, true)
+      }
       continue
     }
     if (indentOf(line) === 0) list = false
     listCtx[i] = list
     const q = /^ {0,3}> ?(.*)$/.exec(line)
     if (q) {
-      const c = { kind: 'quote' }
+      // 항목 안의 인용은 그 항목 칸을 안다 — 모르면 0열 `>` 줄(GitHub 에서는 새 인용)까지 펜스를 잇는다 (재리뷰, 144zza)
+      const c = inner ? { kind: 'quote', offset: inner } : { kind: 'quote' }
       const qf = fenceStep(null, q[1])
       if (qf.mark) {
         fence[i] = true
