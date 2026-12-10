@@ -165,7 +165,7 @@ docker compose restart api    # 코드는 그대로, 프로세스만
 그래서 `.sql`을 더하고 `up -d`만 하면 **api는 옛 목록을 들고 조용히 돈다** (D28이 예고한 자리).
 
 ```bash
-docker compose build api      # 프록시가 필요한 환경이면 아래처럼 빌드 인자를 붙인다
+docker compose build api
 docker compose up -d --wait
 ```
 
