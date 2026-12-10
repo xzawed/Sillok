@@ -293,7 +293,6 @@ def test_service_key_sets_match_the_tool_signatures(client):
     }
 
 
-
 # --- D76 파싱 실패만 VALIDATION 으로 접는다 -------------------------------------------------------
 
 
@@ -355,10 +354,22 @@ def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
     assert any(_parse_only(s) for s in cur.sql), "본 질의 앞에 파싱 문장이 돌아야 한다"
 
 
-def test_a_connection_failure_on_the_parse_step_is_not_validation(monkeypatch):
-    """파싱 문장에서도 내부 오류(`XX000`)가 아닌 것 — 끊긴 연결 같은 — 은 입력 오류가 아니다 (D76)."""
-    _fake_db(monkeypatch, _parse_only, psycopg.OperationalError("server closed the connection"))
-    with pytest.raises(psycopg.OperationalError):
+# DB-API 의 `psycopg.InternalError` 는 SQLSTATE 스물을 덮는다 — 밑줄 없는 그 클래스로 넓히면 시간 초과와
+# 데이터 손상까지 `VALIDATION` 이 된다 (2026-12-10 리뷰 실측). `XX000` 하나(`InternalError_`)만 접는다.
+@pytest.mark.parametrize(
+    "exc",
+    [
+        psycopg.OperationalError("server closed the connection"),
+        psycopg.errors.TransactionTimeout("transaction timeout"),
+        psycopg.errors.IdleInTransactionSessionTimeout("idle in transaction timeout"),
+        psycopg.errors.DataCorrupted("data corrupted"),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_other_errors_on_the_parse_step_are_not_validation(monkeypatch, exc):
+    """파싱 문장에서도 내부 오류(`XX000`)가 아닌 것 — 끊긴 연결·시간 초과·손상 — 은 입력 오류가 아니다 (D76)."""
+    _fake_db(monkeypatch, _parse_only, exc)
+    with pytest.raises(type(exc)):
         service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
 
 

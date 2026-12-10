@@ -323,6 +323,13 @@ CASES = (
         service.search_events, lambda dsn, c: (dsn, {"project": PROJECT, "top_k": 99}),
     ),
     Case(
+        # D76 — Postgres 가 해석하지 못하는 질의. 두 얼굴이 같은 고정 문구를 낸다
+        "search_events", "VALIDATION",
+        lambda c: {"project": PROJECT, "query": "-" * 33},
+        service.search_events, lambda dsn, c: (dsn, {"project": PROJECT, "query": "-" * 33}),
+        message="query could not be parsed",
+    ),
+    Case(
         "get_event", "VALIDATION",
         lambda c: {"project": PROJECT},
         service.get_event, lambda dsn, c: (dsn, None, PROJECT),
