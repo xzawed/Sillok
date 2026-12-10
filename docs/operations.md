@@ -29,7 +29,7 @@ module: null
 
 ## 이벤트 백업
 
-**셸은 POSIX 다.** 이 절부터 아래 블록들은 `bash` 이고, Windows 에서는 Git Bash 로 돌린다 —
+**셸은 POSIX 다.** 이 절부터 아래 셸 블록들은 `bash` 이고, Windows 에서는 Git Bash 로 돌린다 —
 PowerShell 에는 `test` 도, 그 뜻의 `<` 리다이렉션도 없다. Git Bash 의 `$HOME` 은 `C:\Users\<사용자>` 다.
 
 `5432`는 호스트에 게시되지 않는다 (D16). 그래서 컨테이너 안에서 뜬다.
@@ -148,6 +148,50 @@ curl -s "http://127.0.0.1:8080/v1/status?project=sillok"
 **증거 스크립트는 이 판정이 아니다.** `node scripts/evidence.mjs` 는 **PR 한 장의 증거**이고
 ([AGENTS.md](../AGENTS.md) 가 소유한다) 원장이 비어도 초록일 수 있다.
 그것을 돌리려면 Docker 말고 Node 와 uv 가 더 있어야 한다 (D18). 저장소를 고칠 때 쓴다.
+
+## 다른 저장소를 섬기는 스택
+
+두 번째 저장소를 섬기려면 **스택 전체**를 복제한다 — 자체 DB·나무·포트 (D66).
+같은 DSN 에 `api` 만 여럿 두지 않는다 — 색인이 지워지고 검색과 원문이 갈라진 실측은 D66 이 적는다.
+
+커밋된 Compose 파일은 고치지 않는다. 로컬 오버라이드로 다른 나무를 가리킨다.
+
+```yaml
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - /다른/저장소/절대경로:/workspace:ro
+```
+
+```bash
+docker compose -p other-repo \
+  -f /경로/sillok/docker-compose.yml \
+  -f other-repo.override.yml \
+  up -d --wait
+docker compose -p other-repo \
+  -f /경로/sillok/docker-compose.yml \
+  -f other-repo.override.yml \
+  exec api sillok ingest --project other-repo
+```
+
+**`!override` 가 무게를 진다.** Compose 는 두 번째 파일의 `ports` 를 바꿔치지 않고 **이어 붙인다** —
+없으면 커밋된 `127.0.0.1:8080` 이 살아남아 포트가 이미 잡혀 있다.
+`volumes` 는 마운트 경로로 합쳐지므로 그것 없이도 새 나무가 `/workspace` 를 대신한다.
+같은 명령에서 `up -d --wait` 대신 `config` 를 주면 합쳐진 결과를 먼저 본다.
+
+`-f` 를 하나라도 적으면 `compose.override.yml` 의 자동 로드도 꺼진다.
+그 파일은 이 절차의 일부가 아니라 머신별 예외다 —
+체인에 넣으면 `db` 를 포함한 스택 전체에 적용되고, 없는 경로를 적으면 Compose 가 기동을 거절한다.
+
+`-p` 가 그 스택에 자체 네트워크·볼륨·DB 를 준다. 둘을 갈라 두는 것은 라벨이 아니라 그 분리다.
+그 스택의 ingest run 이 끝나면 검색·파일·통계·MCP 입구가 그 나무에 대해 답하고, 첫 스택은 그대로 돈다.
+
+그 스택을 백업·복원하려면 위 `이벤트 백업` 절이 적은 대로 `COMPOSE_PROJECT_NAME` 과 `COMPOSE_FILE` 을
+먼저 내보낸다 — 그러면 이 파일의 `docker compose` 줄이 그 스택을 따른다.
+**따라오지 않는 값이 있다** — 복원 블록의 `PROJECT`, 판정 `curl` 의 포트와 `project` 는 그 스택의 것(`other-repo` · `8090`)으로 바꾼다.
+그대로 두면 다른 나무를 `sillok` 으로 색인하고, 판정은 첫 스택의 수를 읽는다.
 
 ## 재기동
 
