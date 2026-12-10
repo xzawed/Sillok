@@ -17,6 +17,15 @@ def test_defaults_match_the_adr():
     assert cfg.workspace == "."
     assert cfg.bearer_token == ""
     assert cfg.openai_api_key == ""
+    assert cfg.migration_database_url == ""
+
+
+def test_the_runner_dsn_falls_back_to_the_app_dsn():
+    """D80. 비면 역할 하나다 — 러너도 Service 도 `DATABASE_URL` 로 붙는다. 값이 있으면 러너만 그것으로 붙는다."""
+    one = config.load({"DATABASE_URL": "postgresql://a@h/d"})
+    assert one.migration_dsn == "postgresql://a@h/d"
+    two = config.load({"DATABASE_URL": "postgresql://a@h/d", "SILLOK_MIGRATION_DATABASE_URL": "postgresql://o@h/d"})
+    assert (two.database_url, two.migration_dsn) == ("postgresql://a@h/d", "postgresql://o@h/d")
 
 
 def test_the_key_is_read_as_given():
@@ -77,10 +86,10 @@ def _env_example() -> dict[str, str]:
     return out
 
 
-def test_env_example_holds_exactly_the_six_names():
-    """D16 이 이름 여섯을 못 박았다. `.env.example` 은 그 사본이다 (ADR 의 복제 표).
+def test_env_example_holds_exactly_the_seven_names():
+    """D16 이 이름 여섯을 못 박았고 D80 이 하나(`SILLOK_MIGRATION_DATABASE_URL`)를 더했다. `.env.example` 은 그 사본이다.
 
-    `POSTGRES_*` 셋은 compose 가 소유한다 — D16 의 여섯이 아니므로 여기서 뺀다.
+    `POSTGRES_*` 셋은 compose 가 소유한다 — D16 의 이름이 아니므로 여기서 뺀다.
     지금까지 이 대조를 하는 검사가 없었고, 실제로 그 파일의 한 대목이 낡아 있었다.
     """
     names = {k for k in _env_example() if not k.startswith("POSTGRES_")}
@@ -91,6 +100,7 @@ def test_env_example_holds_exactly_the_six_names():
         "SILLOK_WORKSPACE",
         "SILLOK_BEARER_TOKEN",
         "OPENAI_API_KEY",
+        "SILLOK_MIGRATION_DATABASE_URL",
     }
 
 
@@ -110,7 +120,7 @@ def _api_block() -> list[str]:
 
 
 @pytest.mark.skipif(not COMPOSE.exists(), reason="test 컨테이너에는 docker-compose.yml 이 없다 — 호스트에서 돈다")
-def test_api_takes_exactly_the_six_names_and_no_env_file():
+def test_api_takes_exactly_the_seven_names_and_no_env_file():
     """D16. 표 밖의 변수(`PGHOSTADDR`·`OPENAI_BASE_URL` …)를 api 에서 막는 것은 `environment:` 목록이다.
     `env_file` 을 붙이면 `.env` 의 모든 이름이 들어와도 검사는 초록이었다 (2026-09-27 리뷰)."""
     block = _api_block()
@@ -137,3 +147,29 @@ def test_env_example_defaults_match_config():
     # 비밀은 기본값이 없다 — 비어 있는 것이 계약이다 (D7·D2).
     assert env["SILLOK_BEARER_TOKEN"] == ""
     assert env["OPENAI_API_KEY"] == ""
+    # D80. 비어 있는 것이 기본이다 — 역할 하나로 돈다. compose 의 `api` 만 둘로 나눈다.
+    assert env["SILLOK_MIGRATION_DATABASE_URL"] == ""
+
+
+def _api_env() -> dict[str, str]:
+    block = _api_block()
+    start = block.index("    environment:")
+    out = {}
+    for line in block[start + 1 :]:
+        if line.strip().startswith("#") or not line.strip():
+            continue
+        if not line.startswith("      "):
+            break
+        name, _, value = line.strip().partition(":")
+        out[name] = value.strip()
+    return out
+
+
+@pytest.mark.skipif(not COMPOSE.exists(), reason="test 컨테이너에는 docker-compose.yml 이 없다 — 호스트에서 돈다")
+def test_the_api_serves_as_its_own_role_and_migrates_as_the_owner():
+    """D80. compose 의 `api` 는 요청을 `sillok_api` 로 처리하고 러너만 `POSTGRES_USER`(표의 주인)로 붙는다. 같은 DB 다."""
+    env = _api_env()
+    app, runner = env["DATABASE_URL"], env["SILLOK_MIGRATION_DATABASE_URL"]
+    assert app.startswith("postgresql://sillok_api:") and "POSTGRES_USER" not in app
+    assert runner.startswith("postgresql://${POSTGRES_USER:-sillok}:")
+    assert app.rpartition("@")[2] == runner.rpartition("@")[2] == "db:5432/${POSTGRES_DB:-sillok}"

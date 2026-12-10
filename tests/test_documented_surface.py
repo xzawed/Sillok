@@ -473,7 +473,7 @@ def test_every_environment_name_the_code_uses_is_documented_in_the_adr():
 
 
 def test_only_config_reads_the_environment_in_src():
-    """D16 표의 이름은 `config.load` 하나가 읽는다(tests/test_config.py 가 그 여섯을 잠근다). 다른 모듈이 환경을 읽으면
+    """D16 표의 이름은 `config.load` 하나가 읽는다(tests/test_config.py 가 그 이름들을 잠근다). 다른 모듈이 환경을 읽으면
     그 이름은 표를 비켜 간다 — `search.py` 에 `os.getenv` 를 넣어도 초록이던 길이다 (2026-12-09 리뷰 실측)."""
     uses = {
         path.name: python_env_uses(path.read_text(encoding="utf-8"))

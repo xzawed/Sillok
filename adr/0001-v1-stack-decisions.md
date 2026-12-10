@@ -32,6 +32,7 @@ module: null
 · D77 **2026-12-10 확정** (Q44 — 로컬 모드는 `Origin` 없는 교차 사이트 요청을 거절하고, 응답마다 교차 출처 읽기를 막는 헤더를 단다)
 · D78 **2026-12-10 확정** (Q45 — ingest 의 `workspace` 가 UNC·장치 경로이면 파일시스템에 닿기 전에 거절한다)
 · D79 **2026-12-10 확정** (Q46 — 호스트에서 `--host` 로 루프백 밖을 준 `serve` 는 토큰이 없으면 뜨지 않는다. D67 의 `막지도 경고하지도 않는다` 를 그 길에서만 개정)
+· D80 **2026-12-10 확정** (Q47 — `api` 의 요청은 원장을 고치지 못하는 역할로 붙고 러너만 표의 주인으로 붙는다. D16 의 이름에 `SILLOK_MIGRATION_DATABASE_URL` 을 더한다)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -84,8 +85,12 @@ module: null
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 `api`는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트 (D4). ~~Q20의 project→경로 매핑은 닫지 않는다~~ — **D37이 "매핑을 만들지 않는다"로 닫았다.** 이 값 하나가 뿌리이고 한 인스턴스는 한 workspace를 섬긴다 |
+| `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 러너(D17)의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값이 있으면 `DATABASE_URL` 은 Service 의 역할이다 (D80) |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 D7의 로컬 무인증. 값이 있으면 `Authorization: Bearer` 요구 — 헤더는 정확히 하나다. 둘 이상이면 하나가 맞아도 `UNAUTHORIZED` |
 | `OPENAI_API_KEY` | 빈 값 | 빈 값이면 D2대로 `embedding` NULL, `tsv`만. 레포에 넣지 않는다 |
+
+→ **2026-12-10** (D80): **DSN 이 둘일 수 있다** — `SILLOK_MIGRATION_DATABASE_URL` 은 러너만 쓴다. 둘 다 URL 하나이고
+`PG*` 로 쪼개지 않는다는 이 결정은 그대로다. 비면 DSN 하나다.
 
 **위 표 밖의 환경변수도 의존성을 통해 동작을 바꾼다** (2026-09-27 감사 F012). 예를 들어 libpq 는 `PG*`(`PGHOSTADDR` 는
 `DATABASE_URL` 의 host 를 이기고 `PGOPTIONS` 는 세션 설정을 바꾼다), OpenAI SDK 는 `OPENAI_BASE_URL`·`OPENAI_ORG_ID`,
@@ -107,6 +112,7 @@ Docker 클라이언트 설정(`~/.docker/config.json` 의 `proxies`)도 `environ
 
 Compose의 `db`는 앱 변수가 아니라 이미지 계약인 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`를 쓴다.
 `api`는 `DATABASE_URL`을 `@db:5432`로, `SILLOK_HOST`를 `0.0.0.0`으로 덮는다 — 그래야 호스트의 `127.0.0.1:8080`에 닿는다.
+→ **2026-12-10** (D80): `DATABASE_URL` 의 역할도 덮는다 — `sillok_api`. 러너의 DSN 은 `POSTGRES_USER` 로 채운다.
 
 **`5432`를 호스트에 게시하지 않는다.** 다만 이것은 Compose 위생이지 D19가 강제하는 것이 아니다 —
 D19가 금지하는 것은 CLI가 자기 SQL 계층을 갖는 것이고, 게시된 포트가 여는 것은 사람이 `psql`로 들어오는 길이다.
@@ -123,12 +129,17 @@ migrations/003_ingest_counters.sql  kb_ingest_runs.files_deleted (D30)
 migrations/004_event_tsv.sql        kb_events.tsv + GIN (D34)
 migrations/005_query_log_index.sql  kb_query_logs (project, created_at DESC) (D51)
 migrations/006_rules_version.sql    kb_documents.rules_version (D71)
+migrations/007_service_role.sql     sillok_service 권한 묶음 (D80)
 ```
 
 DDL 정본은 [data-model.md](../docs/data-model.md)다. 마이그레이션 파일은 그 SQL을 실행할 뿐 **두 번째 스키마 정의가 아니다.**
 확장을 먼저, 그다음 테이블·인덱스. 전부 멱등(`IF NOT EXISTS`)이어야 재기동이 안전하다.
 Postgres 이미지는 확장 파일이 들어 있는 것(`pgvector/pgvector:pg16` 등)을 쓴다 — 이미지가 있어도 DB마다 `CREATE EXTENSION`은 따로 필요하다.
 `sillok migrate`는 같은 러너를 돌리고 끝내는 명령이다. D8이 정한 CLI 두 개와 별개다.
+
+→ **2026-12-10** (D80): 러너는 `SILLOK_MIGRATION_DATABASE_URL`(비면 `DATABASE_URL`)로 돈다. 값이 있으면 적용 뒤
+`DATABASE_URL` 의 역할을 `sillok_service` 에 넣고 그 역할이 원장을 고칠 수 없는지 잰 뒤에야 bind 한다.
+역할의 이름과 암호가 DSN 에서 오므로 그 SQL 만은 러너가 만든다.
 
 ### D18 실행 환경
 
@@ -3174,6 +3185,8 @@ Q13·Q14·Q22·Q23·Q24·Q25·Q30 — 어느 것도 단계를 막지 않았고, 
 **정정은 그 자체가 이벤트다** — 원장이란 그런 것이다.
 [data-model.md](../docs/data-model.md) 의 `v1은 삭제보다 payload/summary 수정` 은 바뀐다: v1 은 둘 다 하지 않는다.
 
+→ **2026-12-10** (D80): compose 에서는 DB 가 집행한다 — `api` 의 역할은 `kb_events` 에 `SELECT`·`INSERT` 뿐이다.
+
 ### D60 `repo`
 
 D5 는 v1 에 **project** 를 여럿 준 것이지 repo 를 여럿 준 적이 없다.
@@ -3296,7 +3309,8 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 - Service 기본 `http://127.0.0.1:8080`
 - 검색 기본 `top_k` 8, 최대 12
 - CPython 3.12, uv, pytest (D18)
-- 환경변수 이름 6개 — `DATABASE_URL`, `SILLOK_HOST`, `SILLOK_PORT`, `SILLOK_WORKSPACE`, `SILLOK_BEARER_TOKEN`, `OPENAI_API_KEY` (D16)
+- 환경변수 이름 7개 — `DATABASE_URL`, `SILLOK_HOST`, `SILLOK_PORT`, `SILLOK_WORKSPACE`, `SILLOK_BEARER_TOKEN`, `OPENAI_API_KEY` (D16),
+  `SILLOK_MIGRATION_DATABASE_URL` (D80)
 - 마이그레이션은 `serve` 기동 시 bind 전에 적용, 멱등 (D17)
 - 색인 진입점은 `sillok ingest`. CLI는 자기 SQL을 갖지 않는다 (D19·D20)
 - ingest 확장자 필터 `.md`, 청크 소프트 상한 1200자·하드 상한 4000자, overlap 없음 (D30)
@@ -4263,6 +4277,61 @@ D67 이 막지도 경고하지도 않기로 한 근거는 컨테이너다 — `a
 - **루프백으로 풀리는 다른 이름(hosts 파일의 별칭)은 루프백으로 치지 않아 거절된다** — 토큰을 두거나 `127.0.0.1` 을 준다
 - **compose 의 게시를 `127.0.0.1` 밖으로 넓히는 것은 여전히 주석이 알린다** (`docker-compose.yml`, D67)
 
+## D80 — Q47 의 답: `api` 의 요청은 원장을 고치지 못하는 역할로 붙고, 러너만 표의 주인으로 붙는다 (2026-12-10 확정)
+
+[open-questions.md](../docs/open-questions.md) T절 Q47 을 닫는다. **단계를 막지 않는다** — 열 단계는 이미 구현됐다.
+
+| ID | 선택 | 결정 내용 | 닫은 질문 |
+|---|---|---|---|
+| D80 | A | 새 변수 `SILLOK_MIGRATION_DATABASE_URL` 이 러너(D17)의 DSN 이다. **비면 러너도 `DATABASE_URL` 로 돌고 D80 전과 같다**(역할 하나). 값이 있으면 러너만 그것으로 붙고 `DATABASE_URL` 은 Service 의 역할이다 — 마이그레이션 `007` 이 로그인하지 않는 권한 묶음 `sillok_service` 를 만들어 표마다 권한을 주고, 러너가 `DATABASE_URL` 의 역할을 로그인하는 구성원으로 넣고 그 DSN 의 암호를 건다. 묶음은 `kb_events`·`kb_query_logs` 에 `SELECT`·`INSERT` 뿐이다. 러너는 그 역할이 러너 자신이거나 superuser 면 **손대지 않고** 멈추고, 넣은 뒤 **그 역할로 붙어** `kb_events` 에 `UPDATE`·`DELETE`·`TRUNCATE` 가 하나라도 있으면 멈춘다 — `migrate`·`serve`·`mcp` 가 종료 코드 1 로 뜨지 않는다. Compose 의 `api` 는 요청을 `sillok_api` 로 처리하고 러너는 `POSTGRES_USER` 로 돈다. 기본 암호는 거절하지 않는다 | Q47 |
+
+### 왜
+
+Q47 의 사실 그대로였다 — compose 의 `api` 는 표의 주인이자 superuser 인 `POSTGRES_USER` 로 요청을 처리했다.
+2026-12-10 격리 스택에서 그 역할은 `kb_events` 를 `UPDATE`·`DELETE`·`TRUNCATE` 할 수 있었고, Q47 이 추론으로 남긴
+`COPY … FROM PROGRAM` 도 돌았다 — db 컨테이너 안에서 명령이 실행된다. D59 의 "원장은 고치지 않는다" 는 그 경로를 코드에 두지 않는 것으로만 지켜졌다.
+고친 뒤 같은 스택에서 `api` 의 연결은 서버 로그(`log_connections`)에 `user=sillok_api` 로 찍혔다. 같은 문장 일곱 —
+원장과 질의 원장의 수정·삭제·비우기, `COPY … FROM PROGRAM`, 표 만들기, 시퀀스 되돌리기 — 이 그 역할에서 전부 permission denied 였고
+읽기와 더하기는 지나갔다. 스모크(D53)는 그대로 통과했다.
+
+이 결정이 줄이는 것은 **요청을 처리하는 연결**의 권한이다 — 요청 경로의 결함이나 주입이 원장을 고치거나 서버에서 명령을 돌리지 못한다.
+D59 를 코드의 부재가 아니라 DB 가 집행한다.
+
+### D80 선택지
+
+| A | B | C | D | 버린 이유 |
+|---|---|---|---|---|
+| **DSN 둘 + 권한 묶음, 러너가 구성원을 넣는다** | 마이그레이션 전용 컨테이너(주인의 DSN 은 거기에만) | 앱이 주인의 DSN 에서 역할의 DSN 을 유도한다(정해진 이름·유도한 암호) | db 이미지의 초기화 스크립트가 역할을 만든다 | B 는 `api` 에서 주인의 DSN 을 빼는 유일한 길이지만 D13 의 둘과 D17 의 "bind 전, 세 번째 컨테이너 없음" 을 함께 개정하고, 호스트 실행(`sillok serve`)에는 같은 분리가 없다. C 는 `DATABASE_URL` 이 말하는 역할과 실제로 붙는 역할이 갈라진다. D 는 빈 볼륨에서만 돈다 — 이미 있는 원장에는 역할이 영영 생기지 않고 암호도 그날의 값에 묶인다 |
+
+### 구현에서 버린 것
+
+| 안 | 버린 이유 |
+|---|---|
+| 묶음 없이 `DATABASE_URL` 의 역할에 바로 준다 | 그 이름은 환경에서 온다 — SQL 파일이 이름을 알 수 없다. 묶음이 있으면 권한은 `007` 에, 이름만 러너에 있다 |
+| 묶음 만들기를 러너(파이썬)에 둔다 | 권한을 주는 `007` 이 역할 하나 모드에서도 묶음을 먼저 필요로 한다. 스키마 쪽 사실은 SQL 에 둔다 (D17) — 대신 스키마 계약 파서가 그 DO 블록 한 꼴을 배웠다 |
+| `CREATE ROLE` 을 예외로 감싼다(`EXCEPTION WHEN duplicate_object`) | 이미 있어도 CREATEROLE 이 없으면 권한 오류다 — `IF NOT EXISTS` 꼴은 이미 있으면 권한이 들지 않는다. `001` 의 확장과 같다 |
+| 암호를 평문으로 `ALTER ROLE … PASSWORD` | 문장이 서버 로그(`log_statement`·오류 문장)에 남으면 평문이다 — 이쪽에서 서버의 방식으로 해시해 보낸다(`PQencryptPasswordConn`) |
+| 권한이 생긴 길(주인·superuser·다른 묶음)을 하나씩 본다 | 길은 많다 — `pg_write_all_data`, 따로 준 권한, 표의 주인. 그 역할로 붙어 `has_table_privilege` 로 결과를 잰다 |
+| 확인에 실패하면 경고만 | 원장이 열린 채로 뜬다 — D79 처럼 열기 전에 멈춘다 |
+| `ALL TABLES IN SCHEMA` 로 준다 | 그때 있는 표에만 걸리고 무엇을 줬는지 글자로 읽히지 않는다. 표마다 적고, 표를 더하고 권한을 빠뜨리면 검사(`tests/test_schema_contract.py`)가 운다 |
+
+### D80 이 닫지 않는 것
+
+- **`api` 컨테이너의 환경에는 주인의 DSN 이 남는다** — 러너가 기동 때 쓴다. 프로세스를 빼앗은 쪽은 그 DSN 으로 주인이 된다.
+  빼는 길은 선택지 B 다
+- **오버라이드로 `5432` 를 열면 주인은 여전히 기본 암호의 superuser 다** — Q47 의 첫 길은 그대로다. 기본 암호를 거절하지 않는다:
+  앱은 게시가 켜졌는지 모르고(게시는 compose 의 일이다 — D67 과 같은 이유), 이미지는 `POSTGRES_PASSWORD` 를 빈 볼륨을 처음 만들 때만 건다
+  (이미지 문서의 동작이다 — 재지 않았다). 그 포트는 이 PC 의 디버깅 장치다 — `compose.override.example.yml` 의 주석이 알린다
+- **역할 하나(변수가 빈 실행)는 D80 전과 같다** — 호스트의 `uv run sillok serve` 가 주인의 DSN 하나로 돌면 원장을 고칠 수 있는
+  연결이 요청을 처리한다. 나누려면 변수를 둔다
+- **`sillok_api` 의 암호는 주인의 것과 같다** — 같은 컨테이너의 환경이라 나눠도 지킬 비밀이 늘지 않는다
+- **러너는 기동마다 그 역할의 암호를 DSN 의 것으로 다시 건다** — 환경이 진실이다. 손으로 바꾼 암호는 다음 기동에 덮인다
+- **권한을 빼는 변경은 `007` 을 고치는 것으로 되지 않는다** — `GRANT` 는 더하기만 한다. `REVOKE` 문장이 필요하고 그 결정은 ADR 에 먼저 적는다 —
+  러너의 멱등 천장(D17)과 같은 자리다. 살아 있는 권한이 선언과 갈라지면 DB 검사(`tests/test_schema_contract.py`)가 운다
+- **문서 인덱스(`kb_documents`·`kb_chunks`)와 run 행은 그 역할이 고칠 수 있다** — 재색인이 지우고 다시 만드는 것이고 Git 에서 언제든 다시 만든다 (D9)
+- **역할은 Postgres 클러스터의 것이다** — 같은 Postgres 에 스택 둘이 붙으면 `sillok_service` 를 같이 쓴다. D66 은 DB 까지 스택 전체를 복제하므로
+  커밋된 구성에서는 생기지 않는다
+
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
 - D2를 Voyage / Gemini / Qwen3 / xAI로 교체 → **스키마 변경 + 전체 재색인**이 따라온다
@@ -4273,7 +4342,7 @@ D67 이 막지도 경고하지도 않기로 한 근거는 컨테이너다 — `a
 
 ## 미기록
 
-D80 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
+D81 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
 
 > 아래 닫힘 이력은 사본이다. 정본: [docs/open-questions.md](../docs/open-questions.md) — 어느 Q 가 어느 D 로 닫혔는지는
 > 그 파일이 소유하고, 값이 다르면 정본이 이긴다 (감사 F040). 이 절은 그 이력의 일부만 옮긴다.
@@ -4296,4 +4365,4 @@ J절의 Q34는 2026-09-12 에 D66이, K절의 Q35·L절의 Q36·M절의 Q37·N�
 **2026-11-22에 D72가 D27의 라이선스만 Apache-2.0으로 개정했다.** 열린 질문을 열지 않았다.
 **2026-12-08에 P절의 Q40이 열렸고 같은 날 D73이 닫았다** — MCP 의 2026-07-28 세대와 SDK 기본 처리기가
 계약 밖에서 살아 있던 자리다(감사 F009·F010). 단계를 막지 않았다. 그날 열린 항목은 다시 하나도 없었다.
-**2026-12-10 에 T절의 Q44–Q47(보안 점검)이 열렸고 같은 날 D77–D79 가 Q44–Q46 을 닫았다 — 단계를 막지 않는다. Q47 은 아직 답이 없다.**
+**2026-12-10 에 T절의 Q44–Q47(보안 점검)이 열렸고 같은 날 D77–D80 이 넷 다 닫았다 — 단계를 막지 않았다. 그날 열린 항목은 다시 하나도 없었다.**

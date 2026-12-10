@@ -6,6 +6,10 @@ CLI 가 자기 SQL 계층을 갖는 것이다. 러너는 하나이고 진입점�
 
 DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrations/*.sql 을 읽어 실행한다.
 
+**역할이 둘일 수 있다 (D80).** `apply` 는 소유자의 DSN 으로 돈다 — `SILLOK_MIGRATION_DATABASE_URL`, 비면 `DATABASE_URL`.
+그 변수가 있으면 `grant_service` 가 `DATABASE_URL` 의 역할을 `007` 의 권한 묶음에 넣고, 그 역할로 붙어
+원장을 고칠 수 없는지 잰 뒤에야 기동이 이어진다. 역할 이름과 암호는 DSN 에서 오므로 이 SQL 만은 여기서 만든다.
+
 버전 추적 테이블은 두지 않는다. D17 이 멱등(IF NOT EXISTS)을 재기동 안전의
 수단으로 정했기 때문이다. 되돌릴 수 없는 변경이 필요해지면 그때 결정하고 ADR 에 기록한다.
 
@@ -25,6 +29,7 @@ from urllib.parse import unquote
 
 import psycopg
 import psycopg.conninfo
+from psycopg import sql
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +63,12 @@ _SECRET_KEYS = frozenset({"password", "sslpassword"})
 _URI_START = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://")
 # 드라이버 문구에서 지울 조각의 최소 길이. 더 짧은 조각을 문구 전체에서 지우면 낱말이 망가진다.
 _PIECE_MIN = 3
+
+
+# `007` 이 만드는 권한 묶음 (D80). 이름은 그 파일과 docs/data-model.md 의 것과 같아야 한다.
+SERVICE_ROLE = "sillok_service"
+# Service 의 역할이 원장에 가지면 안 되는 권한 (D59·D80). 러너는 역할을 넣은 뒤 그 역할로 붙어 이것을 잰다.
+LEDGER_WRITES = ("UPDATE", "DELETE", "TRUNCATE")
 
 
 class ConnectionFailed(RuntimeError):
@@ -155,6 +166,10 @@ def scrub_driver_text(text: str, dsn: str) -> str:
     return redact_dsn(text)
 
 
+class RoleRefused(RuntimeError):
+    """D80. `DATABASE_URL` 의 역할을 Service 의 역할로 쓰지 않는다. 메시지에는 암호가 없다."""
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -202,29 +217,96 @@ def discover(directory: Path | None = None) -> list[Migration]:
     return [found[v] for v in sorted(found)]
 
 
-def apply(dsn: str, directory: Path | None = None) -> list[Migration]:
-    """모든 마이그레이션을 순서대로 적용하고 적용한 목록을 돌려준다.
-
-    파일 하나가 트랜잭션 하나다. 중간에 실패하면 그 파일만 롤백되고 예외가 오른다.
-    """
-    migrations = discover(directory)
+def _connect(dsn: str, name: str) -> psycopg.Connection:
+    """붙는다. 실패는 `ConnectionFailed` 이고 문구에 암호가 없다. `name` 은 그 DSN 을 준 환경변수다."""
     try:
-        connection = psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS)
+        return psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS)
     except psycopg.ProgrammingError:
         # 형식이 틀린 DSN 의 구문 오류 문구는 DSN 조각(때로 URI 전체)을 따옴표로 되읊는다 — 싣지 않는다.
         # `from None` 으로 사슬도 끊는다 — 트레이스백을 찍는 로거가 원인을 다시 내보낸다 (2026-09-27 감사 F061).
         # DSN 도 싣지 않는다 — 형식이 틀린 입력이 바로 가리기가 libpq 와 갈라지는 자리다(닫히지 않은 따옴표,
         # `postgresql+psycopg://`, 리뷰 실측). 고정 문구가 전부다.
-        raise ConnectionFailed("DB 에 붙을 수 없다: DATABASE_URL 형식을 읽을 수 없다") from None
+        raise ConnectionFailed(f"DB 에 붙을 수 없다: {name} 형식을 읽을 수 없다") from None
     except psycopg.OperationalError as exc:
         raise ConnectionFailed(
             f"DB 에 붙을 수 없다 ({redact_dsn(dsn)}): {scrub_driver_text(str(exc).strip(), dsn)}"
         ) from None  # 원래 문구는 암호 조각을 되읊을 수 있다 — 사슬로도 남기지 않는다
 
-    with connection as conn:
+
+def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -> list[Migration]:
+    """모든 마이그레이션을 순서대로 적용하고 적용한 목록을 돌려준다.
+
+    파일 하나가 트랜잭션 하나다. 중간에 실패하면 그 파일만 롤백되고 예외가 오른다.
+    `dsn` 은 소유자의 것이다 (D80). `name` 은 그 DSN 을 준 환경변수로, 읽지 못하는 DSN 의 문구에만 쓴다.
+    """
+    migrations = discover(directory)
+    with _connect(dsn, name) as conn:
         for migration in migrations:
-            sql = migration.path.read_text(encoding="utf-8")
+            text = migration.path.read_text(encoding="utf-8")
             log.info("실행 %s", migration.name)
             with conn.transaction():
-                conn.execute(sql)
+                conn.execute(text)
     return migrations
+
+
+def grant_service(owner_dsn: str, service_dsn: str) -> str:
+    """D80. `service_dsn`(`DATABASE_URL`)의 역할을 로그인하는 `sillok_service` 구성원으로 만들고 그 이름을 돌려준다.
+
+    순서가 계약이다.
+    1. 그 역할이 러너의 역할과 같거나 superuser 면 **손대지 않고** 멈춘다 — 소유자의 암호를 바꾸거나
+       superuser 를 묶음에 넣어 봐야 아무것도 막지 못한다
+    2. 없으면 만들고 있으면 고친다 — 로그인과 DSN 의 암호. 암호는 서버에 맞춰 이 쪽에서 해시해 보낸다
+       (`PQencryptPasswordConn`) — 문장이 서버 로그에 남아도 평문이 없다
+    3. **그 역할로 붙어** `kb_events` 의 수정·삭제·비우기 권한을 잰다. 하나라도 있으면 멈춘다 — 표의 주인이거나,
+       `pg_write_all_data` 같은 다른 묶음에 들었거나, 누가 따로 준 권한이다. 방법이 아니라 결과를 잰다
+    """
+    try:
+        params = psycopg.conninfo.conninfo_to_dict(service_dsn)
+    except psycopg.ProgrammingError:
+        raise ConnectionFailed("DB 에 붙을 수 없다: DATABASE_URL 형식을 읽을 수 없다") from None
+    user = params.get("user")
+    if not user:
+        raise RoleRefused(
+            "DATABASE_URL 에 사용자가 없다 — SILLOK_MIGRATION_DATABASE_URL 을 두면 DATABASE_URL 이 Service 의 역할을 "
+            "이름으로 준다 (D80)"
+        )
+    password = params.get("password")
+    with _connect(owner_dsn, "SILLOK_MIGRATION_DATABASE_URL") as conn:
+        owner = conn.execute("SELECT current_user").fetchone()[0]
+        if user == owner:
+            raise RoleRefused(
+                f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션의 역할과 같다 — 원장을 고칠 수 있는 역할이다. "
+                "Service 의 역할을 따로 둔다 (D80)"
+            )
+        row = conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = %s", (user,)).fetchone()
+        if row is not None and row[0]:
+            raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} 이 superuser 다 — 손대지 않는다 (D80)")
+        statement = sql.SQL("{} ROLE {} LOGIN").format(
+            sql.SQL("ALTER" if row is not None else "CREATE"), sql.Identifier(user)
+        )
+        if password:
+            verifier = conn.pgconn.encrypt_password(password.encode(), user.encode()).decode()
+            statement += sql.SQL(" PASSWORD {}").format(sql.Literal(verifier))
+        try:
+            with conn.transaction():
+                conn.execute(statement)
+                conn.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(SERVICE_ROLE), sql.Identifier(user)))
+        except psycopg.Error as exc:
+            raise RoleRefused(
+                f"Service 의 역할 {user!r} 을 만들 수 없다: {scrub_driver_text(str(exc).strip(), service_dsn)} (D80)"
+            ) from None
+    log.info("Service 역할 %s", user)
+    with _connect(service_dsn, "DATABASE_URL") as conn:
+        held = [
+            row[0]
+            for row in conn.execute(
+                "SELECT p FROM unnest(%s::text[]) AS p WHERE has_table_privilege('kb_events', p)",
+                (list(LEDGER_WRITES),),
+            ).fetchall()
+        ]
+    if held:
+        raise RoleRefused(
+            f"DATABASE_URL 의 역할 {user!r} 이 kb_events 에 {', '.join(held)} 를 가진다 — 원장은 고치지 않는다 (D59·D80). "
+            "표의 주인이 아닌지, 다른 역할에 들지 않았는지 본다"
+        )
+    return user

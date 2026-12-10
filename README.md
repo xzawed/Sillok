@@ -840,6 +840,7 @@ model to fill in.
 | Name | Default | Role |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://sillok:sillok@127.0.0.1:5432/sillok` | The app's DSN, as one URL |
+| `SILLOK_MIGRATION_DATABASE_URL` | empty | The migration runner's DSN, the table owner. Empty means the runner uses `DATABASE_URL`. When set, `DATABASE_URL` is the service role (D80) |
 | `SILLOK_HOST` | `127.0.0.1` | Bind host. The Compose api overrides it with `0.0.0.0` |
 | `SILLOK_PORT` | `8080` | Bind port |
 | `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace |
@@ -872,6 +873,7 @@ which is why the last line indexes again.
 | Layer | Control |
 |---|---|
 | Network | Only `127.0.0.1:8080` is published. Postgres is reachable on the internal network only |
+| Database role | In Compose, `api` serves requests as `sillok_api`, which can only read and append to the event ledger. Only the migration runner connects as the table owner, and it refuses to start if the service role could change the ledger |
 | Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` is refused too, unless it is a top-level navigation such as a clicked link. Every response the app sends, in both modes, carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin` |
 | Exposed mode | With `SILLOK_BEARER_TOKEN` set, every HTTP request — `/mcp` included — needs the bearer header. Set it **before** publishing beyond `127.0.0.1`. Without it, `sillok serve --host` refuses an address beyond loopback |
 | Container | Non-root (uid 10001), read-only root filesystem, all capabilities dropped, no privilege escalation, workspace mounted read-only |

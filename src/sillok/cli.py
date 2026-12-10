@@ -153,6 +153,19 @@ def _ingest(args: argparse.Namespace) -> int:
     return 0 if run["status"] == "ok" else 1
 
 
+def _migrate(cfg: config.Config) -> list:
+    """D17 의 러너 하나를 세 진입점이 같이 쓴다. D80 — 소유자로 적용하고, 역할이 둘이면 Service 의 역할을 넣는다."""
+    if not cfg.migration_database_url:
+        return migrations.apply(cfg.database_url)
+    applied = migrations.apply(cfg.migration_database_url, name="SILLOK_MIGRATION_DATABASE_URL")
+    migrations.grant_service(cfg.migration_database_url, cfg.database_url)
+    return applied
+
+
+# 러너가 거절을 알리는 두 꼴. 둘 다 사람이 읽는 문구이고 암호가 없다.
+_MIGRATE_FAILED = (migrations.ConnectionFailed, migrations.RoleRefused)
+
+
 def main(argv: list[str] | None = None) -> int:
     _force_utf8_output()
     # stream 을 못 박는다. 기본값도 stderr 이지만, `mcp` 의 stdout 은 프로토콜 채널이라
@@ -163,8 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         cfg = config.load()
         try:
-            applied = migrations.apply(cfg.database_url)
-        except migrations.ConnectionFailed as exc:
+            applied = _migrate(cfg)
+        except _MIGRATE_FAILED as exc:
             # 스택 트레이스 대신 무엇을 어디로 시도했는지 보여준다.
             # 메시지는 러너가 이미 암호를 가려서 만든 것이다.
             print(str(exc), file=sys.stderr)
@@ -196,8 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         # D17: bind 전에 마이그레이션을 적용한다. 여기서 실패하면 뜨지 않는 것이 맞다 —
         # 스키마가 없는 채로 포트를 열면 첫 요청까지 결함이 숨는다.
         try:
-            applied = migrations.apply(cfg.database_url)
-        except migrations.ConnectionFailed as exc:
+            applied = _migrate(cfg)
+        except _MIGRATE_FAILED as exc:
             print(str(exc), file=sys.stderr)
             return 1
         print(f"마이그레이션 {len(applied)}건 실행", file=sys.stderr)
@@ -218,8 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         # D17 과 같은 이유로 먼저 적용한다 — 스키마 없이 도구를 여는 것은 같은 상태다.
         # **보고는 stderr 로만 간다.** stdout 은 JSON-RPC 채널이다 (D45).
         try:
-            applied = migrations.apply(cfg.database_url)
-        except migrations.ConnectionFailed as exc:
+            applied = _migrate(cfg)
+        except _MIGRATE_FAILED as exc:
             print(str(exc), file=sys.stderr)
             return 1
         print(f"마이그레이션 {len(applied)}건 실행", file=sys.stderr)

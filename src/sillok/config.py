@@ -23,6 +23,13 @@ class Config:
     workspace: str
     bearer_token: str
     openai_api_key: str
+    # D80. 비면 러너가 `DATABASE_URL` 로 돈다(역할 하나). 값이 있으면 러너만 이것으로 붙고 `DATABASE_URL` 은 Service 의 역할이다.
+    migration_database_url: str = ""
+
+    @property
+    def migration_dsn(self) -> str:
+        """러너(D17)가 붙는 DSN — 표의 주인이다 (D80)."""
+        return self.migration_database_url or self.database_url
 
     @property
     def auth_required(self) -> bool:
@@ -54,4 +61,5 @@ def load(env: dict[str, str] | None = None) -> Config:
         # 빈 문자열이 의미를 갖는 값들이다. or 로 기본값을 덮지 않는다.
         bearer_token=src.get("SILLOK_BEARER_TOKEN", ""),
         openai_api_key=src.get("OPENAI_API_KEY", ""),
+        migration_database_url=src.get("SILLOK_MIGRATION_DATABASE_URL", ""),
     )

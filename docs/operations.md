@@ -64,6 +64,7 @@ DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.
 docker compose up -d --wait                   # 마이그레이션이 bind 전에 적용된다 (D17)
 docker compose stop api                       # 붓는 동안 쓰는 쪽이 없어야 한다
 
+# `-U sillok` 은 db 의 주인이다 — `api` 의 역할(`sillok_api`)은 원장을 비우지도 고치지도 못한다 (D80).
 # 아래 넷은 **한 덩어리다.** `test` 를 따로 한 줄에 두면 그 종료 코드를 아무도 보지 않고
 # 다음 줄이 그냥 돈다 — 빈 덤프에도 TRUNCATE 가 돌아 원장이 사라진다 (아래 실측).
 test -s "$DUMP" \

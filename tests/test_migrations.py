@@ -44,6 +44,7 @@ def test_discover_orders_by_version():
         "004_event_tsv.sql",
         "005_query_log_index.sql",
         "006_rules_version.sql",
+        "007_service_role.sql",
     ]
 
 
@@ -279,6 +280,32 @@ def test_the_db_skip_reason_carries_no_password():
     assert dbcheck.SKIP_REASON == dbcheck.skip_reason(dbcheck.DSN)
 
 
+@pytest.mark.parametrize(("dsn", "needle"), MALFORMED)
+def test_a_malformed_migration_dsn_names_its_own_variable(dsn, needle):
+    """D80. 러너의 DSN 이 `SILLOK_MIGRATION_DATABASE_URL` 에서 왔으면 문구가 그 이름을 댄다 — 엉뚱한 변수를 고치게 하지 않는다."""
+    with pytest.raises(migrations.ConnectionFailed) as caught:
+        migrations.apply(dsn, name="SILLOK_MIGRATION_DATABASE_URL")
+    assert str(caught.value) == "DB 에 붙을 수 없다: SILLOK_MIGRATION_DATABASE_URL 형식을 읽을 수 없다"
+    assert needle not in str(caught.value)
+
+
+@pytest.mark.parametrize(("dsn", "needle"), MALFORMED)
+def test_a_malformed_service_dsn_stops_before_the_owner_is_touched(dsn, needle):
+    with pytest.raises(migrations.ConnectionFailed) as caught:
+        migrations.grant_service("postgresql://owner:OwNeR@127.0.0.1:1/db", dsn)
+    assert str(caught.value) == "DB 에 붙을 수 없다: DATABASE_URL 형식을 읽을 수 없다"
+    assert needle not in str(caught.value)
+
+
+@pytest.mark.parametrize("dsn", ["postgresql://127.0.0.1:1/db", "host=127.0.0.1 port=1 dbname=db password=SeCrEt"])
+def test_a_service_dsn_without_a_user_is_refused_before_connecting(dsn):
+    """사용자가 없으면 libpq 가 OS 사용자로 붙는다 — 어느 역할을 넣을지 모른다. 소유자에게 붙기 전에 멈춘다
+    (닿을 수 없는 소유자 DSN 인데 `ConnectionFailed` 가 아니라 이 거절이다)."""
+    with pytest.raises(migrations.RoleRefused, match="사용자가 없다") as caught:
+        migrations.grant_service("postgresql://owner:OwNeR@127.0.0.1:1/db", dsn)
+    assert "SeCrEt" not in str(caught.value) and "OwNeR" not in str(caught.value)
+
+
 def test_redact_keeps_what_is_useful():
     out = migrations.redact_dsn("postgresql://sillok:secret@127.0.0.1:5432/sillok")
     assert out == "postgresql://sillok:***@127.0.0.1:5432/sillok"
@@ -304,6 +331,7 @@ def test_redact_leaves_passwordless_dsn_alone():
 # 결함을 3건 냈다. 그래서 아래 파서 검사가 DB 검사보다 **먼저** 온다.
 
 _COMMENT_BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
+_DOLLAR_BODY = re.compile(r"\$\$(.*?)\$\$", re.DOTALL)
 _COMMENT_LINE = re.compile(r"--[^\n]*")
 
 # CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] <이름> ON <표> [USING <방법>]
@@ -329,10 +357,15 @@ def indexes_in_stripped_sql(sql: str) -> dict[str, str]:
 
     벗기는 단계를 분리해 두는 것은 그 단계가 실제로 일하는지 검사가 보기 위해서다.
     """
-    if "$$" in sql:
-        # 달러 인용 안의 CREATE INDEX 는 선언이 아니다. 이 파서는 SQL 을 모르므로
-        # 오탐한다. 조용히 틀리느니 여기서 멈춘다.
-        raise AssertionError("달러 인용은 v1 마이그레이션에 없다")
+    for body in _DOLLAR_BODY.findall(sql):
+        if re.search(r"\bINDEX\b", body, re.IGNORECASE):
+            # 달러 인용 안의 CREATE INDEX 는 선언이 아니다. 이 파서는 SQL 을 모르므로
+            # 오탐한다. 조용히 틀리느니 여기서 멈춘다.
+            raise AssertionError("달러 인용 안에 인덱스 문장이 있다 — 선언으로 읽지 않는다")
+    sql = _DOLLAR_BODY.sub(" ", sql)
+    if "$" in sql:
+        # 닫히지 않았거나 태그가 붙은 달러 인용이다. D80 의 역할 만들기(`007`) 말고는 v1 에 없다.
+        raise AssertionError("닫히지 않았거나 태그가 붙은 달러 인용이다")
     found: dict[str, str] = {}
     for m in _CREATE_INDEX.finditer(sql):
         name = m.group("name")
@@ -452,6 +485,15 @@ def test_dollar_quoting_is_rejected_not_guessed():
         declared_indexes("DO $$ BEGIN CREATE INDEX ghost ON t (c); END $$;")
 
 
+def test_a_dollar_body_without_an_index_is_not_a_declaration():
+    """D80 의 `007` 은 DO 블록으로 역할을 만든다. 인덱스 문장이 없는 본문은 지나가고, 닫히지 않은 인용은 멈춘다."""
+    assert declared_indexes(_migration_text("007_service_role.sql")) == {}
+    assert declared_indexes("DO $$ BEGIN NULL; END $$;\nCREATE INDEX x ON t (c);") == {"x": "btree"}
+    for broken in ("DO $$ BEGIN NULL; END;", "DO $x$ BEGIN NULL; END $x$;"):
+        with pytest.raises(AssertionError, match="달러 인용"):
+            declared_indexes(broken)
+
+
 def test_duplicate_index_name_is_rejected():
     with pytest.raises(AssertionError, match="두 번 선언"):
         declared_indexes("CREATE INDEX x ON t (a); CREATE INDEX x ON t (b);")
@@ -504,6 +546,7 @@ def test_apply_returns_what_it_applied(applied):
         "004_event_tsv.sql",
         "005_query_log_index.sql",
         "006_rules_version.sql",
+        "007_service_role.sql",
     ]
 
 

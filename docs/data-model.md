@@ -28,8 +28,8 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 이미지에 확장 파일이 들어 있어도(`pgvector/pgvector:pg16` 등) `CREATE EXTENSION`은 DB마다 따로 필요하다.
 적용 수단은 D17 — 버전 붙인 raw `.sql`을 `sillok serve` 기동 시 bind 전에 멱등 적용한다.
-`001`이 확장, `002`가 아래 스키마다. **마이그레이션 파일은 이 문서의 SQL을 실행할 뿐 두 번째 스키마 정의가 아니다.**
-그 문장은 검사가 지킨다 — `tests/test_schema_contract.py` 가 아래 SQL 의 확장·컬럼 정의·표 제약·인덱스를
+`001`이 확장, `002`가 아래 스키마, `007` 이 아래 권한이다. **마이그레이션 파일은 이 문서의 SQL을 실행할 뿐 두 번째 스키마 정의가 아니다.**
+그 문장은 검사가 지킨다 — `tests/test_schema_contract.py` 가 아래 SQL 의 확장·컬럼 정의·표 제약·인덱스·역할·권한을
 마이그레이션을 차례로 적용한 결과와 글자까지 대조하고(따옴표 밖의 공백만 접는다), `-- a | b` 꼴의 enum 주석을 코드의 집합과 대조한다.
 인덱스의 예외는 `USING hnsw` 하나다 — 정본에는 있고 마이그레이션에는 없어야 한다 (D33).
 CHECK 가 없으므로(D25) 집합의 주인은 코드다. 마이그레이션 뒤의 카탈로그는 같은 파일이 DB 에서 대조한다.
@@ -174,6 +174,36 @@ CREATE INDEX kb_query_logs_project_time ON kb_query_logs (project, created_at DE
 
 `kb_query_logs_project_time` 은 `005` 가 만든다 (D51). `kb_status` 가 부를 때마다
 `project` 로 좁혀 `hit_count = 0` 을 세는데 이 표에는 PK 말고 인덱스가 없었다.
+
+## 권한
+
+D80. `api` 의 요청을 처리하는 연결은 이 묶음의 구성원이다 — 표의 주인이 아니다.
+묶음은 로그인하지 않는다. `SILLOK_MIGRATION_DATABASE_URL` 이 있으면 러너가 `DATABASE_URL` 의 역할을 구성원으로 넣는다.
+
+```sql
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'sillok_service') THEN
+    CREATE ROLE sillok_service NOLOGIN;
+  END IF;
+END
+$$;
+
+GRANT SELECT, INSERT ON kb_events TO sillok_service;
+GRANT SELECT, INSERT ON kb_query_logs TO sillok_service;
+GRANT SELECT, INSERT, UPDATE ON kb_ingest_runs TO sillok_service;
+GRANT SELECT, INSERT, UPDATE, DELETE ON kb_documents TO sillok_service;
+GRANT SELECT, INSERT, UPDATE, DELETE ON kb_chunks TO sillok_service;
+GRANT USAGE ON SEQUENCE kb_events_id_seq TO sillok_service;
+GRANT USAGE ON SEQUENCE kb_query_logs_id_seq TO sillok_service;
+GRANT USAGE ON SEQUENCE kb_ingest_runs_id_seq TO sillok_service;
+GRANT USAGE ON SEQUENCE kb_documents_id_seq TO sillok_service;
+GRANT USAGE ON SEQUENCE kb_chunks_id_seq TO sillok_service;
+```
+
+**원장(`kb_events`)과 질의 원장(`kb_query_logs`)에는 읽기와 더하기뿐이다** — 수정도 삭제도 하지 않는다는 D59·D51 을 DB 가 집행한다.
+표를 더하면 권한도 여기와 마이그레이션에 더한다 — 검사가 표와 시리얼마다 권한이 있는지 본다.
+권한을 **빼는** 변경은 이 SQL 을 고치는 것으로 되지 않는다 — `GRANT` 는 더하기만 하므로 `REVOKE` 문장이 따로 필요하다 (D80).
 
 ## 검색
 
