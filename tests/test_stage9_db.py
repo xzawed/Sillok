@@ -146,7 +146,7 @@ def test_events_leave_null_hit_paths(ws, db):
 
 
 def test_zero_hit_events_still_log_a_row(ws, db):
-    """대조군. **0 건도 남는다** — v1 성공 조건이다 (D51).
+    """대조군. **0 건도 남는다** — `plan.md` §9 의 마지막 완료 조건이다 (D50).
 
     위 검사가 히트 있는 자리를 잠그므로, 0 건 자리를 여기서 따로 잠근다.
     둘이 함께 있어야 `hit_count` 가 `돌려준 행 수` 라는 정의가 양쪽에서 확인된다.
