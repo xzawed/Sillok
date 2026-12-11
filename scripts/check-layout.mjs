@@ -414,7 +414,7 @@ function scanBlocks(lines, start = 0) {
   // tail — 흉내 표 바로 뒤의 들여 쓴 코드 줄을 그 문단에 이은 것(literal 로 치지 않는다). 표가 아니었으면 GitHub 은
   // 그 줄을 게으른 이음 줄로 읽는다 — 들여 쓴 코드는 문단을 끊지 못한다(146l103·146l113·146l114). 위 판정(fence)은 그대로다.
   // 빈 줄은 링크 영역을 끊으니 그 뒤의 코드 줄을 이어도 링크는 건너지 못한다. approx 는 적지 않는다 — 그 줄까지 건너는 링크는
-  // 이미 approx 인 구분 줄을 건너고, 그 줄에서 여는 링크는 어느 쪽이든 맞다(표면 코드라 § 가 참조가 아니다)
+  // 이미 approx 인 구분 줄을 건너고, 그 줄에서 여는 링크는 어느 쪽이든 맞다(표였으면 그 줄은 코드라 § 가 참조가 아니다)
   const tail = new Array(n).fill(false)
   const tailJoin = (i, id) => {
     if (!id) return
