@@ -4818,6 +4818,307 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> > - > [참고' + NL + '> >   > - 가](plan.md) §1 을 본다.' + NL),
   },
   {
+    // 흉내 문단에 붙는 바깥 이음 줄도 문단을 끝낼 수 있으면 approx 다 — 흉내 문단은 setext 밑줄로 받지 않아(paraStart -1) 반드시
+    // 이은 줄로 쳤다 (2026-12-12 #120 Grok 7차 리뷰 MAJOR, GitHub 은 <li> 안 <h1>). 바깥 이음 줄 격자 1,052꼴·넷째 줄 격자 898꼴로 쟀다.
+    id: '146l83 인용 속 항목 문단의 글 칸 = 밑줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>   =' + NL + '>   가](plan.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l84 항목 속 인용 문단의 = 밑줄도 같다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > [참고 §1' + NL + '  > =' + NL + '  > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 인용 속 항목 뒤에서는 펜스를 열지 않는다(144zzq) — GitHub 은 항목 안 <pre> 다.
+    id: '146l85 인용 속 항목 뒤 열지 않는 펜스 너머로도 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>   ```' + NL + '>   가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 글 칸을 모르니 인용 몸의 네 칸 들여쓰기가 항목 안에서는 세 칸이다 — GitHub 은 <hr> 이다.
+    id: '146l86 네 칸 넘게 들여 쓴 *** 너머로도 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>     ***' + NL + '>   가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 문단을 끊지 못하는 HTML(`<a>`)도 게으른 자리에서는 블록을 연다 — GitHub 은 항목을 닫고 HTML 블록이다.
+    id: '146l87 글 칸 밖의 <a> 줄 너머로도 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '> <a>' + NL + '>   가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 얕은 `>` 의 `<a>` 도 블록을 연다 — GitHub 은 셋째 인용을 닫고 HTML 블록이다.
+    id: '146l88 세 겹 인용 문단 뒤 얕은 <a> 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > > [참고 §1' + NL + '> > <a>' + NL + '> > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l89 맨 줄의 <a> 너머로도 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '<a>' + NL + '가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 흉내 문단의 줄을 표 머리로 읽어 끊던 동안 main 이 잡던 링크를 놓쳤다 — 글 칸 밖의 구분 줄은 게으른 이음 줄이라 GitHub 은 한
+    // 링크다(표는 같은 컨테이너의 문단에서만 선다). 표 판정은 두고 링크 색인만 approx 로 잇는다.
+    id: '146l90 인용 속 항목 뒤 글 칸 밖의 표 구분 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - [가' + NL + '> |---|' + NL + '>   나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 표 머리가 된 인용 안 인용 첫 줄도 기억(gq)을 세운다 — 뒤의 `> > 글` 이 그 문단을 잇는다.
+    id: '146l91 인용 안 인용 뒤 얕은 표 구분 줄 너머의 > > 줄까지 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l92 이음 줄이 표 머리가 돼도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - [가' + NL + '>   다' + NL + '> |---|' + NL + '>   나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l93 게으른 줄이 표 머리가 돼도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - [가' + NL + '다' + NL + '> |---|' + NL + '>   나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l94 칸 없는 | 행 뒤도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - [가' + NL + '> |---|' + NL + '> |' + NL + '> 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 글 칸 안의 구분 줄이면 GitHub 은 항목 안 표다 — 흉내는 어느 쪽인지 모르니 그 행은 approx 다.
+    id: '146l95 흉내 표의 행으로 이은 링크로는 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>   |---|' + NL + '>   가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // GitHub 은 항목 속 인용 안의 표다.
+    id: '146l96 항목 속 인용의 표 구분 줄 너머로도 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > [참고 §1' + NL + '  > |---|' + NL + '  > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l97 이음 줄 뒤 표 구분 줄도 같다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>   다' + NL + '>   |---|' + NL + '>   가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 구분 줄이 글 칸 안이면 그 줄은 표 머리라 앞 줄과 끊긴다 — GitHub 은 <li> 안 글자 뒤 표 머리다. 머리 줄도 approx 다.
+    id: '146l98 흉내 문단의 이음 줄이 표 머리가 되면 그 줄로 맺은 링크로도 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>   가](plan.md) 를 본다.' + NL + '>   |---|' + NL),
+  },
+  {
+    // `>⇥` 를 한 칸으로 세어 글 칸이 GitHub(4) 과 달랐다(2) — 칸으로 가르는 판정은 approx 다 (2026-12-12 #120 Claude 7차 리뷰
+    // MINOR-3, GitHub 은 <ol start=2>).
+    id: '146l99 인용 표지 사이 탭이 든 항목 뒤 2. 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '>\t>\t- [참고 §1' + NL + '> >   2. 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 흉내 표가 끝난 줄을 새 문단으로 열던 동안 main 이 잡던 링크를 놓쳤다 (Claude 7차 리뷰 MINOR-2 — GitHub 은 한 링크).
+    id: '146l100 인용 안 인용 첫 줄의 흉내 표 뒤 맨 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l101 항목 속 인용 첫 줄의 흉내 표 뒤도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > [가' + NL + '  |---|' + NL + '  > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 그 줄은 위 판정대로 새 블록이지만 GitHub 은 항목 속 인용의 이음이다 (Claude 7차 리뷰 MINOR-2b — 146l43 의 한 겹 위).
+    id: '146l102 몸을 모르는 항목 속 인용의 들여 쓴 > 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > [가' + NL + '>   > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 그 줄은 위 판정대로 들여 쓴 코드지만, 표가 아니었으면 GitHub 은 게으른 이음 줄로 읽는다 — 들여 쓴 코드는 문단을 끊지 못한다.
+    id: '146l103 흉내 표 뒤 네 칸 들여 쓴 맨 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '    나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l104 인용 안 인용 이음 줄이 흉내 표 머리가 돼도 첫 줄부터 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> > 다' + NL + '> |---|' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // GitHub 은 한 링크다 — 탭 칸을 바로 세면 2. 는 항목 글 칸 안의 이음이다.
+    id: '146l105 인용 표지 사이 탭이 든 줄의 2. 도 끊지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - [가' + NL + '>\t>\t2. 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // GitHub 은 <li> 안 <h1> 이다.
+    id: '146l106 인용 표지 사이 탭이 든 === 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > - [참고 §1' + NL + '>\t>\t===' + NL + '> > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 표 구분 줄 뒤의 줄은 표의 행일 수 있다(wrap) — GitHub 은 행 둘이다 (Claude 7차 리뷰 MINOR-4 쌍둥이).
+    id: '146l107 인용 안 인용의 표 행 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > 가' + NL + '> > |---|' + NL + '> > [참고 §1' + NL + '> > 나](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 몸 칸(off)이 다른 줄은 다른 컨테이너다 — GitHub 은 인용 둘이다.
+    id: '146l108 컨테이너 칸이 다른 인용 안 인용 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > > [참고 §1' + NL + '> > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 글이 맨 문단이 아니면(startsParagraph) 이음은 approx 다 — GitHub 은 <h1> 과 <p> 다.
+    id: '146l109 항목 속 인용의 헤딩 뒤 이음 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > # [참고 §1' + NL + '  > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // wrap 의 얕은 이음은 approx 다 — GitHub 은 <div> 뒤 새 문단이다.
+    id: '146l110 몸을 모르는 블록 뒤 얕은 > 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > > - > <div>[참고 §1' + NL + '> > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 코드 몸 칸은 항목 몸 칸 + 4 다 — main 처럼 코드 속 링크 꼴을 끊긴 링크로 본다(GitHub 은 <pre> 다).
+    id: '146l111 닫힌 펜스 뒤 몸 칸 네 칸 넘게 들여 쓴 코드 속 링크 꼴을 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ```' + NL + '> >   ```' + NL + '> >       [가' + NL + '> >       나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // approx 줄을 건너는 코드 스팬은 § 를 숨기지 않는다 — GitHub 은 표 머리에 § 를 글자로 그린다 (Claude 7차 리뷰 NIT-7).
+    id: '146l112 인용 안 인용 표 머리의 맨 § 를 코드 스팬으로 숨기지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > 가 `나 §1' + NL + '> > |---|' + NL + '> > ` 다' + NL),
+  },
+  {
+    // 인용 안 들여 쓴 코드도 같다 — GitHub 은 한 링크다.
+    id: '146l113 인용 속 항목의 흉내 표 뒤 네 칸 들여 쓴 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - [가' + NL + '> |---|' + NL + '>     나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l114 흉내 표 뒤 들여 쓴 줄이 이어져도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '    다' + NL + '    나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 이음 표시(joinNext)는 그 줄에서만 쓴다 — 남으면 헤딩 뒤 문단과 그 문단을 끊는 항목 줄이 같은 번호로 이어진다
+    // (GitHub 은 <h1> · <p> · <ul>).
+    id: '146l115 흉내 표가 끝난 줄이 문단을 열지 않으면 뒤 문단들을 잇지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '# 제목' + NL + '[나' + NL + '- 다](nope.md) 는 글자다.' + NL),
+  },
+
+  {
+    // 인용의 글 칸은 알아 네 칸 들여 쓴 `# 가` 는 헤딩이 아니라 이음이다 — 항목 글(curItem)일 때만 머리 공백을 다 뗀다 (GitHub 은 한 링크).
+    id: '146l116 인용 안 인용 문단의 바깥 줄 머리 공백은 뜻이 있다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [참고 §1' + NL + '>     # 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 탭 칸을 모르는 판정도 닫힌 블록(closed) 뒤의 끊김은 그대로 둔다 — GitHub 은 <pre> 뒤 문단과 코드다.
+    id: '146l117 탭 든 항목의 닫힌 펜스 뒤 줄은 잇지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>\t>\t- ```' + NL + '> >   [가' + NL + '> >   ```' + NL + '> > 나](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 이은 줄(tail)도 approx 다 — 구분 줄이 글 칸 안이면 GitHub 은 항목 안 표 뒤 코드다.
+    id: '146l118 흉내 표 뒤 들여 쓴 줄로 맺은 링크로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - [참고 §1' + NL + '>   |---|' + NL + '    가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 146l102 의 이음은 approx 다 — 글 칸(셋)보다 덜 들여 쓴 `>` 는 항목을 닫고 새 인용을 연다(GitHub 은 인용 둘).
+    id: '146l119 번호 항목 속 인용의 들여 쓴 > 줄 너머로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> 1. > [참고 §1' + NL + '>   > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 표시(curItem)는 새 문단에서 지운다 — 인용 문단을 끊는 `>` 줄이다 (GitHub 은 <p> 뒤 인용).
+    id: '146l120 항목 글이 아닌 문단 뒤의 들여 쓴 > 줄은 잇지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '>' + NL + '> [나' + NL + '>   > 다](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 머리 공백 없는 `>` 는 항목을 닫는다 — GitHub 은 인용 둘이다.
+    id: '146l121 항목 속 인용 뒤 들여 쓰지 않은 > 줄은 잇지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - > [가' + NL + '> > 나](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 탭 칸을 모르는 판정(146l99)도 빈 줄은 끊는다.
+    id: '146l122 탭 든 항목 뒤 빈 인용 줄은 잇지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>\t>\t- [가' + NL + '> >' + NL + '> > 나](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 얕은 줄의 이음은 칸을 보지 않아 탭과 상관없다 — 탭 규칙은 같은 깊이에만 쓴다 (GitHub 은 한 링크).
+    id: '146l123 탭 든 항목의 얕은 게으른 줄로 맺은 링크로 밝힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>\t>\t- [참고 §1' + NL + '> 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 항목이 아니면 칸으로 가르는 판정이 없다 — 탭 규칙은 항목(g.list)에만 쓴다 (GitHub 은 한 링크).
+    id: '146l124 탭 든 인용 안 인용 문단은 그대로 잇는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>\t>\t[참고 §1' + NL + '>\t>\t가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 얕은 줄은 게으른 이음이라 칸을 보지 않는다 — 탭 규칙은 같은 깊이에만 쓴다 (GitHub 은 한 링크).
+    id: '146l125 탭 든 항목의 더 얕은 인용 줄은 그대로 잇는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>\t>\t>\t- [참고 §1' + NL + '> > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 닫힌 블록(closed) 뒤의 끊김은 탭 규칙에서 뺀다 — 이으면 그 뒤 문단의 이음까지 approx 가 된다 (GitHub 은 <pre> 뒤 한 링크).
+    id: '146l126 닫힌 블록 뒤 탭 든 줄이 연 문단은 그대로 잇는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > - ```' + NL + '> >   가' + NL + '> >   ```' + NL + '>\t>\t[참고 §1' + NL + '> > 나](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 146l103 의 인용 안 들여 쓴 코드 — GitHub 은 한 링크다.
+    id: '146l127 인용 안 인용 흉내 표 뒤 인용 안 들여 쓴 줄이 이어져도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '>     다' + NL + '>     나](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
