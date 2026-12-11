@@ -427,32 +427,41 @@ function scanBlocks(lines, start = 0) {
     paraStart = ghost ? -1 : i
   }
   // 인용 안 인용(`> > 글`)의 문단 — 위 판정은 몸을 모르는 컨테이너라 다음 줄의 같은 `> > 글` 을 새 인용으로 읽어 새 문단을
-  // 연다. 그 판정은 두고, 링크 색인이 쓰는 paraId 만 GitHub 처럼 이어 준다: 같은 컨테이너·같은 `>` 깊이의 그 문단 뒤에서
-  // 이 줄의 글이 문단을 끊지 않으면 같은 번호다(사이에 다른 줄이 끼면 색인이 영역을 이미 끊는다 — 146l12). 줄마다 새 번호이던
-  // 동안 여러 줄 링크를 놓쳤다
-  // (2026-12-11 #120 Claude 리뷰 MINOR-1 — main 이 잡던 꼴, 하네스 146l4 계열).
-  // 이어 붙인 줄 뒤의 이음 줄도 그 번호를 물려받는다(cur — 2차 리뷰 MINOR-A, 146l13 계열). 새 목록 항목의 첫 줄(fresh)은
-  // 앞 항목의 문단에 잇지 않는다 — GitHub 은 다른 <li> 다(2차 리뷰 MINOR-B, 146l17). 인용 안 인용 속 목록 항목(`> > - 글`)의
-  // 문단도 같이 잇는다 — 항목 글이 문단일 때만이다(헤딩·펜스·HTML·들여 쓴 코드면 그 블록은 컨테이너와 함께 끝나 다음 줄이 새
-  // 문단이다, 146l24·146l28·146l29). 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가 안이 코드다 — 그쪽은 f86c8af 대로 둔다.
-  // 항목 문단 뒤의 항목 줄은 번호가 무엇이든
-  // 새 항목이라 잇지 않는다 — 문단을 끊는 번호만 보던 동안 `2.` 뒤 `3.` 을 이어 맨 § 가 초록이었다(146l25). 맨 문단 뒤의
-  // `2.` 는 이음 줄이다(146l26) (2026-12-11 #120 Grok 리뷰, 146l20 계열).
+  // 연다. 그 판정은 두고, 링크 색인이 쓰는 paraId 만 GitHub 처럼 이어 준다 — 줄마다 새 번호이던 동안 main 이 잡던 여러 줄
+  // 링크를 놓쳤다(2026-12-11 #120 Claude·Grok 리뷰 네 차례, 146l4 계열). 기억(gq)은 같은 컨테이너·같은 `>` 깊이에서 그
+  // 문단이 바로 앞 줄일 때만 쓴다 — 묵은 기억이 이음을 막았다(146l31). 문단을 끊지 않는 글이 이음 줄이고, 이어 붙은 줄 뒤의
+  // 이음 줄도 그 번호를 물려받는다(cur, 146l13).
+  // 목록 항목 줄(`> > - 글`) — 새 항목의 첫 줄(fresh, 146l17)과 항목 문단 뒤의 항목 줄(번호가 무엇이든, 146l25)은 잇지 않는다.
+  // 맨 문단 뒤의 `2.` 는 이음 줄이다(146l26). 항목 글이 다시 인용·항목이면 그 안의 글을 보고, 네 칸 미만의 앞 공백·탭은
+  // 걷어 낸다(146l34–146l36). 그 글이 헤딩이면 다음 줄은 새 문단이다(146l24). 펜스·HTML·들여 쓴 코드면 항목 글 칸(들여 쓴
+  // 코드는 네 칸 더)까지 들여 쓴 줄만 그 블록 안이라 잇는다 — 코드 안의 링크 꼴도 보고(146l38–146l40), 덜 들여 쓴 줄은
+  // 블록이 끝난 뒤라 잇지 않는다(146l28·146l29·146l37). 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가므로 이음 줄처럼
+  // 잇는다(146l30).
   let gq = null
   const ghostQuote = (i, c, qb, fresh = false) => {
     const m = /^(?:>[ \t]?)+/.exec(qb)
     const key = `${c.offset ?? 0}:${m[0].split('>').length - 1}`
     const rest = qb.slice(m[0].length)
     const item = LIST_ITEM.exec(rest)
-    const g = fresh ? null : gq
-    const join = g && g.key === key && rest.trim() !== '' && !(g.list && item) &&
-      !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark
+    const g = fresh || !gq || paraId[i - 1] !== gq.pid ? null : gq
+    const join = g && g.key === key && rest.trim() !== '' && (g.lit
+      ? /^ */.exec(rest)[0].length >= g.lit
+      : !(g.list && item) && !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark)
     startPara(i, c, true)
     if (join) paraId[i] = cur = g.pid
     else {
-      const body = item ? rest.slice(item[0].length) : rest
-      const ok = item ? startsParagraph(body) && !fenceStep(null, body).mark && !htmlStart(body, false) : startsParagraph(rest)
-      gq = ok ? { key, pid: paraId[i], list: !!item } : null
+      let ok = startsParagraph(rest)
+      let lit = 0
+      if (item) {
+        const after = rest.slice(item[0].length)
+        const sp = /^ */.exec(after)[0].length
+        let body = after.replace(/^[ \t]+/, '')
+        for (let k; (k = /^ {0,3}>[ \t]?/.exec(body) || LIST_ITEM.exec(body)); ) body = body.slice(k[0].length).replace(/^[ \t]+/, '')
+        const block = fenceStep(null, body).mark || htmlStart(body, false)
+        ok = startsParagraph(body) && !block   // 네 칸 이상이면 lit 이 이음을 정한다
+        lit = sp >= 4 ? item[0].length + 4 : block ? item[0].length + sp : 0
+      }
+      gq = ok || lit ? { key, pid: paraId[i], list: !!item, lit } : null
     }
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
