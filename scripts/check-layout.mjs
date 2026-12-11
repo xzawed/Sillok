@@ -433,18 +433,27 @@ function scanBlocks(lines, start = 0) {
   // (2026-12-11 #120 Claude 리뷰 MINOR-1 — main 이 잡던 꼴, 하네스 146l4 계열).
   // 이어 붙인 줄 뒤의 이음 줄도 그 번호를 물려받는다(cur — 2차 리뷰 MINOR-A, 146l13 계열). 새 목록 항목의 첫 줄(fresh)은
   // 앞 항목의 문단에 잇지 않는다 — GitHub 은 다른 <li> 다(2차 리뷰 MINOR-B, 146l17). 인용 안 인용 속 목록 항목(`> > - 글`)의
-  // 문단도 같이 잇는다 — 다음 항목 줄은 문단을 끊으므로 잇지 않는다 (Grok 리뷰, 146l20 계열).
+  // 문단도 같이 잇는다 — 항목 글이 문단일 때만이다(헤딩·펜스·HTML·들여 쓴 코드면 그 블록은 컨테이너와 함께 끝나 다음 줄이 새
+  // 문단이다, 146l24·146l28·146l29). 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가 안이 코드다 — 그쪽은 f86c8af 대로 둔다.
+  // 항목 문단 뒤의 항목 줄은 번호가 무엇이든
+  // 새 항목이라 잇지 않는다 — 문단을 끊는 번호만 보던 동안 `2.` 뒤 `3.` 을 이어 맨 § 가 초록이었다(146l25). 맨 문단 뒤의
+  // `2.` 는 이음 줄이다(146l26) (2026-12-11 #120 Grok 리뷰, 146l20 계열).
   let gq = null
   const ghostQuote = (i, c, qb, fresh = false) => {
     const m = /^(?:>[ \t]?)+/.exec(qb)
     const key = `${c.offset ?? 0}:${m[0].split('>').length - 1}`
     const rest = qb.slice(m[0].length)
+    const item = LIST_ITEM.exec(rest)
     const g = fresh ? null : gq
-    const join = g && g.key === key && rest.trim() !== '' &&
+    const join = g && g.key === key && rest.trim() !== '' && !(g.list && item) &&
       !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark
     startPara(i, c, true)
     if (join) paraId[i] = cur = g.pid
-    else gq = startsParagraph(rest) || LIST_ITEM.test(rest) ? { key, pid: paraId[i] } : null
+    else {
+      const body = item ? rest.slice(item[0].length) : rest
+      const ok = item ? startsParagraph(body) && !fenceStep(null, body).mark && !htmlStart(body, false) : startsParagraph(rest)
+      gq = ok ? { key, pid: paraId[i], list: !!item } : null
+    }
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
   // 구분 줄은 머리 줄의 컨테이너 안에 있어야 한다 — 밖이면 게으른 이음 줄이다(129y). 문단의 마지막 줄도 표 머리가
@@ -820,7 +829,8 @@ function linkIndex(text) {
         // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
-        // 앞뒤 공백(`)` 앞 줄바꿈 하나도)은 GitHub 에서도 링크다 — 그래서 다듬은 대상으로 본다 (146t4·146t6)
+        // 앞뒤 공백(`)` 앞 줄바꿈 하나도)은 GitHub 에서도 링크다 — 그래서 다듬은 대상으로 본다 (146t6 이 지킨다. 146t4 는
+        // main 과 갈리는 자리의 증인이다 — 다듬지 않아도 링크로 기록돼 § 는 그 대상에서 찾는다)
         if (/\s/.test(m[1].trim())) continue
         if (!o.image) for (const e of stack) if (!e.image) e.alive = false
         i = LINK_DEST.lastIndex - 1

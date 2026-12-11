@@ -4439,6 +4439,54 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> > 1. [가' + NL + '> >    나](nope.md) 를 본다.' + NL),
   },
   {
+    // 항목 글이 헤딩이면 이을 문단이 없다 — GitHub 은 헤딩과 그 뒤 문단으로 갈라 맨 §1 이다 (2026-12-11 #120 Grok 리뷰,
+    // fad34e0 이 항목 줄을 기억하며 만든 결함 — main 도 이었다).
+    id: '146l24 인용 안 인용 속 항목의 헤딩 뒤 줄은 잇지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > - # [참고 §1' + NL + '> > 가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 글이 펜스면 그 펜스는 항목과 함께 끝나 다음 줄은 새 문단이다 — GitHub 은 `<pre>` 뒤 문단으로 그려 맨 §1 이다
+    // (2026-12-11 #120 Claude 3차 리뷰 MINOR-C).
+    id: '146l28 인용 안 인용 속 항목의 펜스 뒤 줄은 잇지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > - ```[참고' + NL + '> > 가](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    id: '146l29 인용 안 인용 속 항목의 HTML 뒤 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > - <div>[가' + NL + '> > 나](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 항목이 아닌 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가 다음 줄이 코드다 — 코드 안의 링크 꼴도 보므로 main·f86c8af
+    // 처럼 이어서 운다. 항목 글의 펜스(146l28)처럼 기억하지 않으면 이 꼴을 놓친다.
+    id: '146l30 인용 안 인용의 맨 펜스 줄에서 이어지는 링크 꼴은 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > ```[가' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
+    id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > 2. [참고 §1' + NL + '> > 3. 끝](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 맨 문단 뒤의 `2.` 는 문단을 끊지 못하는 이음 줄이다 — GitHub 은 한 링크로 그린다.
+    id: '146l26 인용 안 인용 문단 뒤의 2. 줄은 이음 줄이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> > 2. 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l27 글머리 항목 뒤의 번호 항목 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > - [가' + NL + '> > 2. 나](nope.md) 는 글자다.' + NL),
+  },
+  {
     // `)` 앞의 줄바꿈 하나는 GitHub 에서 링크다 — 대상의 앞뒤 공백은 공백 든 대상이 아니다. main 은 `)` 가 같은 줄에
     // 있어야 링크 글 안의 § 를 그 대상에서 찾아 맨 § 로 울었다 (2026-12-11 #120 Grok 리뷰를 GitHub 렌더로 잰 것).
     id: '146t4 다음 줄의 ) 로 닫는 링크 글 안의 § 는 그 대상의 절이다',
