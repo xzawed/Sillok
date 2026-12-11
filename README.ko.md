@@ -800,8 +800,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | — | `POST /v1/ingest` | `sillok ingest`의 HTTP 얼굴. MCP 도구가 아니다 |
 
 이름은 바뀌지 않습니다 ([docs/plan.md](docs/plan.md) §5).
-이름과 요청·응답의 필드 전부는
-[docs/service-and-mcp.md](docs/service-and-mcp.md)가 소유합니다.
+이름과 요청·응답의 필드 전부는 [docs/service-and-mcp.md](docs/service-and-mcp.md)가 소유합니다.
 그 밖의 경로는 정직하게 404입니다 — 스텁은 없습니다.
 
 ### 봉투와 에러 코드
