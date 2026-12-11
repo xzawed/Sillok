@@ -3942,6 +3942,24 @@ const META = [
       ),
   },
   {
+    // 결정 표의 D0 경보만 끄면 `| D0 |` 이 결정이 된다 — 연속 검사는 1 부터 세므로 같이 울지 않는다 (리뷰 실측).
+    id: 'M38 검사 25(결정 표 D0)를 끄면 D0 행이 통과한다',
+    disable: (s) => s.replace('if (n < 1) fail(', 'if (false) fail('),
+    inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
+  },
+  {
+    // 번호 뒤 경계만 끄면 `## D81a` 가 D81 을 만든다 — 사본을 D82 로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
+    id: 'M39 검사 25(제목 번호 뒤 경계)를 끄면 글자가 붙은 제목이 결정이 된다',
+    disable: (s) => s.replace('(?:[\\u2013\\u2014-]D(\\d+))?\\b/', '(?:[\\u2013\\u2014-]D(\\d+))?/'),
+    inject: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D81a — 초안' + NL + NL + '### D81a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D81 이후로', 'D82 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로').replace('D1–D80 까지 확정', 'D1–D81 까지 확정'))
+    },
+  },
+  {
     id: 'M19 검사 18(status 생애)을 끄면 증거 없는 superseded 가 통과한다',
     disable: (s) => s.replace("if (fm.status === 'superseded') {", 'if (false) {'),
     inject: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('status: current', 'status: superseded')),
@@ -4007,8 +4025,9 @@ const META = [
     inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
   },
 
-  // **34·35·36·42·08h 에는 메타가 없다.** 그 주입이 켜는 붉은불을 하나로 떼어 낼 수 없다 —
+  // **34·35·36·42·08h·08o2 에는 메타가 없다.** 그 주입이 켜는 붉은불을 하나로 떼어 낼 수 없다 —
   // 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다. 08h 는 결정 정의를 다 지우므로 검사 19·24 가 같이 운다.
+  // 08o2 는 `## D0` 이 첫 제목 번호가 되어 결정 표의 행이 모두 번호대 경보에 걸린다.
   // 08g·08j 의 경보는 주입을 달리한 M36·M37 이 떼어 낸다.
   // 그 트리에서는 "이 검사 때문에 운다" 를 분리할 수 없기 때문이다. `mentions` 로 그 검사가
   // 실제로 울었다는 것까지는 잠근다. 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다.
