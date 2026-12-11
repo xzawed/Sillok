@@ -1195,7 +1195,8 @@ INSERT INTO probe (v) VALUES (%s::vector)   -- v 는 "[0.5,0.25,0,...]" 문자�
 **이 필드가 낡히는 사본은 다섯이다.** 계약을 고칠 때 전부 함께 고친다:
 [service-and-mcp.md](../docs/service-and-mcp.md) 의 상태 응답 JSON 과 그 위의 산문 목록,
 [README.md](../README.md) 와 [README.ko.md](../README.ko.md) 의 빠른 시작 JSON 예시,
-그리고 다섯 키를 하나씩 단언하는 4단계 검사. 두 README 는 표시폭 규칙과 산문 블록 대칭까지 걸린다.
+그리고 다섯 키를 하나씩 단언하는 4단계 검사. 두 README 는 산문 블록 대칭까지 걸린다 —
+JSON 예시는 코드 펜스라 표시폭 규칙의 예외다([conventions.md](../docs/conventions.md#readme-어조와-개행)).
 
 ### 새 컬럼을 만들지 않는다
 
