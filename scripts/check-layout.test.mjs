@@ -311,6 +311,50 @@ const CASES = [
       ),
   },
   {
+    // 렌더 본문에만 있는 제목도 운다 — 주석을 지운 자리에 붙은 `-->## D81` 은 렌더로는 문단의 이음 줄인데 검사 19 의 본문에서는
+    // 줄 머리가 된다. 대조가 한쪽만 볼 때 없는 D81 이 결정이 되어 사본의 `D81 이후로` 가 낡은 채 초록이었다 (리뷰 실측).
+    id: '08n 날 글에서 제목이 아닌 줄은 결정을 만들지 않는다',
+    expect: 'fail',
+    mentions: ['"## D81" 은 날 글에서 제목이 아니다'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D81 — 가짜' + NL + NL + '### D81 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      )
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
+    // `| D0 |` 은 연속 검사(1 부터)에도 걸리지 않고 결정이 되어 `(D0)` 인용이 통과했다 (리뷰 실측).
+    id: '08o 결정 번호는 D1 부터다',
+    expect: 'fail',
+    mentions: ['결정 표의 D0 — 결정 번호는 D1 부터다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
+  },
+  {
+    // 제목도 같다 — `## D0` 이 첫 제목 번호가 되면 결정 표의 행이 모두 '제목 번호대' 로 잘못 운다. 그 전에 번호 자체를 운다.
+    id: '08o2 결정 제목의 번호도 D1 부터다',
+    expect: 'fail',
+    mentions: ['결정 제목 "## D0" — 결정 번호는 D1 부터다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D0 — 시험' + NL + NL + '### D0 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 번호 뒤 낱말 경계 — `## D81a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 81 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
+    id: '08p 번호에 글자가 붙은 제목은 결정이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D81'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D81a — 초안' + NL + NL + '### D81a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D81 이후로', 'D82 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로').replace('D1–D80 까지 확정', 'D1–D81 까지 확정'))
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
     id: '08j 거꾸로 된 묶음 제목은 운다',
     expect: 'fail',
     mentions: ['묶음 제목 "## D20–D16" 의 범위가 거꾸로다'],
@@ -3851,7 +3895,6 @@ const META = [
   },
   {
     // 결정 표의 번호대 경보만 끄면 `| D81 |` 이 결정이 되어 번호가 이어지고 사본의 `D81 이후로` 도 있는 결정이라 통과한다.
-    // 연속 검사에는 메타가 없다 — 결정 번호마다 인용이 있어(2026-12-11 실측) 정의를 빼면 인용 검사도 운다. 08g 의 `mentions` 가 잠근다.
     id: 'M33 검사 25(결정 표 번호대)를 끄면 제목 번호대의 표 행이 통과한다',
     disable: (s) => s.replace('if (n >= headLow) fail(', 'if (false) fail('),
     inject: (dir) =>
@@ -3860,10 +3903,42 @@ const META = [
   {
     // 날 글·렌더 대조만 끄면 펜스 속 `## D5–D3` 은 어느 검사도 울리지 않는다 — 렌더 본문은 비우고 검사 21 의 최댓값도 그대로다.
     id: 'M34 검사 25(렌더되지 않는 제목)를 끄면 펜스 속 결정 제목이 통과한다',
-    disable: (s) => s.replace('if (raw && !DECISION_HEADING.test(adrRendered[i] ?? \'\')) {', 'if (false) {'),
+    disable: (s) => s.replace('if (raw && shown?.[0] !== raw[0]) {', 'if (false) {'),
     inject: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
         t.replace('## 나중에 바꿔도 되는 것', F3 + 'text' + NL + '## D5–D3 예시' + NL + F3 + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 렌더 본문에만 있는 제목의 경보만 끄면 08n 의 주입이 통과한다 — 검사 19 는 그 절의 표를 보고, 검사 21 은 날 글이라 그 줄을 안 센다.
+    id: 'M35 검사 25(날 글에 없는 제목)를 끄면 주석 뒤에 붙은 결정 제목이 통과한다',
+    disable: (s) => s.replace('} else if (shown && !raw) {', '} else if (false) {'),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D81 — 가짜' + NL + NL + '### D81 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 번호를 하나 건너뛴 결정을 사본까지 맞춰 더하면 연속 경보만 운다 — 건너뛴 번호는 지우지 않으므로 인용 쪽은 그대로다 (리뷰 실측).
+    id: 'M36 검사 25(연속)를 끄면 건너뛴 결정 번호가 통과한다',
+    disable: (s) => s.replace('if (a > covered + 1) fail(', 'if (false) fail('),
+    inject: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace('## 나중에 바꿔도 되는 것', '## D82 — 시험 (2026-12-11 확정)' + NL + NL + '### D82 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것')
+          .replaceAll('D81 이후로', 'D83 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D83 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D83 이후로').replace('D1–D80 까지 확정', 'D1–D82 까지 확정'))
+    },
+  },
+  {
+    // 거꾸로 된 묶음 제목에 표를 붙이면 그 경보만 운다 — 검사 21 의 최댓값도, 검사 19 의 절 이름(앞 번호)도 겹치지 않는다 (리뷰 실측).
+    id: 'M37 검사 25(거꾸로 된 범위)를 끄면 거꾸로 된 묶음 제목이 통과한다',
+    disable: (s) => s.replace('else if (to < from) fail(', 'else if (false) fail('),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D64–D60 — 시험' + NL + NL + '### D64 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
       ),
   },
   {
@@ -3932,9 +4007,9 @@ const META = [
     inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
   },
 
-  // **34·35·36·42·08g·08h·08j 에는 메타가 없다.** 그 주입이 켜는 붉은불을 하나로 떼어 낼 수 없다 —
-  // 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다. 08g 는 결정 정의를 빼면 같은 검사의 인용 쪽이 같이 울고
-  // (결정 번호마다 인용이 있다, 2026-12-11 실측), 08h·08j 는 검사 19 가 같이 운다.
+  // **34·35·36·42·08h 에는 메타가 없다.** 그 주입이 켜는 붉은불을 하나로 떼어 낼 수 없다 —
+  // 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다. 08h 는 결정 정의를 다 지우므로 검사 19·24 가 같이 운다.
+  // 08g·08j 의 경보는 주입을 달리한 M36·M37 이 떼어 낸다.
   // 그 트리에서는 "이 검사 때문에 운다" 를 분리할 수 없기 때문이다. `mentions` 로 그 검사가
   // 실제로 울었다는 것까지는 잠근다. 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다.
   {

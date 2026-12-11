@@ -2172,7 +2172,7 @@ for (const u of unresolvedRefs) fail(u)
 //     결정 표의 첫 칸 `| Dnn |`. 그 표는 제목 없는 결정(D1–D15)만 든다 — 제목 번호대(첫 제목 번호부터)의 행은 실패다.
 //     선택지 표의 행은 결정이 아니다 — 거기나 결정 표에 `| D81 |` 을 더하면 없는 D81 의 인용이 통과했다.
 //     제목은 검사 19 의 렌더 본문에서 0 열만 읽는다(대시는 검사 21 과 같다) — 펜스·주석 속 `## D81` 이 결정을 만들어
-//     통과했다 (2026-12-11 리뷰 실측). 검사 21 은 날 글을 보므로 둘이 갈라지면 사본의 다음 번호가 여기서 운다.
+//     통과했다 (2026-12-11 리뷰 실측). 검사 21 은 날 글을 보므로 날 글과 렌더 본문의 결정 제목을 줄마다 맞춘다.
 //     결정은 구간으로 담는다 — 펼쳐 담던 동안 `## D16–D200000` 같은 오기에 게이트가 스택을 넘쳐 멈췄다 (같은 실측).
 //     번호가 1 부터 끊기지 않는지도 본다 (검사 7 과 같다).
 //     대상은 폐기 문구 검사와 같은 `textish` 이고 **날 글**을 본다 — 코드 스팬·펜스 안의 인용도 인용이다 (검사 7 과 같다).
@@ -2185,14 +2185,19 @@ if (!adrRendered) fail(`${adrPath} 가 없다 — 결정 번호를 대조할 수
 else {
   const heads = []
   let firstHead = -1
-  // 날 글의 0 열 결정 제목이 렌더 본문에서 사라졌으면(펜스·HTML 블록·주석 안) 그 자체를 운다 — 날 글을 보는 검사 21 은
-  // 그 줄을 결정으로 세므로 두 검사가 다른 ADR 을 본다. 다음 번호만 대조하면 최댓값을 움직이지 않는 `## D5–D3` 은 조용히 지나갔다
-  // (2026-12-11 Grok 재판정).
-  const DECISION_HEADING = /^## D(\d+)(?:[\u2013\u2014-]D(\d+))?/
+  // 날 글과 렌더 본문의 0 열 결정 제목을 줄마다 맞춘다 — 검사 21 은 날 글을 보므로 갈라지면 두 검사가 다른 ADR 을 본다.
+  // 날 글에만 있으면(펜스·HTML 블록·주석 안) 다음 번호만 대조해서는 최댓값을 움직이지 않는 `## D5–D3` 이 조용히 지나갔고
+  // (2026-12-11 Grok 재판정), 렌더 본문에만 있으면(주석을 지운 자리에 붙은 `-->## D81`, 렌더로는 문단의 이음 줄이다)
+  // 없는 D81 이 결정이 되어 사본의 `D81 이후로` 가 낡은 채 초록이었다 (2026-12-11 리뷰 실측).
+  // 번호 뒤에 낱말 경계를 둔다 — `## D81a` 는 결정 제목이 아니다(검사 19 와 같다, 같은 리뷰).
+  const DECISION_HEADING = /^## D(\d+)(?:[\u2013\u2014-]D(\d+))?\b/
   readFileSync(join(ROOT, adrPath), 'utf8').split('\n').forEach((line, i) => {
     const raw = DECISION_HEADING.exec(line.replace(/\r$/, ''))
-    if (raw && !DECISION_HEADING.test(adrRendered[i] ?? '')) {
+    const shown = DECISION_HEADING.exec(adrRendered[i] ?? '')
+    if (raw && shown?.[0] !== raw[0]) {
       fail(`${adrPath}:${i + 1} : "${raw[0]}" 이 렌더되지 않는다(펜스·HTML 블록·주석 안) — 결정 제목은 렌더돼야 한다.`)
+    } else if (shown && !raw) {
+      fail(`${adrPath}:${i + 1} : "${shown[0]}" 은 날 글에서 제목이 아니다(주석을 지운 자리에 붙은 줄) — 결정 제목은 줄 머리에 둔다.`)
     }
   })
   adrRendered.forEach((line, i) => {
@@ -2200,7 +2205,8 @@ else {
     if (!m) return
     if (firstHead < 0) firstHead = i
     const [from, to] = [Number(m[1]), Number(m[2] ?? m[1])]
-    if (to < from) fail(`${adrPath} : 묶음 제목 "${m[0]}" 의 범위가 거꾸로다.`)
+    if (from < 1) fail(`${adrPath} : 결정 제목 "${m[0]}" — 결정 번호는 D1 부터다.`)
+    else if (to < from) fail(`${adrPath} : 묶음 제목 "${m[0]}" 의 범위가 거꾸로다.`)
     else heads.push([from, to])
   })
   const headLow = heads.reduce((x, [a]) => Math.min(x, a), Infinity)
@@ -2210,7 +2216,9 @@ else {
     const m = /^\| *D(\d+) *\|/.exec(line)
     if (!m) continue
     const n = Number(m[1])
-    if (n >= headLow) fail(`${adrPath} : 결정 표의 D${n} 은 제목이 맡는 번호(D${headLow} 부터)다 — 결정 표는 제목 없는 결정만 든다.`)
+    // `| D0 |` 은 연속 검사(1 부터)에도 걸리지 않고 결정이 되어 `(D0)` 인용이 통과했다 (2026-12-11 리뷰 실측).
+    if (n < 1) fail(`${adrPath} : 결정 표의 D${n} — 결정 번호는 D1 부터다.`)
+    else if (n >= headLow) fail(`${adrPath} : 결정 표의 D${n} 은 제목이 맡는 번호(D${headLow} 부터)다 — 결정 표는 제목 없는 결정만 든다.`)
     else spans.push([n, n])
   }
   if (spans.length === 0) fail(`${adrPath} : 결정(D 번호)을 하나도 찾지 못했다.`)
