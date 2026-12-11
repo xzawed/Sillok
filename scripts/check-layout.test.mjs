@@ -3815,7 +3815,7 @@ const META = [
     inject: append('docs/spec.md', NL + '없는 D999 를 가리킨다.' + NL),
   },
   {
-    // 표 행 하나를 멀리 더하면 번호만 끊긴다 — 다음 번호는 제목에서 세므로 `D81 이후로` 는 그대로 예외다.
+    // 결정 표에 먼 번호의 행을 더하면 번호만 끊긴다 — 다음 번호는 제목에서 세므로 `D81 이후로` 는 그대로 예외다.
     id: 'M33 검사 25(연속)를 끄면 끊긴 결정 번호가 통과한다',
     disable: (s) =>
       s.replace('if (!decided.has(i)) fail(`${adrPath} : D${i} 이 빠져', 'if (false) fail(`${adrPath} : D${i} 이 빠져'),
