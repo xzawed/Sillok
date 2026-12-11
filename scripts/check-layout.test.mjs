@@ -4542,6 +4542,73 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> > -     코드 [가' + NL + '> >       나](nope.md) 를 본다.' + NL),
   },
   {
+    // 항목 글 칸까지 들여 쓴 줄은 그 항목 안이다 — 거기서 `2.` 는 문단을 끊지 못한다. 항목 줄이라 잇지 않던 동안 main 이
+    // 잡던 끊긴 링크를 놓쳤다 (2026-12-11 #120 Grok 리뷰 — GitHub 은 <li> 안 한 링크로 그린다).
+    id: '146l42 인용 안 인용 속 항목 안에 들여 쓴 2. 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - [가' + NL + '> >   2. 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l43 항목 안 인용의 들여 쓴 이음 줄도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - > [가' + NL + '> >   > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 탭은 다음 네 칸 경계까지다 — 공백만 세던 동안 탭으로 들여 쓴 HTML 블록 안 줄을 블록 밖으로 읽었다.
+    id: '146l44 탭으로 들여 쓴 줄도 항목의 HTML 블록 안이다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - <div>[가' + NL + '> > \t나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 표지 뒤 공백은 탭을 칸으로 센다 — `-⇥⇥` 는 다섯 칸이 넘어 항목 글이 들여 쓴 코드다. GitHub 은 <pre> 뒤 문단으로 그린다.
+    id: '146l45 표지 뒤 탭 둘이면 항목 글은 코드라 게으른 줄을 잇지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > -\t\t[가' + NL + '> > 나](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 들여 쓴 코드의 몸 칸은 표지 뒤 한 칸 + 네 칸이다 — 표지 뒤 공백이 더 많아도 그 칸부터 코드 안이다.
+    id: '146l46 표지 뒤 여섯 칸의 코드도 몸 칸까지 들여 쓴 줄을 잇는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > -      코드 [가' + NL + '> >       나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 안 펜스가 닫힌 뒤의 문단은 게으른 줄로 이어진다 — 닫힌 뒤에도 게으른 줄을 막던 동안 main 이 잡던 끊긴 링크를
+    // 놓쳤다 (2026-12-11 #120 Claude 5차 리뷰 MINOR-F — GitHub 은 <pre> 뒤 한 링크로 그린다).
+    id: '146l47 인용 안 인용 속 항목의 닫힌 펜스 뒤 문단의 게으른 줄까지 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ```' + NL + '> >   코드' + NL + '> >   ```' + NL + '> >   [가' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l48 첫 줄에서 닫히는 HTML 주석 뒤도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - <!-- 주석 -->' + NL + '> >   [가' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 닫힌 펜스 뒤 문단의 링크로 밝힌 § 는 그 파일의 절이다 — 막던 동안 맨 §1 로 울었다(헛경보).
+    id: '146l49 닫힌 펜스 뒤 문단의 링크로 밝힌 § 는 그 파일의 절이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > - ```' + NL + '> >   코드' + NL + '> >   ```' + NL + '> >   [참고' + NL + '> > 가](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    id: '146l50 뒤 줄에서 닫히는 HTML 주석도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - <!--' + NL + '> >   주석 -->' + NL + '> >   [가' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 글 칸이 네 칸인 항목(`10. `)의 닫는 펜스는 네 칸 들여 쓴 줄이다 — 글 칸을 떼고 본다.
+    id: '146l51 글 칸이 네 칸인 항목의 닫힌 펜스 뒤도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > 10. ```' + NL + '> >     코드' + NL + '> >     ```' + NL + '> >     [가' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',

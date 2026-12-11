@@ -431,12 +431,15 @@ function scanBlocks(lines, start = 0) {
   // 링크를 놓쳤다(2026-12-11 #120 Claude·Grok 리뷰 네 차례, 146l4 계열). 기억(gq)은 같은 컨테이너·같은 `>` 깊이에서 그
   // 문단이 바로 앞 줄일 때만 쓴다 — 묵은 기억이 이음을 막았다(146l31). 문단을 끊지 않는 글이 이음 줄이고, 이어 붙은 줄 뒤의
   // 이음 줄도 그 번호를 물려받는다(cur, 146l13).
-  // 목록 항목 줄(`> > - 글`) — 새 항목의 첫 줄(fresh, 146l17)과 항목 문단 뒤의 항목 줄(번호가 무엇이든, 146l25)은 잇지 않는다.
-  // 맨 문단 뒤의 `2.` 는 이음 줄이다(146l26). 항목 글이 다시 인용·항목이면 그 안의 글을 보고, 네 칸 미만의 앞 공백·탭은
-  // 걷어 낸다(146l34–146l36). 그 글이 헤딩이면 다음 줄은 새 문단이다(146l24). 펜스·HTML·들여 쓴 코드면 항목 글 칸(들여 쓴
-  // 코드는 네 칸 더)까지 들여 쓴 줄만 그 블록 안이라 잇는다 — 코드 안의 링크 꼴도 보고(146l38–146l40), 덜 들여 쓴 줄은
-  // 블록이 끝난 뒤라 잇지 않는다(146l28·146l29·146l37). 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가므로 이음 줄처럼
-  // 잇는다(146l30).
+  // 목록 항목 줄(`> > - 글`) — 새 항목의 첫 줄(fresh, 146l17)은 잇지 않는다. 기억한 항목의 글 칸(col — 칸은 `> > ` 뒤에서
+  // 센다: qb 는 바깥 접두를 이미 뗐으니 절대 칸을 모르고, 네 칸 접두면 탭 경계가 GitHub 과 같다, 146l36·146l44)
+  // 이상 들여 쓴 줄은 그 항목 안이라 main 처럼 잇는다(146l20·146l42–146l44) — 그 안의 하위 목록·헤딩·닫힌 펜스 뒤도 잇는
+  // 헛경보는 main 과 같다. 덜 들여 쓴 줄은 게으른 이음 줄일 때만 잇는다: 항목 줄은 번호가 무엇이든 새 항목이다(146l25,
+  // 맨 문단 뒤의 `2.` 는 이음 줄 — 146l26). 항목 글이 다시 인용·항목이면 그 안의 글을 본다(146l34·146l35). 그 글이 헤딩이면
+  // 기억하지 않고(146l24), 펜스·HTML·들여 쓴 코드면(글 칸은 코드 몸 칸) 그 블록이 열린 동안(lit) 게으른 줄을 받지 않는다
+  // — 그 줄은 블록이 끝난 뒤다(146l28·146l29·146l37·146l41). 블록 안 줄이 펜스를 닫거나 HTML 의 끝 표시를 담으면(첫 줄에서
+  // 닫히는 주석도) 그 뒤로는 게으른 줄을 받는다 — 닫힌 뒤에도 막던 동안 항목 안 뒤 문단의 링크를 놓쳤다(Claude 5차 리뷰
+  // MINOR-F, 146l47–146l50). 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가므로 이음 줄처럼 잇는다(146l30).
   let gq = null
   const ghostQuote = (i, c, qb, fresh = false) => {
     const m = /^(?:>[ \t]?)+/.exec(qb)
@@ -444,24 +447,28 @@ function scanBlocks(lines, start = 0) {
     const rest = qb.slice(m[0].length)
     const item = LIST_ITEM.exec(rest)
     const g = fresh || !gq || paraId[i - 1] !== gq.pid ? null : gq
-    const join = g && g.key === key && rest.trim() !== '' && (g.lit
-      ? /^ */.exec(rest)[0].length >= g.lit
-      : !(g.list && item) && !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark)
+    const join = g && g.key === key && rest.trim() !== '' && (g.col && colsOf(rest) >= g.col ||
+      !g.lit && !(g.list && item) && !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark)
     startPara(i, c, true)
-    if (join) paraId[i] = cur = g.pid
+    if (join) {
+      paraId[i] = cur = g.pid
+      if (g.fence) {
+        g.fence = fenceStep(g.fence, rest.trimStart()).fence
+        g.lit = g.fence !== null
+      } else if (g.end?.test(rest)) g.lit = false
+    } else if (!item) gq = startsParagraph(rest) ? { key, pid: paraId[i], list: false, col: 0, lit: false } : null
     else {
-      let ok = startsParagraph(rest)
-      let lit = 0
-      if (item) {
-        const after = rest.slice(item[0].length)
-        const sp = /^ */.exec(after)[0].length
-        let body = after.replace(/^[ \t]+/, '')
-        for (let k; (k = /^ {0,3}>[ \t]?/.exec(body) || LIST_ITEM.exec(body)); ) body = body.slice(k[0].length).replace(/^[ \t]+/, '')
-        const block = fenceStep(null, body).mark || htmlStart(body, false)
-        ok = startsParagraph(body) && !block   // 네 칸 이상이면 lit 이 이음을 정한다
-        lit = sp >= 4 ? item[0].length + 4 : block ? item[0].length + sp : 0
-      }
-      gq = ok || lit ? { key, pid: paraId[i], list: !!item, lit } : null
+      const mk = item[0].replace(/[ \t]$/, '').length   // 표지까지
+      const ws = colsOf(rest.slice(mk), mk)   // 표지 뒤 공백 칸 — 다섯 칸 이상이면 글은 들여 쓴 코드다
+      let body = rest.slice(mk).replace(/^[ \t]+/, '')
+      for (let k; (k = /^ {0,3}>[ \t]?/.exec(body) || LIST_ITEM.exec(body)); ) body = body.slice(k[0].length).replace(/^[ \t]+/, '')
+      const code = ws >= 5
+      const fs = code ? { mark: false } : fenceStep(null, body)
+      const h = code || fs.mark ? null : htmlStart(body, false)
+      const lit = code || fs.mark || (h !== null && !h.end?.test(body))
+      const col = code ? mk + 5 : mk + ws
+      const fence = fs.mark ? fs.fence : null
+      gq = lit || startsParagraph(body) ? { key, pid: paraId[i], list: true, col, lit, fence, end: h?.end ?? null } : null
     }
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
