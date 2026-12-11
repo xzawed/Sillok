@@ -3993,6 +3993,14 @@ const CASES = [
     mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/plan.md 의 헤딩 앵커에 없다'],
     mutate: append('docs/spec.md', NL + '`](` 다음 [a](plan.md#없는-절)' + NL),
   },
+  {
+    // 검사 24 는 파일 전체의 자리로 closesLink 를 부른다 — 줄 머리 자리는 `\r` 을 품은 원래 줄 길이로 센다.
+    // CI 는 LF 로 꺼내므로 `\r` 을 뺀 길이로 세는 실수가 거기서는 안 보인다. 링크 줄 앞에 그 줄의 `]` 칸보다 많은 CRLF 줄을
+    // 두면 어긋난 자리가 앞 줄로 넘어가 링크를 놓치고 맨 § 로 운다 — LF 트리에서도 그 실수를 잡는다 (2026-12-11 #118 Grok NIT).
+    id: '145m CRLF 줄 뒤에도 링크로 밝힌 § 를 그 파일의 절로 확인한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '줄\r\n'.repeat(12) + '[plan.md](plan.md) §1 을 본다.' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
