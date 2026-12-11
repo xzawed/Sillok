@@ -389,6 +389,15 @@ const isBlockStart = (l) =>
 // 항목 안의 인용(`- > …`, 항목 몸에서 0–3 칸 들여 쓴 `>`)은 그 항목 칸을 아는 인용(`{ kind: 'quote', offset }`)이다 —
 // 첫 줄이 글이면 뒤의 `>` 줄이 그 문단을 잇고, 펜스면 펜스다. 인용 몸이 목록 항목이면 그 뒤에서 펜스를 열지 않는다.
 // 인용 안에서 목록을 본 뒤에는 인용 안 들여 쓴 줄을 코드로 읽지 않는다 — 틀려도 경보 쪽으로만 틀린다 (E 리뷰, 144 계열).
+// 목록 항목 줄의 글이 맨 문단인가 — 표지 뒤 다섯 칸 미만이고, 다시 인용·항목·펜스·HTML 이 아니다. 몸을 모르는 컨테이너의
+// 항목(`> - 글`)에 붙는 이음 줄이 반드시 그 문단의 이음인지 가른다 (146l75 · 아니면 approx — 146l80)
+const plainItem = (l) => {
+  const m = LIST_ITEM.exec(l)
+  const mk = m[0].replace(/[ \t]$/, '').length
+  const body = l.slice(mk).replace(/^[ \t]+/, '')
+  return colsOf(l.slice(mk), mk) < 5 && startsParagraph(body) && !/^ {0,3}>/.test(body) && !LIST_ITEM.test(body) &&
+    !fenceStep(null, body).mark && !htmlStart(body, false)
+}
 function scanBlocks(lines, start = 0) {
   const n = lines.length
   const fence = new Array(n).fill(false)
@@ -400,8 +409,13 @@ function scanBlocks(lines, start = 0) {
   // 문단도 센다), literal 은 글자 그대로인 줄(펜스·들여 쓴 코드·HTML 블록)이다.
   const paraId = new Array(n).fill(0)
   const literal = new Array(n).fill(false)
+  // approx — 그 줄을 앞 줄의 문단에 이은 것이 흉내라 GitHub 과 다를 수 있다(아래 ghostQuote). 링크 색인이 그 줄을 건너는
+  // 링크로는 § 를 밝히지 않는다 — 끊긴 링크 쪽은 이은 채로 본다.
+  const approx = new Array(n).fill(false)
   let pid = 0   // 마지막으로 매긴 번호
   let cur = 0   // 지금 문단의 번호 — 이음 줄이 물려받는다. 이어 붙인 인용 안 인용 문단(ghostQuote)에서는 pid 와 다르다
+  let curGhost = false   // 지금 문단이 몸을 모르는 컨테이너의 문단인가 — 그 문단에 바깥 이음 줄이 붙는 것도 흉내다
+  let curSure = true   // 그 흉내 문단이 반드시 열린 맨 문단인가 — 아니면 바깥 이음 줄은 approx 다
   let f = null
   let h = null
   let ic = null   // 들여 쓴 코드 — `{ offset }`(항목 몸의 칸, 맨 위는 0) 또는 `{ quote: true, c }`(그 인용 컨테이너)
@@ -419,9 +433,11 @@ function scanBlocks(lines, start = 0) {
     if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
   }
   // `ghost` — 몸을 모르는 두 겹째 컨테이너의 줄. 열린 문단으로 쳐 뒤의 들여 쓴 줄을 이음으로 읽는다. setext 밑줄은 받지 않는다.
-  const startPara = (i, c, ghost = false) => {
+  const startPara = (i, c, ghost = false, plain = false) => {
     if (!ghost) para[i] = true   // 문단 글 표시는 아는 문단만 — headingsOf 의 모르는 꼴 판정(129s)이 그것을 본다
     paraId[i] = cur = ++pid
+    curGhost = ghost
+    curSure = !ghost || plain
     inPara = true
     pc = c
     paraStart = ghost ? -1 : i
@@ -431,45 +447,83 @@ function scanBlocks(lines, start = 0) {
   // 링크를 놓쳤다(2026-12-11 #120 Claude·Grok 리뷰 네 차례, 146l4 계열). 기억(gq)은 같은 컨테이너·같은 `>` 깊이에서 그
   // 문단이 바로 앞 줄일 때만 쓴다 — 묵은 기억이 이음을 막았다(146l31). 문단을 끊지 않는 글이 이음 줄이고, 이어 붙은 줄 뒤의
   // 이음 줄도 그 번호를 물려받는다(cur, 146l13).
-  // 목록 항목 줄(`> > - 글`) — 새 항목의 첫 줄(fresh, 146l17)은 잇지 않는다. 기억한 항목의 글 칸(col — 칸은 `> > ` 뒤에서
-  // 센다: qb 는 바깥 접두를 이미 뗐으니 절대 칸을 모르고, 네 칸 접두면 탭 경계가 GitHub 과 같다, 146l36·146l44)
-  // 이상 들여 쓴 줄은 그 항목 안이라 main 처럼 잇는다(146l20·146l42–146l44) — 그 안의 하위 목록·헤딩·닫힌 펜스 뒤도 잇는
-  // 헛경보는 main 과 같다. 덜 들여 쓴 줄은 게으른 이음 줄일 때만 잇는다: 항목 줄은 번호가 무엇이든 새 항목이다(146l25,
-  // 맨 문단 뒤의 `2.` 는 이음 줄 — 146l26). 항목 글이 다시 인용·항목이면 그 안의 글을 본다(146l34·146l35). 그 글이 헤딩이면
-  // 기억하지 않고(146l24), 펜스·HTML·들여 쓴 코드면(글 칸은 코드 몸 칸) 그 블록이 열린 동안(lit) 게으른 줄을 받지 않는다
-  // — 그 줄은 블록이 끝난 뒤다(146l28·146l29·146l37·146l41). 블록 안 줄이 펜스를 닫거나 HTML 의 끝 표시를 담으면(첫 줄에서
-  // 닫히는 주석도) 그 뒤로는 게으른 줄을 받는다 — 닫힌 뒤에도 막던 동안 항목 안 뒤 문단의 링크를 놓쳤다(Claude 5차 리뷰
-  // MINOR-F, 146l47–146l50). 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가므로 이음 줄처럼 잇는다(146l30).
+  // 줄마다 셋 중 하나로 가른다 — join(GitHub 이 반드시 잇는다)·break(반드시 끊는다)·approx(흉내가 모른다). 모르는 줄은
+  // 잇고 approx 로 적는다: 끊긴 링크 쪽(검사 4·5·23)은 더 이은 쪽이 헛경보라 안전하고, § 쪽(검사 24)은 더 이은 링크로 § 를
+  // 밝히면 거짓 초록이라 approx 줄을 건너는 링크로는 밝히지 않는다(맨 § — main 과 같다). 한 영역을 두 검사가 반대 방향으로
+  // 읽어, 흉내를 조각마다 고치던 동안 한쪽을 메우면 다른 쪽이 샜다(2026-12-12 #120 GitHub 오라클 3,106꼴, 146l59 계열).
+  // 기억(gq)의 state — para(열린 맨 문단), lit(항목 안 열린 펜스·HTML·들여 쓴 코드), closed(그 블록이 방금 닫혔다),
+  // wrap(몸을 모른다 — 항목 글이 다시 인용·항목이거나 표 구분 줄이 끼었다). 글 칸(col)·몸 칸(base)은 `> > ` 뒤에서 센다 — qb 는 바깥 접두를 이미
+  // 뗐으니 절대 칸을 모르고, 네 칸 접두면 탭 경계가 GitHub 과 같다(146l36·146l44).
+  // · para — 글 칸 이상 들여 쓴 줄은 그 칸을 뗀 글이 문단을 끊지 않으면 잇는다(146l20·146l42–146l44). 하위 목록·헤딩·인용은
+  //   끊는다 — 다 잇던 동안 링크 글 안의 § 가 거짓 초록이었다(Claude 6차 리뷰 MINOR-G, 146l52–146l55). 덜 들여 쓴 줄은 게으른
+  //   이음 줄일 때만 잇는다: 항목 줄은 번호가 무엇이든 새 항목이다(146l25·146l27, 맨 문단 뒤의 `2.` 는 이음 줄 — 146l26).
+  //   더 얕은 `>` 의 줄도 게으른 이음이다(146l68) — 맞은 컨테이너가 문단이 아니라 항목 줄은 끊는다(146l81). 머리 공백 뒤의
+  //   `>` 는 열린 더 깊은 인용의 표지일 수 있어 approx 다(146l74). setext 밑줄(146l66·146l79)은 끊고, 표 구분 줄은 approx 로
+  //   잇고 wrap 이 된다(146l67).
+  // · lit — 글 칸 이상 줄은 블록 안이라 approx 로 잇는다(코드 안의 링크 꼴을 main 처럼 본다, 146l38–146l40·146l58). 덜 들여
+  //   쓴 줄은 블록이 끝난 뒤다(146l28·146l29·146l37·146l41). 펜스의 닫는 줄(글 칸을 뗀 글로 본다 — 146l51)·HTML 의 끝 표시
+  //   (첫 줄에서 닫히는 주석도 — 146l48)에서 closed 가 된다.
+  // · closed — 다음 줄은 잇지 않는다. 항목의 몸 칸 이상이면 그 항목 안의 새 블록을 연다(146l47·146l49·146l50·146l56·146l57 —
+  //   새 블록이 인용이면 wrap, 146l69 · 들여 쓴 코드면 lit, 146l65).
+  // · wrap — 글 칸 이상 줄과 게으른 이음 줄을 approx 로 잇는다(146l34·146l35·146l43·146l61·146l62).
+  // 새 항목의 첫 줄(fresh, 146l17)·더 깊은 `>`(146l7)·빈 줄은 끊는다. 맨 줄의 펜스는 GitHub 이 인용 안에서 이어 가므로 이음
+  // 줄처럼 잇는다(146l30).
   let gq = null
+  const blockish = (x) => interruptsParagraph(x) || !!htmlStart(x, true) || fenceStep(null, x).mark
+  // 항목 안 블록 하나를 연다 — x 는 항목의 몸 칸을 뗀 줄, code 면 들여 쓴 코드(글 칸 col 은 코드 몸 칸)다.
+  const openIn = (i, at, x, base, col, code) => {
+    let body = x.replace(/^[ \t]+/, '')
+    let wrap = false
+    if (!code) for (let k; (k = /^ {0,3}>[ \t]?/.exec(body) || LIST_ITEM.exec(body)); wrap = true) body = body.slice(k[0].length).replace(/^[ \t]+/, '')
+    const fs = code || wrap ? { mark: false } : fenceStep(null, body)
+    const h = code || wrap || fs.mark ? null : htmlStart(body, false)
+    const state = wrap ? (body.trim() ? 'wrap' : null)
+      : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : startsParagraph(body) ? 'para' : null
+    return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null }
+  }
   const ghostQuote = (i, c, qb, fresh = false) => {
     const m = /^(?:>[ \t]?)+/.exec(qb)
-    const key = `${c.offset ?? 0}:${m[0].split('>').length - 1}`
+    const at = { off: c.offset ?? 0, depth: m[0].split('>').length - 1 }
     const rest = qb.slice(m[0].length)
     const item = LIST_ITEM.exec(rest)
-    const g = fresh || !gq || paraId[i - 1] !== gq.pid ? null : gq
-    const join = g && g.key === key && rest.trim() !== '' && (g.col && colsOf(rest) >= g.col ||
-      !g.lit && !(g.list && item) && !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark)
+    const g = fresh || !gq || paraId[i - 1] !== gq.pid || gq.off !== at.off || at.depth > gq.depth ? null : gq
+    const inner = g?.list && at.depth === g.depth && colsOf(rest) >= g.col ? stripCols(rest, g.col) : null
+    let v = 'break'
+    if (g && rest.trim() !== '') {
+      if (at.depth < g.depth) {
+        // 머리 공백 뒤의 `>` 는 그 얕은 깊이의 표지가 아니라 열린 더 깊은 인용의 표지일 수 있다 — 모른다
+        if (/^ {1,3}>/.test(rest)) v = 'approx'
+        else if ((g.state === 'para' || g.state === 'wrap') && !item && !blockish(rest)) v = g.state === 'para' ? 'join' : 'approx'
+      } else if (g.state === 'para') {
+        const tx = inner ?? rest
+        // 표 구분 줄은 앞 줄을 표 머리로 만들 수 있다 — 칸 수를 견주지 않으니 모른다. 그 뒤는 표 행일 수 있어 몸을 모른다
+        if (tx.includes('|') && TABLE_DELIM.test(tx)) {
+          v = 'approx'
+          g.state = 'wrap'
+        // 같은 컨테이너의 `-`·`=` 줄은 setext 밑줄이라 문단이 헤딩이 된다 — 항목의 게으른 줄(글 칸 밖)은 밑줄이 아니다
+        } else if (inner !== null ? !blockish(inner) && !UNDERLINE.test(inner) : !(g.list && item) && !blockish(rest) && !(!g.list && UNDERLINE.test(rest))) v = 'join'
+      } else if (g.state === 'lit') {
+        if (inner !== null) v = 'approx'
+      } else if (g.state === 'wrap') {
+        if (inner !== null || !item && !blockish(rest)) v = 'approx'
+      }
+    }
     startPara(i, c, true)
-    if (join) {
+    if (v !== 'break') {
       paraId[i] = cur = g.pid
-      if (g.fence) {
-        g.fence = fenceStep(g.fence, rest.trimStart()).fence
-        g.lit = g.fence !== null
-      } else if (g.end?.test(rest)) g.lit = false
-    } else if (!item) gq = startsParagraph(rest) ? { key, pid: paraId[i], list: false, col: 0, lit: false } : null
-    else {
+      approx[i] = v === 'approx'
+      if (g.state === 'lit' && (g.fence ? fenceStep(g.fence, inner).mark : g.end?.test(rest))) g.state = 'closed'
+    } else if (item) {
       const mk = item[0].replace(/[ \t]$/, '').length   // 표지까지
       const ws = colsOf(rest.slice(mk), mk)   // 표지 뒤 공백 칸 — 다섯 칸 이상이면 글은 들여 쓴 코드다
-      let body = rest.slice(mk).replace(/^[ \t]+/, '')
-      for (let k; (k = /^ {0,3}>[ \t]?/.exec(body) || LIST_ITEM.exec(body)); ) body = body.slice(k[0].length).replace(/^[ \t]+/, '')
       const code = ws >= 5
-      const fs = code ? { mark: false } : fenceStep(null, body)
-      const h = code || fs.mark ? null : htmlStart(body, false)
-      const lit = code || fs.mark || (h !== null && !h.end?.test(body))
-      const col = code ? mk + 5 : mk + ws
-      const fence = fs.mark ? fs.fence : null
-      gq = lit || startsParagraph(body) ? { key, pid: paraId[i], list: true, col, lit, fence, end: h?.end ?? null } : null
-    }
+      gq = openIn(i, at, rest.slice(mk), code ? mk + 1 : mk + ws, code ? mk + 5 : mk + ws, code)
+    } else if (g?.list && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= g.base) {
+      const x = stripCols(rest, g.base)   // 항목 안이지만 이어지지 않는 줄 — 그 항목 안의 새 블록이다
+      const code = colsOf(x) >= 4
+      gq = openIn(i, at, x, g.base, code ? g.base + 4 : g.base, code)
+    } else gq = startsParagraph(rest) ? { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'para' } : null
+    curSure = gq?.pid === cur && gq.state === 'para'
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
   // 구분 줄은 머리 줄의 컨테이너 안에 있어야 한다 — 밖이면 게으른 이음 줄이다(129y). 문단의 마지막 줄도 표 머리가
@@ -653,6 +707,9 @@ function scanBlocks(lines, start = 0) {
       if (!interruptsParagraph(body)) {
         para[i] = true
         paraId[i] = cur
+        // 흉내 문단에 붙는 바깥 이음 줄 — 맞은 컨테이너가 그 문단이 아니라 항목 줄은 번호가 무엇이든 새 목록일 수 있다(146l59·
+        // 146l60). 흉내 문단이 반드시 열린 맨 문단이 아니면(curSure) 무엇이든 approx 다(146l80)
+        approx[i] = !curSure || curGhost && LIST_ITEM.test(body.replace(/^[ \t]+/, ''))
         continue
       }
     } else if (inPara && !relStart) {
@@ -664,6 +721,7 @@ function scanBlocks(lines, start = 0) {
       }
       para[i] = true   // 게으른 이음 줄
       paraId[i] = cur
+      approx[i] = !curSure || curGhost && LIST_ITEM.test(line.replace(/^[ \t]+/, ''))   // 위와 같다 (146l72)
       continue
     }
     inPara = false
@@ -730,7 +788,7 @@ function scanBlocks(lines, start = 0) {
           qList = true
           startPara(i, { ...qc, list: true }, true)
         } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''), true)
-        else startPara(i, qc, true)
+        else startPara(i, qc, true, startsParagraph(qb))
       }
       continue
     }
@@ -767,7 +825,7 @@ function scanBlocks(lines, start = 0) {
       else if (startsParagraph(qb)) startPara(i, c)
       // `> - 항목`·`> > 인용` (144a·144l). 인용 안 목록은 항목의 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — `- > - 항목` 과
       // 같다. 열면 항목 안 펜스(GitHub 은 다음 줄에서 닫는다)를 뒤 산문까지 잇는다 (4차 리뷰, 144zzq)
-      else if (LIST_ITEM.test(qb)) startPara(i, { ...c, list: true }, true)
+      else if (LIST_ITEM.test(qb)) startPara(i, { ...c, list: true }, true, plainItem(qb))
       else if (qb.startsWith('>')) ghostQuote(i, c, qb)
       continue
     }
@@ -783,7 +841,7 @@ function scanBlocks(lines, start = 0) {
     } else if (startsParagraph(lb)) startPara(i, lc)
   }
   for (let i = 0; i < n; i++) if (fence[i] || html[i]) literal[i] = true
-  return { fence, html, para, setext, listCtx, paraId, literal, unclosed: f !== null }
+  return { fence, html, para, setext, listCtx, paraId, literal, approx, unclosed: f !== null }
 }
 // 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
 const fencedLines = (lines) => scanBlocks(lines).fence
@@ -812,6 +870,21 @@ function linkIndex(text) {
   const blocks = scanBlocks(raw)
   const links = []
   const holes = []
+  // 링크가 approx 줄(흉내로 이은 줄)을 건너면 § 를 밝히는 데 쓰지 않는다 — scanBlocks 의 approx 설명
+  const lineAt = (pos) => {
+    let lo = 0
+    let hi = starts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (starts[mid] <= pos) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+  const sureSpan = (a, b) => {
+    for (let k = lineAt(a) + 1, e = lineAt(b); k <= e; k++) if (blocks.approx[k]) return false
+    return true
+  }
   // [from, to) 를 왼쪽부터 걷는다. spans 는 건너뛸 코드 스팬(절대 자리, 차례대로).
   const walk = (from, to, spans, end = to) => {
     const stack = []
@@ -841,7 +914,7 @@ function linkIndex(text) {
         // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
         if (!m || LINK_DEST.lastIndex > end) continue
-        links.push({ opener: o.at, closer: i, dest: m[1], image: o.image })
+        links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: sureSpan(o.at, i) })
         // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
@@ -859,7 +932,7 @@ function linkIndex(text) {
     if (reg.code) walk(reg.from, reg.to, null)
     else {
       const spans = codeSpans(text.slice(reg.from, reg.to)).map(([a, b]) => [reg.from + a, reg.from + b])
-      holes.push(...spans)
+      holes.push(...spans.filter(([a, b]) => sureSpan(a, b)))   // approx 줄을 건너는 스팬은 § 를 숨기지 않는다
       walk(reg.from, reg.to, spans)
       for (const [a, b] of spans) walk(a, b, null, reg.to)
     }
@@ -875,7 +948,7 @@ function linkIndex(text) {
   })
   flush()
   links.sort((a, b) => a.closer - b.closer)
-  const index = { links, holes, closers: new Set(links.map((l) => l.closer)) }
+  const index = { links, holes, closers: new Set(links.map((l) => l.closer)), sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
   linkIndexCache.set(text, index)
   return index
 }
@@ -2267,7 +2340,8 @@ for (const p of md) {
       const left = line.slice(0, at)
       const rest = line.slice(at + mark.length)
       // 링크 글 안의 § 는 그 링크(가장 안쪽)의 대상에서 찾는다 — 대괄호가 든 링크 글도(146m)
-      const inLinkText = idx.links.reduce((w, l) => (l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)
+      // 흉내로 이은 줄(approx)을 건너는 링크로는 밝히지 않는다 — 맨 § 로 운다(main 과 같다, scanBlocks 의 approx)
+      const inLinkText = idx.links.reduce((w, l) => (l.sure && l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)
       const num = /^(D?)(\d+)/.exec(rest)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
@@ -2280,8 +2354,9 @@ for (const p of md) {
         const path = t.split('#')[0]
         return { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
       }
-      // 그 `]` 가 링크 색인의 닫는 자리일 때만 링크다 — 검사 4 와 같은 판정. 아니면 아래 갈래를 지나 맨 § 로 운다.
-      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && idx.closers.has(starts[i] + m.index)) {
+      // 그 `]` 가 링크 색인의 확실한(sure) 닫는 자리일 때만 링크다 — 검사 4 의 판정에서 approx 줄을 건너는 링크를 뺀 것.
+      // 아니면 아래 갈래를 지나 맨 § 로 운다 (146l82)
+      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && idx.sureClosers.has(starts[i] + m.index)) {
         qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
