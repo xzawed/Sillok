@@ -5042,7 +5042,6 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '> > [가' + NL + '> |---|' + NL + '# 제목' + NL + '[나' + NL + '- 다](nope.md) 는 글자다.' + NL),
   },
-
   {
     // 인용의 글 칸은 알아 네 칸 들여 쓴 `# 가` 는 헤딩이 아니라 이음이다 — 항목 글(curItem)일 때만 머리 공백을 다 뗀다 (GitHub 은 한 링크).
     id: '146l116 인용 안 인용 문단의 바깥 줄 머리 공백은 뜻이 있다',
@@ -5056,7 +5055,7 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '>\t>\t- ```' + NL + '> >   [가' + NL + '> >   ```' + NL + '> > 나](nope.md) 는 글자다.' + NL),
   },
   {
-    // 이은 줄(tail)도 approx 다 — 구분 줄이 글 칸 안이면 GitHub 은 항목 안 표 뒤 코드다.
+    // 이은 줄(tail)까지 건너는 링크는 approx 인 구분 줄을 건넌다 — 구분 줄이 글 칸 안이면 GitHub 은 항목 안 표 뒤 코드다.
     id: '146l118 흉내 표 뒤 들여 쓴 줄로 맺은 링크로 밝히지 않는다',
     expect: 'fail',
     mentions: ['무엇의 절인지 밝히지 않은 §1'],
