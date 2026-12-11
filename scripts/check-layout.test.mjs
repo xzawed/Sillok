@@ -1874,7 +1874,8 @@ const CASES = [
     id: '57zzb 경계의 절을 흡수한 em dash 묶음을 면제에 적으면 운다',
     expect: 'fail',
     mentions: ['면제 D29—D30 는 D30 앞의 절이 아니다'],
-    absent: ['절에 선택지'],
+    // D30 의 표 제목을 바꾸지 않으면 그 표가 면제된 묶음 안에 남아 낡은 면제로도 운다 — 그 줄도 막는다(Grok NIT).
+    absent: ['절에 선택지', '면제가 낡았다'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
         t
@@ -1904,6 +1905,27 @@ const CASES = [
           .replace('면제는 정확히 넷이다', '면제는 정확히 셋이다')
           .replace(/^## D29 [^\n]*$/m, (h) => h.replace(/\r$/, '').replace('## D29 — ', '## D29–D30 — ') + NL + NL + '### D29 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL)
       ),
+  },
+  {
+    // 나머지의 이름이 어느 절에도 없으면 그 한 줄로 운다 — 경계 대조는 있는 절만 본다(면제 쪽과 같다, Claude NIT).
+    id: '57zze 나머지의 없는 묶음 이름은 경계 대조 없이 한 줄로 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D23–D30 에 해당하는 ## 절이 없다'],
+    absent: ['D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', '·`## D23–D30`)')),
+  },
+  {
+    // 통과 대조군 — 경계 앞인지는 이름(표지)의 번호로만 본다. 라이브 ADR 의 `## D27 — … 라이선스는 D72)` 도 그렇게 읽힌다(Claude MINOR).
+    id: '57zzf 이름 뒤 제목 글에 든 경계 뒤 번호는 세지 않는다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(/^## D29 — [^\n]*?(?=\r?$)/m, (h) => h + ' · D31 과 함께')),
+  },
+  {
+    // 나눔의 메시지도 이름(표지)을 싣는다 — 앞 번호만 싣던 판은 없는 `## D23` 을 말했다(Claude NIT).
+    id: '57zzg 나머지에서 빠진 묶음은 이름으로 운다',
+    expect: 'fail',
+    mentions: ['D30 앞의 절 D23–D25 이 D62 의 면제에도 나머지에도 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', ')')),
   },
   {
     id: '57zf D62 안 목록 항목의 둘째 면제 문장도 센다',

@@ -1771,9 +1771,10 @@ if (existsSync(join(ROOT, adrPath))) {
     // 0 도 경계다 — 참·거짓으로 읽던 동안 `D0` 이 경계 검사와 나뉨 검사를 통째로 껐다 (재리뷰 주입)
     const bm = boundText === null ? null : BOUND.exec(outsideSpans(boundText))
     const bound = bm ? Number(bm[1]) : null
-    // 묶음 제목은 적힌 번호 중 가장 큰 것으로 경계와 견준다 — `## D29–D30` 은 D30 을 품어 경계 앞이 아니다 (D62).
+    // 묶음 제목은 그 이름(표지)에 적힌 번호 중 가장 큰 것으로 경계와 견준다 — `## D29–D30` 은 D30 을 품어 경계 앞이 아니다 (D62).
+    // 이름 뒤의 제목 글(`라이선스는 D72`)에 든 번호는 세지 않는다 — 표지만 본다 (57zzf).
     // 앞 번호만 보던 동안 경계를 가로지르는 묶음을 면제나 나머지에 적어도 초록이었다 (2026-12-11 Grok 판정, 하네스 57zz 계열).
-    // 가장 큰 것을 쓰므로 거꾸로 된 묶음(`## D30–D16`)도 경계 앞으로 읽히지 않는다 — 거꾸로 된 묶음은 검사 25 가 따로 운다.
+    // 거꾸로 된 묶음은 이 술어가 따로 가리지 않는다 — `## D20–D16` 은 경계 앞으로 읽힌다. 그 꼴은 검사 25 가 `범위가 거꾸로다` 로 운다.
     const topOf = (label) => Math.max(...[...label.matchAll(/D(\d+)/g)].map((m) => Number(m[1])))
     const before = (label) => topOf(label) < bound
     if (exemptText !== null) {
@@ -1794,12 +1795,13 @@ if (existsSync(join(ROOT, adrPath))) {
       const rest = new Set(restItems.map((x) => x.name))
       for (const x of restItems) {
         if (exempt.has(x.name)) fail(`${adrPath} : D62 의 면제와 나머지에 같은 절 ${x.name} 이 있다 (D62)`)
-        if (!before(x.label)) fail(`${adrPath} : 나머지 ${x.label} 는 D${bound} 앞의 절이 아니다 (D62)`)
+        // 면제 쪽처럼 있는 절만 경계와 견준다 — 없는 이름은 위의 `해당하는 ## 절이 없다` 하나로 운다 (57zze).
+        if (labels.has(x.label) && !before(x.label)) fail(`${adrPath} : 나머지 ${x.label} 는 D${bound} 앞의 절이 아니다 (D62)`)
       }
       // 나눔도 같은 술어다 — 경계를 품은 묶음은 경계 앞의 절이 아니므로 면제·나머지에 들지 않고 표를 갖는다.
       for (const [name, label] of named) {
         if (before(label) && !exempt.has(name) && !rest.has(name)) {
-          fail(`${adrPath} : D${bound} 앞의 절 ${name} 이 D62 의 면제에도 나머지에도 없다 (D62)`)
+          fail(`${adrPath} : D${bound} 앞의 절 ${label} 이 D62 의 면제에도 나머지에도 없다 (D62)`)
         }
       }
     }
