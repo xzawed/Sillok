@@ -2898,7 +2898,7 @@ CREATE INDEX IF NOT EXISTS kb_query_logs_project_time
 
 - **v1 은 지우지 않는다.** append-only 이고 질의량을 따라 자란다. 정리 명령을 만들지 않는다.
   → D68: D68 이후에 남는 `query` 는 벗긴 2000자 이하다. 넘으면 `VALIDATION` 이라 남지 않는다 (D50)
-- **백업 대상이 아니다.** `kb_events` 와 다르다 — 이것은 Git 이 재현하지 못하는 지식이 아니라 v1 성공 조건의 *측정*이다.
+- **백업 대상이 아니다.** `kb_events` 와 다르다 — 이것은 Git 이 재현하지 못하는 지식이 아니라 `plan.md` §9 완료 조건의 *측정*이다.
   잃으면 측정을 잃지 지식을 잃지 않는다
 
 ### D52 — `plan.md` §7의 게이트 문장
@@ -3005,7 +3005,7 @@ N 은 `plan.md` §7 번호 목록의 마지막인 10 그대로이고, 세 문서
 `doc_type: runbook` 은 taxonomy 에 선언만 되고 한 번도 쓰이지 않았다. 그 값이 이 파일이다.
 
 **뜨는 것은 `kb_events` 뿐이다.** `kb_documents`·`kb_chunks` 는 Git 이 원본이고 `ingest` 가 다시 만든다.
-`kb_ingest_runs` 는 색인 이력이지 지식이 아니고, `kb_query_logs` 는 v1 성공 조건의 *측정*이다 (D51).
+`kb_ingest_runs` 는 색인 이력이지 지식이 아니고, `kb_query_logs` 는 `plan.md` §9 완료 조건의 *측정*이다 (D51).
 전체 덤프는 재생성 가능한 것을 함께 나르고, **복원 때 문서 인덱스가 그 시점의 Git 과 어긋나게 만든다.**
 
 `--data-only` 인 이유는 스키마를 마이그레이션이 세우기 때문이다 — 정본 DDL 은 [data-model.md](../docs/data-model.md) 다 (D17).
