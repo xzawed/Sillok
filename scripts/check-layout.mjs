@@ -1195,7 +1195,8 @@ const RETIRED = [
 // 실측으로 둘 다 게이트를 붉게 만들었다 — 런북을 그대로 따른 결과가 종료 코드 1 이었다.
 // `SKIP_DIRS` 에 넣지 않는다. 그러면 검사 15 가 ingest 와 갈라졌다고 운다.
 const RUNBOOK_ARTIFACTS = (p) => /^kb_events.*\.sql/.test(p) || p === 'compose.override.yml'
-// 목록 자체를 들고 있는 파일은 둘뿐이다 — 이 게이트와 그 주입 하네스. 예전에는 `scripts/` 를 통째로 비켜 가고
+// 목록 자체를 들고 있는 파일은 이 게이트와 그 주입 하네스뿐이다 — 둘은 일부러 없는 결정 번호(검사 25 의 주석·주입 바늘)도 든다.
+// 예전에는 `scripts/` 를 통째로 비켜 가고
 // `.mjs` 를 아예 보지 않아 evidence·smoke 같은 나머지 스크립트의 주석이 그물 밖이었다 (감사 F118).
 const RETIRED_HOLDERS = new Set(['scripts/check-layout.mjs', 'scripts/check-layout.test.mjs'])
 const textish = all.filter(
@@ -1626,6 +1627,8 @@ for (const p of indexed) {
 // 문장이 목록을 가로챘고, 규칙 안의 절(D53)·없는 절을 면제에 더해도 초록이었다 (2026-12-09 리뷰 주입). 그래서 적힌 수와
 // 이름 수, 이름마다 있는 절인지와 D62 가 적은 경계 앞인지, 면제된 절에 표가 생겼는지(낡은 면제)도 본다.
 const adrPath = 'adr/0001-v1-stack-decisions.md'
+// 검사 19 가 만든 ADR 렌더 본문(펜스·HTML 블록·주석은 빈 줄) — 검사 25 도 결정 번호를 같은 본문에서 읽는다.
+let adrRendered = null
 if (existsSync(join(ROOT, adrPath))) {
   const adr = readFileSync(join(ROOT, adrPath), 'utf8')
   // **세 문장도, 절 제목도, 표도 한 벌의 렌더 본문에서 읽는다.** 펜스·HTML 블록은 지우고, 문단 안의 주석(`<!-- -->`)과
@@ -1678,6 +1681,7 @@ if (existsSync(join(ROOT, adrPath))) {
     }
     i = j
   }
+  adrRendered = rlines
   // `## D30`, `## D35–D38` 처럼 묶인 제목도 한 절로 센다. 이름은 앞 번호, 표지는 제목에 적힌 그대로다.
   // 앞 공백 세 칸까지는 GitHub 이 h2 로 그린다 — ` ## Dnn` 도 절이다 (재리뷰 주입).
   const dHeads = rlines.flatMap((l, i) => {
@@ -2162,41 +2166,67 @@ for (const b of bareRefs) fail(b)
 for (const u of unresolvedRefs) fail(u)
 
 // 25. 존재하지 않는 D 번호를 가리키는 참조가 없는가 — 검사 7 의 D 판이다.
-//     `(D99)` 처럼 허공을 가리키는 인용이 통과했다 — 검사 24 는 `Dnn §N` 의 절만, 검사 21 은 `Dnn 이후로` 만 본다.
-//     결정의 정본은 ADR 이다 — `## Dnn` 제목, 묶음 제목(`## D58–D64`)의 범위 전부, 그리고 첫 `## D` 제목 **앞** 결정 표의
-//     첫 칸 `| Dnn |`(D1–D15 는 그 표에만 있다). 제목은 검사 21 과 같이 0 열에서만 읽는다 — 다음 번호가 같은 수여야 한다.
-//     선택지 표(`| D16 | 단일 …`)의 행은 결정이 아니다 — 거기 `| D81 |` 을 더하면 없는 D81 의 인용이 통과했다
-//     (2026-12-11 실측, Grok 설계 판정). 번호가 1 부터 끊기지 않는지도 본다 (검사 7 과 같다).
+//     `(D99)` 처럼 허공을 가리키는 인용이 통과했다 — 검사 24 는 `Dnn §N` 의 절만 보고, 검사 21 은 사본(ADR·open-questions·
+//     CLAUDE.md)의 `Dnn 이후로` 와 확정 열거만 본다.
+//     결정의 정본은 ADR 이다 — 렌더되는 `## Dnn` 제목, 묶음 제목(`## D58–D64`)의 범위 전부, 그리고 첫 `## D` 제목 **앞**
+//     결정 표의 첫 칸 `| Dnn |`. 그 표는 제목 없는 결정(D1–D15)만 든다 — 제목 번호대(첫 제목 번호부터)의 행은 실패다.
+//     선택지 표의 행은 결정이 아니다 — 거기나 결정 표에 `| D81 |` 을 더하면 없는 D81 의 인용이 통과했다.
+//     제목은 검사 19 의 렌더 본문에서 0 열만 읽는다(대시는 검사 21 과 같다) — 펜스·주석 속 `## D81` 이 결정을 만들어
+//     통과했다 (2026-12-11 리뷰 실측). 검사 21 은 날 글을 보므로 둘이 갈라지면 사본의 다음 번호가 여기서 운다.
+//     결정은 구간으로 담는다 — 펼쳐 담던 동안 `## D16–D200000` 같은 오기에 게이트가 스택을 넘쳐 멈췄다 (같은 실측).
+//     번호가 1 부터 끊기지 않는지도 본다 (검사 7 과 같다).
 //     대상은 폐기 문구 검사와 같은 `textish` 이고 **날 글**을 본다 — 코드 스팬·펜스 안의 인용도 인용이다 (검사 7 과 같다).
 //     예외는 다음 번호를 말하는 `Dnn 이후로` 뿐이다. 앞의 0 은 값에 들지 않는다 — `D08` 은 D8 이다 (검사 7 의 Q 와 같다).
+//     **있는 결정의 낡은 `Dnn 이후로` 는 보지 않는다** — `D30 이후로 바뀐 것` 처럼 이력으로도 쓰는 말이라 사본 밖에서는 가릴 수 없다.
 let decisionRefs = 0
 let decisionMax = 0
 // ADR 이 없으면 지금은 검사 24 가 그 파일을 읽다 먼저 멈춘다(ENOENT, 2026-12-11 실측) — 그래도 이 검사는 조용히 건너뛰지 않는다.
-if (!existsSync(join(ROOT, adrPath))) fail(`${adrPath} 가 없다 — 결정 번호를 대조할 수 없다.`)
+if (!adrRendered) fail(`${adrPath} 가 없다 — 결정 번호를 대조할 수 없다.`)
 else {
-  const adrText = readFileSync(join(ROOT, adrPath), 'utf8')
-  const decided = new Set()
-  for (const m of adrText.matchAll(/^## D(\d+)(?:[\u2013\u2014-]D(\d+))?/gm)) {
+  const heads = []
+  let firstHead = -1
+  // 날 글의 0 열 결정 제목이 렌더 본문에서 사라졌으면(펜스·HTML 블록·주석 안) 그 자체를 운다 — 날 글을 보는 검사 21 은
+  // 그 줄을 결정으로 세므로 두 검사가 다른 ADR 을 본다. 다음 번호만 대조하면 최댓값을 움직이지 않는 `## D5–D3` 은 조용히 지나갔다
+  // (2026-12-11 Grok 재판정).
+  const DECISION_HEADING = /^## D(\d+)(?:[\u2013\u2014-]D(\d+))?/
+  readFileSync(join(ROOT, adrPath), 'utf8').split('\n').forEach((line, i) => {
+    const raw = DECISION_HEADING.exec(line.replace(/\r$/, ''))
+    if (raw && !DECISION_HEADING.test(adrRendered[i] ?? '')) {
+      fail(`${adrPath}:${i + 1} : "${raw[0]}" 이 렌더되지 않는다(펜스·HTML 블록·주석 안) — 결정 제목은 렌더돼야 한다.`)
+    }
+  })
+  adrRendered.forEach((line, i) => {
+    const m = DECISION_HEADING.exec(line)
+    if (!m) return
+    if (firstHead < 0) firstHead = i
     const [from, to] = [Number(m[1]), Number(m[2] ?? m[1])]
     if (to < from) fail(`${adrPath} : 묶음 제목 "${m[0]}" 의 범위가 거꾸로다.`)
-    for (let n = from; n <= to; n++) decided.add(n)
+    else heads.push([from, to])
+  })
+  const headLow = heads.reduce((x, [a]) => Math.min(x, a), Infinity)
+  const nextByHeading = heads.reduce((x, [, b]) => Math.max(x, b), 0) + 1
+  const spans = [...heads]
+  for (const line of firstHead < 0 ? adrRendered : adrRendered.slice(0, firstHead)) {
+    const m = /^\| *D(\d+) *\|/.exec(line)
+    if (!m) continue
+    const n = Number(m[1])
+    if (n >= headLow) fail(`${adrPath} : 결정 표의 D${n} 은 제목이 맡는 번호(D${headLow} 부터)다 — 결정 표는 제목 없는 결정만 든다.`)
+    else spans.push([n, n])
   }
-  const nextByHeading = decided.size ? Math.max(...decided) + 1 : 1
-  const firstHeading = adrText.search(/^## D\d/m)
-  for (const m of adrText.slice(0, firstHeading < 0 ? adrText.length : firstHeading).matchAll(/^\| *D(\d+) *\|/gm)) {
-    decided.add(Number(m[1]))
-  }
-  if (decided.size === 0) fail(`${adrPath} : 결정(D 번호)을 하나도 찾지 못했다.`)
+  if (spans.length === 0) fail(`${adrPath} : 결정(D 번호)을 하나도 찾지 못했다.`)
   else {
-    decisionMax = Math.max(...decided)
-    for (let i = 1; i <= decisionMax; i++) {
-      if (!decided.has(i)) fail(`${adrPath} : D${i} 이 빠져 결정 번호가 연속되지 않는다.`)
+    decisionMax = spans.reduce((x, [, b]) => Math.max(x, b), 0)
+    let covered = 0
+    for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+      if (a > covered + 1) fail(`${adrPath} : D${covered + 1} 이 빠져 결정 번호가 연속되지 않는다.`)
+      covered = Math.max(covered, b)
     }
+    const decided = (n) => spans.some(([a, b]) => a <= n && n <= b)
     for (const p of textish) {
       for (const m of readFileSync(join(ROOT, p), 'utf8').matchAll(/\bD(\d+)\b(\s*이후로)?/g)) {
         const n = Number(m[1])
         decisionRefs++
-        if (decided.has(n) || (m[2] && n === nextByHeading)) continue
+        if (decided(n) || (m[2] && n === nextByHeading)) continue
         fail(`${p} : 존재하지 않는 D${n} 을 참조한다 (${adrPath} 의 결정은 D1..D${decisionMax}).`)
       }
     }
@@ -2226,7 +2256,7 @@ console.log(`doc_type    ${JSON.stringify(seen.doc_type)}`)
 console.log(`status      ${JSON.stringify(seen.status)}`)
 console.log(`상대 링크   ${links}개`)
 console.log(`조각 링크   ${fragments}개 · § 참조 ${sectionRefs}개`)
-console.log(`결정 참조   ${decisionRefs}개 (D1..D${decisionMax})`)
+console.log(`결정 참조   ${decisionRefs}개 (${decisionMax ? `D1..D${decisionMax}` : '결정 없음'})`)
 console.log(`비밀 검사   ${secretSource}`)
 
 if (problems.length) {

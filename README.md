@@ -975,7 +975,7 @@ GitHub Actions runs the same command on Ubuntu for every pull request.
 
 | Command | What it checks |
 |---|---|
-| `node scripts/check-layout.mjs` | The documentation gate. It reads code and config too — the Q gate, the `pg_trgm` ban, retired phrases, secrets — so a code-only change can fail it |
+| `node scripts/check-layout.mjs` | The documentation gate. It reads code and config too, so a code-only change can fail it — the full list is [what the gate checks](docs/conventions.md#문서-게이트가-검사하는-것) |
 | `node scripts/check-layout.test.mjs` | **Whether that gate actually bites.** It copies the repo to a temp directory and injects faults into the copy |
 | `node scripts/check-index-parity.mjs` | Whether the gate's index list matches what ingest's scan picks up. Runs in the `test` image and writes nothing to the database |
 | `node scripts/smoke.mjs` | The stage-10 smoke run against a live `8080` |
