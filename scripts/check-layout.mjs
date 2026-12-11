@@ -378,7 +378,8 @@ const isBlockStart = (l) =>
   ATX_LINE.test(l) || /^ {0,3}>/.test(l) || THEMATIC.test(l) || LIST_HEAD.test(l) ||
   fenceStep(null, l).mark || Boolean(htmlStart(l, false))
 // 돌려주는 값 (줄마다): fence(펜스 줄·펜스 안) · html(HTML 블록 꼴 1–7, 아니면 0) · para(문단 글 줄) ·
-// setext(setext 밑줄이면 그 문단 첫 줄 번호 + 1, 아니면 0) · listCtx(목록 맥락 안인가) · 그리고 unclosed.
+// setext(setext 밑줄이면 그 문단 첫 줄 번호 + 1, 아니면 0) · listCtx(목록 맥락 안인가) · paraId · literal(링크 색인용,
+// 아래 선언에 적었다) · 그리고 unclosed.
 // 펜스는 목록 항목 안의 것도 가른다 — 가장 안쪽 항목의 들여쓰기를 뗀 몸으로 열고 닫고, 항목이 끝나면 같이 닫힌다(142 계열).
 // 인용 안의 펜스와 들여 쓴 코드는 한 겹까지 본다 — `>` 없는 줄이나 빈 줄에서 인용과 같이 끝난다. 그 밖의 블록은
 // **컨테이너를 한 겹까지 본다** (2026-12-09 3차 리뷰). 목록 항목·인용에서 시작한 문단과 HTML 블록은 그 컨테이너에
@@ -423,6 +424,22 @@ function scanBlocks(lines, start = 0) {
     inPara = true
     pc = c
     paraStart = ghost ? -1 : i
+  }
+  // 인용 안 인용(`> > 글`)의 문단 — 위 판정은 몸을 모르는 컨테이너라 다음 줄의 같은 `> > 글` 을 새 인용으로 읽어 새 문단을
+  // 연다. 그 판정은 두고, 링크 색인이 쓰는 paraId 만 GitHub 처럼 이어 준다: 같은 컨테이너·같은 `>` 깊이의 그 문단 뒤에서
+  // 이 줄의 글이 문단을 끊지 않으면 같은 번호다(사이에 다른 줄이 끼면 색인이 영역을 이미 끊는다 — 146l12). 줄마다 새 번호이던
+  // 동안 여러 줄 링크를 놓쳤다
+  // (2026-12-11 #120 Claude 리뷰 MINOR-1 — main 이 잡던 꼴, 하네스 146l4 계열).
+  let gq = null
+  const ghostQuote = (i, c, qb) => {
+    const m = /^(?:>[ \t]?)+/.exec(qb)
+    const key = `${c.offset ?? 0}:${m[0].split('>').length - 1}`
+    const rest = qb.slice(m[0].length)
+    const join = gq && gq.key === key && rest.trim() !== '' &&
+      !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark
+    startPara(i, c, true)
+    if (join) paraId[i] = gq.pid
+    else gq = startsParagraph(rest) ? { key, pid: paraId[i] } : null
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
   // 구분 줄은 머리 줄의 컨테이너 안에 있어야 한다 — 밖이면 게으른 이음 줄이다(129y). 문단의 마지막 줄도 표 머리가
@@ -682,7 +699,8 @@ function scanBlocks(lines, start = 0) {
         else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
           qList = true
           startPara(i, { ...qc, list: true }, true)
-        } else startPara(i, qc, true)
+        } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''))
+        else startPara(i, qc, true)
       }
       continue
     }
@@ -720,7 +738,7 @@ function scanBlocks(lines, start = 0) {
       // `> - 항목`·`> > 인용` (144a·144l). 인용 안 목록은 항목의 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — `- > - 항목` 과
       // 같다. 열면 항목 안 펜스(GitHub 은 다음 줄에서 닫는다)를 뒤 산문까지 잇는다 (4차 리뷰, 144zzq)
       else if (LIST_ITEM.test(qb)) startPara(i, { ...c, list: true }, true)
-      else if (qb.startsWith('>')) startPara(i, c, true)
+      else if (qb.startsWith('>')) ghostQuote(i, c, qb)
       continue
     }
     // 항목 안의 문단은 항목의 몸으로 가른다 — 줄 머리 네 칸은 항목 안에서는 들여쓰기가 아니다 (144f·144g)
@@ -791,6 +809,10 @@ function linkIndex(text) {
         const m = LINK_DEST.exec(text)
         if (!m) continue
         links.push({ opener: o.at, closer: i, dest: m[1], image: o.image })
+        // 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
+        // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
+        // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
+        if (/\s/.test(m[1])) continue
         if (!o.image) for (const e of stack) if (!e.image) e.alive = false
         i = LINK_DEST.lastIndex - 1
       }

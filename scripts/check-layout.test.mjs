@@ -4288,6 +4288,21 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[a](https://example.invalid/[) d](nope.md) 를 본다.' + NL),
   },
   {
+    // 공백이 든 대상은 GitHub 에서 링크가 아니다 — 그 안을 건너뛰면 안쪽의 진짜 링크를 삼킨다. 건너뛰던 동안 초록이었다
+    // (main 은 잡던 꼴, 2026-12-11 #120 Claude 리뷰 MINOR-2).
+    id: '146t2 공백이 든 가짜 대상 안의 끊긴 링크도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[a](https://example.invalid/x y [b](nope.md) z) 를 본다.' + NL),
+  },
+  {
+    // 공백이 든 대상의 가짜 링크는 바깥 `[` 를 죽이지 않는다 — GitHub 은 바깥을 nope.md 링크로 그린다.
+    id: '146t3 공백이 든 가짜 링크를 품은 바깥 링크도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[x [a](https://example.invalid/x y) z](nope.md) 를 본다.' + NL),
+  },
+  {
     // 영역의 끝 글자까지 본다 — 줄 끝에서 닫히는 코드 스팬 안의 § 도 참조가 아니다(LF 줄. CRLF 줄은 `\r` 이 가린다).
     id: '146u2 줄 끝에서 닫히는 코드 스팬 안의 § 는 참조가 아니다',
     expect: 'pass',
@@ -4299,6 +4314,59 @@ const CASES = [
     expect: 'fail',
     mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
     mutate: append('docs/spec.md', NL + '> [a' + NL + 'b](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 인용 안 인용의 이음 줄도 같은 문단이다 — scanBlocks 는 `> > 글` 을 줄마다 새 인용으로 읽지만 GitHub 은 한 문단이다.
+    // 줄마다 새 문단 번호이던 동안 이 링크를 놓쳤다 — main 은 잡던 꼴 (2026-12-11 #120 Claude 리뷰 MINOR-1).
+    id: '146l4 인용 안 인용 문단의 이음 줄을 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [긴' + NL + '> > 글](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l5 항목 안 인용 안 인용도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > > [긴' + NL + '  > > 글](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l6 인용 안 인용의 여러 줄 링크로 밝힌 § 는 그 파일의 절이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [긴' + NL + '> > 글](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 이어 주는 것은 같은 깊이의 글 줄뿐이다 — 더 깊은 인용·`>` 만 있는 줄·헤딩은 GitHub 에서도 문단을 끊는다.
+    id: '146l7 더 깊은 인용 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [긴' + NL + '> > > 글](nope.md) 는 글자다.' + NL),
+  },
+  {
+    id: '146l8 인용 안 인용의 빈 줄 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [긴' + NL + '> >' + NL + '> > 글](nope.md) 는 글자다.' + NL),
+  },
+  {
+    id: '146l9 인용 안 인용의 헤딩 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [긴' + NL + '> > ## 글](nope.md) 는 글자다.' + NL),
+  },
+  {
+    id: '146l10 인용 안 인용의 헤딩 뒤 줄은 헤딩에 이어지지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > ## [긴' + NL + '> > 글](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 사이에 다른 줄이 끼면 잇지 않는다 — 색인의 영역은 이어진 줄만 묶는다. 바깥 인용의 헤딩이 끼면 GitHub 은 안쪽 인용을 새로 연다.
+    id: '146l12 바깥 인용의 헤딩을 사이에 둔 인용 안 인용은 이어지지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > [긴' + NL + '> ## 절' + NL + '> > 글](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 게으른 이음 줄(`> 글`)을 사이에 두어도 같은 문단이다.
+    id: '146l11 인용 안 인용 문단의 게으른 이음 줄 뒤에서도 이어진다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > 가' + NL + '> 나' + NL + '> > [다' + NL + '> > 라](nope.md) 를 본다.' + NL),
   },
   {
     // 빈 줄 없이 붙어도 문단이 다르면 다른 영역이다 — 인용이 문단을 끊는다.
