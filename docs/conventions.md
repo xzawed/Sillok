@@ -24,7 +24,7 @@ module: null
 | [conventions.md](conventions.md) | 저장소 규약 | `other` | **문서 지도, 충돌 판정, 정본 표기, README 어조·개행, 자기 색인, 문서 게이트** |
 | [spec.md](spec.md) | 문제·목표·비목표·세 층 | `other` | 문제·목표, 세 층 구조, 비목표·명시적으로 미룸, 은유 — 무엇을 꼽는가. 꼽힌 항목이 ADR 결정이면 그 값은 ADR 의 것 |
 | [data-model.md](data-model.md) | 테이블·인덱스·제약 | `schema` | DDL, 컬럼 enum 값 |
-| [service-and-mcp.md](service-and-mcp.md) | HTTP API와 MCP 도구 계약 | `api` | 엔드포인트, 도구 8개, 요청·응답 JSON, 에러 코드 enum, 봉투가 닿지 않는 요청 |
+| [service-and-mcp.md](service-and-mcp.md) | HTTP API와 MCP 도구 계약 | `api` | 엔드포인트, 도구 8개의 이름, 요청·응답 JSON, 에러 코드 enum, 봉투가 닿지 않는 요청 |
 | [skills/sillok-storage/SKILL.md](skills/sillok-storage/SKILL.md) | 저장 위치 규칙 (타 프로젝트 배포용) | `other` | 이벤트 필수 필드, 결정 트리, 거절 규칙 |
 | [operations.md](operations.md) | 운영 절차 | `runbook` | **백업·복구·재기동, 다른 저장소용 스택(D66), 마이그레이션 실패, 검사 DB 정리** |
 | [open-questions.md](open-questions.md) | 명세 공백 — 열린 질문과 닫힌 질문 | `other` | 열린 질문 전체, 어느 `Q` 가 어느 `D` 로 닫혔는가 |

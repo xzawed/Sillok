@@ -87,7 +87,7 @@ class _Server(MCPServer):
 
 
 def build(cfg: Config) -> MCPServer:
-    """도구 여덟을 단 서버. 이름은 plan.md §5 가 소유한다 — 여기서 바꾸지 않는다."""
+    """도구 여덟을 단 서버. 이름은 docs/service-and-mcp.md 의 MCP 도구 절이 소유한다 — 여기서 바꾸지 않는다."""
     # version 을 넘기지 않으면 SDK 기본값이 빈 문자열이라 initialize 의
     # serverInfo.version 이 "" 로 나간다 — 에이전트가 보는 유일한 신원 표면이다 (실측).
     mcp = _Server(name=SERVER_NAME, version=__version__)

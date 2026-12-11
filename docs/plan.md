@@ -100,7 +100,7 @@ Knowledge Service FastAPI. DB의 유일한 문 — 단위는 함수지 HTTP가 �
 
 ## 5. 구현해야 하는 표면
 
-도구 이름 고정. 바꾸지 않음. 입출력 계약은 [service-and-mcp.md](service-and-mcp.md).
+도구 이름 고정. 바꾸지 않음. 이름과 입출력 계약의 정본은 [service-and-mcp.md](service-and-mcp.md)다 — 아래 표는 그 [MCP 도구](service-and-mcp.md#mcp-도구) 표의 사본이다.
 
 | MCP | HTTP |
 |---|---|

@@ -39,7 +39,7 @@ HEADERS = {
     "Host": "127.0.0.1:8080",
 }
 
-# plan.md §5 가 이름을 소유한다. 여기서 발명하지 않는다.
+# 이름은 docs/service-and-mcp.md 의 MCP 도구 절이 소유한다(plan.md §5 의 표는 사본). 여기서 발명하지 않는다.
 TOOL_NAMES = [
     "search_docs",
     "search_events",
