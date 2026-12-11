@@ -1853,6 +1853,80 @@ const CASES = [
     expect: 'pass',
     mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D58–D64 — ', '## D58—D64 — ')),
   },
+  // 57zz 계열 — 경계를 가로지르는 묶음 (2026-12-11 Grok 판정, 기존 공백 ⑧). 검사 19 는 묶음의 앞 번호만 D62 의 경계와 견줘
+  // `## D29–D30` 을 면제로, `## D23–D30` 을 나머지로 받았다 — D30 은 경계 번호라 표를 가져야 하는데 초록이었다.
+  // D62 는 그 묶음이 경계 앞이 아니라고 적는다: 경계 앞인지는 그 이름(표지)에 적힌 번호 중 가장 큰 것으로 본다.
+  {
+    id: '57zz 경계를 품은 묶음을 면제에 적으면 운다',
+    expect: 'fail',
+    mentions: ['면제 D29–D30 는 D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D29 — ', '## D29–D30 — ').replace(' · `## D29`.', ' · `## D29–D30`.')),
+  },
+  {
+    id: '57zza 경계를 품은 묶음을 나머지에 적으면 운다',
+    expect: 'fail',
+    mentions: ['나머지 D23–D30 는 D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D23–D25 — ', '## D23–D30 — ').replace('·`## D23–D25`)', '·`## D23–D30`)')),
+  },
+  {
+    // 2026-12-11 Claude 리뷰가 main 에서 잰 꼴 — 경계의 절(D30)을 묶음에 흡수하고 그 표를 없앤다. 검사 19 가 아무 말이 없었고 게이트는 검사 24 가
+    // D30 의 `§` 대상을 잃어서만 붉었다. 이제 검사 19 가 직접 운다. 묶음은 면제라 `표가 없다` 는 따로 울지 않는다.
+    id: '57zzb 경계의 절을 흡수한 em dash 묶음을 면제에 적으면 운다',
+    expect: 'fail',
+    mentions: ['면제 D29—D30 는 D30 앞의 절이 아니다'],
+    // D30 의 표 제목을 바꾸지 않으면 그 표가 면제된 묶음 안에 남아 낡은 면제로도 운다 — 그 줄도 막는다(Grok NIT).
+    absent: ['절에 선택지', '면제가 낡았다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace('## D29 — ', '## D29—D30 — ')
+          .replace(' · `## D29`.', ' · `## D29—D30`.')
+          .replace(/^## D30 —[^\n]*\n/m, '')
+          .replace(/^### D30 선택지/m, '### D30 고른 것')
+      ),
+  },
+  {
+    // 대시가 모자랐던 적이 있다(M43) — 하이픈 묶음도 같이 운다.
+    id: '57zzc 경계를 품은 하이픈 묶음을 면제에 적어도 운다',
+    expect: 'fail',
+    mentions: ['면제 D29-D30 는 D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D29 — ', '## D29-D30 — ').replace(' · `## D29`.', ' · `## D29-D30`.')),
+  },
+  {
+    // 나눔의 대조군 — 경계를 품은 묶음은 경계 앞의 절이 아니라 면제·나머지에 들지 않고, 표를 가지면 통과한다.
+    // 앞 번호로 나누던 판은 `D30 앞의 절 D29 이 … 없다` 로 울었다. `## D30` 절은 그대로 남아 D30 이 두 제목에 걸치는데,
+    // 그 겹침은 게이트가 보지 않는다(Grok 판정 — 지우면 검사 24 의 D30 `§` 대상이 사라져 통과 대조군이 못 된다).
+    id: '57zzd 경계를 품은 묶음은 면제·나머지 밖에서 표를 가지면 통과한다',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace(' · `## D29`.', '.')
+          .replace('면제는 정확히 넷이다', '면제는 정확히 셋이다')
+          .replace(/^## D29 [^\n]*$/m, (h) => h.replace(/\r$/, '').replace('## D29 — ', '## D29–D30 — ') + NL + NL + '### D29 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL)
+      ),
+  },
+  {
+    // 나머지의 이름이 어느 절에도 없으면 그 한 줄로 운다 — 경계 대조는 있는 절만 본다(면제 쪽과 같다, Claude NIT).
+    id: '57zze 나머지의 없는 묶음 이름은 경계 대조 없이 한 줄로 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D23–D30 에 해당하는 ## 절이 없다'],
+    absent: ['D30 앞의 절이 아니다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', '·`## D23–D30`)')),
+  },
+  {
+    // 통과 대조군 — 경계 앞인지는 이름(표지)의 번호로만 본다. 라이브 ADR 의 `## D27 — … 라이선스는 D72)` 도 그렇게 읽힌다(Claude MINOR).
+    id: '57zzf 이름 뒤 제목 글에 든 경계 뒤 번호는 세지 않는다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace(/^## D29 — [^\n]*?(?=\r?$)/m, (h) => h + ' · D31 과 함께')),
+  },
+  {
+    // 나눔의 메시지도 이름(표지)을 싣는다 — 앞 번호만 싣던 판은 없는 `## D23` 을 말했다(Claude NIT).
+    id: '57zzg 나머지에서 빠진 묶음은 이름으로 운다',
+    expect: 'fail',
+    mentions: ['D30 앞의 절 D23–D25 이 D62 의 면제에도 나머지에도 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', ')')),
+  },
   {
     id: '57zf D62 안 목록 항목의 둘째 면제 문장도 센다',
     expect: 'fail',
@@ -4067,6 +4141,26 @@ const META = [
     disable: (s) => s.replace('} else if (!has) {', '} else if (false) {'),
     inject: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D53 선택지', '### D53 고른 것')),
+  },
+  {
+    // 검사 19 가 묶음의 앞 번호로 경계를 보면 경계를 품은 면제가 통과한다 — 경계를 보는 다른 검사가 없다(57zz).
+    id: 'M46 검사 19 가 묶음의 앞 번호만 보면 경계를 품은 면제가 통과한다',
+    disable: (s) =>
+      s.replace(
+        'const topOf = (label) => Math.max(...[...label.matchAll(/D(\\d+)/g)].map((m) => Number(m[1])))',
+        'const topOf = (label) => Number(/D(\\d+)/.exec(label)[1])'
+      ),
+    inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D29 — ', '## D29–D30 — ').replace(' · `## D29`.', ' · `## D29–D30`.')),
+  },
+  {
+    // 나머지 쪽도 같은 술어다 — 면제 쪽 `if` 하나만 되돌리면 이 주입은 여전히 붉다(57zza).
+    id: 'M47 검사 19 가 묶음의 앞 번호만 보면 경계를 품은 나머지가 통과한다',
+    disable: (s) =>
+      s.replace(
+        'const topOf = (label) => Math.max(...[...label.matchAll(/D(\\d+)/g)].map((m) => Number(m[1])))',
+        'const topOf = (label) => Number(/D(\\d+)/.exec(label)[1])'
+      ),
+    inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D23–D25 — ', '## D23–D30 — ').replace('·`## D23–D25`)', '·`## D23–D30`)')),
   },
   {
     // 검사 19 의 제목 대시를 옛 둘(en·하이픈)로 되돌리면 em dash 묶음이 `D16` 으로 잘린다. D62 의 목록도 `## D16` 으로 고치면
