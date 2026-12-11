@@ -132,78 +132,7 @@ for (const p of indexed) {
   if (fm.status) seen.status[fm.status] = (seen.status[fm.status] || 0) + 1
 }
 
-// 링크의 대상을 뽑는다 — 검사 4(파일)·5(도달성)·23(조각)이 같이 쓰고, 검사 24 는 § 앞의 `](대상)` 이 링크인지를
-// 같은 closesLink 로 가린다. 짝을 보지 않던 검사 24 는 이스케이프한 `\]` 의 가짜 링크로 밝힌 § 를 그 파일의 절로 확인해
-// 초록이었다 — GitHub 은 맨 § 로 그린다 (2026-12-11 #118 Grok 리뷰 실측, 하네스 141g).
-// `](대상)` 마다 그 `]` 가 링크 글을 닫는지 본다: 왼쪽으로 짝 맞는 대괄호를 건너 짝 없는 `[` 에 닿으면 링크다.
-// 백슬래시로 이스케이프한 대괄호는 세지 않고, 빈 줄을 넘어가지 않는다(인용의 `>` 만 있는 줄 같은 다른 문단 끝은 모른다).
-// `](` 는 대상을 먹지 않고 앞을 내다보기만 한다 — 먹던 동안 짝 없는 `](`(코드 스팬의 `` `](` ``)가 다음 `)` 까지를
-// 대상으로 삼켜 그 사이의 진짜 링크를 건너뛰었다. main 이 잡던 끊긴 링크·조각이 초록이 됐다 (2026-12-11 #118 리뷰 실측, 하네스 145j·145k·145l).
-// 링크 글 안 코드 스팬 속의 `]` 도 센다 — GitHub 은 세지 않으므로 ``[a `]` b](x)`` 는 보지 못한다(검사 24 도 같은 판정이라
-// 그 뒤의 § 는 맨 § 로 운다 — 붉기는 하지만 까닭이 다르다).
-// 예전 정규식 `\[([^\]]*)\]\(` 은 링크 글의 대괄호를 넘지 못해 배지(`[![…](…)](LICENSE)`)·`[a [b]](x)` 의
-// 바깥 대상을 보지 않았다 — README 배지의 `](LICENSE)` 를 없는 파일로 바꿔도 초록이었다 (2026-12-11 실측, 하네스 145 계열).
-// 코드(펜스·코드 스팬) 안도 그대로 본다 — 예전 정규식도 그랬고, 짝 없는 `](x)` 는 링크가 아니라 넘어간다.
-const escapedAt = (s, i) => {
-  let n = 0
-  while (i - 1 - n >= 0 && s[i - 1 - n] === '\\') n++
-  return n % 2 === 1
-}
-// 자리 at 의 `]` 가 링크 글을 닫는가.
-function closesLink(s, at) {
-  if (escapedAt(s, at)) return false
-  let depth = 0
-  for (let i = at - 1; i >= 0; i--) {
-    const c = s[i]
-    if (c === '\n') {
-      let j = i - 1
-      while (j >= 0 && ' \t\r'.includes(s[j])) j--
-      if (j < 0 || s[j] === '\n') return false   // 빈 줄 — 문단을 넘지 않는다
-      continue
-    }
-    if ((c !== '[' && c !== ']') || escapedAt(s, i)) continue
-    if (c === ']') depth++
-    else if (depth > 0) depth--
-    else return true
-  }
-  return false
-}
-function linkTargets(s) {
-  return [...s.matchAll(/\](?=\(([^)]+)\))/g)].filter((m) => closesLink(s, m.index)).map((m) => m[1])
-}
-
-// 4. 상대 링크가 전부 해석되는가
-let links = 0
-for (const p of md) {
-  const s = readFileSync(join(ROOT, p), 'utf8')
-  for (const dest of linkTargets(s)) {
-    let t = dest.trim()
-    if (/^(https?:|mailto:|#)/.test(t)) continue
-    t = t.split('#')[0]
-    if (!t) continue
-    links++
-    if (!existsSync(resolve(ROOT, dirname(p), t))) fail(`${p} : 끊긴 링크 -> ${t}`)
-  }
-}
-
-// 5. 진입점에서 모든 색인 문서에 도달하는가 (고정점까지 확장)
-const reach = new Set(['README.md'])
-for (let n = -1; n !== reach.size;) {
-  n = reach.size
-  for (const p of [...reach]) {
-    if (!p.endsWith('.md') || !existsSync(join(ROOT, p))) continue
-    const s = readFileSync(join(ROOT, p), 'utf8')
-    for (const dest of linkTargets(s)) {
-      let t = dest.trim()
-      if (/^(https?:|mailto:|#)/.test(t)) continue
-      t = t.split('#')[0]
-      if (!t) continue
-      const abs = resolve(ROOT, dirname(p), t)
-      if (existsSync(abs) && statSync(abs).isFile()) reach.add(rel(abs))
-    }
-  }
-}
-for (const p of indexed) if (!reach.has(p)) fail(`${p} : 진입점 README.md 에서 도달 불가 (고아 문서)`)
+// 검사 4(상대 링크)·5(도달성)는 블록 파서 뒤에서 돈다 — 링크 색인(linkIndex)이 scanBlocks 의 문단·펜스 경계를 쓴다.
 
 // 6. 구 파일명 잔존 참조
 for (const p of md) {
@@ -278,7 +207,7 @@ function fenceStep(fence, rawLine) {
 // 그래서 `` `plan.md` §7 `` 처럼 안에 백틱을 품을 수 있다. 닫는 줄이 없는 백틱은 글자다.
 // 스팬 **밖의** 역슬래시는 다음 글자를 글자로 만든다 — 이스케이프한 백틱은 스팬을 열지 않는다(하네스 124k·138).
 // 스팬 **안의** 역슬래시는 글자다. 백틱 하나짜리만 보던 판은 132b 를, 이스케이프를 모르던 판은 138 을 놓쳤다.
-// 검사 23·24 가 쓴다.
+// 헤딩 글·outsideSpans·링크 색인(linkIndex)이 쓴다 — 색인은 한 줄이 아니라 문단 하나를 넘긴다(줄을 건너는 스팬, 146c).
 function codeSpans(line) {
   const spans = []
   const runAt = (k) => {
@@ -466,6 +395,11 @@ function scanBlocks(lines, start = 0) {
   const para = new Array(n).fill(false)
   const setext = new Array(n).fill(0)
   const listCtx = new Array(n).fill(false)
+  // 링크 색인(linkIndex)이 쓰는 둘 — 위의 판정은 바꾸지 않는다. paraId 는 문단마다 하나의 번호(문단 밖 0, 두 겹째 컨테이너의
+  // 문단도 센다), literal 은 글자 그대로인 줄(펜스·들여 쓴 코드·HTML 블록)이다.
+  const paraId = new Array(n).fill(0)
+  const literal = new Array(n).fill(false)
+  let pid = 0
   let f = null
   let h = null
   let ic = null   // 들여 쓴 코드 — `{ offset }`(항목 몸의 칸, 맨 위는 0) 또는 `{ quote: true, c }`(그 인용 컨테이너)
@@ -485,6 +419,7 @@ function scanBlocks(lines, start = 0) {
   // `ghost` — 몸을 모르는 두 겹째 컨테이너의 줄. 열린 문단으로 쳐 뒤의 들여 쓴 줄을 이음으로 읽는다. setext 밑줄은 받지 않는다.
   const startPara = (i, c, ghost = false) => {
     if (!ghost) para[i] = true   // 문단 글 표시는 아는 문단만 — headingsOf 의 모르는 꼴 판정(129s)이 그것을 본다
+    paraId[i] = ++pid
     inPara = true
     pc = c
     paraStart = ghost ? -1 : i
@@ -511,7 +446,7 @@ function scanBlocks(lines, start = 0) {
       if (h.c && (blank ? h.c.kind === 'quote' : !fitsIn(h.c, line))) {
         h = null   // 컨테이너가 닫히면 그 안의 HTML 블록도 닫힌다 — 이 줄은 아래에서 새로 가른다
       } else {
-        if (h.ghost) para[i] = true
+        if (h.ghost) para[i] = literal[i] = true
         else html[i] = h.type
         const body = bodyIn(h.c, line)
         if (h.end ? h.end.test(body) : body.trim() === '') h = null
@@ -670,6 +605,7 @@ function scanBlocks(lines, start = 0) {
       }
       if (!interruptsParagraph(body)) {
         para[i] = true
+        paraId[i] = pid
         continue
       }
     } else if (inPara && !relStart) {
@@ -680,6 +616,7 @@ function scanBlocks(lines, start = 0) {
         continue
       }
       para[i] = true   // 게으른 이음 줄
+      paraId[i] = pid
       continue
     }
     inPara = false
@@ -793,13 +730,133 @@ function scanBlocks(lines, start = 0) {
     // 모르는 꼴로 센다(129s). 문단으로 치면 블록 안의 펜스 줄이 펜스를 열어 뒤 산문을 숨겼다 (3차 리뷰, 144zzm)
     const dh = lc && htmlStart(lb, false)
     if (dh) {
+      literal[i] = true
       if (!dh.end || !dh.end.test(lb)) h = { ...dh, c: lc, ghost: true }
     } else if (startsParagraph(lb)) startPara(i, lc)
   }
-  return { fence, html, para, setext, listCtx, unclosed: f !== null }
+  for (let i = 0; i < n; i++) if (fence[i] || html[i]) literal[i] = true
+  return { fence, html, para, setext, listCtx, paraId, literal, unclosed: f !== null }
 }
 // 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
 const fencedLines = (lines) => scanBlocks(lines).fence
+
+// 링크 색인 — 검사 4(파일)·5(도달성)·23(조각)·24(§ 앞의 링크와 링크 글 안의 §)가 같이 쓴다 (2026-12-11 Grok 설계 판정).
+// 파일을 블록 영역으로 자른다 — scanBlocks 의 문단(paraId)마다 하나, 문단 밖의 글 줄(헤딩·표 행 등)은 줄마다 하나,
+// 글자 그대로인 줄(literal: 펜스·들여 쓴 코드·HTML 블록)은 빈 줄로 끊은 뭉치마다 하나. **링크는 영역을 넘지 않는다** —
+// 빈 줄에서만 멈추던 판은 펜스 안의 `[` 로 뒤 문단의 `](x)` 를 닫고(P3) 인용의 `>` 만 있는 줄을 넘어(P4) 맨 § 를 초록으로 넘겼다.
+// 글 영역에서는 코드 스팬(줄을 건너도)의 대괄호를 세지 않는다 — ``[a `]` b](x)`` 는 GitHub 에서 링크다(P1: 끊긴 대상이 초록이었다).
+// 스팬의 안쪽은 따로 글자 영역으로 걷는다 — `` `[a](x)` `` 처럼 코드로 쓴 링크 꼴도 예전처럼 확인한다. 펜스 안은 스팬을 가르지 않는다.
+// 영역 안은 왼쪽부터 대괄호 스택이다(CommonMark 의 링크 찾기를 인라인 `](` 로 좁혔다): `\` 는 다음 글자를 글자로 만들고,
+// `[` 는 쌓고(바로 앞이 `!` 면 이미지), `]` 는 가장 가까운 여는 것을 꺼낸다 — 죽은 것이거나 뒤가 `(대상)` 이 아니면 글자다.
+// 링크가 맺히면 그 앞의 `[` 는 모두 죽는다 — 링크는 링크를 품지 못한다(P6). 이미지는 죽이지 않고 죽지도 않는다 —
+// 배지 `[![…](…)](대상)` 가 링크다. 대상은 예전처럼 `(` 뒤 첫 `)` 앞까지다 — 제목·꺾쇠 대상·괄호 든 대상은 모른다.
+// 참조식 링크(`[글][이름]`)는 링크로 보지 않고, 그 안쪽 `[이름]` 도 바깥 `[` 를 죽이지 않는다.
+// 앞선 판(closesLink, 오른쪽에서 짝을 세던 것)의 이력: 예전 정규식은 링크 글의 대괄호를 넘지 못해 배지의 바깥 대상을
+// 보지 않았고(145 계열), 대상을 먹던 판은 짝 없는 `](` 가 뒤 링크를 삼켰다(145j 계열). 둘 다 이 색인이 그대로 잡는다.
+const LINK_DEST = /\]\(([^)]+)\)/y
+const linkIndexCache = new Map()
+function linkIndex(text) {
+  const hit = linkIndexCache.get(text)
+  if (hit) return hit
+  const raw = text.split('\n')
+  const starts = []
+  raw.reduce((o, l) => (starts.push(o), o + l.length + 1), 0)
+  const blocks = scanBlocks(raw)
+  const links = []
+  const holes = []
+  // [from, to) 를 왼쪽부터 걷는다. spans 는 건너뛸 코드 스팬(절대 자리, 차례대로).
+  const walk = (from, to, spans) => {
+    const stack = []
+    let h = 0
+    let bang = -1
+    for (let i = from; i < to; i++) {
+      if (spans) {
+        while (h < spans.length && spans[h][1] <= i) h++
+        if (h < spans.length && spans[h][0] <= i) {
+          i = spans[h][1] - 1
+          continue
+        }
+      }
+      const c = text[i]
+      if (c === '\\') {
+        i++
+        continue
+      }
+      if (c === '!') bang = i
+      else if (c === '[') stack.push({ at: i, image: bang === i - 1, alive: true })
+      else if (c === ']' && stack.length) {
+        const o = stack.pop()
+        if (!o.alive) continue
+        LINK_DEST.lastIndex = i
+        const m = LINK_DEST.exec(text)
+        if (!m) continue
+        links.push({ opener: o.at, closer: i, dest: m[1], image: o.image })
+        if (!o.image) for (const e of stack) if (!e.image) e.alive = false
+        i = LINK_DEST.lastIndex - 1
+      }
+    }
+  }
+  let reg = null
+  const flush = () => {
+    if (!reg) return
+    if (reg.code) walk(reg.from, reg.to, null)
+    else {
+      const spans = codeSpans(text.slice(reg.from, reg.to)).map(([a, b]) => [reg.from + a, reg.from + b])
+      holes.push(...spans)
+      walk(reg.from, reg.to, spans)
+      for (const [a, b] of spans) walk(a, b, null)
+    }
+    reg = null
+  }
+  raw.forEach((l, i) => {
+    const key = l.trim() === '' ? null : blocks.literal[i] ? 'code' : blocks.paraId[i] ? `p${blocks.paraId[i]}` : `l${i}`
+    if (!reg || reg.key !== key) {
+      flush()
+      if (key) reg = { key, code: key === 'code', from: starts[i] }
+    }
+    if (reg) reg.to = starts[i] + l.length
+  })
+  flush()
+  links.sort((a, b) => a.closer - b.closer)
+  const index = { links, holes, closers: new Set(links.map((l) => l.closer)) }
+  linkIndexCache.set(text, index)
+  return index
+}
+const linkTargets = (s) => linkIndex(s).links.map((l) => l.dest)
+
+// 4. 상대 링크가 전부 해석되는가
+let links = 0
+for (const p of md) {
+  const s = readFileSync(join(ROOT, p), 'utf8')
+  for (const dest of linkTargets(s)) {
+    let t = dest.trim()
+    if (/^(https?:|mailto:|#)/.test(t)) continue
+    t = t.split('#')[0]
+    if (!t) continue
+    links++
+    if (!existsSync(resolve(ROOT, dirname(p), t))) fail(`${p} : 끊긴 링크 -> ${t}`)
+  }
+}
+
+// 5. 진입점에서 모든 색인 문서에 도달하는가 (고정점까지 확장)
+const reach = new Set(['README.md'])
+for (let n = -1; n !== reach.size;) {
+  n = reach.size
+  for (const p of [...reach]) {
+    if (!p.endsWith('.md') || !existsSync(join(ROOT, p))) continue
+    const s = readFileSync(join(ROOT, p), 'utf8')
+    for (const dest of linkTargets(s)) {
+      let t = dest.trim()
+      if (/^(https?:|mailto:|#)/.test(t)) continue
+      t = t.split('#')[0]
+      if (!t) continue
+      const abs = resolve(ROOT, dirname(p), t)
+      if (existsSync(abs) && statSync(abs).isFile()) reach.add(rel(abs))
+    }
+  }
+}
+for (const p of indexed) if (!reach.has(p)) fail(`${p} : 진입점 README.md 에서 도달 불가 (고아 문서)`)
+
 // 목록·인용 안의 ATX 헤딩. GitHub 은 이것에도 앵커를 만든다 (하네스 124g·124h).
 const CONTAINED_HEADING = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)+#{1,6}(?:[ \t]|$)/
 // 날 HTML 헤딩 태그. GitHub 은 이것에도 앵커를 만든다 (하네스 124i). 이스케이프한 `\<` 는 글자이고
@@ -2139,18 +2196,21 @@ for (const p of md) {
   raw.reduce((o, l) => (starts.push(o), o + l.length + 1), 0)
   const lines = raw.map((l) => l.replace(/\r$/, ''))
   const fenced = fencedLines(lines)
+  const idx = linkIndex(text)
   lines.forEach((line, i) => {
     if (fenced[i] || !line.match(SECTION_MARK)) return
-    const spans = codeSpans(line)
     let prev = null
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
       // 개체 참조는 앞 백슬래시가 홀수 개일 때만 글자 그대로다 — `\\&sect;` 는 백슬래시 하나와 § 로 그려진다 (GitHub 렌더)
       if (mark !== '§' && /\\*$/.exec(line.slice(0, at))[0].length % 2 === 1) continue
-      if (spans.some(([a, b]) => at > a && at < b)) continue
+      // 코드 스팬 안의 § 는 참조가 아니다 — 링크 색인과 같은 스팬(줄을 건너는 것도)을 쓴다 (146u)
+      const pos = starts[i] + at
+      if (idx.holes.some(([a, b]) => pos > a && pos < b)) continue
       const where = `${p}:${i + 1}`
       const left = line.slice(0, at)
       const rest = line.slice(at + mark.length)
-      const inLinkText = /\[[^\]]*$/.test(left) ? /^[^\]]*\]\(([^)]+)\)/.exec(rest) : null
+      // 링크 글 안의 § 는 그 링크(가장 안쪽)의 대상에서 찾는다 — 대괄호가 든 링크 글도(146m)
+      const inLinkText = idx.links.reduce((w, l) => (l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)
       const num = /^(D?)(\d+)/.exec(rest)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
@@ -2163,8 +2223,8 @@ for (const p of md) {
         const path = t.split('#')[0]
         return { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
       }
-      // 그 `]` 가 링크 글을 닫을 때만 링크다 — 검사 4 와 같은 closesLink. 아니면 아래 갈래를 지나 맨 § 로 운다.
-      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && closesLink(text, starts[i] + m.index)) {
+      // 그 `]` 가 링크 색인의 닫는 자리일 때만 링크다 — 검사 4 와 같은 판정. 아니면 아래 갈래를 지나 맨 § 로 운다.
+      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && idx.closers.has(starts[i] + m.index)) {
         qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
@@ -2176,7 +2236,7 @@ for (const p of md) {
       } else if (prev && /^[ \t]*(?:·|,|과|와|및|and)[ \t]*$/.test(line.slice(prev.end, at))) {
         qual = prev.qual
       } else if (inLinkText) {
-        qual = linkQual(inLinkText[1])
+        qual = linkQual(inLinkText.dest)
       }
       prev = null
       if (!qual) {

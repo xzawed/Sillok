@@ -3017,7 +3017,7 @@ const CASES = [
   },
   {
     // 이스케이프한 `\]` 의 가짜 링크는 링크가 아니다 — GitHub 은 글자와 맨 §1 로 그린다. 짝을 보지 않던 검사 24 는
-    // 그 파일(plan.md)의 §1 로 확인해 초록이었다(main 560019b 실측). 이제 검사 4 와 같은 closesLink 로 가려 맨 § 로 운다.
+    // 그 파일(plan.md)의 §1 로 확인해 초록이었다(main 560019b 실측). 이제 검사 4 와 같은 링크 판정으로 가려 맨 § 로 운다.
     id: '141g 이스케이프한 ] 의 가짜 링크로 밝힌 § 는 맨 § 로 운다',
     expect: 'fail',
     mentions: ['무엇의 절인지 밝히지 않은 §1'],
@@ -4068,12 +4068,249 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '`](` 다음 [a](plan.md#없는-절)' + NL),
   },
   {
-    // 검사 24 는 파일 전체의 자리로 closesLink 를 부른다 — 줄 머리 자리는 `\r` 을 품은 원래 줄 길이로 센다.
-    // CI 는 LF 로 꺼내므로 `\r` 을 뺀 길이로 세는 실수가 거기서는 안 보인다. 링크 줄 앞에 그 줄의 `]` 칸보다 많은 CRLF 줄을
+    // 검사 24 는 파일 전체의 자리로 링크 색인을 읽는다 — 줄 머리 자리는 `\r` 을 품은 원래 줄 길이로 센다.
+    // CI 는 LF 로 꺼내므로 `\r` 을 뺀 길이로 세는 실수가 거기서는 안 보인다. 링크 줄 앞에 그 줄의 § 칸보다 많은 CRLF 줄을
     // 두면 어긋난 자리가 앞 줄로 넘어가 링크를 놓치고 맨 § 로 운다 — LF 트리에서도 그 실수를 잡는다 (2026-12-11 #118 Grok NIT).
+    // `]` 칸만 넘던 열두 줄은 링크 글 안의 § 판정(가장 안쪽 링크)이 어긋난 자리를 `[plan.md]` 안으로 받아 초록이었다(LF 실측).
     id: '145m CRLF 줄 뒤에도 링크로 밝힌 § 를 그 파일의 절로 확인한다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + '줄\r\n'.repeat(12) + '[plan.md](plan.md) §1 을 본다.' + NL),
+    mutate: append('docs/spec.md', NL + '줄\r\n'.repeat(24) + '[plan.md](plan.md) §1 을 본다.' + NL),
+  },
+  // 146 계열 — 링크 색인 (2026-12-11, Grok 설계 판정 main 13863d8). 오른쪽에서 짝을 세던 closesLink 는 코드 스팬·펜스·
+  // 인용의 빈 줄·`링크는 링크를 품지 못한다` 를 몰랐다. GitHub 렌더(gh api markdown, gfm)로 정답을 정했다.
+  // 놓침(게이트 초록, GitHub 은 끊긴 링크·맨 §): 146·146h·146j. 헛경보(게이트 붉음, GitHub 은 멀쩡): 146b·146i·146k·146m·146n.
+  {
+    // 링크 글 안 코드 스팬의 `]` 는 링크 글을 닫지 않는다 — GitHub 은 nope.md 로 가는 링크다.
+    id: '146 링크 글 안 코드 스팬의 ] 를 넘어 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[a `]` b](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146b 링크 글 안 코드 스팬의 ] 가 든 링크로 밝힌 § 는 그 파일의 절이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a `]` b](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 코드 스팬은 줄을 건넌다 — 한 줄씩 보면 두 백틱이 다 짝 없는 글자다.
+    id: '146c 줄을 건너는 코드 스팬의 ] 를 넘어 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[a `' + NL + ']` b](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146d 146c 의 CRLF 판',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[a `\r\n]` b](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 링크 색인도 자리를 `\r` 을 품은 원래 줄 길이로 센다(145m 의 색인 판). `\r` 을 뺀 길이로 세면 CRLF 줄마다 영역이
+    // 한 칸씩 앞으로 밀려, 그런 줄이 링크 줄 길이보다 많으면 영역이 링크 줄을 놓친다. CI 의 LF 트리에서도 그 실수를 잡는다.
+    id: '146d2 CRLF 줄 뒤의 끊긴 링크도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '줄\r\n'.repeat(40) + '[a](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146e 백틱 둘의 코드 스팬도 같다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[a ``]`` b](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 코드 스팬 안의 링크 꼴도 예전처럼 확인한다 — 링크 문법을 예로 들 때는 대상을 실제 파일로 둔다(conventions).
+    id: '146f 코드 스팬 안의 끊긴 링크 꼴도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '`[a](nope.md)` 를 본다.' + NL),
+  },
+  {
+    // 펜스 안은 코드 스팬을 가르지 않는다 — 백틱도 글자다. 그래서 펜스 안의 146 꼴은 링크가 아니다.
+    id: '146g 펜스 안에서는 백틱이 대괄호를 숨기지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '```text' + NL + '[a `]` b](nope.md)' + NL + '```' + NL),
+  },
+  {
+    // P3 — 펜스 안의 `[` 는 뒤 문단의 `](x)` 를 닫지 못한다. GitHub 은 맨 §1 이다. 빈 줄에서만 멈추던 판은 plan.md 의 절로 확인해 초록이었다.
+    id: '146h 펜스 안의 [ 너머의 ](x) 로 밝힌 § 는 맨 § 로 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '```text' + NL + '[' + NL + '```' + NL + 'b](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    id: '146i 펜스 안의 [ 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '```text' + NL + '[' + NL + '```' + NL + 'b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // P4 — 인용 안에서 `>` 만 있는 줄은 빈 줄이다. GitHub 은 두 문단이고 맨 §1 이다.
+    id: '146j 인용의 빈 줄 너머의 ](x) 로 밝힌 § 는 맨 § 로 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> [a' + NL + '>' + NL + '> b](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    id: '146k 인용의 빈 줄 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> [a' + NL + '>' + NL + '> b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    id: '146k2 공백 하나 붙은 > 줄도 인용의 빈 줄이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> [a' + NL + '> ' + NL + '> b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 영역은 문단이다 — 인용·목록 항목의 이음 줄은 같은 문단이라 링크 글이 줄을 건넌다.
+    id: '146l 인용 문단의 이음 줄을 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> [a' + NL + '> b](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '146l2 목록 항목의 이음 줄을 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- [a' + NL + '  b](nope.md) 를 본다.' + NL),
+  },
+  {
+    // P5 — 링크 글에 대괄호가 들어도 그 안의 § 는 링크의 대상에서 찾는다.
+    id: '146m 대괄호가 든 링크 글 안의 § 는 그 링크 대상의 절이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[문서 [가] §1](plan.md) 를 본다.' + NL),
+  },
+  {
+    // P6 — 링크는 링크를 품지 못한다. 안쪽 링크가 맺히면 바깥 `[` 는 글자다.
+    id: '146n 링크를 품은 바깥 대괄호는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a [b](plan.md) d](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146n 의 검사 24 쪽 — 바깥이 링크가 아니므로 그 글 안의 § 는 맨 § 다. 두 대상이 다 있어 검사 4 는 조용하다.
+    id: '146o 링크를 품은 바깥 대괄호 안의 § 는 맨 § 로 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[a [b](plan.md) 그리고 §1](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 이미지는 링크를 품을 수 있다 — 안쪽 링크도 맺힌다(이미지 대상은 https 라 검사 4 는 안쪽만 본다).
+    id: '146p 이미지 안의 끊긴 링크도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '![a [b](nope.md) c](https://example.invalid/a.svg)' + NL),
+  },
+  {
+    // 헤딩·목록 항목은 문단을 끊는다 — 링크 글이 그 너머로 가지 않는다.
+    id: '146q 헤딩 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a' + NL + '## 절' + NL + 'b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    id: '146r 목록 항목 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a' + NL + '- 항목' + NL + 'b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 링크 글 안의 § 는 가장 안쪽 링크의 대상에서 찾는다 — 바깥 대상(LICENSE)은 .md 가 아니다.
+    id: '146s 겹친 링크 글 안의 § 는 가장 안쪽 대상의 절이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[![x §1](plan.md)](../LICENSE)' + NL),
+  },
+  {
+    // 줄을 건너는 코드 스팬 안의 § 는 참조가 아니다 — 한 줄씩 보던 판은 가운데 줄의 §1 을 맨 § 로 읽었다.
+    id: '146u 줄을 건너는 코드 스팬 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a `' + NL + '§1' + NL + '` b](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 문단 밖의 글 줄(헤딩)도 그 줄 안에서는 코드 스팬을 가른다.
+    id: '146v 헤딩 안 코드 스팬의 ] 를 넘어 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '## [a `]` b](nope.md)' + NL),
+  },
+  {
+    // HTML 블록 안도 코드처럼 링크 꼴을 확인한다(GitHub 은 날 글자로 둔다 — 펜스와 같은 엄격한 쪽).
+    id: '146x HTML 블록 안의 끊긴 링크 꼴도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '<div>[a](nope.md)</div>' + NL),
+  },
+  {
+    // 줄 끝에서 닫히는 HTML 블록(주석) 안의 `[` 는 다음 문단의 `](x)` 를 닫지 못한다. `<div>` 꼴은 빈 줄까지 블록이라 다르다.
+    id: '146y HTML 주석 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<!-- [ -->' + NL + 'b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 글자 그대로인 영역도 빈 줄에서 끊는다 — 펜스 안 빈 줄 너머로 짝을 맞추지 않는다(예전 판과 같다).
+    id: '146z 펜스 안 빈 줄 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '```text' + NL + '[a' + NL + NL + 'b](nope.md)' + NL + '```' + NL),
+  },
+  {
+    // HTML 블록 안의 백틱은 코드 스팬이 아니다 — GitHub 은 `` `§1` `` 를 백틱째 글자로 그린다. 줄마다 스팬을 가르던 판은
+    // 이 § 를 코드로 보고 건너뛰었다(main 13863d8 실측 초록). 이제 스팬은 글 영역에서만 가른다.
+    id: '146w HTML 블록 안 백틱 사이의 § 는 맨 § 로 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '<div>`§1` 을 본다</div>' + NL),
+  },
+  {
+    // 펜스 안의 링크 꼴은 줄을 건너도 확인한다 — 글자 그대로인 영역은 빈 줄까지 한 뭉치다(예전 판과 같다).
+    id: '146z2 펜스 안에서 줄을 건너는 끊긴 링크 꼴도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '```text' + NL + '[a' + NL + 'b](nope.md)' + NL + '```' + NL),
+  },
+  {
+    // 여러 줄 HTML 블록 안도 펜스처럼 글자 그대로다 — 백틱이 `]` 를 숨기지 않는다(146g 의 HTML 판).
+    id: '146x2 HTML 블록 안에서는 백틱이 대괄호를 숨기지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '[a `]` b](nope.md)' + NL + '</div>' + NL),
+  },
+  {
+    // 항목 안 깊이 들여 쓴 HTML 블록(`ghost`)도 글자 그대로다 — 첫 줄과 이음 줄 둘 다.
+    id: '146x3 항목 안 HTML 블록 안에서도 백틱이 대괄호를 숨기지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '  <div>[a `]` b](nope.md)</div>' + NL + '  <div>[c `]` d](nope.md)</div>' + NL),
+  },
+  {
+    // 항목 몸보다 깊이 들여 쓴 HTML 블록은 scanBlocks 가 `ghost` 로 따른다(144zzm) — 첫 줄과 이음 줄이 다른 갈래다.
+    id: '146x4 항목 안 깊이 들여 쓴 HTML 블록 안에서도 백틱이 대괄호를 숨기지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- 항목' + NL + NL + '    <div>[a `]` b](nope.md)</div>' + NL + '    <div>[c `]` d](nope.md)</div>' + NL),
+  },
+  {
+    // 맺힌 링크의 대상은 건너뛴다 — 대상 속 `[` 는 여는 대괄호가 아니다. GitHub 은 앞의 것만 링크로 그린다.
+    id: '146t 링크 대상 속의 [ 는 뒤의 ](x) 를 링크로 만들지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a](https://example.invalid/[) d](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 영역의 끝 글자까지 본다 — 줄 끝에서 닫히는 코드 스팬 안의 § 도 참조가 아니다(LF 줄. CRLF 줄은 `\r` 이 가린다).
+    id: '146u2 줄 끝에서 닫히는 코드 스팬 안의 § 는 참조가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문의 `§1`' + NL),
+  },
+  {
+    // 게으른 이음 줄도 같은 문단이다 — 인용 표지 없이 이어 쓴 줄까지 링크 글이 건넌다.
+    id: '146l3 게으른 이음 줄을 건너는 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> [a' + NL + 'b](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 빈 줄 없이 붙어도 문단이 다르면 다른 영역이다 — 인용이 문단을 끊는다.
+    id: '146r2 문단을 끊는 인용 너머의 ](x) 는 링크가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a' + NL + '> b](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 이스케이프한 `\!` 뒤의 `[` 는 이미지가 아니다 — 안쪽 링크가 맺히면 바깥은 글자다.
+    id: '146p2 이스케이프한 ! 뒤의 대괄호는 이미지가 아니다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '\\![a [b](plan.md) c](nope.md)' + NL),
   },
 ]
 
@@ -4338,6 +4575,54 @@ const META = [
     inject: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md)' + NL),
   },
   {
+    // 146 의 주입은 검사 4 하나만 운다 — 코드 스팬을 건너뛰지 않으면 링크 글이 스팬의 `]` 에서 닫혀 링크가 사라진다.
+    id: 'M48 링크 색인이 코드 스팬을 건너뛰지 않으면 스팬의 ] 를 넘는 끊긴 링크가 통과한다',
+    disable: (s) => s.replace('      if (spans) {\n', '      if (false) {\n'),
+    inject: append('docs/spec.md', NL + '[a `]` b](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: 'M49 링크 색인이 코드 스팬을 한 줄씩 가르면 줄을 건너는 스팬의 ] 를 넘는 끊긴 링크가 통과한다',
+    disable: (s) =>
+      s.replace(
+        'const spans = codeSpans(text.slice(reg.from, reg.to)).map(([a, b]) => [reg.from + a, reg.from + b])',
+        'const spans = text.slice(reg.from, reg.to).split(\'\\n\').flatMap((l, k, ls) => { const o = reg.from + ls.slice(0, k).reduce((n, x) => n + x.length + 1, 0); return codeSpans(l).map(([a, b]) => [o + a, o + b]) })'
+      ),
+    inject: append('docs/spec.md', NL + '[a `' + NL + ']` b](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: 'M50 링크 색인이 코드 스팬의 안쪽을 걷지 않으면 코드로 쓴 끊긴 링크가 통과한다',
+    disable: (s) => s.replace('      for (const [a, b] of spans) walk(a, b, null)\n', ''),
+    inject: append('docs/spec.md', NL + '`[a](nope.md)` 를 본다.' + NL),
+  },
+  {
+    // 영역을 빈 줄로만 자르면 예전 closesLink 처럼 인용의 `>` 만 있는 줄을 넘어 링크를 맺는다 — § 를 그 파일의 절로 넘긴다.
+    // 펜스 꼴(146h)로는 떼어 낼 수 없다 — 펜스 줄을 글로 읽으면 ``` 둘이 코드 스팬이 되어 `[` 를 숨긴다. 그 갈래는 146g 가 지킨다.
+    id: 'M51 링크 색인이 빈 줄로만 자르면 인용의 빈 줄 너머의 ](x) 로 밝힌 § 가 통과한다',
+    disable: (s) =>
+      s.replace(
+        "const key = l.trim() === '' ? null : blocks.literal[i] ? 'code' : blocks.paraId[i] ? `p${blocks.paraId[i]}` : `l${i}`",
+        "const key = l.trim() === '' ? null : 'p'"
+      ),
+    inject: append('docs/spec.md', NL + '> [a' + NL + '>' + NL + '> b](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    id: 'M52 링크가 바깥 [ 를 죽이지 않으면 링크를 품은 대괄호 안의 § 가 통과한다',
+    disable: (s) => s.replace('        if (!o.image) for (const e of stack) if (!e.image) e.alive = false\n', ''),
+    inject: append('docs/spec.md', NL + '[a [b](plan.md) 그리고 §1](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 이미지도 바깥 [ 를 죽이면 배지의 바깥 대상이 사라진다 — 145b 의 배지가 통과한다.
+    id: 'M53 이미지도 바깥 [ 를 죽이면 배지의 끊긴 바깥 대상이 통과한다',
+    disable: (s) => s.replace('if (!o.image) for (const e of stack) if (!e.image) e.alive = false', 'for (const e of stack) if (!e.image) e.alive = false'),
+    inject: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md)' + NL),
+  },
+  {
+    // 링크가 바깥 이미지(`![`)까지 죽이면 이미지가 품은 링크 뒤의 이미지 대상이 사라진다.
+    id: 'M54 링크가 바깥 이미지까지 죽이면 이미지의 끊긴 대상이 통과한다',
+    disable: (s) => s.replace('for (const e of stack) if (!e.image) e.alive = false', 'for (const e of stack) e.alive = false'),
+    inject: append('docs/spec.md', NL + '![a [b](plan.md) c](nope.md)' + NL),
+  },
+  {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
     disable: (s) => s.replace('if (!h.anchors.has(frag)) fail(', 'if (false) fail('),
     inject: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](plan.md#없는-절)' + NL),
@@ -4353,7 +4638,7 @@ const META = [
   // `mentions` 로 그 검사가 실제로 울었다는 것까지만 잠근다. 08h 는 결정 정의를 다 지우므로 검사 19·24 가 같이 운다.
   // 08r 도 그렇다(ADR 을 지우면 링크가 끊긴다). 141c 는 검사 4 의 끊긴 링크로도 붉어 메시지만 잠근다.
   // 141d 는 검사 4 가 바깥 링크를 보지 않아 검사 24 하나만 운다 — M42 가 떼어 낸다(리뷰 지적).
-  // 141e·141f 는 141c 처럼 메시지만 잠근다 — 검사 4 와 검사 24 가 링크를 같은 closesLink 로 가리게 된 뒤로(2026-12-11 #118)
+  // 141e·141f 는 141c 처럼 메시지만 잠근다 — 검사 4 와 검사 24 가 링크를 같은 판정(지금은 링크 색인)으로 가리게 된 뒤로(2026-12-11 #118)
   // 검사 24 가 없는 파일을 보는 링크는 검사 4 도 보아 둘이 같이 운다. 그 갈래만 떼어 내던 M41 을 지웠다. 검사 4 쪽은 M44 가 떼어 낸다(145b).
   // 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다. 08g·08j·08o2 는 그 주입으로는 다른 경보가 같이 울어 떼어 낼 수 없지만
   // 주입을 달리한 M36·M37·M40 이 그 경보를 떼어 낸다.
