@@ -2107,8 +2107,8 @@ for (const p of md) {
         bareRefs.push(`${where} : 무엇의 절인지 밝히지 않은 §${op.text} — 앞에 [파일](링크) · \`파일.md\` · Dnn · 아래 중 하나를 둔다`)
         continue
       }
-      // 대상을 밝혔으면 **확인하기 전에** 이어 쓴 § 에 물려준다. 확인을 건너뛰는 자리(파일이 없다·바깥 문서다)에서
-      // 물려주지 않던 동안 `[adr](없는 파일) §D21·§D25` 의 §D25 가 맨 § 로 울었다 — 끊긴 링크는 검사 4 가 운다 (2026-12-11 실측).
+      // 대상을 밝혔으면 **확인하기 전에** 이어 쓴 § 에 물려준다. 확인에서 빠지는 자리(파일이 없다·바깥 문서다)에서
+      // 물려주지 않던 동안 `[adr](없는 파일) §D21·§D25` 의 §D25 가 맨 § 로 울었다 — 이제 앞의 것과 같은 까닭으로 운다 (2026-12-11 실측).
       if (op.end) prev = { qual, end: op.end }
       if (qual.missing) {
         unresolvedRefs.push(`${where} : \`${qual.missing}\` §${op.text} — 그 이름의 .md 를 하나로 찾지 못했다 (${qual.count}개)`)
@@ -2145,7 +2145,12 @@ for (const p of md) {
         }
         place = '이 줄 뒤 같은 절 안에'
       } else {
-        if (!existsSync(join(ROOT, qual.file))) continue   // 링크의 파일이 없으면 검사 4 가 운다
+        // 링크의 파일이 없으면 여기서도 운다. 검사 4 에 맡기고 건너뛰던 동안, 검사 4 가 보지 못하는 링크
+        // (링크 글에 대괄호가 든 `[a [b]](없는 파일)`)로 밝힌 § 는 아무도 확인하지 않아 초록이었다 (2026-12-11 리뷰 전 실측, 하네스 141e).
+        if (!existsSync(join(ROOT, qual.file))) {
+          unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 이 없다`)
+          continue
+        }
         if (!qual.file.endsWith('.md') || !statSync(join(ROOT, qual.file)).isFile()) {
           unresolvedRefs.push(`${where} : §${op.text} — ${qual.file} 은 .md 파일이 아니다`)
           continue

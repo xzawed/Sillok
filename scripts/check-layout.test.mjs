@@ -364,7 +364,8 @@ const CASES = [
   },
   {
     // ADR 이 없으면 검사 24 가 `Dnn §` 의 대상을 읽다 ENOENT 로 멈춰, 모아 둔 실패와 검사 25 의 이 한 줄을 다 삼켰다
-    // (2026-12-11 실측). 끊긴 링크로 밝힌 `§D21·§D25` 의 §D25 가 맨 § 로 울던 것도 같이 잠근다 (141c).
+    // (2026-12-11 실측). 끊긴 링크로 밝힌 `§D21·§D25` 의 §D25 가 맨 § 로 울던 것도 같이 잠근다 —
+    // 그 `absent` 는 `docs/service-and-mcp.md` 의 그 줄이 있는 동안만 문다. 일반형은 141c 가 잠근다.
     id: '08r ADR 이 없으면 멈추지 않고 검사 25 가 운다',
     expect: 'fail',
     mentions: ['adr/0001-v1-stack-decisions.md 가 없다 — 결정 번호를 대조할 수 없다.'],
@@ -2877,7 +2878,7 @@ const CASES = [
     // 끊긴 링크 자체는 검사 4 가 운다.
     id: '141c 끊긴 링크로 밝힌 § 에 이어 쓴 § 는 맨 § 가 아니다',
     expect: 'fail',
-    mentions: ['끊긴 링크 -> nope.md'],
+    mentions: ['끊긴 링크 -> nope.md', '§2 — 링크의 파일 docs/nope.md 이 없다'],
     absent: ['밝히지 않은 §2'],
     mutate: append('docs/spec.md', NL + '[없는 문서](nope.md) §1·§2 를 본다.' + NL),
   },
@@ -2887,6 +2888,21 @@ const CASES = [
     mentions: ['§4 — 바깥 문서 https://example.invalid/rfc 의 절은 확인할 수 없다'],
     absent: ['밝히지 않은 §4'],
     mutate: append('docs/spec.md', NL + '[RFC](https://example.invalid/rfc) §3·§4 를 본다.' + NL),
+  },
+  {
+    // 검사 4 는 링크 글에 대괄호가 든 링크를 보지 못한다(`\[([^\]]*)\]\(`). 검사 24 가 없는 파일을 검사 4 에 맡기고
+    // 건너뛰던 동안 이 줄은 초록이었다 — 이어 쓴 §2 만 우연히 맨 § 로 울었고, 물려주기를 고치자 그것마저 사라졌다 (리뷰 전 실측).
+    id: '141e 검사 4 가 못 보는 링크로 밝힌 없는 파일의 § 도 운다',
+    expect: 'fail',
+    mentions: ['§1 — 링크의 파일 docs/nope.md 이 없다', '§2 — 링크의 파일 docs/nope.md 이 없다'],
+    mutate: append('docs/spec.md', NL + '[a [b]](nope.md) §1·§2 를 본다.' + NL),
+  },
+  {
+    // 같은 갈래의 배지 꼴. 저장소의 README 배지가 이 꼴이다(`[![…](…)](LICENSE)`) — 검사 4 는 그 바깥 대상을 보지 않는다.
+    id: '141f 배지 링크로 밝힌 없는 파일의 § 도 운다',
+    expect: 'fail',
+    mentions: ['§1 — 링크의 파일 docs/nope.md 이 없다'],
+    mutate: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md) §1 을 본다.' + NL),
   },
   // 142 계열 — 목록 항목 안의 코드 펜스 (2026-12-09, #89 리뷰가 넘긴 1순위). GitHub 렌더로 정답을 정했다.
   // 목록 항목의 펜스는 그 항목의 들여쓰기를 뗀 몸으로 열고 닫으며, 항목이 끝나면 같이 닫힌다. 표지 줄에서 연 펜스를
@@ -4066,6 +4082,18 @@ const META = [
     inject: append('docs/spec.md', NL + '자세한 것은 §7 을 따른다.' + NL),
   },
   {
+    // 141d 의 주입은 검사 24 의 해석 실패만 운다 — 이어 쓴 §4 가 맨 § 가 아니라 바깥 문서로 운다는 것까지 떼어 낸다.
+    id: 'M42 검사 24(절 해석)를 끄면 바깥 링크에 이어 쓴 § 가 통과한다',
+    disable: (s) => s.replace('for (const u of unresolvedRefs) fail(u)', 'for (const u of []) fail(u)'),
+    inject: append('docs/spec.md', NL + '[RFC](https://example.invalid/rfc) §3·§4 를 본다.' + NL),
+  },
+  {
+    // 141e 의 주입은 검사 4 가 보지 못해 이 갈래 하나만 운다 — 끄면 초록이어야 한다.
+    id: 'M41 검사 24 의 없는 링크 파일 갈래를 끄면 검사 4 가 못 보는 링크의 § 가 통과한다',
+    disable: (s) => s.replace('unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 이 없다`)', ''),
+    inject: append('docs/spec.md', NL + '[a [b]](nope.md) §1·§2 를 본다.' + NL),
+  },
+  {
     id: 'M31 검사 24(절 해석)를 끄면 없는 절이 통과한다',
     disable: (s) => s.replace('for (const u of unresolvedRefs) fail(u)', 'for (const u of []) fail(u)'),
     inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
@@ -4074,7 +4102,9 @@ const META = [
   // **34·35·36·42·08h 에는 메타가 없다.** 그 주입이 켜는 붉은불을 하나로 떼어 낼 수 없다 —
   // 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다. 그 트리에서는 "이 검사 때문에 운다" 를 분리할 수 없어
   // `mentions` 로 그 검사가 실제로 울었다는 것까지만 잠근다. 08h 는 결정 정의를 다 지우므로 검사 19·24 가 같이 운다.
-  // 08r 도 그렇다(ADR 을 지우면 링크가 끊긴다). 141c·141d 는 주입 자체가 붉다(끊긴 링크·바깥 문서) — 메시지만 잠근다.
+  // 08r 도 그렇다(ADR 을 지우면 링크가 끊긴다). 141c 는 검사 4 의 끊긴 링크로도 붉어 메시지만 잠근다.
+  // 141d 는 검사 4 가 바깥 링크를 보지 않아 검사 24 하나만 운다 — M42 가 떼어 낸다(리뷰 지적).
+  // 검사 4 가 보지 못하는 링크 꼴(141e·141f)도 검사 24 의 그 갈래 하나만 울어 M41 이 떼어 낸다.
   // 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다. 08g·08j·08o2 는 그 주입으로는 다른 경보가 같이 울어 떼어 낼 수 없지만
   // 주입을 달리한 M36·M37·M40 이 그 경보를 떼어 낸다.
   {
