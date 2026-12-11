@@ -2148,7 +2148,7 @@ for (const p of md) {
         // 링크의 파일이 없으면 여기서도 운다. 검사 4 에 맡기고 건너뛰던 동안, 검사 4 가 보지 못하는 링크
         // (링크 글에 대괄호가 든 `[a [b]](없는 파일)`)로 밝힌 § 는 아무도 확인하지 않아 초록이었다 (2026-12-11 리뷰 전 실측, 하네스 141e).
         if (!existsSync(join(ROOT, qual.file))) {
-          unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 이 없다`)
+          unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 가 없다`)
           continue
         }
         if (!qual.file.endsWith('.md') || !statSync(join(ROOT, qual.file)).isFile()) {

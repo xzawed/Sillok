@@ -2878,7 +2878,7 @@ const CASES = [
     // 끊긴 링크 자체는 검사 4 가 운다.
     id: '141c 끊긴 링크로 밝힌 § 에 이어 쓴 § 는 맨 § 가 아니다',
     expect: 'fail',
-    mentions: ['끊긴 링크 -> nope.md', '§2 — 링크의 파일 docs/nope.md 이 없다'],
+    mentions: ['끊긴 링크 -> nope.md', '§2 — 링크의 파일 docs/nope.md 가 없다'],
     absent: ['밝히지 않은 §2'],
     mutate: append('docs/spec.md', NL + '[없는 문서](nope.md) §1·§2 를 본다.' + NL),
   },
@@ -2894,14 +2894,14 @@ const CASES = [
     // 건너뛰던 동안 이 줄은 초록이었다 — 이어 쓴 §2 만 우연히 맨 § 로 울었고, 물려주기를 고치자 그것마저 사라졌다 (리뷰 전 실측).
     id: '141e 검사 4 가 못 보는 링크로 밝힌 없는 파일의 § 도 운다',
     expect: 'fail',
-    mentions: ['§1 — 링크의 파일 docs/nope.md 이 없다', '§2 — 링크의 파일 docs/nope.md 이 없다'],
+    mentions: ['§1 — 링크의 파일 docs/nope.md 가 없다', '§2 — 링크의 파일 docs/nope.md 가 없다'],
     mutate: append('docs/spec.md', NL + '[a [b]](nope.md) §1·§2 를 본다.' + NL),
   },
   {
     // 같은 갈래의 배지 꼴. 저장소의 README 배지가 이 꼴이다(`[![…](…)](LICENSE)`) — 검사 4 는 그 바깥 대상을 보지 않는다.
     id: '141f 배지 링크로 밝힌 없는 파일의 § 도 운다',
     expect: 'fail',
-    mentions: ['§1 — 링크의 파일 docs/nope.md 이 없다'],
+    mentions: ['§1 — 링크의 파일 docs/nope.md 가 없다'],
     mutate: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md) §1 을 본다.' + NL),
   },
   // 142 계열 — 목록 항목 안의 코드 펜스 (2026-12-09, #89 리뷰가 넘긴 1순위). GitHub 렌더로 정답을 정했다.
@@ -4090,7 +4090,7 @@ const META = [
   {
     // 141e 의 주입은 검사 4 가 보지 못해 이 갈래 하나만 운다 — 끄면 초록이어야 한다.
     id: 'M41 검사 24 의 없는 링크 파일 갈래를 끄면 검사 4 가 못 보는 링크의 § 가 통과한다',
-    disable: (s) => s.replace('unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 이 없다`)', ''),
+    disable: (s) => s.replace('unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 가 없다`)', ''),
     inject: append('docs/spec.md', NL + '[a [b]](nope.md) §1·§2 를 본다.' + NL),
   },
   {
