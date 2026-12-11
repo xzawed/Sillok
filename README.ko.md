@@ -799,7 +799,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `kb_status` | `GET /v1/status?project=` | project 라벨 하나의 현황 |
 | — | `POST /v1/ingest` | `sillok ingest`의 HTTP 얼굴. MCP 도구가 아니다 |
 
-이름은 [docs/plan.md](docs/plan.md) §5가 소유합니다.
+이름은 [docs/plan.md](docs/plan.md) §5가 고정합니다.
 요청·응답의 필드 전부는 [docs/service-and-mcp.md](docs/service-and-mcp.md)에 있습니다.
 그 밖의 경로는 정직하게 404입니다 — 스텁은 없습니다.
 
@@ -1007,16 +1007,19 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 
 설계 문서는 한국어로 씁니다.
 
-| 문서 | 소유하는 것 |
+각 문서가 무엇을 정본으로 소유하는지는 [문서 지도](docs/conventions.md#문서-지도)가 정합니다.
+이 표는 무엇을 위한 문서인지만 적습니다.
+
+| 문서 | 무엇을 위한 문서인가 |
 |---|---|
-| [docs/plan.md](docs/plan.md) | 구현 계약. 작업 순서, v1 완료 조건 |
-| [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md) | 모든 확정값 — 스택, 차원, 경로, 인증, 에러 매핑, 라이선스 |
-| [docs/conventions.md](docs/conventions.md) | 문서 지도, 충돌 판정, 문서 게이트 |
+| [docs/plan.md](docs/plan.md) | 구현 계약. 여기서 시작한다 |
+| [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md) | 확정 결정 |
+| [docs/conventions.md](docs/conventions.md) | 문서를 관리하는 규약 |
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | 문제 정의 · 스키마 · API와 MCP 계약 |
-| [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | 저장 위치 결정 트리 — 무엇이 문서가 되고 무엇이 이벤트가 되는가 |
-| [docs/operations.md](docs/operations.md) | 백업·복구·재기동, 다른 저장소용 스택. 백업 대상은 이벤트 원장뿐 |
-| [docs/open-questions.md](docs/open-questions.md) | 명세 공백 — 열린 질문, 그리고 닫힌 질문마다 그것을 닫은 결정 |
-| [AGENTS.md](AGENTS.md) | 한 변경이 나가는 절차와 무엇이 증거인가 |
+| [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | 쓸 것을 어디에 둘지 가른다 — 문서인가 이벤트인가 |
+| [docs/operations.md](docs/operations.md) | 스택 운영 절차 |
+| [docs/open-questions.md](docs/open-questions.md) | 명세 공백 |
+| [AGENTS.md](AGENTS.md) | 한 변경이 나가는 절차 |
 
 **여기서는 문서가 코드를 이깁니다.** 동작이 계약과 어긋나면 코드가 틀린 것입니다.
 

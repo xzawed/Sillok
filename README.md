@@ -1007,16 +1007,19 @@ How a change ships, and what counts as evidence, is in [AGENTS.md](AGENTS.md).
 
 The design documents are written in Korean.
 
-| Document | What it owns |
+The source of truth for what each file owns is the [document map](docs/conventions.md#문서-지도).
+This table only says what each one is for.
+
+| Document | What it is for |
 |---|---|
-| [docs/plan.md](docs/plan.md) | The implementation contract. Build order, v1 done criteria |
-| [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md) | Every settled value — stack, dimensions, paths, auth, error mapping, licence |
-| [docs/conventions.md](docs/conventions.md) | Document map, conflict resolution, the documentation gate |
+| [docs/plan.md](docs/plan.md) | The implementation contract — start here |
+| [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md) | Settled decisions |
+| [docs/conventions.md](docs/conventions.md) | How the documents are kept |
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | Problem framing · schema · API and MCP contract |
-| [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | The storage decision tree — which writes become documents and which become events |
-| [docs/operations.md](docs/operations.md) | Backup, restore and restart, and a stack for another repository. Events are the only backup target |
-| [docs/open-questions.md](docs/open-questions.md) | Spec gaps — the open questions, and which decision closed each closed one |
-| [AGENTS.md](AGENTS.md) | How a change ships, and what counts as evidence |
+| [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | Deciding where a write goes — a document or an event |
+| [docs/operations.md](docs/operations.md) | Operating procedures for the stack |
+| [docs/open-questions.md](docs/open-questions.md) | Spec gaps |
+| [AGENTS.md](AGENTS.md) | How a change ships |
 
 **Documents beat code here.** If behaviour and the contract disagree, the code is wrong.
 
