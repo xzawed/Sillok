@@ -1684,8 +1684,11 @@ if (existsSync(join(ROOT, adrPath))) {
   adrRendered = rlines
   // `## D30`, `## D35–D38` 처럼 묶인 제목도 한 절로 센다. 이름은 앞 번호, 표지는 제목에 적힌 그대로다.
   // 앞 공백 세 칸까지는 GitHub 이 h2 로 그린다 — ` ## Dnn` 도 절이다 (재리뷰 주입).
+  // 묶음의 대시는 검사 21·24·25 와 같은 것(en·em·하이픈)을 읽는다. em dash 를 모르던 동안 `## D16—D20` 을 `D16` 으로 잘라 읽어
+  // 검사 25 는 D16–D20 을 다 세는데 이 검사는 D62 의 `## D16` 과 맞춰 끝 번호 대조를 놓쳤다 (2026-12-11 Grok 판정, 하네스 M43).
+  // 이 자리와 아래 ITEM 에 따로 적는다 — 묶음 상수로 두면 메타가 검사 25 까지 끈다.
   const dHeads = rlines.flatMap((l, i) => {
-    const m = /^ {0,3}## (D(\d+)(?:[–-]D\d+)?)\b/.exec(l)
+    const m = /^ {0,3}## (D(\d+)(?:[\u2013\u2014-]D\d+)?)\b/.exec(l)
     return m ? [{ i, label: m[1], name: `D${m[2]}` }] : []
   })
   // 끝은 **아무 `##`** 이다. D 제목만 보면 마지막 절이 뒤의 다른 장까지 삼킨다.
@@ -1729,12 +1732,21 @@ if (existsSync(join(ROOT, adrPath))) {
   const KO_COUNT = { 영: 0, 하나: 1, 둘: 2, 셋: 3, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
   // 목록의 한 이름은 `## D26` 이나 `## D16–D20` — 절 제목에 적힌 표지와 **그대로** 같아야 한다.
   // 범위의 끝을 보지 않던 동안 나머지를 `## D23–D29` 로 적어 면제와 겹쳐도 몰랐다 (재리뷰 주입).
-  const ITEM = /`## (D(\d+)(?:[–-]D\d+)?)`/g
+  const ITEM = /`## (D(\d+)(?:[\u2013\u2014-]D\d+)?)`/g
+  // 대시만 다르면 그렇게 말한다 — 대조는 그대로 글자다(대시를 접어 맞추면 D62 의 `제목에 적힌 그대로` 가 무너진다).
+  const foldDash = (x) => x.replace(/[\u2013\u2014-]/g, '-')
   const listed = (what, text) => {
     const items = [...text.matchAll(ITEM)].map((m) => ({ label: m[1], name: `D${m[2]}` }))
     if (new Set(items.map((x) => x.name)).size !== items.length) fail(`${adrPath} : D62 의 ${what}에 같은 이름이 두 번 있다 (D62)`)
     for (const x of items) {
-      if (!labels.has(x.label)) fail(`${adrPath} : ${what === '면제' ? '면제' : 'D62 의 나머지'} ${x.label} 에 해당하는 ## 절이 없다 (D62)`)
+      if (labels.has(x.label)) continue
+      const who = what === '면제' ? '면제' : 'D62 의 나머지'
+      const near = [...labels].find((l) => foldDash(l) === foldDash(x.label))
+      fail(
+        near
+          ? `${adrPath} : ${who} ${x.label} — 대시만 다른 절 제목(## ${near})이 있다. 이름은 제목에 적힌 그대로다 (D62)`
+          : `${adrPath} : ${who} ${x.label} 에 해당하는 ## 절이 없다 (D62)`
+      )
     }
     return items
   }

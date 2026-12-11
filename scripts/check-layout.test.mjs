@@ -1817,6 +1817,42 @@ const CASES = [
     mentions: ['D62 의 나머지 D23–D29 에 해당하는 ## 절이 없다'],
     mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('·`## D23–D25`)', '·`## D23–D29`)')),
   },
+  // 57zu 계열 — 묶음 제목의 대시 (2026-12-11 Grok 판정). 검사 21·24·25 는 en·em·하이픈을 다 읽는데 검사 19 만 em dash 를
+  // 몰라 `## D16—D20` 을 `D16` 으로 잘라 읽었다. 이제 같은 셋을 읽고, 대조는 그대로 글자다 — 대시만 다르면 그렇게 말한다.
+  {
+    id: '57zu 묶음 제목을 em dash 로 바꾸면 대시만 다르다고 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D16–D20 — 대시만 다른 절 제목(## D16—D20)이 있다'],
+    absent: ['에 해당하는 ## 절이 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D16–D20 — ', '## D16—D20 — ')),
+  },
+  {
+    id: '57zv 묶음 제목을 하이픈으로 바꿔도 대시만 다르다고 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D16–D20 — 대시만 다른 절 제목(## D16-D20)이 있다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D16–D20 — ', '## D16-D20 — ')),
+  },
+  {
+    id: '57zw D62 목록의 대시만 바꿔도 운다',
+    expect: 'fail',
+    mentions: ['D62 의 나머지 D16—D20 — 대시만 다른 절 제목(## D16–D20)이 있다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('나머지(`## D16–D20`', '나머지(`## D16—D20`')),
+  },
+  {
+    // 통과 대조군. 제목과 목록이 같은 em dash 면 글자가 같다 — 목록 항목(ITEM)이 em dash 를 모르면 여기서 운다.
+    id: '57zx 제목과 D62 목록이 같은 em dash 면 통과한다',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## D16–D20 — ', '## D16—D20 — ').replace('나머지(`## D16–D20`', '나머지(`## D16—D20`')
+      ),
+  },
+  {
+    // 통과 대조군. D62 가 이름으로 적지 않은 묶음(경계 뒤)은 em dash 여도 표만 있으면 된다.
+    id: '57zy D62 밖의 묶음 제목은 em dash 여도 통과한다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D58–D64 — ', '## D58—D64 — ')),
+  },
   {
     id: '57zf D62 안 목록 항목의 둘째 면제 문장도 센다',
     expect: 'fail',
@@ -4031,6 +4067,20 @@ const META = [
     disable: (s) => s.replace('} else if (!has) {', '} else if (false) {'),
     inject: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('### D53 선택지', '### D53 고른 것')),
+  },
+  {
+    // 검사 19 의 제목 대시를 옛 둘(en·하이픈)로 되돌리면 em dash 묶음이 `D16` 으로 잘린다. D62 의 목록도 `## D16` 으로 고치면
+    // 끝 번호 대조가 빠져 초록이다 — 검사 25 는 em dash 를 읽어 D16–D20 을 다 세므로 같이 울지 않는다 (Grok 판정의 구멍).
+    id: 'M43 검사 19 의 제목 대시에서 em dash 를 빼면 잘린 묶음과 맞춘 목록이 통과한다',
+    disable: (s) =>
+      s.replace(
+        'const m = /^ {0,3}## (D(\\d+)(?:[\\u2013\\u2014-]D\\d+)?)\\b/.exec(l)',
+        'const m = /^ {0,3}## (D(\\d+)(?:[\\u2013-]D\\d+)?)\\b/.exec(l)'
+      ),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## D16–D20 — ', '## D16—D20 — ').replace('나머지(`## D16–D20`', '나머지(`## D16`')
+      ),
   },
   {
     id: 'M23 검사 21(확정 열거)을 끄면 끊긴 열거가 통과한다',
