@@ -948,7 +948,7 @@ function linkIndex(text) {
   })
   flush()
   links.sort((a, b) => a.closer - b.closer)
-  const index = { links, holes, closers: new Set(links.map((l) => l.closer)), sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
+  const index = { links, holes, sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
   linkIndexCache.set(text, index)
   return index
 }
