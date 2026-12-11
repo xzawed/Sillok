@@ -1744,7 +1744,7 @@ if (existsSync(join(ROOT, adrPath))) {
       const near = [...labels].find((l) => foldDash(l) === foldDash(x.label))
       fail(
         near
-          ? `${adrPath} : ${who} ${x.label} — 대시만 다른 절 제목(## ${near})이 있다. 표지는 제목과 글자 그대로다 (D62)`
+          ? `${adrPath} : ${who} ${x.label} — 대시만 다른 절 제목(## ${near})이 있다. 이름은 제목에 적힌 그대로다 (D62)`
           : `${adrPath} : ${who} ${x.label} 에 해당하는 ## 절이 없다 (D62)`
       )
     }
