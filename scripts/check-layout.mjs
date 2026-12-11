@@ -2107,6 +2107,9 @@ for (const p of md) {
         bareRefs.push(`${where} : 무엇의 절인지 밝히지 않은 §${op.text} — 앞에 [파일](링크) · \`파일.md\` · Dnn · 아래 중 하나를 둔다`)
         continue
       }
+      // 대상을 밝혔으면 **확인하기 전에** 이어 쓴 § 에 물려준다. 확인을 건너뛰는 자리(파일이 없다·바깥 문서다)에서
+      // 물려주지 않던 동안 `[adr](없는 파일) §D21·§D25` 의 §D25 가 맨 § 로 울었다 — 끊긴 링크는 검사 4 가 운다 (2026-12-11 실측).
+      if (op.end) prev = { qual, end: op.end }
       if (qual.missing) {
         unresolvedRefs.push(`${where} : \`${qual.missing}\` §${op.text} — 그 이름의 .md 를 하나로 찾지 못했다 (${qual.count}개)`)
         continue
@@ -2118,6 +2121,8 @@ for (const p of md) {
       let heads
       let place
       if (qual.dec) {
+        // ADR 이 없으면 검사 25 가 한 줄로 운다. 여기서 읽으면 ENOENT 로 게이트가 멈춰 모아 둔 실패를 전부 삼켰다 (2026-12-11 실측).
+        if (!adrRendered) continue
         const adrHeads = headingsOf(adrPath).list
         const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.raw))
         if (top < 0) {
@@ -2158,7 +2163,6 @@ for (const p of md) {
           `${where} : §${op.text} — ${place} 그 이름으로 시작하는 절이 여럿이다 (${hits.length}개) — 결정 안의 절이면 Dnn 으로 밝힌다`
         )
       }
-      if (op.end) prev = { qual, end: op.end }
     }
   })
 }
@@ -2180,7 +2184,7 @@ for (const u of unresolvedRefs) fail(u)
 //     **있는 결정의 낡은 `Dnn 이후로` 는 보지 않는다** — `D30 이후로 바뀐 것` 처럼 이력으로도 쓰는 말이라 사본 밖에서는 가릴 수 없다.
 let decisionRefs = 0
 let decisionMax = 0
-// ADR 이 없으면 지금은 검사 24 가 그 파일을 읽다 먼저 멈춘다(ENOENT, 2026-12-11 실측) — 그래도 이 검사는 조용히 건너뛰지 않는다.
+// ADR 이 없으면 이 한 줄이 운다 — 검사 24 는 `Dnn §` 를 건너뛰고 이 줄에 맡긴다(하네스 08r). 조용히 건너뛰지 않는다.
 if (!adrRendered) fail(`${adrPath} 가 없다 — 결정 번호를 대조할 수 없다.`)
 else {
   const heads = []
