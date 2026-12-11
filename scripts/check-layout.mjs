@@ -132,12 +132,52 @@ for (const p of indexed) {
   if (fm.status) seen.status[fm.status] = (seen.status[fm.status] || 0) + 1
 }
 
+// 링크의 대상을 뽑는다 — 검사 4(파일)·5(도달성)·23(조각)이 같이 쓰고, 검사 24 는 § 앞의 `](대상)` 이 링크인지를
+// 같은 closesLink 로 가린다. 짝을 보지 않던 검사 24 는 이스케이프한 `\]` 의 가짜 링크로 밝힌 § 를 그 파일의 절로 확인해
+// 초록이었다 — GitHub 은 맨 § 로 그린다 (2026-12-11 #118 Grok 리뷰 실측, 하네스 141g).
+// `](대상)` 마다 그 `]` 가 링크 글을 닫는지 본다: 왼쪽으로 짝 맞는 대괄호를 건너 짝 없는 `[` 에 닿으면 링크다.
+// 백슬래시로 이스케이프한 대괄호는 세지 않고, 빈 줄을 넘어가지 않는다(인용의 `>` 만 있는 줄 같은 다른 문단 끝은 모른다).
+// `](` 는 대상을 먹지 않고 앞을 내다보기만 한다 — 먹던 동안 짝 없는 `](`(코드 스팬의 `` `](` ``)가 다음 `)` 까지를
+// 대상으로 삼켜 그 사이의 진짜 링크를 건너뛰었다. main 이 잡던 끊긴 링크·조각이 초록이 됐다 (2026-12-11 #118 리뷰 실측, 하네스 145j·145k·145l).
+// 링크 글 안 코드 스팬 속의 `]` 도 센다 — GitHub 은 세지 않으므로 ``[a `]` b](x)`` 는 보지 못한다(검사 24 도 같은 판정이라
+// 그 뒤의 § 는 맨 § 로 운다 — 붉기는 하지만 까닭이 다르다).
+// 예전 정규식 `\[([^\]]*)\]\(` 은 링크 글의 대괄호를 넘지 못해 배지(`[![…](…)](LICENSE)`)·`[a [b]](x)` 의
+// 바깥 대상을 보지 않았다 — README 배지의 `](LICENSE)` 를 없는 파일로 바꿔도 초록이었다 (2026-12-11 실측, 하네스 145 계열).
+// 코드(펜스·코드 스팬) 안도 그대로 본다 — 예전 정규식도 그랬고, 짝 없는 `](x)` 는 링크가 아니라 넘어간다.
+const escapedAt = (s, i) => {
+  let n = 0
+  while (i - 1 - n >= 0 && s[i - 1 - n] === '\\') n++
+  return n % 2 === 1
+}
+// 자리 at 의 `]` 가 링크 글을 닫는가.
+function closesLink(s, at) {
+  if (escapedAt(s, at)) return false
+  let depth = 0
+  for (let i = at - 1; i >= 0; i--) {
+    const c = s[i]
+    if (c === '\n') {
+      let j = i - 1
+      while (j >= 0 && ' \t\r'.includes(s[j])) j--
+      if (j < 0 || s[j] === '\n') return false   // 빈 줄 — 문단을 넘지 않는다
+      continue
+    }
+    if ((c !== '[' && c !== ']') || escapedAt(s, i)) continue
+    if (c === ']') depth++
+    else if (depth > 0) depth--
+    else return true
+  }
+  return false
+}
+function linkTargets(s) {
+  return [...s.matchAll(/\](?=\(([^)]+)\))/g)].filter((m) => closesLink(s, m.index)).map((m) => m[1])
+}
+
 // 4. 상대 링크가 전부 해석되는가
 let links = 0
 for (const p of md) {
   const s = readFileSync(join(ROOT, p), 'utf8')
-  for (const m of s.matchAll(/\[([^\]]*)\]\(([^)]+)\)/g)) {
-    let t = m[2].trim()
+  for (const dest of linkTargets(s)) {
+    let t = dest.trim()
     if (/^(https?:|mailto:|#)/.test(t)) continue
     t = t.split('#')[0]
     if (!t) continue
@@ -153,8 +193,8 @@ for (let n = -1; n !== reach.size;) {
   for (const p of [...reach]) {
     if (!p.endsWith('.md') || !existsSync(join(ROOT, p))) continue
     const s = readFileSync(join(ROOT, p), 'utf8')
-    for (const m of s.matchAll(/\[([^\]]*)\]\(([^)]+)\)/g)) {
-      let t = m[2].trim()
+    for (const dest of linkTargets(s)) {
+      let t = dest.trim()
       if (/^(https?:|mailto:|#)/.test(t)) continue
       t = t.split('#')[0]
       if (!t) continue
@@ -2020,7 +2060,7 @@ function headingsOf(p) {
 }
 
 // 23. 링크의 `#조각` 이 그 파일의 헤딩 앵커를 가리키는가 (감사 F045, 2026-12-09).
-//     링크는 검사 4 와 같은 정규식으로 같은 자리(펜스 안 포함)에서 뽑는다 — 검사 4 가 파일을, 이 검사가 조각을 본다.
+//     링크는 검사 4 와 같은 linkTargets 로 같은 자리(펜스 안 포함)에서 뽑는다 — 검사 4 가 파일을, 이 검사가 조각을 본다.
 //     앵커는 githubAnchor 의 규칙이고 대소문자를 가린다(GitHub 의 앵커는 소문자다). 조각은 퍼센트 인코딩을 풀고 본다.
 //     **모르는 꼴에서 멈춘다** — 원문과 렌더 글자가 갈리는 헤딩(UNMODELED)·setext 헤딩·인용 안의 헤딩이 든 파일을
 //     가리키는 조각은 실패다. 그 헤딩의 앵커도, 그 뒤 같은 앵커의 `-N` 번호도 셀 수 없다.
@@ -2028,8 +2068,8 @@ function headingsOf(p) {
 let fragments = 0
 for (const p of md) {
   const s = readFileSync(join(ROOT, p), 'utf8')
-  for (const m of s.matchAll(/\[([^\]]*)\]\(([^)]+)\)/g)) {
-    const t = m[2].trim()
+  for (const dest of linkTargets(s)) {
+    const t = dest.trim()
     const at = t.indexOf('#')
     if (at < 0 || /^(https?:|mailto:)/.test(t)) continue
     const target = at === 0 ? p : rel(resolve(ROOT, dirname(p), t.slice(0, at)))
@@ -2093,7 +2133,11 @@ const bareRefs = []
 const unresolvedRefs = []
 let sectionRefs = 0
 for (const p of md) {
-  const lines = readFileSync(join(ROOT, p), 'utf8').split('\n').map((l) => l.replace(/\r$/, ''))
+  const text = readFileSync(join(ROOT, p), 'utf8')
+  const raw = text.split('\n')
+  const starts = []
+  raw.reduce((o, l) => (starts.push(o), o + l.length + 1), 0)
+  const lines = raw.map((l) => l.replace(/\r$/, ''))
   const fenced = fencedLines(lines)
   lines.forEach((line, i) => {
     if (fenced[i] || !line.match(SECTION_MARK)) return
@@ -2119,7 +2163,8 @@ for (const p of md) {
         const path = t.split('#')[0]
         return { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
       }
-      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left))) {
+      // 그 `]` 가 링크 글을 닫을 때만 링크다 — 검사 4 와 같은 closesLink. 아니면 아래 갈래를 지나 맨 § 로 운다.
+      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && closesLink(text, starts[i] + m.index)) {
         qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
@@ -2176,8 +2221,9 @@ for (const p of md) {
         }
         place = '이 줄 뒤 같은 절 안에'
       } else {
-        // 링크의 파일이 없으면 여기서도 운다. 검사 4 에 맡기고 건너뛰던 동안, 검사 4 가 보지 못하는 링크
+        // 링크의 파일이 없으면 여기서도 운다. 검사 4 에 맡기고 건너뛰던 동안, 그때 검사 4 가 보지 못하던 링크
         // (링크 글에 대괄호가 든 `[a [b]](없는 파일)`)로 밝힌 § 는 아무도 확인하지 않아 초록이었다 (2026-12-11 리뷰 전 실측, 하네스 141e).
+        // 검사 4 가 linkTargets 로 그 꼴을 보게 된 뒤로는 둘이 같이 운다 — 이 갈래는 검사 24 가 자기 대상을 스스로 확인하는 자리다.
         if (!existsSync(join(ROOT, qual.file))) {
           unresolvedRefs.push(`${where} : §${op.text} — 링크의 파일 ${qual.file} 가 없다`)
           continue
