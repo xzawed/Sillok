@@ -132,9 +132,15 @@ for (const p of indexed) {
   if (fm.status) seen.status[fm.status] = (seen.status[fm.status] || 0) + 1
 }
 
-// 링크의 대상을 뽑는다 — 검사 4(파일)·5(도달성)·23(조각)이 같이 쓴다.
+// 링크의 대상을 뽑는다 — 검사 4(파일)·5(도달성)·23(조각)이 같이 쓰고, 검사 24 는 § 앞의 `](대상)` 이 링크인지를
+// 같은 closesLink 로 가린다. 짝을 보지 않던 검사 24 는 이스케이프한 `\]` 의 가짜 링크로 밝힌 § 를 그 파일의 절로 확인해
+// 초록이었다 — GitHub 은 맨 § 로 그린다 (2026-12-11 #118 Grok 리뷰 실측, 하네스 141g).
 // `](대상)` 마다 그 `]` 가 링크 글을 닫는지 본다: 왼쪽으로 짝 맞는 대괄호를 건너 짝 없는 `[` 에 닿으면 링크다.
-// 백슬래시로 이스케이프한 대괄호는 세지 않고, 빈 줄(문단 끝)을 넘어가지 않는다.
+// 백슬래시로 이스케이프한 대괄호는 세지 않고, 빈 줄을 넘어가지 않는다(인용의 `>` 만 있는 줄 같은 다른 문단 끝은 모른다).
+// `](` 는 대상을 먹지 않고 앞을 내다보기만 한다 — 먹던 동안 짝 없는 `](`(코드 스팬의 `` `](` ``)가 다음 `)` 까지를
+// 대상으로 삼켜 그 사이의 진짜 링크를 건너뛰었다. main 이 잡던 끊긴 링크·조각이 초록이 됐다 (2026-12-11 #118 리뷰 실측, 하네스 145j·145k·145l).
+// 링크 글 안 코드 스팬 속의 `]` 도 센다 — GitHub 은 세지 않으므로 ``[a `]` b](x)`` 는 보지 못한다(검사 24 도 같은 판정이라
+// 그 뒤의 § 는 맨 § 로 운다 — 붉기는 하지만 까닭이 다르다).
 // 예전 정규식 `\[([^\]]*)\]\(` 은 링크 글의 대괄호를 넘지 못해 배지(`[![…](…)](LICENSE)`)·`[a [b]](x)` 의
 // 바깥 대상을 보지 않았다 — README 배지의 `](LICENSE)` 를 없는 파일로 바꿔도 초록이었다 (2026-12-11 실측, 하네스 145 계열).
 // 코드(펜스·코드 스팬) 안도 그대로 본다 — 예전 정규식도 그랬고, 짝 없는 `](x)` 는 링크가 아니라 넘어간다.
@@ -143,29 +149,27 @@ const escapedAt = (s, i) => {
   while (i - 1 - n >= 0 && s[i - 1 - n] === '\\') n++
   return n % 2 === 1
 }
-function linkTargets(s) {
-  const out = []
-  for (const m of s.matchAll(/\]\(([^)]+)\)/g)) {
-    if (escapedAt(s, m.index)) continue
-    let depth = 0
-    for (let i = m.index - 1; i >= 0; i--) {
-      const c = s[i]
-      if (c === '\n') {
-        let j = i - 1
-        while (j >= 0 && ' \t\r'.includes(s[j])) j--
-        if (j < 0 || s[j] === '\n') break   // 빈 줄 — 문단을 넘지 않는다
-        continue
-      }
-      if ((c !== '[' && c !== ']') || escapedAt(s, i)) continue
-      if (c === ']') depth++
-      else if (depth > 0) depth--
-      else {
-        out.push(m[1])
-        break
-      }
+// 자리 at 의 `]` 가 링크 글을 닫는가.
+function closesLink(s, at) {
+  if (escapedAt(s, at)) return false
+  let depth = 0
+  for (let i = at - 1; i >= 0; i--) {
+    const c = s[i]
+    if (c === '\n') {
+      let j = i - 1
+      while (j >= 0 && ' \t\r'.includes(s[j])) j--
+      if (j < 0 || s[j] === '\n') return false   // 빈 줄 — 문단을 넘지 않는다
+      continue
     }
+    if ((c !== '[' && c !== ']') || escapedAt(s, i)) continue
+    if (c === ']') depth++
+    else if (depth > 0) depth--
+    else return true
   }
-  return out
+  return false
+}
+function linkTargets(s) {
+  return [...s.matchAll(/\](?=\(([^)]+)\))/g)].filter((m) => closesLink(s, m.index)).map((m) => m[1])
 }
 
 // 4. 상대 링크가 전부 해석되는가
@@ -2121,7 +2125,11 @@ const bareRefs = []
 const unresolvedRefs = []
 let sectionRefs = 0
 for (const p of md) {
-  const lines = readFileSync(join(ROOT, p), 'utf8').split('\n').map((l) => l.replace(/\r$/, ''))
+  const text = readFileSync(join(ROOT, p), 'utf8')
+  const raw = text.split('\n')
+  const starts = []
+  raw.reduce((o, l) => (starts.push(o), o + l.length + 1), 0)
+  const lines = raw.map((l) => l.replace(/\r$/, ''))
   const fenced = fencedLines(lines)
   lines.forEach((line, i) => {
     if (fenced[i] || !line.match(SECTION_MARK)) return
@@ -2147,7 +2155,8 @@ for (const p of md) {
         const path = t.split('#')[0]
         return { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
       }
-      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left))) {
+      // 그 `]` 가 링크 글을 닫을 때만 링크다 — 검사 4 와 같은 closesLink. 아니면 아래 갈래를 지나 맨 § 로 운다.
+      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && closesLink(text, starts[i] + m.index)) {
         qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))

@@ -2941,6 +2941,14 @@ const CASES = [
     mentions: ['docs/spec.md : 끊긴 링크 -> nope.md', '§1 — 링크의 파일 docs/nope.md 가 없다'],
     mutate: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md) §1 을 본다.' + NL),
   },
+  {
+    // 이스케이프한 `\]` 의 가짜 링크는 링크가 아니다 — GitHub 은 글자와 맨 §1 로 그린다. 짝을 보지 않던 검사 24 는
+    // 그 파일(plan.md)의 §1 로 확인해 초록이었다(main 560019b 실측). 이제 검사 4 와 같은 closesLink 로 가려 맨 § 로 운다.
+    id: '141g 이스케이프한 ] 의 가짜 링크로 밝힌 § 는 맨 § 로 운다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[링크 아님\\](plan.md) §1 을 본다.' + NL),
+  },
   // 142 계열 — 목록 항목 안의 코드 펜스 (2026-12-09, #89 리뷰가 넘긴 1순위). GitHub 렌더로 정답을 정했다.
   // 목록 항목의 펜스는 그 항목의 들여쓰기를 뗀 몸으로 열고 닫으며, 항목이 끝나면 같이 닫힌다. 표지 줄에서 연 펜스를
   // 모르던 판은 닫는 펜스 줄을 여는 줄로 읽어 짝이 뒤집혔다 — 그 사이 산문이 검사 8·10·24 에서 빠졌다.
@@ -3911,7 +3919,7 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[a [b]](nope.md) 를 본다.' + NL),
   },
   {
-    id: '145b 배지의 끊긴 바깥 링크는 운다',
+    id: '145b 배지의 끊긴 바깥 대상은 운다',
     expect: 'fail',
     mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
     mutate: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md)' + NL),
@@ -3939,7 +3947,7 @@ const CASES = [
     },
   },
   {
-    // 검사 23(조각)도 같은 도우미를 쓴다 — 배지의 바깥 링크가 든 없는 앵커도 운다.
+    // 검사 23(조각)도 같은 도우미를 쓴다 — 배지의 바깥 대상에 든 없는 앵커도 운다.
     id: '145f 배지 링크의 없는 조각은 운다',
     expect: 'fail',
     mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/plan.md 의 헤딩 앵커에 없다'],
@@ -3958,6 +3966,32 @@ const CASES = [
     id: '145h 빈 줄 너머의 [ 는 ](x) 를 링크로 만들지 않는다',
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '열린 [ 대괄호.' + NL + NL + '](nope.md) 는 글자다.' + NL),
+  },
+  {
+    // 145h 의 CRLF 판 — 빈 줄 판정이 `\r` 을 공백으로 읽는다. 하네스의 NL 은 `\n` 이라 145h 만으로는 그 자리를 떼어 내도 초록이었다(리뷰 실측).
+    id: '145i CRLF 빈 줄 너머의 [ 도 ](x) 를 링크로 만들지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '열린 [ 대괄호.\r\n\r\n](nope.md) 는 글자다.' + NL),
+  },
+  // 145j 계열 — 짝 없는 `](` 뒤의 진짜 링크 (2026-12-11 #118 리뷰). 대상을 먹던 첫 판은 코드 스팬의 `](` 가 다음 `)` 까지를
+  // 삼켜 그 사이의 링크를 건너뛰었다 — main 이 잡던 셋이 초록이 됐다(실측). 이제 `](` 는 앞을 내다보기만 한다.
+  {
+    id: '145j 짝 없는 ]( 뒤 같은 줄의 끊긴 링크도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '링크는 `](` 로 시작한다. [a](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '145k 짝 없는 ]( 뒤 다음 문단의 끊긴 링크도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '링크는 `](` 로 닫는다.' + NL + NL + '다음 문단의 [a](nope.md) 를 본다.' + NL),
+  },
+  {
+    id: '145l 짝 없는 ]( 뒤의 없는 조각도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 조각 #없는-절 — docs/plan.md 의 헤딩 앵커에 없다'],
+    mutate: append('docs/spec.md', NL + '`](` 다음 [a](plan.md#없는-절)' + NL),
   },
 ]
 
@@ -4197,7 +4231,7 @@ const META = [
   },
   {
     // 145b 의 배지는 검사 4 하나만 운다 — 바깥 대상을 보는 다른 검사가 없다.
-    id: 'M44 검사 4(끊긴 링크)를 끄면 배지의 끊긴 바깥 링크가 통과한다',
+    id: 'M44 검사 4(끊긴 링크)를 끄면 배지의 끊긴 바깥 대상이 통과한다',
     disable: (s) => s.replace('if (!existsSync(resolve(ROOT, dirname(p), t))) fail(', 'if (false) fail('),
     inject: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md)' + NL),
   },
@@ -4217,8 +4251,8 @@ const META = [
   // `mentions` 로 그 검사가 실제로 울었다는 것까지만 잠근다. 08h 는 결정 정의를 다 지우므로 검사 19·24 가 같이 운다.
   // 08r 도 그렇다(ADR 을 지우면 링크가 끊긴다). 141c 는 검사 4 의 끊긴 링크로도 붉어 메시지만 잠근다.
   // 141d 는 검사 4 가 바깥 링크를 보지 않아 검사 24 하나만 운다 — M42 가 떼어 낸다(리뷰 지적).
-  // 141e·141f 도 그렇다 — 검사 4 가 링크 글에 대괄호가 든 링크를 보게 된 뒤로 검사 4 와 검사 24 가 같이 운다.
-  // 그래서 그 갈래를 떼어 내던 M41 을 지웠다. 검사 4 쪽은 M44 가 떼어 낸다(145b).
+  // 141e·141f 는 141c 처럼 메시지만 잠근다 — 검사 4 와 검사 24 가 링크를 같은 closesLink 로 가리게 된 뒤로(2026-12-11 #118)
+  // 검사 24 가 없는 파일을 보는 링크는 검사 4 도 보아 둘이 같이 운다. 그 갈래만 떼어 내던 M41 을 지웠다. 검사 4 쪽은 M44 가 떼어 낸다(145b).
   // 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다. 08g·08j·08o2 는 그 주입으로는 다른 경보가 같이 울어 떼어 낼 수 없지만
   // 주입을 달리한 M36·M37·M40 이 그 경보를 떼어 낸다.
   {
