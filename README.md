@@ -1007,7 +1007,7 @@ How a change ships, and what counts as evidence, is in [AGENTS.md](AGENTS.md).
 
 The design documents are written in Korean.
 
-Which facts each document owns is set by the [document map](docs/conventions.md#문서-지도).
+The source of truth for what each file owns is the [document map](docs/conventions.md#문서-지도).
 This table only says what each one is for.
 
 | Document | What it is for |
@@ -1017,7 +1017,7 @@ This table only says what each one is for.
 | [docs/conventions.md](docs/conventions.md) | How the documents are kept |
 | [docs/spec.md](docs/spec.md) · [docs/data-model.md](docs/data-model.md) · [docs/service-and-mcp.md](docs/service-and-mcp.md) | Problem framing · schema · API and MCP contract |
 | [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) | Deciding where a write goes — a document or an event |
-| [docs/operations.md](docs/operations.md) | Running the stack |
+| [docs/operations.md](docs/operations.md) | Operating procedures for the stack |
 | [docs/open-questions.md](docs/open-questions.md) | Spec gaps |
 | [AGENTS.md](AGENTS.md) | How a change ships |
 

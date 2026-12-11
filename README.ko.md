@@ -799,7 +799,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `kb_status` | `GET /v1/status?project=` | project 라벨 하나의 현황 |
 | — | `POST /v1/ingest` | `sillok ingest`의 HTTP 얼굴. MCP 도구가 아니다 |
 
-이름은 [docs/plan.md](docs/plan.md) §5가 소유합니다.
+이름은 [docs/plan.md](docs/plan.md) §5가 고정합니다.
 요청·응답의 필드 전부는 [docs/service-and-mcp.md](docs/service-and-mcp.md)에 있습니다.
 그 밖의 경로는 정직하게 404입니다 — 스텁은 없습니다.
 
