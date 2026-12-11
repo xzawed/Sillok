@@ -2161,6 +2161,48 @@ for (const p of md) {
 for (const b of bareRefs) fail(b)
 for (const u of unresolvedRefs) fail(u)
 
+// 25. 존재하지 않는 D 번호를 가리키는 참조가 없는가 — 검사 7 의 D 판이다.
+//     `(D99)` 처럼 허공을 가리키는 인용이 통과했다 — 검사 24 는 `Dnn §N` 의 절만, 검사 21 은 `Dnn 이후로` 만 본다.
+//     결정의 정본은 ADR 이다 — `## Dnn` 제목, 묶음 제목(`## D58–D64`)의 범위 전부, 그리고 첫 `## D` 제목 **앞** 결정 표의
+//     첫 칸 `| Dnn |`(D1–D15 는 그 표에만 있다). 제목은 검사 21 과 같이 0 열에서만 읽는다 — 다음 번호가 같은 수여야 한다.
+//     선택지 표(`| D16 | 단일 …`)의 행은 결정이 아니다 — 거기 `| D81 |` 을 더하면 없는 D81 의 인용이 통과했다
+//     (2026-12-11 실측, Grok 설계 판정). 번호가 1 부터 끊기지 않는지도 본다 (검사 7 과 같다).
+//     대상은 폐기 문구 검사와 같은 `textish` 이고 **날 글**을 본다 — 코드 스팬·펜스 안의 인용도 인용이다 (검사 7 과 같다).
+//     예외는 다음 번호를 말하는 `Dnn 이후로` 뿐이다. 앞의 0 은 값에 들지 않는다 — `D08` 은 D8 이다 (검사 7 의 Q 와 같다).
+let decisionRefs = 0
+let decisionMax = 0
+// ADR 이 없으면 지금은 검사 24 가 그 파일을 읽다 먼저 멈춘다(ENOENT, 2026-12-11 실측) — 그래도 이 검사는 조용히 건너뛰지 않는다.
+if (!existsSync(join(ROOT, adrPath))) fail(`${adrPath} 가 없다 — 결정 번호를 대조할 수 없다.`)
+else {
+  const adrText = readFileSync(join(ROOT, adrPath), 'utf8')
+  const decided = new Set()
+  for (const m of adrText.matchAll(/^## D(\d+)(?:[\u2013\u2014-]D(\d+))?/gm)) {
+    const [from, to] = [Number(m[1]), Number(m[2] ?? m[1])]
+    if (to < from) fail(`${adrPath} : 묶음 제목 "${m[0]}" 의 범위가 거꾸로다.`)
+    for (let n = from; n <= to; n++) decided.add(n)
+  }
+  const nextByHeading = decided.size ? Math.max(...decided) + 1 : 1
+  const firstHeading = adrText.search(/^## D\d/m)
+  for (const m of adrText.slice(0, firstHeading < 0 ? adrText.length : firstHeading).matchAll(/^\| *D(\d+) *\|/gm)) {
+    decided.add(Number(m[1]))
+  }
+  if (decided.size === 0) fail(`${adrPath} : 결정(D 번호)을 하나도 찾지 못했다.`)
+  else {
+    decisionMax = Math.max(...decided)
+    for (let i = 1; i <= decisionMax; i++) {
+      if (!decided.has(i)) fail(`${adrPath} : D${i} 이 빠져 결정 번호가 연속되지 않는다.`)
+    }
+    for (const p of textish) {
+      for (const m of readFileSync(join(ROOT, p), 'utf8').matchAll(/\bD(\d+)\b(\s*이후로)?/g)) {
+        const n = Number(m[1])
+        decisionRefs++
+        if (decided.has(n) || (m[2] && n === nextByHeading)) continue
+        fail(`${p} : 존재하지 않는 D${n} 을 참조한다 (${adrPath} 의 결정은 D1..D${decisionMax}).`)
+      }
+    }
+  }
+}
+
 console.log(`색인 대상 ${indexed.length}개`)
 for (const p of indexed) console.log(`  ${p}`)
 console.log(`제외 확인   ${MUST_EXCLUDE.join(', ')}`)
@@ -2184,6 +2226,7 @@ console.log(`doc_type    ${JSON.stringify(seen.doc_type)}`)
 console.log(`status      ${JSON.stringify(seen.status)}`)
 console.log(`상대 링크   ${links}개`)
 console.log(`조각 링크   ${fragments}개 · § 참조 ${sectionRefs}개`)
+console.log(`결정 참조   ${decisionRefs}개 (D1..D${decisionMax})`)
 console.log(`비밀 검사   ${secretSource}`)
 
 if (problems.length) {

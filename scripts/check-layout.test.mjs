@@ -213,6 +213,87 @@ const CASES = [
     mutate: append('docs/spec.md', '\n자세한 것은 Q99 를 본다.\n'),
   },
 
+  // --- 검사 25: 존재하지 않는 D ---
+  {
+    id: '08b 없는 D 번호 참조',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D99 을 참조한다'],
+    mutate: append('docs/spec.md', NL + '이 규칙은 결정 (D99) 를 따른다.' + NL),
+  },
+  {
+    // 날 글을 본다 — 코드 스팬 안의 인용도 인용이다 (검사 7 과 같다). 코드 스팬의 § 는 검사 24 밖이라 이 검사만 운다.
+    id: '08c 코드 스팬 안의 없는 D 도 운다',
+    expect: 'fail',
+    mentions: ['존재하지 않는 D98'],
+    mutate: append('docs/spec.md', NL + '정본은 `D98 §1` 이다.' + NL),
+  },
+  {
+    // 코드 파일도 날 글로 본다(주석·문자열) — 대상은 폐기 문구 검사와 같은 textish 다.
+    id: '08d 코드 주석의 없는 D 도 운다',
+    expect: 'fail',
+    mentions: ['tests/_probe_d.py : 존재하지 않는 D97'],
+    mutate: write('tests/_probe_d.py', '# D97 이 정한 경계다' + NL),
+  },
+  {
+    // 예외는 다음 번호의 `이후로` 뿐이다 — 같은 번호를 다른 꼴로 가리키면 운다.
+    id: '08e 다음 번호라도 이후로 가 아니면 운다',
+    expect: 'fail',
+    mentions: ['존재하지 않는 D81'],
+    mutate: append('docs/spec.md', NL + '자세한 것은 D81 을 본다.' + NL),
+  },
+  {
+    // 검사 21 은 사본(ADR·open-questions·CLAUDE.md)만 본다 — 그 밖의 낡은 `Dnn 이후로` 는 이 검사만 잡는다.
+    id: '08e2 사본 밖의 엉뚱한 Dnn 이후로 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D99'],
+    mutate: append('docs/spec.md', NL + '나머지는 D99 이후로 적는다.' + NL),
+  },
+  {
+    // 낱말 안의 D 는 결정 번호가 아니다 — 게이트와 같은 ASCII 경계다.
+    id: '08f 낱말에 붙은 D 와 숫자는 세지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'UUID99 와 kbD99 는 결정이 아니다.' + NL),
+  },
+  {
+    // D1–D15 는 결정 표에만 있다 — 표 행이 빠지면 번호가 끊긴다.
+    id: '08g 결정 표에서 번호가 빠지면 운다',
+    expect: 'fail',
+    mentions: ['D15 이 빠져 결정 번호가 연속되지 않는다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D15a | A |')),
+  },
+  {
+    // 선택지 표의 행은 결정이 아니다 — 첫 `## D` 제목 앞의 결정 표만 센다.
+    // 온 표의 행을 세던 초안은 이 트리를 통과시켰다 (2026-12-11 실측, Grok 설계 판정).
+    id: '08i 선택지 표의 행은 결정을 만들지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D81'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('| D16 | 단일 `DATABASE_URL`', '| D81 | 시험 |' + NL + '| D16 | 단일 `DATABASE_URL`'),
+      )
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
+    id: '08j 거꾸로 된 묶음 제목은 운다',
+    expect: 'fail',
+    mentions: ['묶음 제목 "## D20–D16" 의 범위가 거꾸로다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D16–D20 — ', '## D20–D16 — ')),
+  },
+  {
+    // 정의를 하나도 못 읽으면 모든 참조가 조용히 실패하거나 조용히 빠진다 — 그 자체를 운다 (검사 7 과 같다).
+    // 검사 19·21·24 도 같이 운다 — 메타로 떼어 낼 수 없어 `mentions` 로만 잠근다.
+    id: '08h 결정을 하나도 못 읽으면 운다',
+    expect: 'fail',
+    mentions: ['결정(D 번호)을 하나도 찾지 못했다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(/^## D/gm, '## 결정 D').replace(/^\| *D(\d+) *\|/gm, '| 결정 D$1 |'),
+      ),
+  },
+
   // --- 검사 9: Q 게이트 ---
   {
     // 케이스는 **아직 막혀 있는** 단계의 표면을 써야 한다.
@@ -1462,7 +1543,9 @@ const CASES = [
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
         t.replace(
           '### D62 잃어버린 선택지',
-          '### D62 잃어버린 선택지' + NL + NL + '```text' + NL + '### 예: 면제' + NL + '**면제는 D99 앞의 절만 될 수 있다**' + NL +
+          // 예시의 번호는 있는 결정이어야 한다 — 펜스 안도 검사 25 가 본다. 값은 이 케이스의 단언과 무관하다
+          // (세면 경계 문장이 둘이 되어 57m 처럼 운다).
+          '### D62 잃어버린 선택지' + NL + NL + '```text' + NL + '### 예: 면제' + NL + '**면제는 D45 앞의 절만 될 수 있다**' + NL +
             '면제는 정확히 하나다: `## D53`' + NL + '```',
         ),
       ),
@@ -1526,7 +1609,8 @@ const CASES = [
     expect: 'pass',
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace(' · `## D29`.', ' · `## D29`. <!-- **면제는 D99 앞의 절만 될 수 있다** -->'),
+        // 번호는 있는 결정이어야 한다 — 주석 안도 검사 25 가 본다 (57n 과 같은 까닭).
+        t.replace(' · `## D29`.', ' · `## D29`. <!-- **면제는 D45 앞의 절만 될 수 있다** -->'),
       ),
   },
   // 57w–57zn 은 2026-12-10 재재리뷰(110a795)가 찾았다 — 렌더되지 않는 자리의 문장·제목·표, 0 경계, 나머지 목록의 구멍,
@@ -3725,6 +3809,22 @@ const META = [
     inject: append('docs/spec.md', NL + '없는 Q999 를 가리킨다.' + NL),
   },
   {
+    id: 'M32 검사 25(D 참조)를 끄면 없는 D 참조가 통과한다',
+    disable: (s) =>
+      s.replace('if (decided.has(n) || (m[2] && n === nextByHeading)) continue', 'continue'),
+    inject: append('docs/spec.md', NL + '없는 D999 를 가리킨다.' + NL),
+  },
+  {
+    // 표 행 하나를 멀리 더하면 번호만 끊긴다 — 다음 번호는 제목에서 세므로 `D81 이후로` 는 그대로 예외다.
+    id: 'M33 검사 25(연속)를 끄면 끊긴 결정 번호가 통과한다',
+    disable: (s) =>
+      s.replace('if (!decided.has(i)) fail(`${adrPath} : D${i} 이 빠져', 'if (false) fail(`${adrPath} : D${i} 이 빠져'),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('| D15 | A |', '| D90 | A | 시험 |' + NL + '| D15 | A |'),
+      ),
+  },
+  {
     id: 'M19 검사 18(status 생애)을 끄면 증거 없는 superseded 가 통과한다',
     disable: (s) => s.replace("if (fm.status === 'superseded') {", 'if (false) {'),
     inject: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('status: current', 'status: superseded')),
@@ -3790,7 +3890,7 @@ const META = [
     inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
   },
 
-  // **34·35·36·42 에는 메타가 없다.** 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다 —
+  // **34·35·36·42·08h·08j 에는 메타가 없다.** 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다 —
   // 그 트리에서는 "이 검사 때문에 운다" 를 분리할 수 없기 때문이다. `mentions` 로 그 검사가
   // 실제로 울었다는 것까지는 잠근다. 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다.
   {
