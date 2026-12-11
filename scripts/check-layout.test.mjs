@@ -213,6 +213,174 @@ const CASES = [
     mutate: append('docs/spec.md', '\n자세한 것은 Q99 를 본다.\n'),
   },
 
+  // --- 검사 25: 존재하지 않는 D ---
+  {
+    id: '08b 없는 D 번호 참조',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D99 을 참조한다'],
+    mutate: append('docs/spec.md', NL + '이 규칙은 결정 (D99) 를 따른다.' + NL),
+  },
+  {
+    // 날 글을 본다 — 코드 스팬 안의 인용도 인용이다 (검사 7 과 같다). 코드 스팬의 § 는 검사 24 밖이라 이 검사만 운다.
+    id: '08c 코드 스팬 안의 없는 D 도 운다',
+    expect: 'fail',
+    mentions: ['존재하지 않는 D98'],
+    mutate: append('docs/spec.md', NL + '정본은 `D98 §1` 이다.' + NL),
+  },
+  {
+    // 코드 파일도 날 글로 본다(주석·문자열) — 대상은 폐기 문구 검사와 같은 textish 다.
+    id: '08d 코드 주석의 없는 D 도 운다',
+    expect: 'fail',
+    mentions: ['tests/_probe_d.py : 존재하지 않는 D97'],
+    mutate: write('tests/_probe_d.py', '# D97 이 정한 경계다' + NL),
+  },
+  {
+    // 예외는 다음 번호의 `이후로` 뿐이다 — 같은 번호를 다른 꼴로 가리키면 운다.
+    id: '08e 다음 번호라도 이후로 가 아니면 운다',
+    expect: 'fail',
+    mentions: ['존재하지 않는 D81'],
+    mutate: append('docs/spec.md', NL + '자세한 것은 D81 을 본다.' + NL),
+  },
+  {
+    // 검사 21 은 사본(ADR·open-questions·CLAUDE.md)만 본다 — 그 밖에서 **없는 번호**의 `Dnn 이후로` 는 이 검사만 잡는다.
+    // 있는 결정의 낡은 `D79 이후로` 는 이 검사도 통과시킨다 — 이력으로도 쓰는 말이라 가릴 수 없다 (리뷰 실측).
+    id: '08e2 사본 밖의 엉뚱한 Dnn 이후로 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D99'],
+    mutate: append('docs/spec.md', NL + '나머지는 D99 이후로 적는다.' + NL),
+  },
+  {
+    // 낱말 안의 D 는 결정 번호가 아니다 — 게이트와 같은 ASCII 경계다. 앞(`kbD99`)과 뒤(`D99x`)를 다 잠근다.
+    id: '08f 낱말에 붙은 D 와 숫자는 세지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'UUID99 · kbD99 · D99x 는 결정이 아니다.' + NL),
+  },
+  {
+    // D1–D15 는 결정 표에만 있다 — 표 행이 빠지면 번호가 끊긴다.
+    id: '08g 결정 표에서 번호가 빠지면 운다',
+    expect: 'fail',
+    mentions: ['D15 이 빠져 결정 번호가 연속되지 않는다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D15a | A |')),
+  },
+  {
+    // 선택지 표의 행은 결정이 아니다 — 첫 `## D` 제목 앞의 결정 표만 센다.
+    // 온 표의 행을 세던 초안은 이 트리를 통과시켰다 (2026-12-11 실측, Grok 설계 판정).
+    id: '08i 선택지 표의 행은 결정을 만들지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D81'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('| D16 | 단일 `DATABASE_URL`', '| D81 | 시험 |' + NL + '| D16 | 단일 `DATABASE_URL`'),
+      )
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
+    // 결정 표는 제목 없는 결정만 든다 — 거기 `| D81 |` 을 더하면 없는 D81 의 인용이 통과했다 (2026-12-11 리뷰 실측).
+    id: '08k 결정 표의 행이 제목 번호대에 들면 운다',
+    expect: 'fail',
+    mentions: ['결정 표의 D81 은 제목이 맡는 번호(D16 부터)다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D81 | A | 시험 결정 |' + NL + '| D15 | A |')),
+  },
+  {
+    // 렌더되지 않는 제목은 결정이 아니다 — 펜스 속 `## D81` 에 사본을 맞추면 날 글을 보는 검사 21 은 초록이었다 (같은 실측).
+    id: '08l 펜스 속 ## Dnn 은 결정을 만들지 않는다',
+    expect: 'fail',
+    mentions: ['"## D81" 이 렌더되지 않는다', 'docs/spec.md : 존재하지 않는 D81'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace('## 나중에 바꿔도 되는 것', F3 + 'text' + NL + '## D81 — 예시 제목' + NL + F3 + NL + NL + '## 나중에 바꿔도 되는 것')
+          .replaceAll('D81 이후로', 'D82 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로').replace('D1–D80 까지 확정', 'D1–D81 까지 확정'))
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
+    // 최댓값을 움직이지 않는 펜스 속 제목은 다음 번호로 가릴 수 없다 — 날 글과 렌더 본문의 제목을 줄마다 맞춘다 (Grok 재판정).
+    id: '08m 최댓값을 안 움직이는 펜스 속 제목도 운다',
+    expect: 'fail',
+    mentions: ['"## D5–D3" 이 렌더되지 않는다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', F3 + 'text' + NL + '## D5–D3 예시' + NL + F3 + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 렌더 본문에만 있는 제목도 운다 — 주석을 지운 자리에 붙은 `-->## D81` 은 렌더로는 문단의 이음 줄인데 검사 19 의 본문에서는
+    // 줄 머리가 된다. 대조가 한쪽만 볼 때 없는 D81 이 결정이 되어 사본의 `D81 이후로` 가 낡은 채 초록이었다 (리뷰 실측).
+    id: '08n 날 글에서 제목이 아닌 줄은 결정을 만들지 않는다',
+    expect: 'fail',
+    mentions: ['"## D81" 은 날 글에서 제목이 아니다'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D81 — 가짜' + NL + NL + '### D81 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      )
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
+    // `| D0 |` 은 연속 검사(1 부터)에도 걸리지 않고 결정이 되어 `(D0)` 인용이 통과했다 (리뷰 실측).
+    id: '08o 결정 번호는 D1 부터다',
+    expect: 'fail',
+    mentions: ['결정 표의 D0 — 결정 번호는 D1 부터다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
+  },
+  {
+    // 제목도 같다 — 경보가 없으면 `## D0` 이 가장 작은 제목 번호가 되어 결정 표의 행이 모두 '제목 번호대' 로 잘못 운다. 그 전에 번호 자체를 운다.
+    id: '08o2 결정 제목의 번호도 D1 부터다',
+    expect: 'fail',
+    mentions: ['결정 제목 "## D0" — 결정 번호는 D1 부터다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D0 — 시험' + NL + NL + '### D0 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 번호 뒤 낱말 경계 — `## D81a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 81 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
+    id: '08p 번호에 글자가 붙은 제목은 결정이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 존재하지 않는 D81'],
+    mutate: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D81a — 초안' + NL + NL + '### D81a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D81 이후로', 'D82 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로').replace('D1–D80 까지 확정', 'D1–D81 까지 확정'))
+      append('docs/spec.md', NL + '결정 (D81) 를 따른다.' + NL)(dir)
+    },
+  },
+  {
+    // 제목 안의 주석은 렌더 본문에서만 지워진다 — 날 글은 `## D16`, 렌더 본문은 `## D16–D20` 으로 갈라져 날 글을 보는
+    // 검사 21 은 묶음 끝 번호를 못 센다. 그 줄은 렌더되므로 '렌더되지 않는다' 는 틀린 말이다 (리뷰 실측).
+    id: '08q 제목 안의 주석으로 날 글과 렌더 본문이 갈라지면 운다',
+    expect: 'fail',
+    mentions: ['날 글의 "## D16" 이 렌더 본문에서는 "## D16–D20" 이다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D16–D20 — ', '## D16<!--x-->–D20 — ')),
+  },
+  {
+    id: '08j 거꾸로 된 묶음 제목은 운다',
+    expect: 'fail',
+    mentions: ['묶음 제목 "## D20–D16" 의 범위가 거꾸로다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('## D16–D20 — ', '## D20–D16 — ')),
+  },
+  {
+    // 정의를 하나도 못 읽으면 모든 참조가 조용히 실패하거나 조용히 빠진다 — 그 자체를 운다 (검사 7 과 같다).
+    // 검사 19·24 도 같이 운다(검사 21 은 제목이 없으면 건너뛴다) — 메타로 떼어 낼 수 없어 `mentions` 로만 잠근다.
+    id: '08h 결정을 하나도 못 읽으면 운다',
+    expect: 'fail',
+    mentions: ['결정(D 번호)을 하나도 찾지 못했다'],
+    mutate: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace(/^## D/gm, '## 결정 D').replace(/^\| *D(\d+) *\|/gm, '| 결정 D$1 |'),
+      ),
+  },
+
   // --- 검사 9: Q 게이트 ---
   {
     // 케이스는 **아직 막혀 있는** 단계의 표면을 써야 한다.
@@ -576,8 +744,8 @@ const CASES = [
     ['25l', 'CLAUDE.md', '사람용 UI는 HTTP API만 부르고 MCP 도구는 Service 함수를 인프로세스로 부른다 (D45·D46).', '둘 다 Service의 HTTP API만 호출하고,', '둘 다 Service의 HTTP API만 호출하고'],
     ['25m', 'README.md', 'Searching or counting a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result'],
     ['25n', 'README.ko.md', '색인하지 않은 라벨로 검색하거나 세면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가'],
-    ['25o', 'README.md', 'The documentation gate. It reads code and config too — the Q gate, the `pg_trgm` ban, retired phrases, secrets — so a code-only change can fail it', 'The documentation gate. Independent of the code', 'documentation gate. Independent of the code'],
-    ['25p', 'README.ko.md', '문서 게이트. 코드·설정도 읽는다 — Q 게이트, `pg_trgm` 금지, 폐기 문구, 비밀 — 코드만 바꿔도 실패할 수 있다', '문서 게이트. 코드와 무관하다', '문서 게이트. 코드와 무관하다'],
+    ['25o', 'README.md', 'The documentation gate. It reads code and config too, so a code-only change can fail it', 'The documentation gate. Independent of the code', 'documentation gate. Independent of the code'],
+    ['25p', 'README.ko.md', '문서 게이트. 코드·설정도 읽어 코드만 바꿔도 실패할 수 있다', '문서 게이트. 코드와 무관하다', '문서 게이트. 코드와 무관하다'],
     ['25q', 'docs/service-and-mcp.md', '17 KiB 이하는 두 자리 모두 봉투였다.', '(큰 헤더 자체는 여기 해당하지 않는다 — 64KB 헤더도 봉투로 응답하는 것을 실측했다.)', '64KB 헤더도 봉투로'],
     ['25r', 'docker-compose.yml', '생략하면 Dockerfile 의 마지막 스테이지가 구워진다', '생략하면 마지막 스테이지(test)가 구워진다', '마지막 스테이지(test)'],
     ['25s', 'adr/0001-v1-stack-decisions.md', '그 자동화는 Q25 가 제안한 표면이고', '그 자동화는 D25 가 제안한 표면이고', 'D25 가 제안한'],
@@ -1462,7 +1630,9 @@ const CASES = [
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
         t.replace(
           '### D62 잃어버린 선택지',
-          '### D62 잃어버린 선택지' + NL + NL + '```text' + NL + '### 예: 면제' + NL + '**면제는 D99 앞의 절만 될 수 있다**' + NL +
+          // 예시의 번호는 있는 결정이어야 한다 — 펜스 안도 검사 25 가 본다. 값은 이 케이스의 단언과 무관하다
+          // (세면 경계 문장이 겹쳐 57m 처럼 운다).
+          '### D62 잃어버린 선택지' + NL + NL + '```text' + NL + '### 예: 면제' + NL + '**면제는 D45 앞의 절만 될 수 있다**' + NL +
             '면제는 정확히 하나다: `## D53`' + NL + '```',
         ),
       ),
@@ -1526,7 +1696,8 @@ const CASES = [
     expect: 'pass',
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace(' · `## D29`.', ' · `## D29`. <!-- **면제는 D99 앞의 절만 될 수 있다** -->'),
+        // 번호는 있는 결정이어야 한다 — 주석 안도 검사 25 가 본다 (57n 과 같은 까닭).
+        t.replace(' · `## D29`.', ' · `## D29`. <!-- **면제는 D45 앞의 절만 될 수 있다** -->'),
       ),
   },
   // 57w–57zn 은 2026-12-10 재재리뷰(110a795)가 찾았다 — 렌더되지 않는 자리의 문장·제목·표, 0 경계, 나머지 목록의 구멍,
@@ -3725,6 +3896,91 @@ const META = [
     inject: append('docs/spec.md', NL + '없는 Q999 를 가리킨다.' + NL),
   },
   {
+    id: 'M32 검사 25(D 참조)를 끄면 없는 D 참조가 통과한다',
+    disable: (s) =>
+      s.replace('if (decided(n) || (m[2] && n === nextByHeading)) continue', 'continue'),
+    inject: append('docs/spec.md', NL + '없는 D999 를 가리킨다.' + NL),
+  },
+  {
+    // 결정 표의 번호대 경보만 끄면 `| D81 |` 이 결정이 되어 번호가 이어지고 사본의 `D81 이후로` 도 있는 결정이라 통과한다.
+    id: 'M33 검사 25(결정 표 번호대)를 끄면 제목 번호대의 표 행이 통과한다',
+    disable: (s) => s.replace('if (n >= headLow) fail(', 'if (false) fail('),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D81 | A | 시험 결정 |' + NL + '| D15 | A |')),
+  },
+  {
+    // 날 글·렌더 대조만 끄면 펜스 속 `## D5–D3` 은 어느 검사도 울리지 않는다 — 렌더 본문은 비우고 검사 21 의 최댓값도 그대로다.
+    id: 'M34 검사 25(렌더되지 않는 제목)를 끄면 펜스 속 결정 제목이 통과한다',
+    disable: (s) => s.replace('if (raw && shown?.[0] !== raw[0]) {', 'if (false) {'),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', F3 + 'text' + NL + '## D5–D3 예시' + NL + F3 + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 렌더 본문에만 있는 제목의 경보만 끄면 08n 의 주입이 통과한다 — 검사 19 는 그 절의 표를 보고, 검사 21 은 날 글이라 그 줄을 안 센다.
+    id: 'M35 검사 25(날 글에 없는 제목)를 끄면 주석 뒤에 붙은 결정 제목이 통과한다',
+    disable: (s) => s.replace('} else if (shown && !raw) {', '} else if (false) {'),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D81 — 가짜' + NL + NL + '### D81 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 번호를 건너뛴 결정을 사본까지 맞춰 더하면 연속 경보만 운다 — 건너뛴 번호는 지우지 않으므로 인용 쪽은 그대로다 (리뷰 실측).
+    id: 'M36 검사 25(연속)를 끄면 건너뛴 결정 번호가 통과한다',
+    disable: (s) => s.replace('if (a > covered + 1) fail(', 'if (false) fail('),
+    inject: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace('## 나중에 바꿔도 되는 것', '## D82 — 시험 (2026-12-11 확정)' + NL + NL + '### D82 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것')
+          .replaceAll('D81 이후로', 'D83 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D83 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D83 이후로').replace('D1–D80 까지 확정', 'D1–D82 까지 확정'))
+    },
+  },
+  {
+    // 거꾸로 된 묶음 제목에 표를 붙이면 그 경보만 운다 — 검사 21 의 최댓값도, 검사 19 의 절 이름(앞 번호)도 겹치지 않는다 (리뷰 실측).
+    id: 'M37 검사 25(거꾸로 된 범위)를 끄면 거꾸로 된 묶음 제목이 통과한다',
+    disable: (s) => s.replace('else if (to < from) fail(', 'else if (false) fail('),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D64–D60 — 시험' + NL + NL + '### D64 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+      ),
+  },
+  {
+    // 결정 표의 D0 경보만 끄면 `| D0 |` 이 결정이 된다 — 연속 검사는 1 부터 세므로 같이 울지 않는다 (리뷰 실측).
+    id: 'M38 검사 25(결정 표 D0)를 끄면 D0 행이 통과한다',
+    disable: (s) => s.replace('if (n < 1) fail(', 'if (false) fail('),
+    inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
+  },
+  {
+    // 번호 뒤 경계만 끄면 `## D81a` 가 D81 을 만든다 — 사본을 D82 로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
+    id: 'M39 검사 25(제목 번호 뒤 경계)를 끄면 글자가 붙은 제목이 결정이 된다',
+    disable: (s) => s.replace('(?:[\\u2013\\u2014-]D(\\d+))?\\b/', '(?:[\\u2013\\u2014-]D(\\d+))?/'),
+    inject: (dir) => {
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t.replace('## 나중에 바꿔도 되는 것', '## D81a — 초안' + NL + NL + '### D81a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D81 이후로', 'D82 이후로'),
+      )
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D81 이후로', 'D82 이후로').replace('D1–D80 까지 확정', 'D1–D81 까지 확정'))
+    },
+  },
+  {
+    // 08o2 의 주입은 D0 경보를 끄면 결정 표의 행이 번호대 경보에 걸려 초록이 될 수 없다 — 묶음 제목 `## D0–D15` 를 결정 표 **앞에**
+    // 두고 D62 의 나머지 목록에 더하면 표 행을 읽지 않으므로 번호대 경보는 울지 않는다. 켠 트리에서 같이 우는 연속·인용 경보
+    // (`D1 이 빠져`·없는 D0–D15)는 D0 경보가 그 범위를 버린 탓이라 경보를 끄면 함께 사라진다 (리뷰 실측).
+    id: 'M40 검사 25(결정 제목 D0)를 끄면 D0 묶음 제목이 통과한다',
+    disable: (s) => s.replace('if (from < 1) fail(', 'if (false) fail('),
+    inject: (dir) =>
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
+        t
+          .replace('| ID | 선택 | 결정 내용 |', '## D0–D15 — 시험' + NL + NL + '### D0 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '| ID | 선택 | 결정 내용 |')
+          .replace('나머지(`## D16–D20`', '나머지(`## D0–D15`·`## D16–D20`'),
+      ),
+  },
+  {
     id: 'M19 검사 18(status 생애)을 끄면 증거 없는 superseded 가 통과한다',
     disable: (s) => s.replace("if (fm.status === 'superseded') {", 'if (false) {'),
     inject: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('status: current', 'status: superseded')),
@@ -3790,9 +4046,11 @@ const META = [
     inject: append('docs/spec.md', NL + '[plan.md](plan.md) §11 을 따른다.' + NL),
   },
 
-  // **34·35·36·42 에는 메타가 없다.** 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다 —
-  // 그 트리에서는 "이 검사 때문에 운다" 를 분리할 수 없기 때문이다. `mentions` 로 그 검사가
-  // 실제로 울었다는 것까지는 잠근다. 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다.
+  // **34·35·36·42·08h 에는 메타가 없다.** 그 주입이 켜는 붉은불을 하나로 떼어 낼 수 없다 —
+  // 문서를 들어내거나 파일을 지우면 다른 검사도 함께 운다. 그 트리에서는 "이 검사 때문에 운다" 를 분리할 수 없어
+  // `mentions` 로 그 검사가 실제로 울었다는 것까지만 잠근다. 08h 는 결정 정의를 다 지우므로 검사 19·24 가 같이 운다.
+  // 분리할 수 있는 37·38·39·40·41 에는 메타를 붙였다. 08g·08j·08o2 는 그 주입으로는 다른 경보가 같이 울어 떼어 낼 수 없지만
+  // 주입을 달리한 M36·M37·M40 이 그 경보를 떼어 낸다.
   {
     id: 'M11 검사 3(taxonomy)을 끄면 doc_type 주입이 통과한다',
     disable: (s) => s.replace(NL + 'for (const p of indexed) {', NL + 'for (const p of []) {'),

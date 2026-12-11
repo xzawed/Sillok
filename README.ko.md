@@ -974,7 +974,7 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 
 | 명령 | 무엇을 보는가 |
 |---|---|
-| `node scripts/check-layout.mjs` | 문서 게이트. 코드·설정도 읽는다 — Q 게이트, `pg_trgm` 금지, 폐기 문구, 비밀 — 코드만 바꿔도 실패할 수 있다 |
+| `node scripts/check-layout.mjs` | 문서 게이트. 코드·설정도 읽어 코드만 바꿔도 실패할 수 있다 — 전체 목록은 [게이트가 검사하는 것](docs/conventions.md#문서-게이트가-검사하는-것) |
 | `node scripts/check-layout.test.mjs` | **그 게이트가 실제로 무는지.** 저장소를 임시로 복사해 복사본에 고장을 주입한다 |
 | `node scripts/check-index-parity.mjs` | 게이트의 색인 목록과 ingest의 스캔이 집는 것이 같은지. `test` 이미지에서 돌고 DB에 아무것도 쓰지 않는다 |
 | `node scripts/smoke.mjs` | 살아 있는 `8080`에 대고 도는 10단계 스모크 |
