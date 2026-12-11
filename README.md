@@ -799,8 +799,9 @@ The full DDL is in [docs/data-model.md](docs/data-model.md).
 | `kb_status` | `GET /v1/status?project=` | A snapshot for one project label |
 | — | `POST /v1/ingest` | The HTTP face of `sillok ingest`. Not an MCP tool |
 
-The names are fixed in [docs/plan.md](docs/plan.md) §5.
-Every field of every request and response is in [docs/service-and-mcp.md](docs/service-and-mcp.md).
+The names never change ([docs/plan.md](docs/plan.md) §5).
+[docs/service-and-mcp.md](docs/service-and-mcp.md) owns them,
+along with every field of every request and response.
 Any other path is an honest 404 — there are no stubs.
 
 ### Envelope and error codes

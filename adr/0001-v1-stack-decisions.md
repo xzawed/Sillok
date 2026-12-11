@@ -2701,7 +2701,7 @@ D19가 CLI 인자를 고정했지만 이것은 편의 플래그가 아니라 **D
 
 ### D42–D46 이 노출하지 않는 것
 
-도구는 **여덟뿐이다** (이름은 [plan.md](../docs/plan.md) §5가 소유한다).
+도구는 **여덟뿐이다** (이름은 [service-and-mcp.md](../docs/service-and-mcp.md) §MCP 도구가 소유한다 — [plan.md](../docs/plan.md) §5 의 표는 사본이다).
 resources·prompts·notifications 를 v1에서 만들지 않는다.
 → **D73**: 만들지 않는 것은 **광고하지도 않는다.** SDK 가 기본으로 단 처리기가 빈 목록으로 답하고
 capabilities 에 올라 있었다 — 이제 두 세대 모두 처리기가 없고(답은 `Method not found` 이거나 그보다 먼저 선 SDK 검사의 오류) 광고는 `tools` 하나다.

@@ -385,7 +385,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL`
 
 **운영자 진입점은 이 엔드포인트가 아니라 CLI `sillok ingest`다 (D8·D20).**
 여기는 이미 떠 있는 api에 같은 Service 함수를 태우는 HTTP 얼굴이고, MCP에는 노출하지 않는다.
-[plan.md](plan.md) §5의 MCP 표에 없는 것은 누락이 아니라 의도다.
+아래 [MCP 도구](#mcp-도구)의 표에 없는 것은 누락이 아니라 의도다.
 나중에 n8n webhook을 붙인다면(ADR `나중에 바꿔도 되는 것`) 이 얼굴을 쓴다.
 
 ## MCP 도구

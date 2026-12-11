@@ -1186,6 +1186,14 @@ const RETIRED = [
   // 등록하고 펜스 안을 되돌린 사본은 검사 20(해시)만 울었다(사본 실측). 바늘은 산문과 .md 밖 파일에서만 물어 그 자리를 지키지 못한다.
   // 원본과 한국어 그림 사이는 검사 22 가 지킨다 — 둘 중 하나만 옛 문장으로 돌아가도 갈라진다.
   // 영문 그림은 번역이라 검사 22 도 질문 번호만 본다 — 영문의 같은 뜻 오기는 리뷰가 본다.
+  // 2026-12-11 #116 — 도구 이름의 정본은 문서 지도대로 service-and-mcp 다. plan §5 의 표는 사본이고 `바꾸지 않는다` 규칙만 거기 있다
+  // 바늘은 옛 문장의 `이름은 … plan.md … §5` 까지 붙인다 — 맨 `§5 가 소유한다` 는 D30·D33·D34 의 §5 나 plan §5 의
+  // 금지 목록처럼 참인 문장도 물었다(리뷰 2차 실측).
+  ['이름은 [plan.md](../docs/plan.md) §5가 소유한다', '도구 이름은 service-and-mcp.md 의 MCP 도구 절이 소유한다 — plan §5 의 표는 사본'],
+  ['이름은 plan.md §5 가 소유한다', '도구 이름은 service-and-mcp.md 의 MCP 도구 절이 소유한다 — plan §5 의 표는 사본'],
+  ['plan.md §5 가 이름을 소유한다', '도구 이름은 service-and-mcp.md 의 MCP 도구 절이 소유한다 — plan §5 의 표는 사본'],
+  ['The names are fixed in [docs/plan.md]', 'tool names are owned by docs/service-and-mcp.md — plan §5 only says they never change'],
+  ['이름은 [docs/plan.md](docs/plan.md) §5가 고정합니다', '도구 이름은 service-and-mcp.md 가 소유한다 — plan §5 는 바꾸지 않는다는 규칙만'],
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로
