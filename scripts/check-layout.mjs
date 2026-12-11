@@ -400,7 +400,8 @@ function scanBlocks(lines, start = 0) {
   // 문단도 센다), literal 은 글자 그대로인 줄(펜스·들여 쓴 코드·HTML 블록)이다.
   const paraId = new Array(n).fill(0)
   const literal = new Array(n).fill(false)
-  let pid = 0
+  let pid = 0   // 마지막으로 매긴 번호
+  let cur = 0   // 지금 문단의 번호 — 이음 줄이 물려받는다. 이어 붙인 인용 안 인용 문단(ghostQuote)에서는 pid 와 다르다
   let f = null
   let h = null
   let ic = null   // 들여 쓴 코드 — `{ offset }`(항목 몸의 칸, 맨 위는 0) 또는 `{ quote: true, c }`(그 인용 컨테이너)
@@ -420,7 +421,7 @@ function scanBlocks(lines, start = 0) {
   // `ghost` — 몸을 모르는 두 겹째 컨테이너의 줄. 열린 문단으로 쳐 뒤의 들여 쓴 줄을 이음으로 읽는다. setext 밑줄은 받지 않는다.
   const startPara = (i, c, ghost = false) => {
     if (!ghost) para[i] = true   // 문단 글 표시는 아는 문단만 — headingsOf 의 모르는 꼴 판정(129s)이 그것을 본다
-    paraId[i] = ++pid
+    paraId[i] = cur = ++pid
     inPara = true
     pc = c
     paraStart = ghost ? -1 : i
@@ -430,16 +431,20 @@ function scanBlocks(lines, start = 0) {
   // 이 줄의 글이 문단을 끊지 않으면 같은 번호다(사이에 다른 줄이 끼면 색인이 영역을 이미 끊는다 — 146l12). 줄마다 새 번호이던
   // 동안 여러 줄 링크를 놓쳤다
   // (2026-12-11 #120 Claude 리뷰 MINOR-1 — main 이 잡던 꼴, 하네스 146l4 계열).
+  // 이어 붙인 줄 뒤의 이음 줄도 그 번호를 물려받는다(cur — 2차 리뷰 MINOR-A, 146l13 계열). 새 목록 항목의 첫 줄(fresh)은
+  // 앞 항목의 문단에 잇지 않는다 — GitHub 은 다른 <li> 다(2차 리뷰 MINOR-B, 146l17). 인용 안 인용 속 목록 항목(`> > - 글`)의
+  // 문단도 같이 잇는다 — 다음 항목 줄은 문단을 끊으므로 잇지 않는다 (Grok 리뷰, 146l20 계열).
   let gq = null
-  const ghostQuote = (i, c, qb) => {
+  const ghostQuote = (i, c, qb, fresh = false) => {
     const m = /^(?:>[ \t]?)+/.exec(qb)
     const key = `${c.offset ?? 0}:${m[0].split('>').length - 1}`
     const rest = qb.slice(m[0].length)
-    const join = gq && gq.key === key && rest.trim() !== '' &&
+    const g = fresh ? null : gq
+    const join = g && g.key === key && rest.trim() !== '' &&
       !interruptsParagraph(rest) && !htmlStart(rest, true) && !fenceStep(null, rest).mark
     startPara(i, c, true)
-    if (join) paraId[i] = gq.pid
-    else gq = startsParagraph(rest) ? { key, pid: paraId[i] } : null
+    if (join) paraId[i] = cur = g.pid
+    else gq = startsParagraph(rest) || LIST_ITEM.test(rest) ? { key, pid: paraId[i] } : null
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
   // 구분 줄은 머리 줄의 컨테이너 안에 있어야 한다 — 밖이면 게으른 이음 줄이다(129y). 문단의 마지막 줄도 표 머리가
@@ -622,7 +627,7 @@ function scanBlocks(lines, start = 0) {
       }
       if (!interruptsParagraph(body)) {
         para[i] = true
-        paraId[i] = pid
+        paraId[i] = cur
         continue
       }
     } else if (inPara && !relStart) {
@@ -633,7 +638,7 @@ function scanBlocks(lines, start = 0) {
         continue
       }
       para[i] = true   // 게으른 이음 줄
-      paraId[i] = pid
+      paraId[i] = cur
       continue
     }
     inPara = false
@@ -699,7 +704,7 @@ function scanBlocks(lines, start = 0) {
         else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
           qList = true
           startPara(i, { ...qc, list: true }, true)
-        } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''))
+        } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''), true)
         else startPara(i, qc, true)
       }
       continue
@@ -783,7 +788,7 @@ function linkIndex(text) {
   const links = []
   const holes = []
   // [from, to) 를 왼쪽부터 걷는다. spans 는 건너뛸 코드 스팬(절대 자리, 차례대로).
-  const walk = (from, to, spans) => {
+  const walk = (from, to, spans, end = to) => {
     const stack = []
     let h = 0
     let bang = -1
@@ -807,12 +812,16 @@ function linkIndex(text) {
         if (!o.alive) continue
         LINK_DEST.lastIndex = i
         const m = LINK_DEST.exec(text)
-        if (!m) continue
+        // 대상이 영역(문단)을 넘으면 링크가 아니다 — `)` 앞에 빈 줄이 끼면 GitHub 은 글자로 그린다. 넘던 동안 링크 글 안의 § 가
+        // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
+        // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
+        if (!m || LINK_DEST.lastIndex > end) continue
         links.push({ opener: o.at, closer: i, dest: m[1], image: o.image })
-        // 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
+        // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
-        if (/\s/.test(m[1])) continue
+        // 앞뒤 공백(`)` 앞 줄바꿈 하나도)은 GitHub 에서도 링크다 — 그래서 다듬은 대상으로 본다 (146t4·146t6)
+        if (/\s/.test(m[1].trim())) continue
         if (!o.image) for (const e of stack) if (!e.image) e.alive = false
         i = LINK_DEST.lastIndex - 1
       }
@@ -826,7 +835,7 @@ function linkIndex(text) {
       const spans = codeSpans(text.slice(reg.from, reg.to)).map(([a, b]) => [reg.from + a, reg.from + b])
       holes.push(...spans)
       walk(reg.from, reg.to, spans)
-      for (const [a, b] of spans) walk(a, b, null)
+      for (const [a, b] of spans) walk(a, b, null, reg.to)
     }
     reg = null
   }
