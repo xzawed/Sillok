@@ -368,6 +368,18 @@ const fitsIn = (c, l) => {
 const bodyIn = (c, l) =>
   // 몸 칸 밖의 줄(HTML 블록 뒤 빈 줄 등)은 빈 몸이다 — null 에서 죽었다 (재리뷰, 144zy)
   !c ? l : c.kind === 'list' ? stripCols(l, c.offset) : afterQuote(inQuoteOf(c, l) ?? '', c.offset ?? 0)
+// 인용 컨테이너 c 의 몸이 그 줄에서 시작하는 칸 — c 의 칸(offset) 이후 첫 `>` 다음 칸, 뒤에 공백·탭이 있으면 선택 공백 한 칸 더.
+// 표지를 세 칸까지 들여 쓰면 몸도 그만큼 옮긴다(GitHub 은 항목 몸 칸을 이 칸부터 센다). 줄 머리가 바깥 항목 표지인 줄(`- > 글`)도
+// 같다 — 머리 공백만 보던 시안은 그 줄에서 0 을 내 바깥 목록 안 씨 칸을 틀리게 쟀다(146l227)
+const quoteBodyCol = (c, l) => {
+  const o = c.offset ?? 0
+  let col = 0
+  for (let k = 0; k < l.length; k++) {
+    if (l[k] === '>' && col >= o) return col + 1 + (/[ \t]/.test(l[k + 1] ?? '') ? 1 : 0)
+    col = l[k] === '\t' ? col + 4 - (col % 4) : col + 1
+  }
+  return 0
+}
 // HTML 블록 시작. 문단 안이면 7 꼴은 시작이 아니다.
 const htmlStart = (l, inParagraph) => {
   const t = HTML_BLOCK.findIndex(([re]) => re.test(l))
@@ -811,7 +823,8 @@ function scanBlocks(lines, start = 0) {
     if (!/^>/.test(ib) || !LIST_ITEM.test(ib.replace(/^(?: {0,3}>[ \t]?)+/, ''))) return
     const [sure, p0] = [curSure, pc]
     ghostQuote(i, c, ib, true)
-    if (gq) gq.seedLead = gq.lead   // 씨 인용의 첫 표지 칸 = 가운데 항목의 몸 칸. 그보다 왼쪽 줄에서는 아래 ghostQuote 가 버린다
+    // 씨 인용의 첫 표지 칸을 컨테이너 몸 칸에서 잰 것 = 가운데 항목의 몸 칸. 그보다 왼쪽 줄에서는 아래 ghostQuote 가 버린다
+    if (gq) gq.seedRel = gq.lead - quoteBodyCol(c, lines[i].replace(/\r$/, ''))
     curItem = true
     curSure = curSure && sure
     pc = p0
@@ -824,15 +837,18 @@ function scanBlocks(lines, start = 0) {
     return next.includes('|') && TABLE_DELIM.test(next) && cellCount(head) === cellCount(next)
   }
   const itemC = () => (items.length ? { kind: 'list', offset: items.at(-1) } : null)
-  // 씨 기억(seedLead)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
+  // 씨 기억(seedRel)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
   // 새 인용을 연다. 칸 경계 없이 쓰던 동안 그 줄을 안쪽 항목 안 인용으로 읽어 다음 줄을 끊고 끊긴 링크를 놓쳤다 (2026-12-12 #120
-  // Claude 16차 리뷰 MAJOR-A, 146l229 · 146l229b. 98cd942 가 낳았고 main 은 잡는다). 씨 기억 아래에서 연 기억은 그 칸을 물려받는다
+  // Claude 16차 리뷰 MAJOR-A, 146l229 · 146l229b. 98cd942 가 낳았고 main 은 잡는다). 칸은 그 줄 컨테이너 몸 칸에서 잰다 — 절대 칸으로
+  // 재던 동안 컨테이너 표지를 들여 쓴 줄(`   > > 글`)의 표지가 씨 칸과 같은 절대 칸에 와 항목 안으로 확실히 이어, 끊긴 링크를 놓치고
+  // 항목 글의 맨 § 를 밝혔다 (2026-12-13 #120 Grok 18차 리뷰 MAJOR 둘, 146l231 · 146l231b). 씨 기억 아래에서 연 기억은 그 칸을 물려받는다
   const ghostQuote = (i, c, qb, fresh = false) => {
     const raw = lines[i].replace(/\r$/, '')
-    if (gq?.seedLead !== undefined && gq.off === (c.offset ?? 0) && colAt(raw.slice(0, raw.length - qb.length)) < gq.seedLead) gq = null
-    const seed = gq?.seedLead
+    const rel = colAt(raw.slice(0, raw.length - qb.length)) - quoteBodyCol(c, raw)
+    if (gq?.seedRel !== undefined && gq.off === (c.offset ?? 0) && rel < gq.seedRel) gq = null
+    const seed = gq?.seedRel
     readGhostQuote(i, c, qb, fresh)
-    if (gq && seed !== undefined && gq.seedLead === undefined && !fresh) gq.seedLead = seed
+    if (gq && seed !== undefined && gq.seedRel === undefined && !fresh) gq.seedRel = seed
   }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
