@@ -841,14 +841,18 @@ function scanBlocks(lines, start = 0) {
   // 새 인용을 연다. 칸 경계 없이 쓰던 동안 그 줄을 안쪽 항목 안 인용으로 읽어 다음 줄을 끊고 끊긴 링크를 놓쳤다 (2026-12-12 #120
   // Claude 16차 리뷰 MAJOR-A, 146l229 · 146l229b. 98cd942 가 낳았고 main 은 잡는다). 칸은 그 줄 컨테이너 몸 칸에서 잰다 — 절대 칸으로
   // 재던 동안 컨테이너 표지를 들여 쓴 줄(`   > > 글`)의 표지가 씨 칸과 같은 절대 칸에 와 항목 안으로 확실히 이어, 끊긴 링크를 놓치고
-  // 항목 글의 맨 § 를 밝혔다 (2026-12-13 #120 Grok 18차 리뷰 MAJOR 둘, 146l231 · 146l231b). 씨 기억 아래에서 연 기억은 그 칸을 물려받는다
+  // 항목 글의 맨 § 를 밝혔다 (2026-12-13 #120 Grok 18차 리뷰 MAJOR 둘, 146l231 · 146l231b). 씨 기억 아래에서 연 기억은 그 칸을 물려받는다 —
+  // 같은 컨테이너(off)이고 그 기억이 바로 앞 줄까지 이어 왔을 때만. 목록이 닫힌 뒤 맨 인용의 새 기억에도, 빈 줄로 인용이 닫힌 뒤
+  // 같은 칸의 새 인용 기억에도 옮기던 동안 그 인용의 둘째 줄에서 기억을 버려 한 링크를 끊었다 (2026-12-13 #120 Grok 19차 리뷰 MAJOR,
+  // 146l232 · 146l232b · 19차 격자 orc47, 146l232c). 물려받지 않으면 씨 인용 안 새 블록 뒤가 헛경보로 는다(격자 orc48)
   const ghostQuote = (i, c, qb, fresh = false) => {
     const raw = lines[i].replace(/\r$/, '')
     const rel = colAt(raw.slice(0, raw.length - qb.length)) - quoteBodyCol(c, raw)
     if (gq?.seedRel !== undefined && gq.off === (c.offset ?? 0) && rel < gq.seedRel) gq = null
-    const seed = gq?.seedRel
+    const [seed, seedOff] = [gq?.seedRel, gq?.off]
+    const live = !!gq && (paraId[i - 1] === gq.pid || gq.kept === i - 1)
     readGhostQuote(i, c, qb, fresh)
-    if (gq && seed !== undefined && gq.seedRel === undefined && !fresh) gq.seedRel = seed
+    if (gq && seed !== undefined && gq.seedRel === undefined && !fresh && gq.off === seedOff && live) gq.seedRel = seed
   }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')

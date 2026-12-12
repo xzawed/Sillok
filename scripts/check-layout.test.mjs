@@ -6296,6 +6296,29 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '- > -  > - 가' + NL + '  >    > [참고 §1' + NL + '     > > 다](plan.md) 를 본다.' + NL),
   },
   {
+    // 씨 칸은 같은 컨테이너의 새 기억에만 물려준다 — 목록이 닫힌 뒤 맨 인용(`> > [참고`)의 새 기억에도 옮기던 동안 그 인용 둘째 줄에서 기억을
+    // 버려 한 링크를 끊었다 (2026-12-13 #120 Grok 19차 리뷰 MAJOR, GitHub 은 목록 밖 인용의 한 링크다. main 은 잡는다).
+    id: '146l232 바깥 목록 안 씨 뒤 목록 밖 인용으로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > -  > - 가' + NL + '> > [참고' + NL + '> > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l232 의 빈 줄 꼴 — 빈 줄은 기억을 지우지 않는다 (Grok 19차 리뷰, GitHub 은 목록 밖 인용의 한 링크다. main 은 잡는다).
+    id: '146l232b 바깥 목록 안 씨 뒤 빈 줄 다음 목록 밖 인용으로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > -  > - 가' + NL + '' + NL + '> > [참고' + NL + '> > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 빈 줄로 인용이 닫힌 뒤 같은 칸에 연 새 인용은 씨 기억의 아래가 아니다 — 같은 컨테이너라고 씨 칸을 옮기던 동안 그 인용 둘째 줄에서
+    // 기억을 버려 한 링크를 끊었다 (2026-12-13 #120 19차 격자 orc47, GitHub 은 바깥 항목 안 새 인용의 한 링크다. main 은 잡는다).
+    id: '146l232c 바깥 목록 안 씨 뒤 빈 줄 다음 같은 칸 새 인용으로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > - > - 가' + NL + '' + NL + '  >   > [참고' + NL + '  > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
