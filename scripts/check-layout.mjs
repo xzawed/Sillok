@@ -580,7 +580,7 @@ function scanBlocks(lines, start = 0) {
       : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : UNDERLINE.test(body) ? 'wrap' : startsParagraph(body) ? 'para' : 'closed'
     return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null, code: !!code }
   }
-  const ghostQuote = (i, c, qb, fresh = false) => {
+  const readGhostQuote = (i, c, qb, fresh = false) => {
     // 표지 사이에는 들여쓰기가 세 칸까지 낀다(표지 몫 한 칸 뒤) — `> >   > 글` 은 셋째 인용이다 (Claude 8차 리뷰 MINOR-4b,
     // 146l135 · 칸으로 센다, quoteMarks). 바로 앞 줄까지 이어 온 기억이 그 깊이의 열린 항목이면 그 공백은 항목의 몸 들여쓰기다 —
     // 붙은 표지만 센다 (146l138). 앞 줄과 끊긴 묵은 기억은 보지 않는다 — 보던 동안 파일 앞쪽의 항목이 뒤 인용의 표지 세기를
@@ -693,7 +693,11 @@ function scanBlocks(lines, start = 0) {
       } else if (g.state === 'lit') {
         if (inner !== null) v = 'approx'
       } else if (g.state === 'wrap') {
-        if (inner !== null || !item && !blockish(rest)) v = 'approx'
+        // 몸 칸 안의 펜스 여는 줄은 문단에 붙지 않는다 — 끊어(break) 아래 openIn 이 항목 안에 펜스를 열게 한다. approx 로 잇기만
+        // 하던 동안 그 펜스를 열지 않아 다음 펜스 줄을 여는 줄로 읽고(홀짝이 뒤집혀) 그 뒤 링크 첫 줄을 코드로 보아 끊긴 링크를
+        // 놓쳤다 (2026-12-12 #120 Claude 16차 리뷰 MAJOR-B, 146l230 · 146l230b. main 은 잡는다)
+        if (inner !== null && fenceStep(null, inner).mark) v = 'break'
+        else if (inner !== null || !item && !blockish(rest)) v = 'approx'
       }
     }
     // approx 로 이은 줄 뒤는 그 문단인지 모른다 — 맨 문단 기억을 몸을 모르는 것(wrap)으로 바꾼다. 두면 그 다음 줄을 반드시 이어,
@@ -807,6 +811,7 @@ function scanBlocks(lines, start = 0) {
     if (!/^>/.test(ib) || !LIST_ITEM.test(ib.replace(/^(?: {0,3}>[ \t]?)+/, ''))) return
     const [sure, p0] = [curSure, pc]
     ghostQuote(i, c, ib, true)
+    if (gq) gq.seedLead = gq.lead   // 씨 인용의 첫 표지 칸 = 가운데 항목의 몸 칸. 그보다 왼쪽 줄에서는 아래 ghostQuote 가 버린다
     curItem = true
     curSure = curSure && sure
     pc = p0
@@ -819,6 +824,16 @@ function scanBlocks(lines, start = 0) {
     return next.includes('|') && TABLE_DELIM.test(next) && cellCount(head) === cellCount(next)
   }
   const itemC = () => (items.length ? { kind: 'list', offset: items.at(-1) } : null)
+  // 씨 기억(seedLead)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
+  // 새 인용을 연다. 칸 경계 없이 쓰던 동안 그 줄을 안쪽 항목 안 인용으로 읽어 다음 줄을 끊고 끊긴 링크를 놓쳤다 (2026-12-12 #120
+  // Claude 16차 리뷰 MAJOR-A, 146l229 · 146l229b. 98cd942 가 낳았고 main 은 잡는다). 씨 기억 아래에서 연 기억은 그 칸을 물려받는다
+  const ghostQuote = (i, c, qb, fresh = false) => {
+    const raw = lines[i].replace(/\r$/, '')
+    if (gq?.seedLead !== undefined && gq.off === (c.offset ?? 0) && colAt(raw.slice(0, raw.length - qb.length)) < gq.seedLead) gq = null
+    const seed = gq?.seedLead
+    readGhostQuote(i, c, qb, fresh)
+    if (gq && seed !== undefined && gq.seedLead === undefined && !fresh) gq.seedLead = seed
+  }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
     const blank = line.trim() === ''

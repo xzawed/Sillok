@@ -6241,6 +6241,36 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '- > - > - 가' + NL + '  >   ```' + NL + '  > [참고 §1' + NL + '  >   > 다](plan.md) 를 본다.' + NL),
   },
   {
+    // 씨 기억은 씨 인용 칸보다 왼쪽에서 시작하는 인용 줄에 쓰지 않는다 — 그 줄은 가운데 항목 밖 새 인용이다. 쓰던 동안 다음 줄을
+    // 끊어 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 Claude 16차 리뷰 MAJOR-A, GitHub 은 한 링크다. main 은 잡는다).
+    id: '146l229 항목 몸 인용 씨 칸보다 왼쪽의 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> -  > - 가' + NL + '>   >   > [참고' + NL + '>   > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l229 를 바깥 목록 안 갈래에 두고 표지 사이에 탭을 둔 꼴 (Claude 16차 리뷰 MAJOR-A, GitHub 은 한 링크다. main 은 잡는다).
+    id: '146l229b 바깥 목록 안 탭 낀 항목 몸 인용 씨 칸보다 왼쪽의 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > -\t> - 가' + NL + '  >   >   > [참고' + NL + '  >   > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 몸을 모르는 기억(wrap) 뒤 몸 칸의 펜스 여는 줄은 항목 안 펜스를 연다 — 잇기만 하던 동안 펜스 홀짝이 뒤집혀 그 뒤 링크 첫 줄을
+    // 코드로 보았다 (2026-12-12 #120 Claude 16차 리뷰 MAJOR-B, GitHub 은 빈 펜스 뒤 항목 안 한 링크다. main 은 잡는다).
+    id: '146l230 항목 몸 인용 뒤 빈 인용 줄을 사이에 둔 펜스 한 쌍 다음 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - > - 가' + NL + '> >   ```' + NL + '> >' + NL + '> >   ```' + NL + '> >   [참고' + NL + '> > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l230 의 번호 항목·`~~~` 꼴 (Claude 16차 리뷰 MAJOR-B, GitHub 은 펜스 뒤 항목 안 한 링크다. main 은 잡는다).
+    id: '146l230b 번호 항목 몸 인용 뒤 물결 펜스 한 쌍 다음 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > 1. > - 가' + NL + '> >    ~~~' + NL + '> >    나' + NL + '> >' + NL + '> >    ~~~' + NL + '> >    [참고' + NL + '> > 다](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
