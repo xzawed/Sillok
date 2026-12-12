@@ -602,6 +602,7 @@ function scanBlocks(lines, start = 0) {
     // lead — 이 인용의 첫 표지 앞 칸(줄 머리부터). 같은 깊이여도 다르면 표지가 다른 컨테이너(항목 글 칸 안·밖)에 있다 (146l157).
     // 글자 수로 견주던 동안 `>⇥` 와 `> `(네 칸과 두 칸)를 같은 자리로 보았다 (2026-12-12 #120 탭 격자, 146l175b · 146l176)
     const at = { off: c.offset ?? 0, depth: m[0].split('>').length - 1, lead: leadCol }
+    at.mcols = [...m[0].matchAll(/>/g)].map((x) => colAt(raw.slice(0, lead + x.index)))   // 표지마다 그 칸 — 아래 빈 줄 갈래의 same
     // 몸은 마지막 표지 뒤부터 afterQuote 처럼 칸으로 편다(표지 몫 한 칸을 빼고). 글자로 떼던 동안 탭이 남거나 표지 몫 탭의 남는
     // 칸을 잃어, `> > > ⇥<div>`·`> > > ⇥# 글`(탭이 두 칸)의 HTML·헤딩 머리를 놓치고(2026-12-12 #120 Grok 10차 리뷰 MAJOR-1,
     // 146l173) `>  >⇥ > [글`(네 칸 들여 쓴 이음 글)의 `>` 를 표지로 읽어 링크를 갈랐다(Claude 10차 리뷰 MAJOR-3, 146l178)
@@ -636,7 +637,11 @@ function scanBlocks(lines, start = 0) {
       const gts = [...m[0].matchAll(/>/g)].map((x) => x.index)
       const a = gts[gq.depth - 1], b = gts[gq.depth]
       const d = b === undefined ? -1 : colsOf(qb.slice(a + 1, b), colAt(raw.slice(0, lead + a + 1))) - 1
-      if (d >= gq.base) [g, deepIn] = [gq, true]
+      // 표지 자리가 다른 빈 줄을 넘은 기억(loose)은 그 사이 컨테이너가 닫혔는지 모른다 — 붙인 줄 바로 뒤의 더 깊은 줄도 몸 칸과
+      // 상관없이 붙인다(approx). 끊던 동안 `> - x` · `>   > > - 가` · `> > >` 뒤 `>   > >   > [글` 에 붙인 기억이 다음 줄
+      // `>   > > > 글](nope.md)` 을 확실히 끊어 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 Claude 13차 리뷰 MAJOR-1, 146l210). loose 는 그
+      // 기억이 사는 동안 남고(146l214), 빈 줄 바로 뒤의 줄은 몸 칸으로만 붙인다(146l216)
+      if (d >= gq.base || gq.loose && paraId[i - 1] === gq.pid) [g, deepIn] = [gq, true]
       else if (gq.ind > 0 && d >= 1) outerUnsure = true
     }
     // nest — 표지 사이에 항목이 끼었을 수 있다: 인용 안 목록 뒤(qList)거나, 열린 항목 기억 바로 뒤의 더 깊은 줄이 연 기억과 그
@@ -706,7 +711,8 @@ function scanBlocks(lines, start = 0) {
       const code = colsOf(x) >= 4
       gq = openIn(i, at, x, g.base, code ? g.base + 4 : g.base, code)
       // 그 새 블록은 항목의 몸 칸(base)을 그대로 쓰니 그 항목의 몸 칸은 잊지 않는다 — 그 항목이 들여 쓴 항목이라 바깥 몸 칸을
-      // 이미 잊었으면(ind) 그것만 물려준다. 버리던 동안 세 단 하위 항목 뒤에서 outerUnsure 가 꺼졌다 (146l198b)
+      // 이미 잊었으면(ind) 그것만 물려준다. 버리던 동안 세 단 하위 항목 뒤에서 outerUnsure 가 꺼졌다 (146l198b). 새 블록이 하위
+      // 항목이면 바깥 몸 칸을 잊게 하던 동안 `> >     - 다` 뒤 몸 밖 인용 `> >  > [글` 의 링크로 밝힌 § 를 울었다 (Claude 13차 리뷰, 146l211)
       if (gq) gq.ind = g.ind ?? 0
     // 글이 HTML 블록·펜스를 열면 문단이 아니다 — startsParagraph 는 그 둘을 가르지 않는다. setext 밑줄도 앞 문단을 헤딩으로 끝낸
     // 것일 수 있다. 몸을 모르는 것(wrap)으로 기억한다: 맨 문단으로 두면 HTML 블록 안의 뒤 줄을 반드시 이어 링크 꼴로 § 를
@@ -721,11 +727,17 @@ function scanBlocks(lines, start = 0) {
     // 바로 앞 줄까지 이어 온 항목 기억의 깊이인 인용 빈 줄은 그 항목 안 문단·몸을 모르는 글(146l203)·HTML 블록(6·7 꼴, 146l202)을
     // 끝내고 항목은 둔다 — 펜스(146l201)·끝 표시가 있는 HTML 블록(146l209)은 빈 줄을 넘어 이어진다. 더 깊은 빈 줄은 항목을 닫는다
     // (146l204). 기억을 버리던 동안 그 뒤 항목 안 줄을 항목 밖으로 읽었다 (위 afterBlank, 146l195). 들여 쓴 코드도 빈 줄을 넘지만
-    // 닫아 둔다 — 다음 줄이 코드 칸이면 위 새 블록 갈래가 같은 코드를 다시 열어 판정이 같다 (2026-12-12 #120 돌연변이 시험, 모은
-    // 꼴 전부에서 같다)
+    // 닫아 둔다 — 다음 줄이 코드 칸이면 위 새 블록 갈래가 같은 코드를 다시 연다. 줄의 문단 번호는 달라질 수 있어도 §·링크 판정은
+    // 같다 (2026-12-12 #120 돌연변이 시험 · Grok 13차 리뷰 NIT)
     else if (rest.trim() === '' && gq?.list && at.depth === gq.depth && (paraId[i - 1] === gq.pid || gq.kept === i - 1)) {
       const close = gq.state === 'para' || gq.state === 'wrap' || gq.state === 'lit' && !gq.fence && !gq.end
-      gq = { ...gq, state: close ? 'closed' : gq.state, kept: i }
+      // 빈 줄의 표지가 항목 줄의 표지와 같은 칸에 있어야 같은 컨테이너라고 안다(same). 표지 사이에 목록이 끼면 몸 밖 표지의 빈 줄
+      // (`>   > > - 가` 뒤 `> > >`)은 그 목록과 항목을 닫고, 표지는 세 칸까지 밀려도 같은 인용이라(` > >`) 닫혔는지 모른다. 사슬은
+      // 잇되 기억을 loose 로 두고(위 deepIn), 항목과 함께 닫혔을 수 있는 펜스·HTML 블록은 몸을 모르는 것(wrap)으로 둔다 (146l210 ·
+      // 146l210b · 146l210c · 146l213). 들여 쓴 코드는 위처럼 닫아 둔다(146l215). 그 빈 줄 뒤를 붙이지 않던 시안은 ` > >` 뒤 항목
+      // 안 인용의 맨 § 를 놓쳤다 (Claude 13차 리뷰, 146l212)
+      const same = gq.mcols.every((x, k) => at.mcols[k] === x)
+      gq = { ...gq, state: !same && gq.state === 'lit' && !gq.code ? 'wrap' : close ? 'closed' : gq.state, kept: i, loose: !!gq.loose || !same }
     }
     else gq = startsParagraph(rest) ? { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'para' } : null
     // 이 줄이 joinNext 로 연 문단이어도 따로 unsure 하지 않는다 — 위에서 approx 로 이은 기억은 wrap 이고, HTML 블록을 열었을 수
