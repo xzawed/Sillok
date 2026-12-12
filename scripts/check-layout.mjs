@@ -563,7 +563,9 @@ function scanBlocks(lines, start = 0) {
   // 문단을 끝낼 수도 있는 줄 — 끊지 못하는 블록(번호가 1 이 아닌 항목·빈 항목·`<a>` 같은 HTML)도 게으른 자리에서는 연다.
   // setext 밑줄·표 구분 줄은 그 문단과 같은 컨테이너에서만 문단을 바꾼다. 흉내 문단은 어느 쪽인지 모른다 (146l83 계열)
   const mayEnd = (x) => blockish(x) || LIST_ITEM.test(x) || UNDERLINE.test(x) || !!htmlStart(x, false) || x.includes('|') && TABLE_DELIM.test(x)
-  // 항목 안 블록 하나를 연다 — x 는 항목의 몸 칸을 뗀 줄, code 면 들여 쓴 코드(글 칸 col 은 코드 몸 칸)다.
+  // 항목 안 블록 하나를 연다 — x 는 항목의 몸 칸을 뗀 줄, code 면 들여 쓴 코드(글 칸 col 은 코드 몸 칸)다. 기억의 code 는 들여 쓴
+  // 코드의 lit 를 펜스·HTML 블록의 lit 와 가른다: 항목 몸으로 든 더 깊은 줄은 코드를 끝내고 새 인용을 열지만 펜스·HTML 블록 안에서는
+  // 블록 안 글이다 (아래 ghostQuote 의 deepIn)
   const openIn = (i, at, x, base, col, code) => {
     let body = x.replace(/^[ \t]+/, '')
     let wrap = false
@@ -572,7 +574,7 @@ function scanBlocks(lines, start = 0) {
     const h = code || wrap || fs.mark ? null : htmlStart(body, false)
     const state = wrap ? (body.trim() ? 'wrap' : null)
       : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : UNDERLINE.test(body) ? 'wrap' : startsParagraph(body) ? 'para' : null
-    return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null }
+    return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null, code: !!code }
   }
   const ghostQuote = (i, c, qb, fresh = false) => {
     // 표지 사이에는 들여쓰기가 세 칸까지 낀다(표지 몫 한 칸 뒤) — `> >   > 글` 은 셋째 인용이다 (Claude 8차 리뷰 MINOR-4b,
@@ -609,15 +611,33 @@ function scanBlocks(lines, start = 0) {
     const rest = ' '.repeat(Math.max(colsOf(after, gtCol) - 1, 0)) + after.replace(/^[ \t]*/, '')
     const restCol = /^[ \t]/.test(after) ? gtCol + 1 : gtCol   // rest 첫 글자의 칸 — 아래 항목 표지 뒤 탭을 그 칸에서 센다
     const item = LIST_ITEM.exec(rest)
-    let g = fresh || !gq || paraId[i - 1] !== gq.pid || gq.off !== at.off || at.depth > gq.depth ? null : gq
+    // 항목 기억은 그 깊이의 인용 빈 줄(`> >`)을 넘는다 — 빈 줄은 항목 안 문단을 끝낼 뿐 항목을 닫지 않는다. 아래 빈 줄 갈래가 그 줄
+    // 번호(kept)를 기억에 적으니(문단은 closed 로 닫는다), 바로 앞 줄이 그런 빈 줄이면 그 기억을 쓴다. 앞 줄로만 잇던 동안
+    // `> > - 가` · `> >` 뒤의 `> >   > [글` 을 항목 밖 인용으로 읽어 다음 줄에 확실히 잇고 § 를 밝혔고(146l195), `> >     [글` 을
+    // 항목 밖 문단으로 읽어 그 끊긴 링크를 놓쳤다(146l195b) (2026-12-12 #120 Claude 12차 리뷰 MAJOR-C). 더 얕은 빈 줄(`>`)은 이
+    // 길로 오지 않아 사슬이 끊긴다 — 항목을 닫는다(146l195d·146l195g). 원 줄의 인용 깊이로 견주던 시안은 네 칸 들여 쓴 목록
+    // 안에서 그 깊이를 0 으로 재어 이 부류를 그대로 놓쳤다(146l195h)
+    const afterBlank = !!gq?.list && gq.kept === i - 1
+    let g = fresh || !gq || (paraId[i - 1] !== gq.pid && !afterBlank) || gq.off !== at.off || at.depth > gq.depth ? null : gq
     // 항목 기억 바로 뒤의 더 깊은 줄에서 첫 더한 표지가 그 항목의 몸 칸 안이면 그 인용은 항목 몸 안에 있다 — 앞 줄의 문단을
     // 이을 수 있다(항목 몸 안 인용의 게으른 이음). 모르니 approx 로 잇는다. 새 블록으로 끊던 동안 `> > - 가` · `> >   > [글` 뒤
-    // `>⇥>⇥> 글](nope.md)` 의 끊긴 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-4, 146l190)
+    // `>⇥>⇥> 글](nope.md)` 의 끊긴 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-4, 146l190).
+    // 몸 칸은 base 다 — 글이 들여 쓴 코드인 항목(`> > -     글`)의 col 은 코드 몸 칸이라, col 로 재던 동안 그 뒤 `> >   > [글` 을
+    // 항목 밖 인용으로 읽고 다음 줄에 확실히 이어 § 를 밝혔다 (2026-12-12 #120 Claude 12차 리뷰 MAJOR-B, 146l196)
     let deepIn = false
-    if (!g && !fresh && gq?.list && paraId[i - 1] === gq.pid && gq.off === at.off && at.depth > gq.depth) {
+    // 표지 앞이 들여 쓰인 항목(ind)은 기억하지 못하는 바깥 항목 안에 있을 수 있다 — 첫 더한 표지가 그 항목의 몸 칸에 못 미쳐도
+    // 바깥 항목의 몸 안일 수 있어 확실히 끊었다고 하지 않는다(outerUnsure). 그 줄에 approx 를 적으면 아래 갈래가 그 문단을 몸을
+    // 모르는 것(wrap)으로 기억해 다음 줄을 approx 로 잇는다. 하위 항목 `> >   - 나` 의 기억만 보던 동안 그 뒤 `> >   > [글` 을
+    // 확실한 새 인용으로 열어 § 를 밝혔다 (2026-12-12 #120 Claude 12차 리뷰 MAJOR-D, 146l198). 들여 쓰지 않은 항목 뒤(146l205)나
+    // 표지 사이가 표지 몫 한 칸뿐인 줄(146l206)은 어느 바깥 몸에도 들 수 없어 확실히 끊는다. 그 줄을 항목에 붙이면(deepIn)
+    // 확실히 이어야 할 줄까지 approx 로 끊겨 리뷰어 오라클에서 링크를 놓쳤다(146l207)
+    let outerUnsure = false
+    if (!g && !fresh && gq?.list && (paraId[i - 1] === gq.pid || afterBlank) && gq.off === at.off && at.depth > gq.depth) {
       const gts = [...m[0].matchAll(/>/g)].map((x) => x.index)
       const a = gts[gq.depth - 1], b = gts[gq.depth]
-      if (b !== undefined && colsOf(qb.slice(a + 1, b), colAt(raw.slice(0, lead + a + 1))) - 1 >= gq.col) { g = gq; deepIn = true }
+      const d = b === undefined ? -1 : colsOf(qb.slice(a + 1, b), colAt(raw.slice(0, lead + a + 1))) - 1
+      if (d >= gq.base) [g, deepIn] = [gq, true]
+      else if (gq.ind > 0 && d >= 1) outerUnsure = true
     }
     // nest — 표지 사이에 항목이 끼었을 수 있다: 인용 안 목록 뒤(qList)거나, 열린 항목 기억 바로 뒤의 더 깊은 줄이 연 기억과 그
     // 이음이다. 그때만 표지 자리가 다른 줄을 다른 컨테이너로 본다 — 항목이 없으면 그 차이는 표지 앞 들여쓰기(탭의 남는 칸 포함)일
@@ -660,8 +680,13 @@ function scanBlocks(lines, start = 0) {
     }
     // approx 로 이은 줄 뒤는 그 문단인지 모른다 — 맨 문단 기억을 몸을 모르는 것(wrap)으로 바꾼다. 두면 그 다음 줄을 반드시 이어,
     // 실은 끊긴 줄(항목 밖 새 인용일 수 있는 얕은 줄)에서 연 링크로 § 를 밝혔다 (2026-12-12 #120 Grok 10차 리뷰 MAJOR-2 의 부류, 146l181)
-    if (v === 'approx' && g.state === 'para') g.state = 'wrap'
+    // 항목 몸으로 든 더 깊은 줄(deepIn)이 닫힌 블록·들여 쓴 코드 뒤에 오면 그 줄은 항목 안의 새 블록(인용)을 연다 — 그 뒤 몸을
+    // 모른다. closed 로 두던 동안 다음 게으른 줄을 끊어 `> > - <!-- 글 -->` · `>⇥>⇥> [글` · `> > 글](nope.md)` 의 끊긴 링크를
+    // 놓쳤다 (2026-12-12 #120 Claude 12차 리뷰 MAJOR-A, 146l197 · 146l197b · 146l200). 펜스·HTML 블록이 열린 lit 는 둔다 — 그
+    // 줄은 블록 안 글이다 (146l187). deepIn 이 아닌 approx 줄은 닫힌 블록·코드를 그대로 둔다 — 코드 속 줄이다 (146l208)
+    if (v === 'approx' && (g.state === 'para' || deepIn && (g.state === 'closed' || g.state === 'lit' && g.code))) g.state = 'wrap'
     startPara(i, c, true)
+    if (v === 'break' && outerUnsure) approx[i] = true
     if (v !== 'break') {
       paraId[i] = cur = g.pid
       approx[i] = v === 'approx'
@@ -670,14 +695,19 @@ function scanBlocks(lines, start = 0) {
     } else if (item) {
       const mk = item[0].replace(/[ \t]$/, '').length   // 표지까지
       // 표지 뒤 공백 칸 — 다섯 칸 이상이면 글은 들여 쓴 코드다. 탭은 그 줄의 칸에서 센다 — rest 의 0 열부터 세던 동안 `>> -⇥[글` 의
-      // 탭을 네 칸으로 보아 코드로 읽고 그 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-5, 146l191)
+      // 탭(4 열에서 8 열까지 네 칸)을 세 칸으로 보아 몸 칸을 한 칸 앞에 두고, 뒤 줄 `>>     > 글` 의 `>` 를 항목 몸 안 인용으로 읽어
+      // 그 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-5, 146l191 · Grok 12차 리뷰 NIT)
       const ws = colsOf(rest.slice(mk), restCol + mk)
       const code = ws >= 5
       gq = openIn(i, at, rest.slice(mk), code ? mk + 1 : mk + ws, code ? mk + 5 : mk + ws, code)
+      if (gq) gq.ind = colsOf(rest.match(/^[ \t]*/)[0], restCol)   // 표지 앞 들여쓰기 — 위 outerUnsure
     } else if (g?.list && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= g.base) {
       const x = stripCols(rest, g.base)   // 항목 안이지만 이어지지 않는 줄 — 그 항목 안의 새 블록이다
       const code = colsOf(x) >= 4
       gq = openIn(i, at, x, g.base, code ? g.base + 4 : g.base, code)
+      // 그 새 블록은 항목의 몸 칸(base)을 그대로 쓰니 그 항목의 몸 칸은 잊지 않는다 — 그 항목이 들여 쓴 항목이라 바깥 몸 칸을
+      // 이미 잊었으면(ind) 그것만 물려준다. 버리던 동안 세 단 하위 항목 뒤에서 outerUnsure 가 꺼졌다 (146l198b)
+      if (gq) gq.ind = g.ind ?? 0
     // 글이 HTML 블록·펜스를 열면 문단이 아니다 — startsParagraph 는 그 둘을 가르지 않는다. setext 밑줄도 앞 문단을 헤딩으로 끝낸
     // 것일 수 있다. 몸을 모르는 것(wrap)으로 기억한다: 맨 문단으로 두면 HTML 블록 안의 뒤 줄을 반드시 이어 링크 꼴로 § 를
     // 밝혔다 (146l132·146l134)
@@ -687,6 +717,15 @@ function scanBlocks(lines, start = 0) {
       // 그 HTML 블록은 위 판정이 모른다 — 빈 줄까지 가며 그 안의 `> > - 글` 같은 줄을 삼키는데 위 판정은 새 블록으로 열어 확실한
       // 문단으로 친다. 빈 줄까지 approx 로 잇는다 (2026-12-12 #120 목록 줄 격자, 146l163)
       if (opensHtml(lines[i])) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
+    }
+    // 바로 앞 줄까지 이어 온 항목 기억의 깊이인 인용 빈 줄은 그 항목 안 문단·몸을 모르는 글(146l203)·HTML 블록(6·7 꼴, 146l202)을
+    // 끝내고 항목은 둔다 — 펜스(146l201)·끝 표시가 있는 HTML 블록(146l209)은 빈 줄을 넘어 이어진다. 더 깊은 빈 줄은 항목을 닫는다
+    // (146l204). 기억을 버리던 동안 그 뒤 항목 안 줄을 항목 밖으로 읽었다 (위 afterBlank, 146l195). 들여 쓴 코드도 빈 줄을 넘지만
+    // 닫아 둔다 — 다음 줄이 코드 칸이면 위 새 블록 갈래가 같은 코드를 다시 열어 판정이 같다 (2026-12-12 #120 돌연변이 시험, 모은
+    // 꼴 전부에서 같다)
+    else if (rest.trim() === '' && gq?.list && at.depth === gq.depth && (paraId[i - 1] === gq.pid || gq.kept === i - 1)) {
+      const close = gq.state === 'para' || gq.state === 'wrap' || gq.state === 'lit' && !gq.fence && !gq.end
+      gq = { ...gq, state: close ? 'closed' : gq.state, kept: i }
     }
     else gq = startsParagraph(rest) ? { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'para' } : null
     // 이 줄이 joinNext 로 연 문단이어도 따로 unsure 하지 않는다 — 위에서 approx 로 이은 기억은 wrap 이고, HTML 블록을 열었을 수
