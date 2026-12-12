@@ -798,15 +798,18 @@ function scanBlocks(lines, start = 0) {
   // 빈 줄 너머로도 그 항목 안·밖을 가른다. 넣지 않던 동안 `>   >   >` 뒤 항목 안 인용을 항목 밖으로 읽어 § 를 밝히고(Claude 15차
   // 리뷰 MAJOR-2, 146l226 · 146l226d) 끊긴 링크를 놓쳤다(146l226b). 그 줄을 확실한 문단으로 바꾸지는 않는다(curSure 는 작은 쪽,
   // curItem 은 그대로). 바깥 목록 안 갈래(`- > - > - 가`)도 쓴다 — 인용 첫 줄 갈래에만 두던 시안은 그 꼴에서 같은 부류를 놓쳤다
-  // (2026-12-12 #120 15차 격자, 146l227 · 146l227b)
+  // (2026-12-12 #120 15차 격자, 146l227 · 146l227b). 씨는 기억만 남긴다 — ghostQuote 의 startPara 가 바꾼 문단 컨테이너(pc)는
+  // 되돌린다. 목록 표시(list)를 잃은 동안 항목 글 칸의 펜스(`>   ```)를 열어 GitHub 이 닫는 그 뒤 항목 밖 줄의 § 를 밝혔다
+  // (2026-12-12 #120 Grok 16차 리뷰 MAJOR, 146l228)
   const seedItemQuote = (i, c, qb) => {
     const qi = qb.replace(/^[ \t]+/, '')
     const ib = qi.slice(LIST_ITEM.exec(qi)[0].length).replace(/^[ \t]+/, '')
     if (!/^>/.test(ib) || !LIST_ITEM.test(ib.replace(/^(?: {0,3}>[ \t]?)+/, ''))) return
-    const sure = curSure
+    const [sure, p0] = [curSure, pc]
     ghostQuote(i, c, ib, true)
     curItem = true
     curSure = curSure && sure
+    pc = p0
   }
   const tableHead = (i, head, c) => {
     if (i + 1 >= n) return false
