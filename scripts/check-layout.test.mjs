@@ -6319,6 +6319,52 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '- > - > - 가' + NL + '' + NL + '  >   > [참고' + NL + '  > > 다](nope.md) 를 본다.' + NL),
   },
   {
+    // 인용 안 목록 뒤 빈 인용 줄 다음 네 칸 넘게 들여 쓴 인용 줄은 항목 안 인용의 첫 줄일 수 있다 — 기억 없이 두던 동안 뒤 인용 줄을
+    // 새 블록으로 끊어 한 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 19차 격자, GitHub 은 항목 안 인용의 한 링크다. main 은 잡는다).
+    id: '146l233 인용 안 항목 뒤 빈 줄 다음 들여 쓴 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '>' + NL + '>      > [참고' + NL + '>   > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l233 의 씨 꼴 — 씨 기억이 남아도 그 줄 뒤에서 끊었다 (19차 격자, GitHub 은 가운데 항목 안 새 인용의 한 링크다. main 은 잡는다).
+    id: '146l233b 씨 인용 뒤 빈 줄 다음 들여 쓴 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > - 가' + NL + '>' + NL + '>      > [참고' + NL + '>   > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l233b 를 바깥 목록 안 갈래에 둔 꼴 (19차 격자, GitHub 은 한 링크다. main 은 잡는다).
+    id: '146l233c 바깥 목록 안 씨 인용 뒤 빈 줄 다음 들여 쓴 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '1. > - > - 가' + NL + '   >' + NL + '   >      > [참고' + NL + '   >   > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 씨 문단에 이은 들여 쓴 `>` 줄이 더 깊은 인용을 열었을 수 있다 — 깊이를 그대로 두던 동안 그 뒤 더 깊은 줄을 끊어 한 링크를
+    // 놓쳤다 (2026-12-13 #120 Claude 리뷰어 19차 격자, GitHub 은 씨 인용 안 더 깊은 인용의 한 링크다. main 은 잡는다).
+    id: '146l234 씨 문단에 이은 더 깊은 인용 줄 뒤 더 깊은 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '>1. > - 가' + NL + '   >     > > 나' + NL + '   >    > [참고' + NL + '  >    > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l234 를 컨테이너 표지를 들여 쓴 씨 줄에 둔 꼴 (19차 격자, GitHub 은 한 링크다. main 은 잡는다).
+    id: '146l234b 들여 쓴 씨 줄 뒤 더 깊은 인용 줄과 더 깊은 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '  > - > - 가' + NL + '>     > > 나' + NL + ' >    > [참고' + NL + ' >   > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 인용 안 목록 뒤 흉내 문단의 들여 쓴 `>` 줄은 사이 항목이 그 들여쓰기를 삼켜 새 인용일 수 있다 — 바깥 인용에서 잰 들여쓰기로
+    // 이음 글로 읽던 동안 확실히 이어 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 19차 격자, GitHub 은 안쪽 항목 글 뒤 새 인용을 열어
+    // 맨 §1 이다. main 은 운다).
+    id: '146l235 씨 인용 항목 글 뒤 들여 쓴 더 깊은 인용 줄과 맺은 링크 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > - > - 가' + NL + '  >   > [참고 §1' + NL + '  >      > > 다](plan.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',

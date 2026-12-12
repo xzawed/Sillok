@@ -829,6 +829,19 @@ function scanBlocks(lines, start = 0) {
     curSure = curSure && sure
     pc = p0
   }
+  // 인용 안 목록 뒤 네 칸 넘게 들여 쓴 줄이 인용(`>      > [글`)이면 그 줄은 항목 안 인용의 첫 줄일 수 있다 — 위 갈래가 연 흉내
+  // 문단을 몸을 모르는 기억(wrap)으로 남겨 뒤 인용 줄(`>   > 글`)을 approx 로 잇게 한다. 기억 없이 두던 동안 ghostQuote 가 그 뒤
+  // 줄을 새 블록으로 끊어 `> - 가` · `>` 뒤 GitHub 이 항목 안 인용의 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어
+  // 19차 격자, 146l233 계열. main 은 잡는다). 확실한 문단(para)으로 두지 않는다 — 그 줄은 항목 몸 칸에 따라 코드일 수도 있다
+  const deepGhost = (i, c, qb) => {
+    if (!qb.startsWith('>') || gq?.pid === paraId[i]) return
+    const raw = lines[i].replace(/\r$/, '')
+    const lead = raw.length - qb.length
+    const leadCol = colAt(raw.slice(0, lead))
+    const m = quoteMarks(qb, leadCol)
+    const mcols = [...m.matchAll(/>/g)].map((x) => colAt(raw.slice(0, lead + x.index)))
+    gq = { off: c.offset ?? 0, depth: m.split('>').length - 1, lead: leadCol, mcols, pid: paraId[i], list: false, col: 0, base: 0, state: 'wrap' }
+  }
   const tableHead = (i, head, c) => {
     if (i + 1 >= n) return false
     const raw = lines[i + 1].replace(/\r$/, '')
@@ -1038,10 +1051,17 @@ function scanBlocks(lines, start = 0) {
         // 인용 속 항목 뒤에서는 펜스를 열지 않으며, 항목 글 칸 밖인지 모르니 네 칸 들여 쓴 `***`·`# 글` 도 모른다(146l83–146l87,
         // Grok 7차 리뷰 · GitHub 격자). 끊지 않고 approx 로 잇는다 — 항목 글 칸 밖의 `===` 는 GitHub 도 잇는다(144zm).
         // 흉내 문단이 반드시 열린 맨 문단이 아니면(curSure) 무엇이든 approx 다(146l80)
-        // 항목 글이면 글 칸을 모르니 머리 공백을 다 뗀 글로 본다 — 인용의 글 칸은 알아서 들여 쓴 `# 글` 은 이음이다
-        approx[i] = !curSure || curGhost && mayEnd(curItem ? body.replace(/^[ \t]+/, '') : body)
+        // 항목 글이면 글 칸을 모르니 머리 공백을 다 뗀 글로 본다 — 인용의 글 칸은 알아서 들여 쓴 `# 글` 은 이음이다.
+        // 인용 안 목록 뒤(qList)의 흉내 문단도 그렇다 — 위 몸은 바깥 인용에서 잰 것이라 사이 항목이 삼키는 들여쓰기를 못 뺀다.
+        // 그 몸으로 재던 동안 `- > - > - 가` · `  >   > [글 §1` 뒤 `  >      > > 나](plan.md)` 의 `>` 를 이음 글로 읽어 확실히 잇고
+        // § 를 밝혔다 — GitHub 은 그 줄에서 새 인용을 연다 (2026-12-13 #120 Claude 리뷰어 19차 격자, 146l235)
+        approx[i] = !curSure || curGhost && mayEnd(curItem || qList ? body.replace(/^[ \t]+/, '') : body)
         // 문단을 끝냈을 수도 있는 줄 뒤는 그 문단인지 모른다 — 표 구분 줄이었으면 뒤 줄은 표의 행(칸마다 따로)이다 (행 격자, 146l129)
         if (approx[i]) unsure()
+        // 그 이음 줄이 들여 쓴 `>` 줄이면 그 문단의 깊이를 모른다(deep) — 항목 몸 안 인용이 더 깊은 인용을 열었을 수 있다(`>     > > 나`).
+        // 두던 동안 그 뒤 더 깊은 줄(`>    > > 글](nope.md)`)을 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120
+        // Claude 리뷰어 19차 격자, 146l234. main 은 잡는다)
+        if (approx[i] && curItem && gq?.pid === cur && /^[ \t]+>/.test(body)) gq.deep = true
         continue
       }
     } else if (inPara && !relStart) {
@@ -1155,6 +1175,7 @@ function scanBlocks(lines, start = 0) {
       if (q[1].trim() !== '' && (inner ? quoteIndentIn(c, line) : quoteIndent(line)) >= 4) {
         if (qList) {
           startPara(i, c, true)   // 인용 안 목록 뒤 — 항목의 몸 칸을 모르니 코드로 읽지 않는다 (144b)
+          deepGhost(i, c, q[1].replace(/^[ \t]+/, ''))
           continue
         }
         fence[i] = true
