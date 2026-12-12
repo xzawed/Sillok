@@ -572,8 +572,11 @@ function scanBlocks(lines, start = 0) {
     if (!code) for (let k; (k = /^ {0,3}>[ \t]?/.exec(body) || LIST_ITEM.exec(body)); wrap = true) body = body.slice(k[0].length).replace(/^[ \t]+/, '')
     const fs = code || wrap ? { mark: false } : fenceStep(null, body)
     const h = code || wrap || fs.mark ? null : htmlStart(body, false)
+    // 몸이 문단·HTML·펜스가 아닌 항목(헤딩·구분선·빈 항목)도 항목이다 — closed 로 기억한다. 버리던 동안 `> > - 가` · `> >   # 나`
+    // 뒤 `> >   > [글` 을 항목 밖 인용으로 읽어 다음 줄에 확실히 잇고 § 를 밝혔다 (2026-12-12 #120 Claude 14차 리뷰 MAJOR-3, 146l219 ·
+    // 146l219c)
     const state = wrap ? (body.trim() ? 'wrap' : null)
-      : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : UNDERLINE.test(body) ? 'wrap' : startsParagraph(body) ? 'para' : null
+      : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : UNDERLINE.test(body) ? 'wrap' : startsParagraph(body) ? 'para' : 'closed'
     return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null, code: !!code }
   }
   const ghostQuote = (i, c, qb, fresh = false) => {
@@ -641,9 +644,15 @@ function scanBlocks(lines, start = 0) {
       // 상관없이 붙인다(approx). 끊던 동안 `> - x` · `>   > > - 가` · `> > >` 뒤 `>   > >   > [글` 에 붙인 기억이 다음 줄
       // `>   > > > 글](nope.md)` 을 확실히 끊어 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 Claude 13차 리뷰 MAJOR-1, 146l210). loose 는 그
       // 기억이 사는 동안 남고(146l214), 빈 줄 바로 뒤의 줄은 몸 칸으로만 붙인다(146l216)
-      if (d >= gq.base || gq.loose && paraId[i - 1] === gq.pid) [g, deepIn] = [gq, true]
+      // loose 기억이 펜스·HTML 블록이면 그 블록은 항목과 함께 닫혔을 수도 이어질 수도 있다 — 블록 안 글로 붙이지 않고 바깥 의심
+      // (outerUnsure)으로 둔다 (Claude 14차 리뷰 MAJOR-2, 146l218 · 146l223)
+      if (d >= gq.base) [g, deepIn] = [gq, true]
+      else if (gq.loose && paraId[i - 1] === gq.pid) { if (gq.state === 'lit' && !gq.code) outerUnsure = true; else [g, deepIn] = [gq, true] }
       else if (gq.ind > 0 && d >= 1) outerUnsure = true
     }
+    // 깊이를 모르는 문단의 기억(deep, 아래) 바로 뒤의 더 깊은 줄은 그 문단의 이음일 수 있다 — `> - > > [글` · `>   > 글`(게으른 이음)
+    // 뒤 `>   > > 글](nope.md)` 를 GitHub 은 한 문단으로 잇는다. 끊던 동안 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 14차 격자, 146l222)
+    if (!g && !fresh && gq?.deep && paraId[i - 1] === gq.pid && gq.off === at.off && at.depth > gq.depth) [g, deepIn] = [gq, true]
     // nest — 표지 사이에 항목이 끼었을 수 있다: 인용 안 목록 뒤(qList)거나, 열린 항목 기억 바로 뒤의 더 깊은 줄이 연 기억과 그
     // 이음이다. 그때만 표지 자리가 다른 줄을 다른 컨테이너로 본다 — 항목이 없으면 그 차이는 표지 앞 들여쓰기(탭의 남는 칸 포함)일
     // 뿐이라 GitHub 은 잇는다 (2026-12-12 #120 탭 격자, 146l125·146l126)
@@ -703,8 +712,12 @@ function scanBlocks(lines, start = 0) {
       // 탭(4 열에서 8 열까지 네 칸)을 세 칸으로 보아 몸 칸을 한 칸 앞에 두고, 뒤 줄 `>>     > 글` 의 `>` 를 항목 몸 안 인용으로 읽어
       // 그 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-5, 146l191 · Grok 12차 리뷰 NIT)
       const ws = colsOf(rest.slice(mk), restCol + mk)
-      const code = ws >= 5
-      gq = openIn(i, at, rest.slice(mk), code ? mk + 1 : mk + ws, code ? mk + 5 : mk + ws, code)
+      // 빈 항목(`> > -`)의 몸 칸은 표지 다음 칸이다 — 표지 뒤 공백으로 재면 표지 칸이 되고, 공백이 많아도 코드가 아니다. 그 줄
+      // 번호(emptyAt)는 아래 빈 줄 갈래가 본다 (Claude 14차 리뷰 MAJOR-3, 146l219c · 146l220 · 146l224)
+      const empty = rest.slice(mk).trim() === ''
+      const code = !empty && ws >= 5
+      gq = openIn(i, at, rest.slice(mk), empty || code ? mk + 1 : mk + ws, code ? mk + 5 : empty ? mk + 1 : mk + ws, code)
+      if (gq && empty) gq.emptyAt = i
       if (gq) gq.ind = colsOf(rest.match(/^[ \t]*/)[0], restCol)   // 표지 앞 들여쓰기 — 위 outerUnsure
     } else if (g?.list && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= g.base) {
       const x = stripCols(rest, g.base)   // 항목 안이지만 이어지지 않는 줄 — 그 항목 안의 새 블록이다
@@ -713,13 +726,25 @@ function scanBlocks(lines, start = 0) {
       // 그 새 블록은 항목의 몸 칸(base)을 그대로 쓰니 그 항목의 몸 칸은 잊지 않는다 — 그 항목이 들여 쓴 항목이라 바깥 몸 칸을
       // 이미 잊었으면(ind) 그것만 물려준다. 버리던 동안 세 단 하위 항목 뒤에서 outerUnsure 가 꺼졌다 (146l198b). 새 블록이 하위
       // 항목이면 바깥 몸 칸을 잊게 하던 동안 `> >     - 다` 뒤 몸 밖 인용 `> >  > [글` 의 링크로 밝힌 § 를 울었다 (Claude 13차 리뷰, 146l211)
-      if (gq) gq.ind = g.ind ?? 0
+      // loose 항목 안에 연 새 블록도 loose 다 — 잃던 동안 그 블록 뒤 더 깊은 줄 다음의 줄을 확실히 끊어 끊긴 링크를 놓쳤다
+      // (Claude 14차 리뷰 MAJOR-1, 146l217 · 146l217b)
+      if (gq) [gq.ind, gq.loose] = [g.ind ?? 0, g.loose]
+    } else if (g?.list && g.ind > 0 && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= 1 && !(htmlStart(rest, false) || fenceStep(null, rest).mark || UNDERLINE.test(rest))) {
+      // 들여 쓴 항목(ind) 뒤 그 몸 칸에 못 미치는 줄은 그 항목을 끝내지만 기억하지 못하는 바깥 항목의 몸 안일 수 있다 — 몸 칸을
+      // 모르는 기억(Infinity)으로 열어 그 뒤 더 깊은 줄은 바깥 의심(outerUnsure)으로만 둔다. 버리던 동안 `> >   - 나` 뒤 `> >   ***`
+      // 다음의 `> >   > [글` 을 항목 밖 인용으로 읽어 다음 줄에 확실히 잇고 § 를 밝혔다 (Claude 14차 리뷰 MAJOR-3, 146l219b)
+      const c0 = colsOf(rest)
+      gq = openIn(i, at, stripCols(rest, c0), Infinity, Infinity, false)
+      if (gq) [gq.ind, gq.loose] = [c0, g.loose]
     // 글이 HTML 블록·펜스를 열면 문단이 아니다 — startsParagraph 는 그 둘을 가르지 않는다. setext 밑줄도 앞 문단을 헤딩으로 끝낸
     // 것일 수 있다. 몸을 모르는 것(wrap)으로 기억한다: 맨 문단으로 두면 HTML 블록 안의 뒤 줄을 반드시 이어 링크 꼴로 § 를
     // 밝혔다 (146l132·146l134)
     // approx 로 이은 줄(joinNext)이 문단 글이 아니어도 그 문단의 이음일 수 있다 — 버리면 뒤 줄을 끊어 링크를 놓쳤다 (146l158)
     } else if (htmlStart(rest, false) || fenceStep(null, rest).mark || UNDERLINE.test(rest) || approx[i] && rest.trim() !== '') {
-      gq = { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'wrap' }
+      // joinNext 로 이은 줄의 문단은 깊이를 모른다(deep) — 몸 칸을 모르는 항목 줄의 인용 표지(`> - > > [글`)는 깊이에 들지 않는다
+      gq = { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'wrap', deep: !!joinNext }
+      // 들여 쓴 항목 뒤 그 몸 칸에 못 미치는 HTML 블록·펜스·밑줄도 위 갈래처럼 바깥 항목의 몸 안일 수 있다 (Claude 14차 리뷰 MAJOR-3, 146l219d)
+      if (g?.list && g.ind > 0 && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= 1) Object.assign(gq, { list: true, col: Infinity, base: Infinity, ind: colsOf(rest), loose: g.loose })
       // 그 HTML 블록은 위 판정이 모른다 — 빈 줄까지 가며 그 안의 `> > - 글` 같은 줄을 삼키는데 위 판정은 새 블록으로 열어 확실한
       // 문단으로 친다. 빈 줄까지 approx 로 잇는다 (2026-12-12 #120 목록 줄 격자, 146l163)
       if (opensHtml(lines[i])) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
@@ -729,6 +754,10 @@ function scanBlocks(lines, start = 0) {
     // (146l204). 기억을 버리던 동안 그 뒤 항목 안 줄을 항목 밖으로 읽었다 (위 afterBlank, 146l195). 들여 쓴 코드도 빈 줄을 넘지만
     // 닫아 둔다 — 다음 줄이 코드 칸이면 위 새 블록 갈래가 같은 코드를 다시 연다. 줄의 문단 번호는 달라질 수 있어도 §·링크 판정은
     // 같다 (2026-12-12 #120 돌연변이 시험 · Grok 13차 리뷰 NIT)
+    // 빈 항목 바로 뒤의 빈 줄은 그 항목을 끝낸다(항목은 빈 줄 하나로 시작할 수 없다) — 들여 쓴 빈 항목이면 바깥 항목은 이어질 수
+    // 있어 몸 칸을 모르는 기억으로 둔다. 빈 줄 사슬로 잇던 시안은 `> > -` · `> >` 뒤 `> >   > [글` 을 항목 안 인용으로 붙여 다음
+    // 줄을 끊고 그 끊긴 링크를 놓쳤다 (Claude 14차 리뷰, 146l220)
+    else if (rest.trim() === '' && gq?.emptyAt === i - 1) gq = gq.ind > 0 ? { ...gq, base: Infinity, state: 'closed', kept: i, emptyAt: null } : null
     else if (rest.trim() === '' && gq?.list && at.depth === gq.depth && (paraId[i - 1] === gq.pid || gq.kept === i - 1)) {
       const close = gq.state === 'para' || gq.state === 'wrap' || gq.state === 'lit' && !gq.fence && !gq.end
       // 빈 줄의 표지가 항목 줄의 표지와 같은 칸에 있어야 같은 컨테이너라고 안다(same). 표지 사이에 목록이 끼면 몸 밖 표지의 빈 줄
@@ -1030,6 +1059,9 @@ function scanBlocks(lines, start = 0) {
         else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
           qList = true
           startPara(i, { ...qc, list: true }, true)
+          // 그 글도 몸 칸을 모르는 항목의 글이다(curItem) — 인용 첫 줄의 `> - 항목` 과 같다(146l102). 빠뜨린 동안 `- > - > [글` 뒤
+          // `  >   > 글](nope.md)` 를 새 블록으로 끊어 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 14차 격자, 146l221)
+          curItem = true
         } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''), true)
         else startPara(i, qc, true, startsParagraph(qb))
       }
