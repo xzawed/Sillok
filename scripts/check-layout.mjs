@@ -423,15 +423,18 @@ const quoteBody = (l) => quoteSplit(l).body
 // 그 줄(인용 표지를 칸으로 뗀 몸)이 HTML 블록을 열고 그 줄에서 닫지 않는가 — 6·7 꼴은 빈 줄에서만 닫힌다. 네 칸 들여 쓴 몸은
 // HTML_BLOCK·HTML_TYPE7 의 머리(공백 셋까지)가 받지 않는다. 글자로 떼던 동안 `> > > ⇥<div>`(탭이 두 칸)의 탭이 남아 그 머리를
 // 놓쳤다 (2026-12-12 #120 Grok 10차 리뷰 MAJOR-1, 146l173)
-const opensHtml = (l) => {
-  const x = quoteBody(l)
+// loose — 몸의 머리 공백을 다 뗀다. 항목 몸 칸을 모르는 approx 줄에서 쓴다 — 인용 안 항목 몸으로 들여 쓴 `>      <div>` 는 인용
+// 몸으로는 다섯 칸(코드)이지만 항목 몸으로는 세 칸이라 HTML 블록이다. 몸 칸을 모르니 HTML 로 본다 — 틀려도 경보 쪽이다
+// (2026-12-12 #120 Claude 11차 리뷰 MAJOR-6, 146l192)
+const opensHtml = (l, loose = false) => {
+  const x = loose ? quoteBody(l).replace(/^[ \t]+/, '') : quoteBody(l)
   const h = htmlStart(x, false)
   return !!h && !h.end?.test(x)
 }
 // 줄 머리의 인용 표지들(s 는 `>` 로 시작, col 은 그 `>` 의 칸) — 표지 뒤 한 칸은 표지 몫이고, 다음 `>` 가 그 뒤 세 칸 들여쓰기
-// 안이면 그것도 표지다. 칸으로 센다(탭은 다음 4 의 배수 칸까지). 글자로 세던 동안 `> > ⇥> 글` 의 `⇥>`(다섯 칸 들여쓰기)를
-// 표지로 세어 앞 문단의 이음 글을 새 인용으로 열었다 (2026-12-12 #120 Claude 9차 리뷰 MAJOR-2, 146l165). 돌려주는 것은
-// 표지들과 마지막 표지 뒤 한 글자(공백·탭)다 — 아래 정규식 꼴과 같다
+// 안이면 그것도 표지다. 칸으로 센다(탭은 다음 4 의 배수 칸까지). 글자로 세던 동안 `> > ⇥> 글` 의 `⇥>`(둘째 표지 뒤 공백·탭이
+// 표지 몫 한 칸 + 들여쓰기 네 칸)를 표지로 세어 앞 문단의 이음 글을 새 인용으로 열었다 (2026-12-12 #120 Claude 9차 리뷰 MAJOR-2,
+// 146l165). 돌려주는 것은 표지들과 마지막 표지 뒤 한 글자(공백·탭)다 — 아래 정규식 꼴과 같다
 const quoteMarks = (s, col) => {
   let i = 0
   let len = 0
@@ -582,13 +585,18 @@ function scanBlocks(lines, start = 0) {
     const tight = /^(?:>[ \t]?)+/.exec(qb)
     const td = tight[0].split('>').length - 1
     // 붙은 표지 뒤 공백이 그 항목의 몸 칸에 못 미치면 항목 밖이다 — 그 뒤 `>` 는 새 인용 표지다. 붙은 표지만 세던 동안
-    // `> > 1. 가` 뒤 `> >   > [글`(두 칸, 몸은 세 칸)을 끊어 그 인용의 링크를 놓쳤다 (2026-12-12 #120 탭 격자, 146l177)
-    const inBody = () => colsOf(qb.slice(tight[0].length), colAt(raw.slice(0, lead + tight[0].length))) >= gq.col
+    // `> > 1. 가` 뒤 `> >   > [글`(두 칸, 몸은 세 칸)을 끊어 그 인용의 링크를 놓쳤다 (2026-12-12 #120 탭 격자, 146l177).
+    // 공백은 마지막 붙은 표지 바로 뒤부터 칸으로 세고 표지 몫 한 칸을 뺀다 — tight 가 삼킨 탭의 남는 칸을 버리던 동안 항목 몸 안
+    // 인용 줄(`>>⇥ > 글`)을 몸 밖 더 깊은 인용으로 읽어, 다음 줄에 확실히 잇거나(2026-12-12 #120 Claude 11차 리뷰 MAJOR-1, 146l188 —
+    // 아래 deepIn 도 approx 로 막는다) 앞 항목 문단에 잇고 그 너머를 링크로 보아 헛경보를 냈다(146l188c)
+    const tg = tight[0].lastIndexOf('>')
+    const inBody = () => colsOf(qb.slice(tg + 1), colAt(raw.slice(0, lead + tg + 1))) - 1 >= gq.col
     const m = gq?.list && gq.depth === td && paraId[i - 1] === gq.pid && inBody() ? tight : [quoteMarks(qb, leadCol)]
     // 줄 머리의 탭은 칸으로 센다 — 첫 표지 자리(leadCol)·표지(quoteMarks)·몸(아래 rest)이 모두 칸이다. 글자로 세던 동안은 탭 든
     // 항목 줄을 다 approx 로 두는 탭 규칙으로 막았는데(Claude 7차 리뷰 MINOR-3, 146l99·146l105·146l106), 몸을 칸으로 펴자 그 규칙이
-    // 닫힌 블록 뒤 항목 안 문단의 이음을 헛경보로 만들고(146l126) inner 없이 이은 줄에서 게이트를 죽였다(146l179). 지웠다 —
-    // 모든 격자·오라클에서 거짓 초록 없이 헛경보만 줄었다 (2026-12-12 #120 Claude 10차 리뷰 MAJOR-3·MAJOR-4)
+    // 닫힌 블록 뒤 항목 안 문단의 이음을 헛경보로 만들고(146l126) inner 없이 이은 줄에서 게이트를 죽였다(146l179). 지웠다
+    // (2026-12-12 #120 Claude 10차 리뷰 MAJOR-3·MAJOR-4). 그 규칙이 가리던 칸 셈의 틈 — 붙은 표지 뒤 탭의 남는 칸, 탭으로 시작한
+    // 항목 안 인용 줄 — 은 Claude 11차 리뷰가 찾았고 칸으로 고쳤다 (146l188 · 146l189)
     // lead — 이 인용의 첫 표지 앞 칸(줄 머리부터). 같은 깊이여도 다르면 표지가 다른 컨테이너(항목 글 칸 안·밖)에 있다 (146l157).
     // 글자 수로 견주던 동안 `>⇥` 와 `> `(네 칸과 두 칸)를 같은 자리로 보았다 (2026-12-12 #120 탭 격자, 146l175b · 146l176)
     const at = { off: c.offset ?? 0, depth: m[0].split('>').length - 1, lead: leadCol }
@@ -597,16 +605,28 @@ function scanBlocks(lines, start = 0) {
     // 146l173) `>  >⇥ > [글`(네 칸 들여 쓴 이음 글)의 `>` 를 표지로 읽어 링크를 갈랐다(Claude 10차 리뷰 MAJOR-3, 146l178)
     const lastGt = m[0].lastIndexOf('>')
     const after = qb.slice(lastGt + 1)
-    const rest = ' '.repeat(Math.max(colsOf(after, colAt(raw.slice(0, lead + lastGt + 1))) - 1, 0)) + after.replace(/^[ \t]*/, '')
+    const gtCol = colAt(raw.slice(0, lead + lastGt + 1))
+    const rest = ' '.repeat(Math.max(colsOf(after, gtCol) - 1, 0)) + after.replace(/^[ \t]*/, '')
+    const restCol = /^[ \t]/.test(after) ? gtCol + 1 : gtCol   // rest 첫 글자의 칸 — 아래 항목 표지 뒤 탭을 그 칸에서 센다
     const item = LIST_ITEM.exec(rest)
-    const g = fresh || !gq || paraId[i - 1] !== gq.pid || gq.off !== at.off || at.depth > gq.depth ? null : gq
+    let g = fresh || !gq || paraId[i - 1] !== gq.pid || gq.off !== at.off || at.depth > gq.depth ? null : gq
+    // 항목 기억 바로 뒤의 더 깊은 줄에서 첫 더한 표지가 그 항목의 몸 칸 안이면 그 인용은 항목 몸 안에 있다 — 앞 줄의 문단을
+    // 이을 수 있다(항목 몸 안 인용의 게으른 이음). 모르니 approx 로 잇는다. 새 블록으로 끊던 동안 `> > - 가` · `> >   > [글` 뒤
+    // `>⇥>⇥> 글](nope.md)` 의 끊긴 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-4, 146l190)
+    let deepIn = false
+    if (!g && !fresh && gq?.list && paraId[i - 1] === gq.pid && gq.off === at.off && at.depth > gq.depth) {
+      const gts = [...m[0].matchAll(/>/g)].map((x) => x.index)
+      const a = gts[gq.depth - 1], b = gts[gq.depth]
+      if (b !== undefined && colsOf(qb.slice(a + 1, b), colAt(raw.slice(0, lead + a + 1))) - 1 >= gq.col) { g = gq; deepIn = true }
+    }
     // nest — 표지 사이에 항목이 끼었을 수 있다: 인용 안 목록 뒤(qList)거나, 열린 항목 기억 바로 뒤의 더 깊은 줄이 연 기억과 그
     // 이음이다. 그때만 표지 자리가 다른 줄을 다른 컨테이너로 본다 — 항목이 없으면 그 차이는 표지 앞 들여쓰기(탭의 남는 칸 포함)일
     // 뿐이라 GitHub 은 잇는다 (2026-12-12 #120 탭 격자, 146l125·146l126)
     at.nest = qList || (g ? !!g.nest : !fresh && !!gq && paraId[i - 1] === gq.pid && at.depth > gq.depth && (gq.list || !!gq.nest))
     const inner = g?.list && at.depth === g.depth && colsOf(rest) >= g.col ? stripCols(rest, g.col) : null
     let v = 'break'
-    if (g && rest.trim() !== '') {
+    if (deepIn) v = 'approx'
+    else if (g && rest.trim() !== '') {
       if (at.depth < g.depth) {
         // 머리 공백 뒤의 `>` 는 그 얕은 깊이의 표지가 아니라 열린 더 깊은 인용의 표지일 수 있다 — 모른다
         if (/^ {1,3}>/.test(rest)) v = 'approx'
@@ -628,7 +648,8 @@ function scanBlocks(lines, start = 0) {
           // 첫 표지의 자리가 다르면 같은 깊이여도 같은 인용인지 모른다 — `>   >   글`(항목 안 인용) 뒤의 `> > 글` 은 GitHub 에서
           // 항목이 끝나고 새 인용이다. 잇던 동안 그 너머로 맺은 링크로 § 를 밝혔다 (2026-12-12 #120 항목 게으른 줄 격자, 146l157 ·
           // 탭 격자, 146l176). 더 깊은 표지의 자리까지 견주면 그 앞 공백만 다른 같은 인용(`> > > ⇥> 글` 뒤 `> > > > 글`)도 끊어
-          // 헛경보가 된다 — 항목 안으로 든 더 깊은 표지는 이 길이 아니라 항목 몸(inner)으로 온다 (2026-12-12 #120 돌연변이 시험, 146l186)
+          // 헛경보가 된다 — 항목 안으로 든 더 깊은 표지는 이 길이 아니라 항목 몸(inner)으로 온다 (2026-12-12 #120 돌연변이 시험, 146l186).
+          // 그러려면 붙은 표지 뒤 탭의 남는 칸까지 몸 칸으로 세어야 한다(inBody, 146l188)
           if (at.nest && at.lead !== g.lead) v = 'approx'
         }
       } else if (g.state === 'lit') {
@@ -644,10 +665,13 @@ function scanBlocks(lines, start = 0) {
     if (v !== 'break') {
       paraId[i] = cur = g.pid
       approx[i] = v === 'approx'
-      if (g.state === 'lit' && (g.fence ? fenceStep(g.fence, inner).mark : g.end?.test(rest))) g.state = 'closed'
+      // 항목 몸으로 든 더 깊은 줄(deepIn)은 inner 가 없다 — 그 줄은 블록 안 글이지 닫는 펜스가 아니다. 보던 동안 게이트가 죽었다 (146l187)
+      if (g.state === 'lit' && (g.fence ? inner !== null && fenceStep(g.fence, inner).mark : g.end?.test(rest))) g.state = 'closed'
     } else if (item) {
       const mk = item[0].replace(/[ \t]$/, '').length   // 표지까지
-      const ws = colsOf(rest.slice(mk), mk)   // 표지 뒤 공백 칸 — 다섯 칸 이상이면 글은 들여 쓴 코드다
+      // 표지 뒤 공백 칸 — 다섯 칸 이상이면 글은 들여 쓴 코드다. 탭은 그 줄의 칸에서 센다 — rest 의 0 열부터 세던 동안 `>> -⇥[글` 의
+      // 탭을 네 칸으로 보아 코드로 읽고 그 링크를 놓쳤다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-5, 146l191)
+      const ws = colsOf(rest.slice(mk), restCol + mk)
       const code = ws >= 5
       gq = openIn(i, at, rest.slice(mk), code ? mk + 1 : mk + ws, code ? mk + 5 : mk + ws, code)
     } else if (g?.list && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= g.base) {
@@ -741,7 +765,9 @@ function scanBlocks(lines, start = 0) {
     // 인용 문단(`- > 인용`)의 이음으로 읽고 뒤 닫는 펜스를 여는 펜스로 읽었다 (3차 리뷰, 144zzj·144zzn)
     const relStart = isBlockStart(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))
     const lazy = inPara && !fitsIn(pc, line) && !relStart
-    if (!lazy && !/^ {0,3}>/.test(line)) qList = false   // `>` 없는 새 블록 — 인용이 끝났다
+    // `>` 없는 새 블록이면 인용이 끝났다 — 항목 몸에서 본다. 원 줄을 보던 동안 `- > - 가` 뒤 `⇥>⇥> 글`(탭으로 시작한 항목 안 인용)에서
+    // qList 를 꺼 첫 표지 자리 비교가 꺼졌다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-2, 146l189)
+    if (!lazy && !/^ {0,3}>/.test(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))) qList = false
     // 이 줄이 연 항목들(한 줄에 여럿이면 차례로)과 가장 안쪽 몸 — 아래 항목 분기도 쓴다
     let inner = items.at(-1) ?? 0
     let body = line
@@ -1033,7 +1059,7 @@ function scanBlocks(lines, start = 0) {
   // 잇는다 (146l115)
   // 확실하지 않게 이은 줄이 HTML 블록을 열었을 수 있다 — 게으른 자리의 `<a>` 는 GitHub 이 블록을 연다. 그 블록은 빈 줄까지 뒤
   // 줄(`> - 글` 등)을 삼키고, 위 판정은 그 줄에서 확실한 새 문단을 연다. 빈 줄까지 approx 로 잇는다 (runs 의 셋째 값, 146l163)
-  for (let i = 0; i < n; i++) if (approx[i] && opensHtml(lines[i])) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
+  for (let i = 0; i < n; i++) if (approx[i] && opensHtml(lines[i], true)) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
   for (const [from, own, open, depth] of runs) {
     // 앞 runs 가 이미 이은 줄에서 시작하면 그 문단에 잇는다 — 새 번호로 덮으면 흉내 표 뒤 링크가 그 줄에서 갈렸다 (146l143).
     // 번호가 0 이면 앞 줄의 문단이다 — 앞 runs 가 그 줄을 새로 이었을 수 있어 지금 읽는다
@@ -1042,14 +1068,17 @@ function scanBlocks(lines, start = 0) {
     let hd = depth   // 그 HTML 줄의 인용 깊이 — 그보다 깊은 표지만 있는 줄(`> >`)은 블록 안 글이지 빈 줄이 아니다
     for (let j = from; j < n; j++) {
       const l = lines[j].replace(/\r$/, '')
-      // 표지만 있는 줄에서 멈추던 동안 `> <a>` 뒤 `> >` 너머를 확실한 문단으로 열었다 (2026-12-12 #120 Claude 10차 리뷰 MAJOR-2, 146l180)
-      if (/^[ \t>]*$/.test(l) && (!toBlank || quoteSplit(l).depth <= hd) || !toBlank && j > from && runEnds(l)) break
+      // 표지만 있는 줄에서 멈추던 동안 `> <a>` 뒤 `> >` 너머를 확실한 문단으로 열었다 (2026-12-12 #120 Claude 10차 리뷰 MAJOR-2, 146l180).
+      // 몸이 빈 줄만 빈 줄이다 — `>     >` 의 둘째 `>` 는 네 칸 들여 쓴 글이라 표지만 있어 보여도 글이다 (Claude 11차 리뷰 MAJOR-3, 146l193)
+      const qs = quoteSplit(l)
+      if (/^[ \t>]*$/.test(l) && (!toBlank || qs.depth <= hd && qs.body.trim() === '') || !toBlank && j > from && runEnds(l)) break
       paraId[j] = id
       approx[j] = tail[j] = true
       // 이은 줄이 HTML 블록을 열었을 수 있으면 그 뒤도 빈 줄까지 잇는다 — 흉내 표 뒤 `<a>`(표의 행이거나 블록), 인용 안 목록 뒤 HTML
       if (opensHtml(l)) {
+        // 이미 열린 블록 안의 더 깊은 HTML 줄은 블록 안 글이다 — 그 깊이로 올리던 동안 뒤 `> >` 에서 멈췄다 (Claude 11차 리뷰 MAJOR-3, 146l194)
+        hd = toBlank ? Math.min(hd, qs.depth) : qs.depth
         toBlank = true
-        hd = quoteSplit(l).depth
       }
     }
   }
