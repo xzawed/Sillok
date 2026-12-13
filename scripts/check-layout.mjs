@@ -305,8 +305,12 @@ const startsParagraph = (l) =>
 const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 // GFM 각주 정의 머리 — 네 칸 들여 쓴 줄을 담는 컨테이너다 (GitHub 렌더, 144 계열).
 const FOOTNOTE_DEF = /^ {0,3}\[\^[^\]\s]+\]:/
-// GFM 표의 구분 줄 (`|` 가 든 것만 — `---` 하나는 수평선·setext 밑줄이다).
+// GFM 표의 구분 줄 꼴.
 const TABLE_DELIM = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+// 구분 줄 — `|` 나 `:` 가 든 것만. `---` · `-` 는 setext 밑줄이 먼저다. 한 칸 표는 `|` 없이 `:-:` · `-:` 로도 연다 — `|` 가 든 것만
+// 보던 동안 `글 [참고 §1` · `다](plan.md) 를 본다.` · `:-:` 를 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다
+// (2026-12-13 #120 26차 표 격자, 146l268b · 146l268c. 1차 리뷰 판부터 밝히고 main 은 운다)
+const delimRow = (x) => /[|:]/.test(x) && TABLE_DELIM.test(x)
 const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
 // 줄 머리 공백이 끝나는 칸 — 탭은 다음 4 의 배수 칸까지다. `indentOf` 는 탭을 늘 네 칸으로 세어 `  \t` 를 6 칸으로 본다.
 const colsOf = (l, from = 0) => {
@@ -640,6 +644,7 @@ function scanBlocks(lines, start = 0) {
   const blockish = (x) => interruptsParagraph(x) || !!htmlStart(x, true) || fenceStep(null, x).mark
   // 문단을 끝낼 수도 있는 줄 — 끊지 못하는 블록(번호가 1 이 아닌 항목·빈 항목·`<a>` 같은 HTML)도 게으른 자리에서는 연다.
   // setext 밑줄·표 구분 줄은 그 문단과 같은 컨테이너에서만 문단을 바꾼다. 흉내 문단은 어느 쪽인지 모른다 (146l83 계열)
+  // 표 구분 줄을 위 delimRow 로 넓혀도 판정이 같았다 — 이 갈래의 흉내 문단은 대개 이미 확실하지 않다 (26차 고침 시안의 격자)
   const mayEnd = (x) => blockish(x) || LIST_ITEM.test(x) || UNDERLINE.test(x) || !!htmlStart(x, false) || x.includes('|') && TABLE_DELIM.test(x)
   // 항목 안 블록 하나를 연다 — x 는 항목의 몸 칸을 뗀 줄, code 면 들여 쓴 코드(글 칸 col 은 코드 몸 칸)다. 기억의 code 는 들여 쓴
   // 코드의 lit 를 펜스·HTML 블록의 lit 와 가른다: 항목 몸으로 든 더 깊은 줄은 코드를 끝내고 새 인용을 열지만 펜스·HTML 블록 안에서는
@@ -761,10 +766,14 @@ function scanBlocks(lines, start = 0) {
         if (v === 'join' && at.nest && at.lead !== g.lead) v = 'approx'
       } else if (g.state === 'para') {
         const tx = inner ?? rest
-        // 표 구분 줄은 앞 줄을 표 머리로 만들 수 있다 — 칸 수를 견주지 않으니 모른다. 그 뒤는 표 행일 수 있어 몸을 모른다
-        if (tx.includes('|') && TABLE_DELIM.test(tx)) {
+        // 표 구분 줄은 앞 줄을 표 머리로 만들 수 있다 — 칸 수를 견주지 않으니 모른다. 그 뒤는 표 행일 수 있어 몸을 모른다.
+        // 앞 줄의 이음도 모른다(g 는 앞 줄까지 이어 온 기억이라 앞 줄은 그 문단의 줄이거나 빈 인용 줄이다). 구분 줄만 approx 로 두던 동안
+        // `> > [참고 §1` · `> > 다](plan.md) 를 본다.` · `> > | - |` 를 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 26차 회귀 리뷰, 146l268.
+        // 1차 리뷰 판부터 밝히고 main 은 운다)
+        if (delimRow(tx)) {
           v = 'approx'
           g.state = 'wrap'
+          approx[i - 1] = true
         // 같은 컨테이너의 `-`·`=` 줄은 setext 밑줄이라 문단이 헤딩이 된다 — 항목의 게으른 줄(글 칸 밖)은 밑줄이 아니다.
         // 항목의 게으른 줄이 끊지 못하는 HTML(`<a>`)이면 GitHub 은 블록을 연다 — 위 얕은 자리와 같이 모른다 (146l144)
         } else if (inner !== null ? !blockish(inner) && !UNDERLINE.test(inner) : !(g.list && item) && !blockish(rest) && !(!g.list && UNDERLINE.test(rest))) {
@@ -965,7 +974,9 @@ function scanBlocks(lines, start = 0) {
     const raw = lines[i + 1].replace(/\r$/, '')
     if (!fitsIn(c, raw)) return false
     const next = bodyIn(c, raw)
-    return next.includes('|') && TABLE_DELIM.test(next) && cellCount(head) === cellCount(next)
+    // 문단을 끊는 항목 줄(`- | -`)은 표 구분 줄 꼴이어도 항목이다 — GitHub 은 표보다 목록을 먼저 본다. 표로 끊던 동안 `[참고` ·
+    // `다](nope.md) | 본다.` · `- | -` 의 끊긴 링크를 놓쳤다 (2026-12-13 #120 26차 표 격자, 146l268d. 1차 리뷰 판부터 놓치고 main 은 잡는다)
+    return delimRow(next) && !LIST_ITEM.test(next) && cellCount(head) === cellCount(next)
   }
   const itemC = () => (items.length ? { kind: 'list', offset: items.at(-1) } : null)
   // 씨 기억(seedRel)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
@@ -999,8 +1010,17 @@ function scanBlocks(lines, start = 0) {
     // 인용 안 목록에서 펜스를 열지 않아(144zzq) 그 줄을 문단의 게으른 이음으로 붙인다. 두던 동안 그 기억이 `> >` 에서 사슬(kept)을
     // 잇거나 아래 loose 로 뒤 인용 줄을 몸에 붙이고 끝 줄을 확실히 끊어 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 25차 회귀 리뷰
     // 격자 · 25차 고침 시안의 lit 격자, 146l263–146l263e. 앞 꼴은 e02c015 가, 뒤 꼴은 그 전부터 낳았고 main 은 잡는다).
-    // 펜스 기억에 loose 를 달지 않기만 하던 시안은 얕은 표 구분 줄(`> --- | ---`) 뒤에서 놓쳤다(146l263f · 146l263g)
-    if (gq?.state === 'lit' && i > 0 && paraId[i - 1] === gq.pid && ghostRead !== i - 1) gq = null
+    // 펜스 기억에 loose 를 달지 않기만 하던 시안은 얕은 표 구분 줄(`> --- | ---`) 뒤에서 놓쳤다(146l263f · 146l263g).
+    // 그 줄이 항목 줄(`> -` · `> 2. 나`)이면 GitHub 은 거기서 얕은 인용에 새 항목을 연다 — 위 판정은 그 줄을 게으른 이음으로 붙여 그
+    // 항목을 모르니, 뒤는 빈 줄까지 그 문단에 approx 로 잇는다(빈 인용 줄은 항목 안일 수 있어 넘는다). 버리기만 하던 동안 `> -` 뒤
+    // `>   > > [참고 §1` 을 확실한 새 문단으로 열고 `> > 다](plan.md)` 를 확실히 이어 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 26차
+    // 회귀 리뷰 MAJOR-1, 146l267. 2d15395 가 낳았고 main 은 운다). 빈 인용 줄이 낀 꼴은 그 전부터 링크를 놓치고 § 를 밝혔다
+    // (26차 격자, 146l267b · 146l267c. main 은 잡는다). 대개 이 줄에서 그 블록이 닫히지만, 바깥 항목 몸 칸을 모르는 `>     >` 줄은
+    // 아직 블록 안일 수 있다 — 그때 일찍 버리는 쪽은 헛경보로만 틀린다(26차 부류 탐색 NIT)
+    if (gq?.state === 'lit' && i > 0 && paraId[i - 1] === gq.pid && ghostRead !== i - 1) {
+      if (LIST_ITEM.test(quoteSplit(lines[i - 1]).body.replace(/^[ \t]+/, ''))) runs.push([i, paraId[i - 1], true, 0])
+      gq = null
+    }
     // 앞 줄이 열려 있었을 수 있는 항목을 닫았을 블록 줄이고 그 문단에 이어졌으면 approx — 위 pendAlt
     if (pendAlt === i - 1 && i >= 2 && paraId[i - 1] && paraId[i - 1] === paraId[i - 2]) approx[i - 1] = true
     // 앞 줄이 항목 기억의 문단에 approx 로 이은 몸 밖 줄이면 그 항목은 닫혔을 수 있다 — 위 bodyLine
