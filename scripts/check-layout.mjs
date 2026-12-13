@@ -305,8 +305,11 @@ const startsParagraph = (l) =>
 const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 // GFM 각주 정의 머리 — 네 칸 들여 쓴 줄을 담는 컨테이너다 (GitHub 렌더, 144 계열).
 const FOOTNOTE_DEF = /^ {0,3}\[\^[^\]\s]+\]:/
-// GFM 표의 구분 줄 꼴.
-const TABLE_DELIM = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+// GFM 표의 구분 줄 꼴. 줄 머리 `|` 가 없으면 들여쓰기를 끝없이 받고 `|` 앞은 세 칸까지만 받는다 — 칸은 아래 tableHead 가 잰다.
+// 칸 사이 공백은 GFM 의 spacechar 다 — 탭 밖에 `\v`·`\f` 도 든다. 공백·탭만 받던 동안 `[참고 §1` · `다](plan.md)` · `:-:` + 폼피드를
+// 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Grok 27차 회귀 리뷰, 146l271 · 146l271b.
+// 1차 리뷰 판부터 밝히고 main 은 운다)
+const TABLE_DELIM = /^ {0,3}\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?[ \t\v\f]*$/
 // 구분 줄 — `|` 나 `:` 가 든 것만. `---` · `-` 는 setext 밑줄이 먼저다. 한 칸 표는 `|` 없이 `:-:` · `-:` 로도 연다 — `|` 가 든 것만
 // 보던 동안 `글 [참고 §1` · `다](plan.md) 를 본다.` · `:-:` 를 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다
 // (2026-12-13 #120 26차 표 격자, 146l268b · 146l268c. 1차 리뷰 판부터 밝히고 main 은 운다)
@@ -644,8 +647,9 @@ function scanBlocks(lines, start = 0) {
   const blockish = (x) => interruptsParagraph(x) || !!htmlStart(x, true) || fenceStep(null, x).mark
   // 문단을 끝낼 수도 있는 줄 — 끊지 못하는 블록(번호가 1 이 아닌 항목·빈 항목·`<a>` 같은 HTML)도 게으른 자리에서는 연다.
   // setext 밑줄·표 구분 줄은 그 문단과 같은 컨테이너에서만 문단을 바꾼다. 흉내 문단은 어느 쪽인지 모른다 (146l83 계열)
-  // 표 구분 줄을 위 delimRow 로 넓혀도 판정이 같았다 — 이 갈래의 흉내 문단은 대개 이미 확실하지 않다 (26차 고침 시안의 격자)
-  const mayEnd = (x) => blockish(x) || LIST_ITEM.test(x) || UNDERLINE.test(x) || !!htmlStart(x, false) || x.includes('|') && TABLE_DELIM.test(x)
+  // 표 구분 줄은 `|` 없는 한 칸 꼴(`:-`)도 본다 — `|` 든 것만 보던 동안 `- > a` · `  > :-` 뒤 행에 걸친 링크를 확실히 이어 § 를 밝혔다
+  // (2026-12-13 #120 Claude 리뷰어 27차 부류 탐색 발견 2, 146l270. 1차 리뷰 판부터 밝히고 main 은 운다)
+  const mayEnd = (x) => blockish(x) || LIST_ITEM.test(x) || UNDERLINE.test(x) || !!htmlStart(x, false) || delimRow(x)
   // 항목 안 블록 하나를 연다 — x 는 항목의 몸 칸을 뗀 줄, code 면 들여 쓴 코드(글 칸 col 은 코드 몸 칸)다. 기억의 code 는 들여 쓴
   // 코드의 lit 를 펜스·HTML 블록의 lit 와 가른다: 항목 몸으로 든 더 깊은 줄은 코드를 끝내고 새 인용을 열지만 펜스·HTML 블록 안에서는
   // 블록 안 글이다 (아래 ghostQuote 의 deepIn)
@@ -969,14 +973,23 @@ function scanBlocks(lines, start = 0) {
     // (2026-12-13 #120 Claude 리뷰어 25차 부류 탐색 발견 2, 146l261 · 146l261b. e02c015 가 낳았다)
     gq = { off: c?.offset ?? 0, depth: m.split('>').length - 1, lead: leadCol, mcols, pid: paraId[i], list: false, col: 0, base: 0, state: 'wrap' }
   }
-  const tableHead = (i, head, c) => {
+  const tableHead = (i, head, c, loose = false) => {
     if (i + 1 >= n) return false
     const raw = lines[i + 1].replace(/\r$/, '')
     if (!fitsIn(c, raw)) return false
     const next = bodyIn(c, raw)
     // 문단을 끊는 항목 줄(`- | -`)은 표 구분 줄 꼴이어도 항목이다 — GitHub 은 표보다 목록을 먼저 본다. 표로 끊던 동안 `[참고` ·
     // `다](nope.md) | 본다.` · `- | -` 의 끊긴 링크를 놓쳤다 (2026-12-13 #120 26차 표 격자, 146l268d. 1차 리뷰 판부터 놓치고 main 은 잡는다)
-    return delimRow(next) && !LIST_ITEM.test(next) && cellCount(head) === cellCount(next)
+    // 컨테이너 몸에서 네 칸 이상 들여 쓴 줄은 구분 줄이 아니다(문단의 이음이다). 칸을 재지 않던 동안 `[참고` · `다](nope.md) 를 본다.` ·
+    // `    :-:` 의 머리 줄을 확실히 끊어 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 27차 회귀 리뷰 MAJOR-1 · 부류 탐색 발견 1,
+    // 146l269–146l269d. `|` 없는 꼴은 0afa9c6 이, `    - | -` 는 1차 리뷰 판부터 놓쳤고 main 은 잡는다). 흉내 문단(loose)은 c 가 가장
+    // 안쪽 컨테이너가 아니라(인용 안 항목) 칸을 모른다 — 들여쓰기를 떼고 꼴만 본다. 그 표는 위 ghostTable 이 approx 로 잇는다.
+    // 어디서나 칸을 재던 시안은 `> 1. [참고 §1` · `>    다](plan.md) 를 본다.` · `>     :-:` 의 머리 줄을 확실히 이어 § 를 밝혔고,
+    // `|` 앞 공백을 세 칸까지만 받는 TABLE_DELIM 은 흉내 항목의 `>     |-|` 를 몰랐다 (27차 고침 시안의 격자 · 흉내 항목 탐침,
+    // 146l269e · 146l269f · 146l269h · 146l269i. 1차 리뷰 판부터 밝혔고 main 은 운다). 항목 꼴 줄은 어느 칸에서도 표 구분 줄이 아니다 —
+    // 세 칸까지면 항목, 넘으면 이음이다(146l269j)
+    const shape = next.replace(/^[ \t]+/, '')
+    return delimRow(shape) && (loose || colsOf(next) < 4) && !LIST_ITEM.test(shape) && cellCount(head) === cellCount(next)
   }
   const itemC = () => (items.length ? { kind: 'list', offset: items.at(-1) } : null)
   // 씨 기억(seedRel)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
@@ -1216,7 +1229,7 @@ function scanBlocks(lines, start = 0) {
         continue
       }
       // 문단을 끊는 줄(헤딩 등)은 문단의 마지막 줄이 아니므로 표 머리도 아니다 (129y)
-      if (!interruptsParagraph(body) && tableHead(i, body, pc)) {
+      if (!interruptsParagraph(body) && tableHead(i, body, pc, curGhost)) {
         table = { c: pc }   // 표가 문단을 끊었다 — 다음 줄(구분 줄)부터 빈 줄·새 블록 전까지가 행이다
         ghostTable(i)
         inPara = false
@@ -1266,7 +1279,7 @@ function scanBlocks(lines, start = 0) {
         continue
       }
     } else if (inPara && !relStart) {
-      if (tableHead(i, line, pc)) {
+      if (tableHead(i, line, pc, curGhost)) {
         table = { c: pc }   // 게으른 이음 줄도 문단의 마지막 줄이라 표 머리가 된다 — 구분 줄은 그 컨테이너 안이다 (129z)
         ghostTable(i)
         inPara = false
