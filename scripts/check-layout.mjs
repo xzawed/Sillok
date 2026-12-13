@@ -497,6 +497,9 @@ function scanBlocks(lines, start = 0) {
   // approx — 그 줄을 앞 줄의 문단에 이은 것이 흉내라 GitHub 과 다를 수 있다(아래 ghostQuote). 링크 색인이 그 줄을 건너는
   // 링크로는 § 를 밝히지 않는다 — 끊긴 링크 쪽은 이은 채로 본다.
   const approx = new Array(n).fill(false)
+  // 항목 기억이 연 펜스 안이라고 아는 몸 안 줄(readGhostQuote 의 lit 갈래) — 그 줄의 펜스 표지는 그 펜스를 닫는 줄이거나 펜스 안
+  // 글이다. 아래 펜스 runs 는 이 줄에서 시작하지 않는다
+  const ghostFenced = new Array(n).fill(false)
   // 흉내 표(runs: 이을 첫 줄 · 그 문단 번호) — 흉내 컨테이너의 줄이 표 머리가 됐다. 구분 줄이 항목 글 칸·안쪽 인용 밖이면 GitHub 은
   // 그것을 게으른 이음 줄로 읽어 표가 아니고, 그러면 뒤 줄도 그 문단의 이음이다 — 위 판정은 표가 끝난 뒤 컨테이너를 닫아
   // 새 블록을 여니, 줄마다 고치면 그 뒤의 어느 줄에서든 main 이 잡던 링크를 놓쳤다(146l90 계열 · Grok 8차 리뷰 · Claude 8차 리뷰
@@ -524,6 +527,27 @@ function scanBlocks(lines, start = 0) {
   // 뒤 문단을 확실히 열어 `3.` 을 확실히 잇고 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 23차 회귀 리뷰 MAJOR, 146l246 계열.
   // main 과 a97bcb3 은 운다). 첫 문단에서 표시를 지우던 시안은 같은 항목의 둘째 문단에서 다시 밝혔다(23차 Grok 확인 답, 146l246c)
   let soft = null
+  // 항목 몸 안이라고 가른 마지막 줄 — 몸 칸 안의 같은 깊이 줄(inner)·몸으로 든 더 깊은 줄(deepIn)·기억을 새로 연 줄. 그 밖의 줄(몸 칸에
+  // 못 미치는 같은 깊이 줄·더 얕은 인용 줄·인용 밖 게으른 줄)을 항목 기억의 문단에 approx 로 이었으면 그 항목은 거기서 닫혔을 수
+  // 있다 — 다음 줄 머리에서 그 기억을 loose 로 둔다(아래 outerUnsure 가 더 깊은 줄을 approx 로 붙인다). 항목 안 진짜 표 뒤
+  // `> > z | w`(GitHub 은 항목을 닫는다) 너머 `> >   > [참고` · `> > > 다](nope.md)` 를 열린 항목으로 읽어 끝 줄을 확실히 끊던 동안
+  // 그 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 24차 회귀 리뷰 MAJOR-2, 146l254 · 146l254b · 146l254c. 2829086 부터, main 은
+  // 잡는다). 기억을 연 항목 줄 자신(`>   > -`)은 approx 여도 그 항목의 첫 줄이다 — 세던 시안은 그 항목 안 인용 링크 글의 § 를 울었다(146l254d)
+  let bodyLine = -1
+  // 흉내 표(runs 가 뒤를 잇는 표) 뒤 표지 없는 게으른 줄 — runs 가 그 줄을 흉내 문단에 잇는다면 기억의 사슬(gq.kept)과 인용 안 목록
+  // 표시(qList)도 잇는다. 146l249 는 표 안의 행만 이었다. 표가 그 줄에서 닫혀도 runs 는 빈 줄·문단을 끝내는 줄까지 잇는다(ghostRun).
+  // 끊던 동안 그 뒤 빈 인용 줄 너머 항목 안 인용을 항목 밖 확실한 문단으로 열어 다음 줄을 확실히 잇고 § 를 밝혔다
+  // (2026-12-13 #120 Claude 리뷰어 24차 회귀 리뷰 MAJOR-3, 146l255 · 146l255b. 형제 꼴 146l255c–f. main 은 운다·잡는다)
+  let ghostRun = false
+  // 항목 안 흉내 문단을 approx 로 이은 게으른 줄 뒤 — 앞 줄이 표 구분 줄이었으면 GitHub 은 표를 그리고 그 줄에서 항목을 닫는다. 위
+  // 판정은 항목이 열린 채로 보니, 뒤에서 그 항목을 닫는 줄의 문단은 앞 문단에 approx 로 잇는다(146l258, 24차 고침 시안의 형제 꼴.
+  // 7c0697e 도 놓치고 main 은 잡는다)
+  let itemsUnsure = 0
+  // 거꾸로 — 흉내 표 뒤 게으른 줄에서 위 판정이 항목을 닫았으면(표로 봤다) GitHub 이 표 아닌 게으른 이음으로 그려 항목이 열려 있을 수
+  // 있다. 그 항목이 닫혔을 블록 줄(pendAlt)의 이음은 approx 다 — 다음 줄 머리(파일 끝이면 루프 뒤)에서 앞 줄을 본다. 확실히 잇던
+  // 동안 그 줄로 맺은 링크 글 안 § 를 밝혔다 (146l258b · 146l258c, 24차 고침 시안의 형제 꼴. 7c0697e 도 밝히고 main 은 운다)
+  let itemsMaybeOpen = null
+  let pendAlt = -1
   let curItem = false   // 그 흉내 문단이 몸 칸을 모르는 항목(`> - 글`)의 글인가 — 바깥 이음 줄의 머리 공백이 뜻을 잃는다
   // 이 줄에서 여는 문단을 이 번호의 문단에 approx 로 잇는다(줄마다 비운다) — 몸을 모르는 항목에 붙는 들여 쓴 `>` 줄은 위
   // 판정이 새 블록으로 열지만 GitHub 에서는 그 항목 속 인용의 이음일 수 있다(146l102). 위 판정은 바꾸지 않는다
@@ -569,6 +593,7 @@ function scanBlocks(lines, start = 0) {
     paraId[i] = cur
     approx[i] = true
     runs.push([i + 1, cur])
+    if (table) table.ghost = true   // 흉내 표 — 위 ghostRun
   }
   // 인용 안 인용(`> > 글`)의 문단 — 위 판정은 몸을 모르는 컨테이너라 다음 줄의 같은 `> > 글` 을 새 인용으로 읽어 새 문단을
   // 연다. 그 판정은 두고, 링크 색인이 쓰는 paraId 만 GitHub 처럼 이어 준다 — 줄마다 새 번호이던 동안 main 이 잡던 여러 줄
@@ -619,6 +644,7 @@ function scanBlocks(lines, start = 0) {
     return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null, code: !!code }
   }
   const readGhostQuote = (i, c, qb, fresh = false) => {
+    const gq0 = gq   // 이 줄이 기억을 새로 열었는가 — 위 bodyLine
     // 표지 사이에는 들여쓰기가 세 칸까지 낀다(표지 몫 한 칸 뒤) — `> >   > 글` 은 셋째 인용이다 (Claude 8차 리뷰 MINOR-4b,
     // 146l135 · 칸으로 센다, quoteMarks). 바로 앞 줄까지 이어 온 기억이 그 깊이의 열린 항목이면 그 공백은 항목의 몸 들여쓰기다 —
     // 붙은 표지만 센다 (146l138). 앞 줄과 끊긴 묵은 기억은 보지 않는다 — 보던 동안 파일 앞쪽의 항목이 뒤 인용의 표지 세기를
@@ -760,6 +786,11 @@ function scanBlocks(lines, start = 0) {
     // 모른다. closed 로 두던 동안 다음 게으른 줄을 끊어 `> > - <!-- 글 -->` · `>⇥>⇥> [글` · `> > 글](nope.md)` 의 끊긴 링크를
     // 놓쳤다 (2026-12-12 #120 Claude 12차 리뷰 MAJOR-A, 146l197 · 146l197b · 146l200). 펜스·HTML 블록이 열린 lit 는 둔다 — 그
     // 줄은 블록 안 글이다 (146l187). deepIn 이 아닌 approx 줄은 닫힌 블록·코드를 그대로 둔다 — 코드 속 줄이다 (146l208)
+    // 몸 칸을 모르는 항목 기억(Infinity) 뒤 같은 깊이의 문단을 끊지 못하는 항목 줄(`3.`)은 이음일 수 있다 — 그 기억은 바깥 항목이
+    // 있는지도 모르는 기억이라, 그 칸 이상의 그런 줄은 바깥 항목이 있든 없든 열린 문단의 이음이거나 새 항목이다. 항목 줄이라 확실히
+    // 끊던 동안 `> >   - 나` · `> >` 뒤 `> >  글 [참고` · `> >  3. 다](nope.md)` 의 끊긴 링크를 놓쳤다
+    // (2026-12-13 #120 Claude 리뷰어 24차 회귀 리뷰 MAJOR-1, 146l253. 61a59f9 부터, main 은 잡는다)
+    if (v === 'break' && g && !deepIn && g.list && g.base === Infinity && at.depth === g.depth && item && !interruptsParagraph(rest) && (g.state === 'para' || g.state === 'wrap')) v = 'approx'
     if (v === 'approx' && (g.state === 'para' || deepIn && (g.state === 'closed' || g.state === 'lit' && g.code))) g.state = 'wrap'
     startPara(i, c, true)
     if (v === 'break' && outerUnsure) approx[i] = true
@@ -767,6 +798,7 @@ function scanBlocks(lines, start = 0) {
       paraId[i] = cur = g.pid
       approx[i] = v === 'approx'
       // 항목 몸으로 든 더 깊은 줄(deepIn)은 inner 가 없다 — 그 줄은 블록 안 글이지 닫는 펜스가 아니다. 보던 동안 게이트가 죽었다 (146l187)
+      if (g.state === 'lit' && g.fence && inner !== null) ghostFenced[i] = true   // 위 ghostFenced
       if (g.state === 'lit' && (g.fence ? inner !== null && fenceStep(g.fence, inner).mark : g.end?.test(rest))) g.state = 'closed'
     // approx 로 이은 줄(joinNext)의 항목 표지가 문단을 끊지 못하면(`2.`) 그 줄은 앞 문단의 글일 수 있다 — 항목을 열지 않고 몸을
     // 모르는 기억(wrap)으로 둔다. 확실한 항목으로 열던 동안 그 문단을 확실한 것(curSure)으로 쳐 다음 `3.` 줄을 새 항목으로 끊고,
@@ -871,6 +903,7 @@ function scanBlocks(lines, start = 0) {
     if (soft && (soft.off !== at.off || at.depth < soft.depth)) soft = null
     if (item && !interruptsParagraph(rest) && approx[i] || outerUnsure) soft = { off: at.off, depth: at.depth }
     else if (soft && at.depth === soft.depth && gq?.pid === paraId[i] && gq.state === 'para') gq.state = 'wrap'
+    if (g && (inner !== null || deepIn) || gq && gq !== gq0 && gq !== g) bodyLine = i   // 위 bodyLine
     curSure = gq?.pid === cur && gq.state === 'para'
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
@@ -942,6 +975,14 @@ function scanBlocks(lines, start = 0) {
     const line = lines[i].replace(/\r$/, '')
     const blank = line.trim() === ''
     joinNext = 0
+    // 앞 줄이 열려 있었을 수 있는 항목을 닫았을 블록 줄이고 그 문단에 이어졌으면 approx — 위 pendAlt
+    if (pendAlt === i - 1 && i >= 2 && paraId[i - 1] && paraId[i - 1] === paraId[i - 2]) approx[i - 1] = true
+    // 앞 줄이 항목 기억의 문단에 approx 로 이은 몸 밖 줄이면 그 항목은 닫혔을 수 있다 — 위 bodyLine
+    if (gq?.list && i > 0 && approx[i - 1] && paraId[i - 1] === gq.pid && bodyLine !== i - 1) gq.loose = true
+    // 흉내 표 뒤 runs 가 이을 표지 없는 게으른 줄 — 위 ghostRun
+    const ghostLazy = (!!table?.ghost || ghostRun) && !/^ {0,3}>/.test(line) && !/^[ \t>]*$/.test(line) && !runEnds(line)
+    ghostRun = ghostLazy
+    if (ghostLazy && gq && (paraId[i - 1] === gq.pid || gq.kept === i - 1)) gq.kept = i
     const wasEmpty = emptyItem
     emptyItem = false
     listCtx[i] = list
@@ -999,15 +1040,33 @@ function scanBlocks(lines, start = 0) {
     // 인용 문단(`- > 인용`)의 이음으로 읽고 뒤 닫는 펜스를 여는 펜스로 읽었다 (3차 리뷰, 144zzj·144zzn)
     const relStart = isBlockStart(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))
     const lazy = inPara && !fitsIn(pc, line) && !relStart
+    // 열려 있었을 수 있는 항목을 이 줄이 닫았을 블록 줄이면 표시한다 — 위 pendAlt
+    if (itemsMaybeOpen && !blank && colsOf(line) < itemsMaybeOpen.at(-1) && (relStart || !inPara)) {
+      pendAlt = i
+      itemsMaybeOpen = null
+    }
+    // 앞 줄을 흉내 문단에 approx 로 이었으면 이 줄이 그 문단을 끊지 못하는 항목 줄(`2)`)이어도 이음일 수 있다 — 위 판정은 몸 칸에
+    // 못 미치는 그 줄을 게으른 줄이 아닌 새 항목으로 읽어 확실히 끊었다. 앞 줄이 GitHub 에서 맨 문단(빈 항목 뒤 `[참고`)이면 그 줄은
+    // 그 문단을 잇는다(인용 안 문단의 게으른 이음 뒤에서는 새 목록을 연다). `> -` · `[참고` 뒤 `2) 나](nope.md)` 의 끊긴 링크를
+    // 놓쳤다 (2026-12-13 #120 Claude 리뷰어 24차 부류 탐색 발견 1, 146l256. main 은 잡는다)
+    if (!lazy && inPara && i > 0 && approx[i - 1] && paraId[i - 1] === cur && !fitsIn(pc, line) && LIST_ITEM.test(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0)) && !interruptsParagraph(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))) joinNext = cur
     // `>` 없는 새 블록이면 인용이 끝났다 — 항목 몸에서 본다. 원 줄을 보던 동안 `- > - 가` 뒤 `⇥>⇥> 글`(탭으로 시작한 항목 안 인용)에서
-    // qList 를 꺼 첫 표지 자리 비교가 꺼졌다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-2, 146l189)
-    if (!lazy && !/^ {0,3}>/.test(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))) qList = false
+    // qList 를 꺼 첫 표지 자리 비교가 꺼졌다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-2, 146l189). 흉내 표 뒤 게으른 줄은 끄지 않는다 — 위 ghostRun
+    if (!lazy && !ghostLazy && !/^ {0,3}>/.test(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))) qList = false
     // 이 줄이 연 항목들(한 줄에 여럿이면 차례로)과 가장 안쪽 몸 — 아래 항목 분기도 쓴다
     let inner = items.at(-1) ?? 0
     let body = line
     const opened = []
     if (!lazy) {
+      const itemsBefore = items.slice()
       while (items.length && colsOf(line) < items.at(-1)) items.pop()
+      // 흉내 표 뒤 게으른 줄이 항목을 닫았다 — GitHub 은 열린 채일 수 있다. 위 itemsMaybeOpen
+      if (ghostLazy && items.length < itemsBefore.length) itemsMaybeOpen = itemsBefore
+      // 항목이 열려 있는지 모르는 동안(위 itemsUnsure) 그 항목을 닫는 줄의 문단은 앞 문단에 approx 로 잇는다
+      if (itemsUnsure && items.length < itemsUnsure) {
+        if (inPara) joinNext = cur
+        itemsUnsure = 0
+      }
       // 펜스는 가장 안쪽 항목의 몸에서 열린다. 이 줄이 새 항목을 열면(한 줄에 표지가 여럿이면 차례로) 표지 뒤가 몸이다.
       // 문단을 잇는 자리에서는 문단을 끊는 표지만 새 항목이다 — `2.` 같은 번호는 문단의 글이다.
       inner = items.at(-1) ?? 0
@@ -1166,6 +1225,7 @@ function scanBlocks(lines, start = 0) {
       paraId[i] = cur
       // 게으른 줄은 블록을 열지 않는 글이라(relStart) 흉내 문단이 반드시 열린 맨 문단이면 반드시 잇는다 (146l72)
       approx[i] = !curSure
+      if (approx[i] && items.length) itemsUnsure = Math.max(itemsUnsure, items.length)   // 위 itemsUnsure
       continue
     }
     inPara = false
@@ -1225,6 +1285,7 @@ function scanBlocks(lines, start = 0) {
         if (/^ {0,3}>/.test(body)) {
           paraId[i] = cur = ++pid
           runs.push([i + 1, cur])
+          table.ghost = true   // 위 ghostRun
         }
       }
       else if (startsParagraph(body)) startPara(i, c)
@@ -1298,9 +1359,11 @@ function scanBlocks(lines, start = 0) {
           inPara = false
           pc = null
           runs.push([i + 1, cur])
+          table.ghost = true   // 위 ghostRun
         } else if (LIST_ITEM.test(qb)) {
           paraId[i] = cur = ++pid
           runs.push([i + 1, cur])
+          table.ghost = true
         }
       }
       else if (startsParagraph(qb)) startPara(i, c)
@@ -1327,6 +1390,8 @@ function scanBlocks(lines, start = 0) {
       if (!dh.end || !dh.end.test(lb)) h = { ...dh, c: lc, ghost: true }
     } else if (startsParagraph(lb)) startPara(i, lc)
   }
+  // 마지막 줄이 열려 있었을 수 있는 항목을 닫았을 블록 줄이다 — 위 pendAlt (146l258c)
+  if (pendAlt === n - 1 && n >= 2 && paraId[n - 1] && paraId[n - 1] === paraId[n - 2]) approx[n - 1] = true
   // 흉내 표 뒤를 잇는다 — 빈 줄(`>` 만 있는 줄도, 146l168)이나, 컨테이너 표지를 뗀 몸이 세 칸 이하로 들여 쓴 헤딩·가로줄·펜스·
   // 문단을 끊는 HTML·문단을 끊는 항목 줄(글 있는 `-`·`1.`, 146l164)에서 멈춘다. 그런 줄은 GitHub 이 어느 컨테이너로 읽든(이어진
   // 자리든 게으른 자리든) 문단을 끝낸다. 그 밖의 줄(`2.`·빈 항목·`===`·네 칸 이상 들여 쓴 줄)은 읽기에 따라 이음일 수 있어
@@ -1334,6 +1399,16 @@ function scanBlocks(lines, start = 0) {
   // 확실하지 않게 이은 줄이 HTML 블록을 열었을 수 있다 — 게으른 자리의 `<a>` 는 GitHub 이 블록을 연다. 그 블록은 빈 줄까지 뒤
   // 줄(`> - 글` 등)을 삼키고, 위 판정은 그 줄에서 확실한 새 문단을 연다. 빈 줄까지 approx 로 잇는다 (runs 의 셋째 값, 146l163)
   for (let i = 0; i < n; i++) if (approx[i] && opensHtml(lines[i], true)) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
+  // 펜스도 같다 — 위 판정이 펜스로 열지 않은 줄의 몸이 펜스 표지면(인용 속 항목 뒤 "> ```", 위 판정은 인용 안 목록에서 펜스를
+  // 열지 않는다 — 144zzq) GitHub 에서는 그 줄이 펜스를 열었을 수 있다. 그 펜스는 뒤 줄(`> - 나`)을 삼키는데 위 판정은 그 줄에서
+  // 확실한 새 문단을 열어 뒤 게으른 줄·새 인용 줄을 확실히 잇고 링크 글 안 § 를 밝혔다. 빈 줄까지 approx 로 잇는다
+  // (`> - 가` · "> ```" · `> - 나` 뒤 `[참고 §1` · `> 다](plan.md)`, 2026-12-13 #120 Claude 리뷰어 24차 부류 탐색 발견 2,
+  // 146l257 · 146l257b. main 은 운다). 그 줄이 approx 가 아니어도 같다 — 두 겹 인용의 항목 기억이 연 펜스 뒤 몸 밖 펜스 줄
+  // (`> > - ```` · `> >   코드` 뒤 "> > ```")은 위 판정이 끊기만 하고 열지 않는다. approx 줄만 보던 시안은 그 뒤 `> > - 나` 를 확실한
+  // 새 항목으로 열어 § 를 밝혔다 (24차 고침 시안의 펜스 격자, 146l259 · 146l259b. 7c0697e 도 밝히고 main 은 운다). 항목 기억이
+  // 자기가 연 펜스 안으로 아는 줄(ghostFenced)은 뺀다 — 그 펜스를 닫는 줄에서 시작하던 시안은 그 뒤 항목 안 문단의 링크를 approx 로
+  // 보아 § 를 울었다 (146l49 · 146l126)
+  for (let i = 0; i < n; i++) if (!fence[i] && !html[i] && !literal[i] && !ghostFenced[i] && fenceStep(null, looseBody(lines[i])).mark) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
   for (const [from, own, open, depth] of runs) {
     // 앞 runs 가 이미 이은 줄에서 시작하면 그 문단에 잇는다 — 새 번호로 덮으면 흉내 표 뒤 링크가 그 줄에서 갈렸다 (146l143).
     // 번호가 0 이면 앞 줄의 문단이다 — 앞 runs 가 그 줄을 새로 이었을 수 있어 지금 읽는다
