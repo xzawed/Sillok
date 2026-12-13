@@ -293,9 +293,12 @@ const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 // 문단 안에서 새 블록을 여는 줄. 그 밖의 줄 — 들여 쓴 줄 · 1 이 아닌 번호 목록 · 7 꼴 태그 줄 — 은 문단을 잇는다
 // (하네스 124j·129j). 펜스와 HTML 1–6 꼴도 문단을 끊지만 scanBlocks 가 따로 가른다.
+// 각주 정의(`[^z]: `)도 끊는다 — 맨 문단 · 항목 · 인용 · 게으른 자리 어디서나 새 각주를 연다(GitHub 렌더). 모르던 동안 `[참고 §1` ·
+// `[^z]: 다](plan.md)` 를 한 문단으로 확실히 이어 GitHub 이 끊는 링크 글 안 § 를 밝혔다 (2026-12-14 #120 Claude 리뷰어 29차 부류
+// 탐색 C, 146l273i–146l273m. 2829086 부터 밝히고 main 은 운다)
 const interruptsParagraph = (l) =>
   ATX_LINE.test(l) || /^ {0,3}>/.test(l) || THEMATIC.test(l) ||
-  /^ {0,3}[-*+][ \t]+\S/.test(l) || /^ {0,3}0*1[.)][ \t]+\S/.test(l)
+  /^ {0,3}[-*+][ \t]+\S/.test(l) || /^ {0,3}0*1[.)][ \t]+\S/.test(l) || FOOTNOTE_DEF.test(l)
 // 문단을 시작하는 줄 — 들여 쓴 코드 · 헤딩 · 인용 · 목록 · 수평선이 아닌 글 줄. `<b>` 로 시작하는 줄도(129h),
 // 표가 아닌 `|` 로 시작하는 줄도(129o) 글이다. 표는 scanBlocks 가 먼저 가른다.
 const startsParagraph = (l) =>
@@ -399,10 +402,10 @@ const htmlStart = (l, inParagraph) => {
   if (t >= 0) return { type: t + 1, end: HTML_BLOCK[t][1] }
   return !inParagraph && HTML_TYPE7.test(l) ? { type: 7, end: null } : null
 }
-// 컨테이너 밖 줄이 새 블록인가 — 아니면 컨테이너 안 문단을 게으르게 잇는다.
+// 컨테이너 밖 줄이 새 블록인가 — 아니면 컨테이너 안 문단을 게으르게 잇는다. 각주 정의도 새 블록이다(위 interruptsParagraph, 146l273l)
 const isBlockStart = (l) =>
   ATX_LINE.test(l) || /^ {0,3}>/.test(l) || THEMATIC.test(l) || LIST_HEAD.test(l) ||
-  fenceStep(null, l).mark || Boolean(htmlStart(l, false))
+  fenceStep(null, l).mark || Boolean(htmlStart(l, false)) || FOOTNOTE_DEF.test(l)
 // 돌려주는 값 (줄마다): fence(펜스 줄·펜스 안) · html(HTML 블록 꼴 1–7, 아니면 0) · para(문단 글 줄) ·
 // setext(setext 밑줄이면 그 문단 첫 줄 번호 + 1, 아니면 0) · listCtx(목록 맥락 안인가) · paraId · literal(링크 색인용,
 // 아래 선언에 적었다) · 그리고 unclosed.
@@ -669,8 +672,10 @@ function scanBlocks(lines, start = 0) {
     // 뒤 `> >   > [글` 을 항목 밖 인용으로 읽어 다음 줄에 확실히 잇고 § 를 밝혔다 (2026-12-12 #120 Claude 14차 리뷰 MAJOR-3, 146l219 ·
     // 146l219c). 몸이 빈 인용·빈 하위 항목뿐인 줄(`> >   >`)도 항목 안이다 — 버리던 동안 같은 부류로 § 를 밝혔다 (Claude 15차 리뷰
     // MAJOR-1, 146l225)
+    // 몸이 각주 정의면 그 몸 칸(+4)을 모른다 — 몸을 모르는 글(wrap)이다. 맨 문단으로 두던 동안 `> > - [^b]: [참고 §1` 뒤 각주 몸의
+    // `> >       - 다](plan.md)` 를 확실히 이어 § 를 밝혔다 (2026-12-14 #120 29차 고침의 탐침, 146l273q. fad34e0 가 낳았고 main 은 운다)
     const state = wrap ? (body.trim() ? 'wrap' : 'closed')
-      : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : UNDERLINE.test(body) ? 'wrap' : startsParagraph(body) ? 'para' : 'closed'
+      : code || fs.mark || (h && !h.end?.test(body)) ? 'lit' : h ? 'closed' : UNDERLINE.test(body) || FOOTNOTE_DEF.test(body) ? 'wrap' : startsParagraph(body) ? 'para' : 'closed'
     return state && { ...at, pid: paraId[i], list: true, col, base, state, fence: fs.mark ? fs.fence : null, end: h?.end ?? null, code: !!code }
   }
   const readGhostQuote = (i, c, qb, fresh = false) => {
@@ -925,7 +930,10 @@ function scanBlocks(lines, start = 0) {
       const same = gq.mcols.every((x, k) => at.mcols[k] === x)
       gq = { ...gq, state: !same && gq.state === 'lit' && !gq.code ? 'wrap' : close ? 'closed' : gq.state, kept: i, loose: !!gq.loose || !same }
     }
-    else gq = startsParagraph(rest) ? { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'para' } : null
+    // 각주 정의로 연 문단은 그 몸 칸(+4)을 몰라 몸을 모르는 글(wrap)로 둔다 — 맨 문단으로 두던 동안 `> > [^b]: [참고 §1` 뒤 각주 몸의
+    // `> >     - 다](plan.md)` · 각주 몸 밖 `> > 2. 다](plan.md)` 를 확실히 이어 § 를 밝혔다 (2026-12-14 #120 Claude 리뷰어 29차 부류 탐색 B,
+    // 146l273n · 146l273p. f86c8af 가 낳았고 main 은 운다)
+    else gq = startsParagraph(rest) ? { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: FOOTNOTE_DEF.test(rest) ? 'wrap' : 'para' } : null
     // 이 줄이 joinNext 로 연 문단이어도 따로 unsure 하지 않는다 — 위에서 approx 로 이은 기억은 wrap 이고, HTML 블록을 열었을 수
     // 있는 줄이면 runs 가 빈 줄까지 잇는다(146l163·146l167). 줄마다 두던 동안 오라클에서 거짓 초록 없이 헛경보만 냈다
     // (2026-12-12 #120 돌연변이, Claude 9차 리뷰 MINOR-4)
@@ -1141,14 +1149,24 @@ function scanBlocks(lines, start = 0) {
       // 문단을 잇는 자리에서는 문단을 끊는 표지만 새 항목이다 — `2.` 같은 번호는 문단의 글이다.
       inner = items.at(-1) ?? 0
       body = stripCols(line, inner)
-      if (!(inPara && fitsIn(pc, line) && !interruptsParagraph(body))) {
+      // body 첫 글자의 칸 — 항목 몸에서는 inner 와 같지만 각주 몸은 그 컨테이너 칸(+4)이 아니라 `]:` 와 공백 뒤에서 시작한다.
+      // 표지 뒤 탭은 이 칸에서 센다 (GFM 은 줄의 칸으로 탭을 편다)
+      let bcol = inner
+      // 항목 표지와 각주 정의를 번갈아 더 열 것이 없을 때까지 연다 — 각주 몸도 블록을 연다(`[^a]: - 가` 는 각주 안 항목,
+      // `[^a]: [^b]: 가` 는 각주 안 각주). 각주를 한 번 열고 멈추던 동안 그 몸의 항목 몸 칸을 몰라 게으른 `나](nope.md)` 를 확실한
+      // 새 문단으로 끊고 몸 칸 줄 `글 §1` 을 코드로 숨겼으며(Claude 리뷰어 29차 부류 탐색 A), 항목 몸 칸에 못 미친 게으른 `-|-` 를
+      // 각주 몸 칸의 구분 줄로 받아 표를 열어 끊긴 링크를 놓쳤다(29차 회귀 리뷰 발견 1). 항목 안 각주 꼴은 da5875a 가, 맨 위 각주 안
+      // 항목 · 겹친 각주 · 표지 뒤 탭은 2829086 이, 각주 안 항목 둘째 문단의 표는 8856664 가 낳았다 (2026-12-14 #120, 146l273–146l273h ·
+      // 146l273t. main 은 잡거나 운다)
+      let more = !(inPara && fitsIn(pc, line) && !interruptsParagraph(body))
+      while (more) {
         for (let m; !THEMATIC.test(body) && (m = LIST_HEAD.exec(body)); ) {
           // 표지 뒤 공백이 들여쓰기 폭이다. 내용이 없거나 공백이 다섯 칸 이상이면 폭은 표지 + 1 이고, 다섯 칸 이상이면
           // 남은 공백째 내용이 들여 쓴 코드다 — 펜스가 아니다 (142q·142r·142s).
           const after = (m[3] ?? '') + (m[4] ?? '')
           const ws = /^[ \t]*/.exec(after)[0]
           // 탭은 다음 4 의 배수 칸까지다 — 칸은 줄 머리부터 센다. 늘 네 칸으로 세면 `- ` 뒤 탭(두 칸)을 넓다고 본다 (142w·142x)
-          const from = inner + m[1].length + m[2].length
+          const from = bcol + m[1].length + m[2].length
           let col = from
           for (const ch of ws) col = ch === '\t' ? col + 4 - (col % 4) : col + 1
           const width = col - from
@@ -1158,17 +1176,23 @@ function scanBlocks(lines, start = 0) {
           // 넓으면 표지 뒤 한 칸만 쓰고 남은 칸은 공백으로 남긴다 — 탭 글자를 통째로 떼면 탭의 남은 칸이 사라져
           // 들여 쓴 코드가 펜스로 열린다 (142wc·142wd)
           body = narrow ? after.slice(ws.length) : ' '.repeat(Math.max(width - 1, 0)) + after.slice(ws.length)
+          bcol = narrow ? col : from + 1
         }
-      }
-      // 각주 정의는 문단 안에서도, 항목 표지 뒤(`- [^b]: `)에서도 연다 — 틀려도 코드를 산문으로 읽는 쪽(경보)으로만 틀린다. 항목 뒤에서
-      // 열지 않던 동안 각주 몸 칸(+4)을 몰라 `- [^b]: [참고 §1 | y` · `        -|-` 의 표를 거절해 § 를 밝히고 게으른 `  -|-` 를 구분 줄로
-      // 받아 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 28차 부류 탐색 발견 3, 146l272e–146l272g. § 는 8856664 가 낳았고 링크는
-      // 1차 리뷰 판부터 놓쳤다. main 은 잡는다)
-      const fn = FOOTNOTE_DEF.exec(body)
-      if (fn) {
-        inner += 4
-        opened.push(inner)
-        body = body.slice(fn[0].length).replace(/^[ \t]+/, '')
+        // 각주 정의는 문단 안에서도, 항목 표지 뒤(`- [^b]: `)에서도 연다 — 틀려도 코드를 산문으로 읽는 쪽(경보)으로만 틀린다. 항목 뒤에서
+        // 열지 않던 동안 각주 몸 칸(+4)을 몰라 `- [^b]: [참고 §1 | y` · `        -|-` 의 표를 거절해 § 를 밝히고 게으른 `  -|-` 를 구분 줄로
+        // 받아 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 28차 부류 탐색 발견 3, 146l272e–146l272g. § 는 8856664 가 낳았고 링크는
+        // 1차 리뷰 판부터 놓쳤다. main 은 잡는다)
+        const fn = /^ {0,3}\[\^[^\]\s]+\]:[ \t]*/.exec(body)
+        more = !!fn
+        // 각주 이름의 칸은 UTF-8 바이트로 센다 — cmark-gfm 은 블록 머리를 ASCII 로 여겨 글자마다 바이트만큼 칸을 민다. 칸을 달리 재던 동안
+        // `[^가1]: -⇥` 뒤 탭 폭을 GitHub 과 달리 재 항목 몸 칸을 틀리고 끊긴 링크를 놓쳤다(2829086 부터, 146l273u). 거울 꼴의 § 는 글자로 센
+        // 30차 시안만 밝혔다(146l273v) (2026-12-14 #120 30차 고침의 바이트 격자. main 은 잡는다)
+        if (fn) {
+          inner += 4
+          opened.push(inner)
+          for (const ch of fn[0]) bcol = ch === '\t' ? bcol + 4 - (bcol % 4) : bcol + Buffer.byteLength(ch)
+          body = body.slice(fn[0].length)
+        }
       }
       items.push(...opened)
       emptyItem = opened.length > 0 && body.trim() === ''
@@ -1388,7 +1412,9 @@ function scanBlocks(lines, start = 0) {
           itemQD = bodyQD(qb)
           seedItemQuote(i, qc, qb)
         } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''), true)
-        else startPara(i, qc, true, startsParagraph(qb))
+        // 각주 정의로 연 흉내 문단은 맨 문단이 아니다 — `- > [^b]: [참고 §1` 뒤 각주 몸의 `  >     > 다](plan.md)` 를 확실히 이어 § 를
+        // 밝혔다 (2026-12-14 #120 Claude 리뷰어 29차 부류 탐색 B, 146l273o. 2829086 부터 밝히고 main 은 운다)
+        else startPara(i, qc, true, startsParagraph(qb) && !FOOTNOTE_DEF.test(qb))
       }
       continue
     }
