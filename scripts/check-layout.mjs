@@ -438,8 +438,19 @@ const quoteBody = (l) => quoteSplit(l).body
 // loose — 몸의 머리 공백을 다 뗀다. 항목 몸 칸을 모르는 approx 줄에서 쓴다 — 인용 안 항목 몸으로 들여 쓴 `>      <div>` 는 인용
 // 몸으로는 다섯 칸(코드)이지만 항목 몸으로는 세 칸이라 HTML 블록이다. 몸 칸을 모르니 HTML 로 본다 — 틀려도 경보 쪽이다
 // (2026-12-12 #120 Claude 11차 리뷰 MAJOR-6, 146l192)
+// 줄 머리의 공백과 `>` 를 다 뗀 몸 — 위 loose 가 쓴다. 표지 앞 들여쓰기도 뗀다 — 원 줄을 `^ {0,3}>` 로 보던 동안 바깥 항목 몸으로
+// 네 칸 들여 쓴 approx 줄 `    > <a>` 의 HTML 을 몰라 뒤 줄을 확실히 잇고 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 23차
+// 부류 탐색 B · B′, 146l248 · 146l248b. main 은 운다)
+const looseBody = (l) => {
+  let x = l.replace(/\r$/, '')
+  for (;;) {
+    x = x.replace(/^[ \t]+/, '')
+    if (!x.startsWith('>')) return x
+    x = x.slice(1)
+  }
+}
 const opensHtml = (l, loose = false) => {
-  const x = loose ? quoteBody(l).replace(/^[ \t]+/, '') : quoteBody(l)
+  const x = loose ? looseBody(l) : quoteBody(l)
   const h = htmlStart(x, false)
   return !!h && !h.end?.test(x)
 }
@@ -505,6 +516,14 @@ function scanBlocks(lines, start = 0) {
     const r = /^(?: {0,3}>[ \t]?)+/.exec(q.slice(LIST_ITEM.exec(q)[0].length).replace(/^[ \t]+/, ''))
     return r ? r[0].split('>').length - 1 : 0
   }
+  // 항목인지 글인지 모르는 줄이 남긴 표시 — 그 컨테이너(off)와 깊이. 문단을 못 끊는 항목 줄(`2.`)을 approx 로 이은 줄(아래 joinNext 항목
+  // 줄 갈래가 몸을 모르는 기억(wrap)으로 낮춘 줄도 approx 다)과 열린 블록 안일 수 있어 approx 로 둔 줄(outerUnsure)이 남긴다. 그 줄이 진짜 항목이면 뒤
+  // 같은 깊이의 문단은 그 항목 안이고 그 뒤 `3.` 은 새 항목이다 — 글이면 `3.` 은 그 문단을 잇는다. 그래서 표시가 있는 동안 같은
+  // 컨테이너·깊이의 확실한 문단 기억은 wrap 으로 둔다(뒤 줄은 approx). 빈 줄·가로줄·헤딩·펜스·HTML 처럼 문단이 아닌 줄과 더 깊은 줄은
+  // 표시를 잇고, 더 얕은 줄·다른 컨테이너·맨 빈 줄·인용 밖 줄에서 지운다. 표시 없이 빈 줄이 그 wrap 기억(list 아님)을 지우던 동안 그
+  // 뒤 문단을 확실히 열어 `3.` 을 확실히 잇고 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 23차 회귀 리뷰 MAJOR, 146l246 계열.
+  // main 과 a97bcb3 은 운다). 첫 문단에서 표시를 지우던 시안은 같은 항목의 둘째 문단에서 다시 밝혔다(23차 Grok 확인 답, 146l246c)
+  let soft = null
   let curItem = false   // 그 흉내 문단이 몸 칸을 모르는 항목(`> - 글`)의 글인가 — 바깥 이음 줄의 머리 공백이 뜻을 잃는다
   // 이 줄에서 여는 문단을 이 번호의 문단에 approx 로 잇는다(줄마다 비운다) — 몸을 모르는 항목에 붙는 들여 쓴 `>` 줄은 위
   // 판정이 새 블록으로 열지만 GitHub 에서는 그 항목 속 인용의 이음일 수 있다(146l102). 위 판정은 바꾸지 않는다
@@ -616,7 +635,10 @@ function scanBlocks(lines, start = 0) {
     // 아래 deepIn 도 approx 로 막는다) 앞 항목 문단에 잇고 그 너머를 링크로 보아 헛경보를 냈다(146l188c)
     const tg = tight[0].lastIndexOf('>')
     const inBody = () => colsOf(qb.slice(tg + 1), colAt(raw.slice(0, lead + tg + 1))) - 1 >= gq.col
-    const m = gq?.list && gq.depth === td && paraId[i - 1] === gq.pid && inBody() ? tight : [quoteMarks(qb, leadCol)]
+    // 항목 몸 칸으로 표지를 세는 길(tight)은 그 항목 기억과 같은 컨테이너(off)의 줄에만 쓴다 — 바깥 목록 몸보다 덜 들여 쓴 맨 인용 줄
+    // (`- > > -` 뒤 `> >   > [참고`)을 그 기억으로 세던 동안 깊이를 하나 적게 잡아 다음 줄을 끊고, GitHub 이 세 겹 새 인용의 한 링크로
+    // 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 23차 부류 탐색 A, 146l247. main 은 잡는다)
+    const m = gq?.list && gq.depth === td && gq.off === (c.offset ?? 0) && paraId[i - 1] === gq.pid && inBody() ? tight : [quoteMarks(qb, leadCol)]
     // 줄 머리의 탭은 칸으로 센다 — 첫 표지 자리(leadCol)·표지(quoteMarks)·몸(아래 rest)이 모두 칸이다. 글자로 세던 동안은 탭 든
     // 항목 줄을 다 approx 로 두는 탭 규칙으로 막았는데(Claude 7차 리뷰 MINOR-3, 146l99·146l105·146l106), 몸을 칸으로 펴자 그 규칙이
     // 닫힌 블록 뒤 항목 안 문단의 이음을 헛경보로 만들고(146l126) inner 없이 이은 줄에서 게이트를 죽였다(146l179). 지웠다
@@ -713,7 +735,10 @@ function scanBlocks(lines, start = 0) {
           if (at.nest && at.lead !== g.lead) v = 'approx'
         }
       } else if (g.state === 'lit') {
-        if (inner !== null) v = 'approx'
+        // 표지 칸이 어긋나 닫혔는지 모르는 펜스(loose) 뒤 덜 들여 쓴 글 줄은 게으른 이음일 수 있다 — 그 펜스 줄은 앞 펜스를 닫는 줄이었을
+        // 수 있다. 끊던 동안 `>⇥>` 의 탭으로 칸이 어긋난 펜스 뒤 GitHub 이 항목 안 문단의 게으른 이음으로 그리는 끊긴 링크를 놓쳤다
+        // (2026-12-13 #120 Claude 리뷰어 23차 부류 탐색 F, 146l252. main 은 잡는다)
+        if (inner !== null || g.loose && g.fence && !blockish(rest)) v = 'approx'
       } else if (g.state === 'wrap') {
         // 몸 칸 안의 펜스 여는 줄은 문단에 붙지 않는다 — 끊어(break) 아래 openIn 이 항목 안에 펜스를 열게 한다. approx 로 잇기만
         // 하던 동안 그 펜스를 열지 않아 다음 펜스 줄을 여는 줄로 읽고(홀짝이 뒤집혀) 그 뒤 링크 첫 줄을 코드로 보아 끊긴 링크를
@@ -837,6 +862,15 @@ function scanBlocks(lines, start = 0) {
     // 이 줄이 joinNext 로 연 문단이어도 따로 unsure 하지 않는다 — 위에서 approx 로 이은 기억은 wrap 이고, HTML 블록을 열었을 수
     // 있는 줄이면 runs 가 빈 줄까지 잇는다(146l163·146l167). 줄마다 두던 동안 오라클에서 거짓 초록 없이 헛경보만 냈다
     // (2026-12-12 #120 돌연변이, Claude 9차 리뷰 MINOR-4)
+    // 열린 블록 안일 수 있어 approx 로 둔 줄(outerUnsure)에서 연 기억도 확실한 문단이 아니다 — 확실한 항목 문단으로 열던 동안 `<div>` 블록
+    // 안일 수 있는 `\t> 3. [참고 §1` 뒤 줄을 확실히 이어 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 23차 부류 탐색 D, 146l250. main 은 운다).
+    // 아래는 위 soft 표시를 잇고·남기고·쓴다. outerUnsure 줄도 남긴다 — 그 기억이 빈 인용 줄에서 사라진 뒤 목록 안이라는 것을 잊고 다음
+    // 문단을 확실히 열었다 (23차 부류 탐색 E · 격자 913, 146l251 · 146l251b. main 은 운다). 모든 표지 칸을 견주던 시안은 이 표시와 겹쳐
+    // 케이스를 더 물지 못하고 헛경보만 늘었다
+    if (outerUnsure && gq?.pid === paraId[i] && gq.state === 'para') gq.state = 'wrap'
+    if (soft && (soft.off !== at.off || at.depth < soft.depth)) soft = null
+    if (item && !interruptsParagraph(rest) && approx[i] || outerUnsure) soft = { off: at.off, depth: at.depth }
+    else if (soft && at.depth === soft.depth && gq?.pid === paraId[i] && gq.state === 'para') gq.state = 'wrap'
     curSure = gq?.pid === cur && gq.state === 'para'
   }
   // 표 머리 — 다음 줄이 `|` 가 든 구분 줄이고 두 줄의 칸 수가 같다. 머리 줄에는 `|` 가 없어도 된다(한 칸 표, 129v).
@@ -952,6 +986,7 @@ function scanBlocks(lines, start = 0) {
       }
     }
     if (blank) {
+      soft = null   // 맨 빈 줄은 인용을 다 닫는다 — 위 soft
       if (wasEmpty) items.pop()   // 빈 줄로 시작한 항목은 그 빈 줄에서 끝난다 (CommonMark: 항목은 빈 줄 하나까지만으로 시작한다)
       inPara = false   // 빈 줄은 문단·표를 끝내지만 내용이 있는 목록 항목은 닫지 않는다
       pc = null
@@ -1154,7 +1189,13 @@ function scanBlocks(lines, start = 0) {
         table = null
         continue
       }
-      if (!isBlockStart(row)) continue   // 표의 행
+      // 표의 행도 앞 줄까지 이어 온 기억의 사슬을 잇는다 — 표든 게으른 글이든 그 항목은 이어진다. 행에서 사슬을 끊던 동안 `> > - 가` ·
+      // `> | - |` 뒤 빈 인용 줄 너머 항목 안 인용을 항목 밖 확실한 문단으로 열어 다음 줄을 확실히 잇고 § 를 밝혔다
+      // (2026-12-13 #120 Claude 리뷰어 23차 부류 탐색 C, 146l249. main 은 운다)
+      if (!isBlockStart(row)) {
+        if (gq && (paraId[i - 1] === gq.pid || gq.kept === i - 1)) gq.kept = i
+        continue   // 표의 행
+      }
     }
     table = null
     // 목록 항목·인용·헤딩 줄은 표 머리가 아니다 — 목록 항목의 내용은 표 머리일 수 있다 (아래, 129w·129x).
@@ -1275,6 +1316,7 @@ function scanBlocks(lines, start = 0) {
       continue
     }
     // 항목 안의 문단은 항목의 몸으로 가른다 — 줄 머리 네 칸은 항목 안에서는 들여쓰기가 아니다 (144f·144g)
+    soft = null   // 인용 밖 줄 — 위 soft
     const lc = itemC()
     const lb = bodyIn(lc, line)
     // 항목 안 깊이 들여 쓴 HTML 블록 — 블록의 끝은 따르되 줄은 HTML 로 표시하지 않는다(`ghost`). headingsOf 가 첫 줄을
