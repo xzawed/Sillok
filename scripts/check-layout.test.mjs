@@ -6365,6 +6365,22 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '- > - > - 가' + NL + '  >   > [참고 §1' + NL + '  >      > > 다](plan.md) 를 본다.' + NL),
   },
   {
+    // 몸을 모르는 기억(wrap) 뒤 같은 깊이의 `2.` 줄은 문단을 끊지 못해 이음이다 — 항목 줄을 다 끊던 동안 146l233 꼴의 `2.` 이음에서
+    // 한 링크를 놓쳤다 (2026-12-13 #120 Grok 21차 리뷰 MAJOR, GitHub 은 항목 안 인용의 한 링크다. main 은 잡는다).
+    id: '146l236 들여 쓴 인용 줄 기억 뒤 2. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '>' + NL + '>      > [참고' + NL + '>   > 2. 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l235 의 approx 가 맨 문단 기억을 wrap 으로 바꾼 뒤의 `2.` 이음 — 그 줄을 끊던 동안 한 링크를 놓쳤다 (Grok 21차 리뷰 MAJOR,
+    // GitHub 은 목록 밖 인용의 한 링크다. main · 34be31c 는 잡는다).
+    id: '146l236b 인용 안 목록 뒤 들여 쓴 > 이음 줄 다음 2. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '> > [참고' + NL + '>     > 속' + NL + '> > 2. 나](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',

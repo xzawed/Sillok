@@ -709,7 +709,10 @@ function scanBlocks(lines, start = 0) {
         // 하던 동안 그 펜스를 열지 않아 다음 펜스 줄을 여는 줄로 읽고(홀짝이 뒤집혀) 그 뒤 링크 첫 줄을 코드로 보아 끊긴 링크를
         // 놓쳤다 (2026-12-12 #120 Claude 16차 리뷰 MAJOR-B, 146l230 · 146l230b. main 은 잡는다)
         if (inner !== null && fenceStep(null, inner).mark) v = 'break'
-        else if (inner !== null || !item && !blockish(rest)) v = 'approx'
+        // 항목 기억이 아니면 항목 줄도 문단을 끊지 못하는 꼴(`2. 글`)이면 이음일 수 있다 — 맨 문단(para)과 같다. 항목 줄을 다 끊던 동안
+        // 몸을 모르는 기억(wrap) 뒤 `> > 2. 글](nope.md)` 을 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Grok
+        // 21차 리뷰 MAJOR 둘, 146l236 · 146l236b. main 은 잡는다)
+        else if (inner !== null || !(g.list && item) && !blockish(rest)) v = 'approx'
       }
     }
     // approx 로 이은 줄 뒤는 그 문단인지 모른다 — 맨 문단 기억을 몸을 모르는 것(wrap)으로 바꾼다. 두면 그 다음 줄을 반드시 이어,
