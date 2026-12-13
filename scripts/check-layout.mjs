@@ -305,15 +305,21 @@ const startsParagraph = (l) =>
 const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 // GFM 각주 정의 머리 — 네 칸 들여 쓴 줄을 담는 컨테이너다 (GitHub 렌더, 144 계열).
 const FOOTNOTE_DEF = /^ {0,3}\[\^[^\]\s]+\]:/
-// GFM 표의 구분 줄 꼴. 줄 머리 `|` 가 없으면 들여쓰기를 끝없이 받고 `|` 앞은 세 칸까지만 받는다 — 칸은 아래 tableHead 가 잰다.
+// GFM 표의 구분 줄 꼴 — 들여쓰기는 아래 delimRow 가 떼고 칸은 부르는 자리(tableHead)가 잰다.
 // 칸 사이 공백은 GFM 의 spacechar 다 — 탭 밖에 `\v`·`\f` 도 든다. 공백·탭만 받던 동안 `[참고 §1` · `다](plan.md)` · `:-:` + 폼피드를
 // 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Grok 27차 회귀 리뷰, 146l271 · 146l271b.
 // 1차 리뷰 판부터 밝히고 main 은 운다)
-const TABLE_DELIM = /^ {0,3}\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?[ \t\v\f]*$/
+const TABLE_DELIM = /^\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?[ \t\v\f]*$/
 // 구분 줄 — `|` 나 `:` 가 든 것만. `---` · `-` 는 setext 밑줄이 먼저다. 한 칸 표는 `|` 없이 `:-:` · `-:` 로도 연다 — `|` 가 든 것만
 // 보던 동안 `글 [참고 §1` · `다](plan.md) 를 본다.` · `:-:` 를 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다
-// (2026-12-13 #120 26차 표 격자, 146l268b · 146l268c. 1차 리뷰 판부터 밝히고 main 은 운다)
-const delimRow = (x) => /[|:]/.test(x) && TABLE_DELIM.test(x)
+// (2026-12-13 #120 26차 표 격자, 146l268b · 146l268c. 1차 리뷰 판부터 밝히고 main 은 운다). 들여쓰기는 떼고 꼴만 본다 — 몸 칸을 모르는
+// 흉내 문단(mayEnd · ghostQuote)에서는 들여 쓴 줄도 구분 줄일 수 있다. `|` 앞 공백을 세 칸까지만 받던 동안 `> > [^b]: [참고 §1` ·
+// `> >     |-|` 와 `- > [^b]: [참고 §1` · `  >     |-|` 를 한 문단으로 확실히 이어 GitHub 이 각주 안 표 머리로 끊는 링크 글 안 § 를
+// 밝혔다 (2026-12-13 #120 28차 각주 격자, 146l272j · 146l272k. 앞 꼴은 f86c8af 가, 뒤 꼴은 1차 리뷰 판부터 밝혔고 main 은 운다)
+const delimRow = (x) => {
+  const t = x.replace(/^[ \t]+/, '')
+  return /[|:]/.test(t) && TABLE_DELIM.test(t)
+}
 const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
 // 줄 머리 공백이 끝나는 칸 — 탭은 다음 4 의 배수 칸까지다. `indentOf` 는 탭을 늘 네 칸으로 세어 `  \t` 를 6 칸으로 본다.
 const colsOf = (l, from = 0) => {
@@ -985,11 +991,10 @@ function scanBlocks(lines, start = 0) {
     // 146l269–146l269d. `|` 없는 꼴은 0afa9c6 이, `    - | -` 는 1차 리뷰 판부터 놓쳤고 main 은 잡는다). 흉내 문단(loose)은 c 가 가장
     // 안쪽 컨테이너가 아니라(인용 안 항목) 칸을 모른다 — 들여쓰기를 떼고 꼴만 본다. 그 표는 위 ghostTable 이 approx 로 잇는다.
     // 어디서나 칸을 재던 시안은 `> 1. [참고 §1` · `>    다](plan.md) 를 본다.` · `>     :-:` 의 머리 줄을 확실히 이어 § 를 밝혔고,
-    // `|` 앞 공백을 세 칸까지만 받는 TABLE_DELIM 은 흉내 항목의 `>     |-|` 를 몰랐다 (27차 고침 시안의 격자 · 흉내 항목 탐침,
+    // `|` 앞 공백을 세 칸까지만 받던 TABLE_DELIM 은 흉내 항목의 `>     |-|` 를 몰랐다 (27차 고침 시안의 격자 · 흉내 항목 탐침,
     // 146l269e · 146l269f · 146l269h · 146l269i. 1차 리뷰 판부터 밝혔고 main 은 운다). 항목 꼴 줄은 어느 칸에서도 표 구분 줄이 아니다 —
     // 세 칸까지면 항목, 넘으면 이음이다(146l269j)
-    const shape = next.replace(/^[ \t]+/, '')
-    return delimRow(shape) && (loose || colsOf(next) < 4) && !LIST_ITEM.test(shape) && cellCount(head) === cellCount(next)
+    return delimRow(next) && (loose || colsOf(next) < 4) && !LIST_ITEM.test(next.replace(/^[ \t]+/, '')) && cellCount(head) === cellCount(next)
   }
   const itemC = () => (items.length ? { kind: 'list', offset: items.at(-1) } : null)
   // 씨 기억(seedRel)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
@@ -1155,8 +1160,11 @@ function scanBlocks(lines, start = 0) {
           body = narrow ? after.slice(ws.length) : ' '.repeat(Math.max(width - 1, 0)) + after.slice(ws.length)
         }
       }
-      // 각주 정의는 문단 안에서도 연다 — 틀려도 코드를 산문으로 읽는 쪽(경보)으로만 틀린다
-      const fn = opened.length ? null : FOOTNOTE_DEF.exec(body)
+      // 각주 정의는 문단 안에서도, 항목 표지 뒤(`- [^b]: `)에서도 연다 — 틀려도 코드를 산문으로 읽는 쪽(경보)으로만 틀린다. 항목 뒤에서
+      // 열지 않던 동안 각주 몸 칸(+4)을 몰라 `- [^b]: [참고 §1 | y` · `        -|-` 의 표를 거절해 § 를 밝히고 게으른 `  -|-` 를 구분 줄로
+      // 받아 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 28차 부류 탐색 발견 3, 146l272e–146l272g. § 는 8856664 가 낳았고 링크는
+      // 1차 리뷰 판부터 놓쳤다. main 은 잡는다)
+      const fn = FOOTNOTE_DEF.exec(body)
       if (fn) {
         inner += 4
         opened.push(inner)
@@ -1325,7 +1333,11 @@ function scanBlocks(lines, start = 0) {
     table = null
     // 목록 항목·인용·헤딩 줄은 표 머리가 아니다 — 목록 항목의 내용은 표 머리일 수 있다 (아래, 129w·129x).
     // 블록 시작은 위의 이음 판정처럼 항목의 몸으로 본다 — 원 줄로 보면 깊이 들여 쓴 항목 줄을 표 머리로 읽었다 (4차 리뷰, 144zzo)
-    if (!relStart && tableHead(i, line, null)) {
+    // 표 머리의 칸은 가장 안쪽 항목(각주 정의도 든다)의 몸에서 잰다 — 항목 안 빈 줄·헤딩·펜스 뒤의 새 문단도 여기로 온다. 원 줄로
+    // 재던 동안 `- a` · 빈 줄 · `  [참고 §1 | x` · `    -|-` 의 표를 거절해 § 를 밝혔고(8856664 가 낳았다), 항목 몸 칸에 못 미친 게으른
+    // `-|-` 를 구분 줄로 받아 끊긴 링크를 놓쳤고 항목 몸 두 칸의 `| - |` 도 거절해 § 를 밝혔다(둘 다 1차 리뷰 판부터) (2026-12-13 #120
+    // Claude 리뷰어 28차 회귀 리뷰 MAJOR-1 · 부류 탐색 발견 1·2 · Grok 28차 회귀 리뷰, 146l272–146l272d · 146l272l · 146l272m. main 은 잡는다)
+    if (!relStart && tableHead(i, line, itemC())) {
       table = { c: itemC() }   // 표의 머리 — 다음 줄(구분 줄)부터 빈 줄·새 블록·컨테이너 밖 줄 전까지가 행이다
       if (indentOf(line) === 0) list = listCtx[i] = false
       continue
@@ -1408,6 +1420,11 @@ function scanBlocks(lines, start = 0) {
       // 여기 온 몸의 머리 공백은 들여 쓴 코드가 아니다 — `>⇥글` 의 탭도 글의 머리다 (143r, 144j)
       const qb = q[1].replace(/^[ \t]+/, '')
       if (LIST_ITEM.test(qb)) qList = true
+      // 인용 몸의 각주 정의(`> [^b]: `)는 그 몸 칸(+4)을 들지 않는다 — 흉내 문단으로 둔다. 인용 몸에서 세 칸까지 들여 쓴 구분 줄은
+      // 흉내 표로, 네 칸 이상은 흉내 문단의 mayEnd 가 approx 로 잇는다. 인용 몸 칸으로 재던 동안 `> [^b]: [참고 §1 | y` · `>     -|-` 의
+      // 표를 거절해 § 를 밝히고 게으른 `> -|-` 를 구분 줄로 받아 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 28차 부류 탐색 발견 3,
+      // 146l272h · 146l272i · 146l272o. § 는 8856664 가 낳았고 링크는 1차 리뷰 판부터 놓쳤다. main 은 잡는다)
+      const qfn = FOOTNOTE_DEF.test(qb)
       const qh = htmlStart(qb, false)
       if (qh) {
         openHtml(i, qh, c, qb)
@@ -1425,13 +1442,13 @@ function scanBlocks(lines, start = 0) {
           pc = null
           runs.push([i + 1, cur])
           table.ghost = true   // 위 ghostRun
-        } else if (LIST_ITEM.test(qb)) {
+        } else if (LIST_ITEM.test(qb) || qfn) {
           paraId[i] = cur = ++pid
           runs.push([i + 1, cur])
           table.ghost = true
         }
       }
-      else if (startsParagraph(qb)) startPara(i, c)
+      else if (startsParagraph(qb)) startPara(i, c, qfn)
       // `> - 항목`·`> > 인용` (144a·144l). 인용 안 목록은 항목의 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — `- > - 항목` 과
       // 같다. 열면 항목 안 펜스(GitHub 은 다음 줄에서 닫는다)를 뒤 산문까지 잇는다 (4차 리뷰, 144zzq)
       else if (LIST_ITEM.test(qb)) {
