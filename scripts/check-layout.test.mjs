@@ -6784,6 +6784,162 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> > - 가' + NL + '> > ' + '`'.repeat(4) + NL + '> >   코드' + NL + '> >   ' + F3 + NL + '> > - 나' + NL + '[참고 §1' + NL + '> > 다](plan.md) 를 본다.' + NL),
   },
   {
+    // 흉내 표 뒤 게으른 줄 `> 나` 너머 문단을 끊지 못하는 항목 줄(`2) 나`)을 approx 로 이은(146l256) 줄은 readGhostQuote 를 지나지
+    // 않는다 — 그 줄이 앞 문단 번호를 물려받아 `> - > - 가` 가 남긴 묵은 기억이 살아 보였고, `>   >` · `>   > [참고` 를 그 항목 안으로
+    // 붙인 뒤 `> >     다](nope.md)` 를 확실히 끊었다 (2026-12-13 #120 Claude 리뷰어 25차 부류 탐색 발견 1, 격자 gc#2817. e02c015 가
+    // 낳았고 main 은 잡는다)
+    id: '146l260 approx 로 이은 항목 줄 뒤 묵은 항목 기억이 살아나 그 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > - 가' + NL + '> 나' + NL + '2) 나' + NL + '>   >' + NL + '>   > [참고' + NL + '> >     다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l260 의 흉내 표 꼴 — 진짜 흉내 표(`> > | - |`) 뒤 `2) 나` (2026-12-13 #120 Claude 리뷰어 25차 회귀 리뷰 MAJOR-1 꼴 A. e02c015 가
+    // 낳았고 main 은 잡는다)
+    id: '146l260b 흉내 표 뒤 approx 로 이은 항목 줄 너머 항목 기억 몸의 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - 가' + NL + '> > | - |' + NL + '2) 나' + NL + '> >  글 [참고' + NL + '> >  3. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l260 의 펜스 항목 꼴 (25차 회귀 리뷰 MAJOR-1 꼴 B)
+    id: '146l260c 펜스 항목 뒤 approx 로 이은 항목 줄 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '나' + NL + '2) 나' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 항목이 열려 있는지 모르는 동안 그 항목을 닫는 줄(`- 다`)의 이음(itemsUnsure)도 같다 (25차 회귀 리뷰 MAJOR-1 꼴 C)
+    id: '146l260d 열려 있는지 모르는 항목을 닫는 줄 너머 항목 기억 몸의 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > > - 가' + NL + '  > > | - |' + NL + '나' + NL + '- 다' + NL + '  > >  글 [참고' + NL + '  > >  3. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 흉내 표 뒤 게으른 줄(ghostLazy)이 맨 문단을 열면 그 문단에는 컨테이너가 없다(pc = null) — 그 뒤 들여 쓴 `>` 줄이 deepGhost 로
+    // 기억을 세울 때 컨테이너 칸을 읽다 게이트가 죽었다 (2026-12-13 #120 Claude 리뷰어 25차 부류 탐색 발견 2. e02c015 가 낳았다)
+    id: '146l261 흉내 표 뒤 맨 문단의 들여 쓴 인용 줄에서 게이트가 죽지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '> | - |' + NL + '나' + NL + '    > 나' + NL),
+  },
+  {
+    // 146l261 의 형제 꼴 — 두 칸 표 · 게으른 줄 둘 · 탭으로 들여 쓴 인용 줄 (25차 부류 탐색 발견 2)
+    id: '146l261b 흉내 표 뒤 게으른 줄 둘 너머 탭 인용 줄에서 게이트가 죽지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - a | b' + NL + '> --- | ---' + NL + '나' + NL + '다' + NL + '\t> 나' + NL),
+  },
+  {
+    // 문단을 끊지 못하는 항목 줄(`2) 나`)은 흉내 표 뒤 게으른 줄(ghostLazy)이 아니다 — GitHub 은 인용 안 문단 뒤 그 줄에서 새 목록을
+    // 연다(146l256 의 맨 문단 꼴과 다르다). 기억의 사슬(gq.kept)을 그 줄 너머로 잇던 동안 `> >` 너머 `> >   > [참고` 를 항목 몸에
+    // 붙이고 끝 줄을 확실히 끊어 그 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 25차 회귀 리뷰 MAJOR-2. e02c015 가 낳았고 main 은
+    // 잡는다)
+    id: '146l262 흉내 표 뒤 항목 줄 너머 빈 인용 뒤 항목 안 인용의 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - 가' + NL + '> | - |' + NL + '2) 나' + NL + '> >' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l262 의 빈 항목 줄 `-` (25차 회귀 리뷰 MAJOR-2 형제 꼴)
+    id: '146l262b 흉내 표 뒤 빈 항목 줄 너머 빈 인용 뒤 항목 안 인용의 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - 가' + NL + '> | - |' + NL + '-' + NL + '> >' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l262 의 `3. 다` 뒤 게으른 줄 하나 더 (25차 회귀 리뷰 MAJOR-2 형제 꼴)
+    id: '146l262c 흉내 표 뒤 항목 줄과 그 글 너머 빈 인용 뒤 항목 안 인용의 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - 가' + NL + '> | - |' + NL + '3. 다' + NL + '다' + NL + '> >' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 기억이 연 펜스 안 줄은 게으른 이음이 될 수 없다 — 그 기억의 문단에 approx 로 붙은 몸 밖 줄(`나`)에서 GitHub 은 그 항목과
+    // 인용을 모두 닫는다. 그 줄 뒤 기억을 loose 로 두던 동안(e02c015 의 bodyLine) `> > | - |` · `> >   > [참고` 를 그 펜스 기억에 붙이고
+    // 끝 줄을 확실히 끊어 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 25차 회귀 리뷰 격자 g2. e02c015 가 낳았고 main 은 잡는다)
+    id: '146l263 펜스 항목 뒤 몸 밖 줄 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '나' + NL + '> > | - |' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l263 의 빈 인용 줄 꼴 — 기억이 몸 밖 줄을 지나 살아 `> >` 에서 사슬(kept)을 잇고 그 너머 줄을 몸에 붙였다. 그 몸 밖 줄에서
+    // 기억을 버린다 (25차 고침 시안의 lit 격자. 7c0697e 도 놓치고 main 은 잡는다)
+    id: '146l263b 펜스 항목 뒤 몸 밖 줄과 빈 인용 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '나' + NL + '> >' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l263b 의 더 얕은 인용 줄(`> 나`) — 그 줄도 readGhostQuote 를 지나지 않고 주 판정이 게으른 이음으로 기억의 문단에 붙인다
+    // (25차 고침 시안의 lit 격자. 7c0697e 도 놓치고 main 은 잡는다)
+    id: '146l263c 펜스 항목 뒤 얕은 인용 줄과 빈 인용 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '> 나' + NL + '> >' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l263 의 HTML 블록 항목 (25차 고침 시안의 lit 격자. 7c0697e 도 놓치고 main 은 잡는다)
+    id: '146l263d HTML 항목 뒤 몸 밖 줄 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - <div>' + NL + '나' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l263 의 들여 쓴 코드 항목 (25차 고침 시안의 lit 격자. 7c0697e 도 놓치고 main 은 잡는다)
+    id: '146l263e 들여 쓴 코드 항목 뒤 몸 밖 줄 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > -     코드' + NL + '    나' + NL + '> >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 펜스 기억에 loose 를 달지 않기만 하던 시안은 얕은 표 구분 줄(`> --- | ---`) 뒤 몸 안 줄을 그 기억에 확실히 이어 끝 줄을 끊었다 —
+    // 기억을 버려야 한다 (25차 고침 시안, 회귀 리뷰 격자 g2. e02c015 는 잡고 7c0697e 는 놓친다)
+    id: '146l263f 펜스 항목 뒤 얕은 표 구분 줄 너머 항목 몸 깊은 줄의 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '> --- | ---' + NL + '> >   코드' + NL + '> >     [참고' + NL + '> > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l263f 의 § 꼴 — GitHub 은 맨 §1 이다 (25차 고침 시안, 회귀 리뷰 격자 g2. e02c015 는 울고 7c0697e 는 밝힌다)
+    id: '146l263g 펜스 항목 뒤 얕은 표 구분 줄 너머 링크 꼴 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '> --- | ---' + NL + '> >   > 글' + NL + '> >  [참고 §1' + NL + '> >  3. 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 이음으로 붙인 줄(joinNext)이 readGhostQuote 를 지났으면 그 줄의 기억은 그 줄이 새로 읽은 것이다 — 버리지 않는다. 지나지 않은 줄만
+    // 묵은 기억을 끊는다. 가리지 않고 버리던 시안은 `- > - 가` 뒤 게으른 줄 너머 항목 안 인용을 항목 밖으로 읽어 끝 줄을 확실히 끊었다
+    // (2026-12-13 #120 25차 고침 시안의 돌연변이 격자. main 은 잡는다)
+    id: '146l265 이음으로 붙인 줄이 새로 읽은 기억을 버리지 않아 게으른 줄 너머 인용 안 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > - 가' + NL + '나' + NL + '나' + NL + '>   > [참고' + NL + '> > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l265 의 § 꼴 — 버리던 시안은 `> >  [참고 §1` · `> >  3. 다](plan.md)` 를 확실히 이어 § 를 밝혔다 (같은 격자.
+    // GitHub 은 맨 §1 이다. main 은 운다)
+    id: '146l265b 이음으로 붙인 줄이 새로 읽은 기억을 버리지 않아 깊은 인용 줄 너머 링크 꼴 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > - 가' + NL + '나' + NL + '> > > 글' + NL + '> >  [참고 §1' + NL + '> >  3. 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 이음으로 연 주 판정 문단(joinNext)의 뒤 줄을 확실히 두던 동안 — 펜스 항목 뒤 표지 없는 `  --- | ---` 는 GitHub 에서 맨 문단이고
+    // `2) 나` · `[참고` · `2) 다](nope.md)` 는 그 이음인데, 위 판정은 `[참고` 를 `2)` 항목 글로 확실히 잇고 `2) 다` 를 확실한 새 항목으로
+    // 끊었다 (2026-12-13 #120 25차 고침 시안의 g2 표본. 7c0697e 도 놓치고 main 은 잡는다)
+    id: '146l266 펜스 항목 뒤 맨 문단의 이음으로 붙인 항목 줄 너머 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > - ' + F3 + NL + '  --- | ---' + NL + '2) 나' + NL + '[참고' + NL + '2) 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l266 의 빈 항목 머리 (같은 표본)
+    id: '146l266b 빈 항목 뒤 게으른 줄의 이음으로 붙인 항목 줄 너머 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '>   > -' + NL + '  --- | ---' + NL + '2) 나' + NL + '[참고' + NL + '2) 다](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
