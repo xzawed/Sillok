@@ -307,7 +307,14 @@ const startsParagraph = (l) =>
 // 목록 항목 머리 — 들여쓰기 · 표지 · 표지 뒤 공백(1–4) · 내용. 내용이 시작하는 칸이 그 항목의 들여쓰기 폭이다.
 const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 // GFM 각주 정의 머리 — 네 칸 들여 쓴 줄을 담는 컨테이너다 (GitHub 렌더, 144 계열).
-const FOOTNOTE_DEF = /^ {0,3}\[\^[^\]\s]+\]:/
+// 이름은 `]` · 공백 · 탭 · 줄바꿈이 아닌 글자다 — NBSP · `\v` · `\f` · U+3000 같은 JS `\s` 도 이름에 든다(GitHub 렌더). `\s` 를 빼던 동안
+// `[참고 §1` · `[^a␣b]: 다](plan.md)` 를 한 문단으로 확실히 이어 GitHub 이 끊는 링크 글 안 § 를 밝히고, 그 각주 몸 칸(+4)을 몰라
+// 게으른 `-|-` 를 구분 줄로 받아 끊긴 링크를 놓쳤다 (2026-12-14 #120 Claude 리뷰어 30차 부류 탐색 MAJOR-1 · 회귀 리뷰 발견 1,
+// 146l274–146l274d. 맨 꼴은 2829086 부터, 항목 안 각주의 표 꼴은 8856664 부터 놓치고 main 은 잡는다). 아래 scanBlocks 의 각주 여는
+// 고리도 이 이름을 쓴다
+const FOOTNOTE_NAME = '\\[\\^[^\\] \\t\\r\\n]+\\]:'
+const FOOTNOTE_DEF = new RegExp(`^ {0,3}${FOOTNOTE_NAME}`)
+const FOOTNOTE_HEAD = new RegExp(`^ {0,3}${FOOTNOTE_NAME}[ \\t]*`)   // 머리와 그 뒤 공백 — 몸이 시작하는 자리
 // GFM 표의 구분 줄 꼴 — 들여쓰기는 아래 delimRow 가 떼고 칸은 부르는 자리(tableHead)가 잰다.
 // 칸 사이 공백은 GFM 의 spacechar 다 — 탭 밖에 `\v`·`\f` 도 든다. 공백·탭만 받던 동안 `[참고 §1` · `다](plan.md)` · `:-:` + 폼피드를
 // 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Grok 27차 회귀 리뷰, 146l271 · 146l271b.
@@ -425,6 +432,14 @@ const plainItem = (l) => {
   const mk = m[0].replace(/[ \t]$/, '').length
   const body = l.slice(mk).replace(/^[ \t]+/, '')
   return colsOf(l.slice(mk), mk) < 5 && startsParagraph(body) && !fenceStep(null, body).mark && !htmlStart(body, false)
+}
+// 인용 안 항목 줄의 몸이 그 줄에서 끝나지 않는 HTML 블록을 여는가 — 그 블록은 항목 몸 칸 이상의 줄을 빈 줄까지 날글로 삼킨다
+// (아래 scanBlocks 의 qHtml). 표지 하나만 뗀다 — 겹친 항목 · 각주 몸의 블록은 인용 몸 네 칸 이상이라 그 줄은 이미 흉내 문단으로
+// 연다(인용 안 목록 뒤 qList 의 네 칸 갈래). 더 떼던 시안의 조각은 돌연변이 시험에 걸리지 않았다 (2026-12-14 #120 31차 고침)
+const itemHtml = (l) => {
+  const b = l.replace(/^[ \t]+/, '').replace(LIST_ITEM, '').replace(/^[ \t]+/, '')
+  const h = htmlStart(b, false)
+  return !!h && !h.end?.test(b)
 }
 // 흉내 표 등의 뒤를 잇다가 멈추는 줄 — 아래 scanBlocks 의 runs. 문단을 끊는 목록 줄(글 있는 `-`·`1.`)도 멈춘다 — 표였든
 // 문단이었든 새 블록이다. 멈추지 않던 동안 그 뒤 목록 문단의 링크로 밝힌 § 가 헛경보였다 (2026-12-12 #120 Grok 9차 리뷰 MINOR, 146l164)
@@ -591,6 +606,13 @@ function scanBlocks(lines, start = 0) {
   const items = []
   let emptyItem = false   // 앞 줄이 내용 없는 항목을 열었는가 — 바로 뒤 빈 줄이 그 항목을 닫는다 (142o)
   let qList = false   // 지금 인용 안에서 목록 항목을 봤는가 — 그 항목의 몸 칸을 모르므로 인용 안 들여 쓴 줄을 코드로 읽지 않는다
+  // 인용 안 항목의 몸이 연 HTML 블록(`> - <div>`)이 이어질 수 있는가. 주 판정은 그 블록을 모른다(인용 안 항목의 몸 칸을 모른다) —
+  // 그 뒤 들여 쓴 줄(`>   - [참고 §1` · `>   # h` 뒤 `>   [참고 §1`)을 확실한 새 문단으로 열고 `> 다](plan.md)` 를 확실히 이어 § 를
+  // 밝혔다. GitHub 은 그 줄들을 블록의 날글로 그리고 맨 § 가 남는다 (2026-12-14 #120 Claude 리뷰어 30차 회귀 리뷰 발견 2, 146l275–
+  // 146l275d · 146l275f. 2829086 부터 밝히고 main 은 운다). 들여 쓴 줄은 블록 안일 수 있어 흉내 문단으로 연다. 맨 빈 줄 · 빈 인용 줄 ·
+  // 인용 밖 새 블록 · 들여 쓰지 않은 인용 줄(항목 밖이라 블록이 닫힌다)에서 끈다 — 늦게 끄는 쪽은 헛경보로만 틀린다(146l275e ·
+  // 146l275h · 146l275i · 146l275k)
+  let qHtml = false
   const openHtml = (i, hs, c, body) => {
     html[i] = hs.type
     if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
@@ -1105,6 +1127,7 @@ function scanBlocks(lines, start = 0) {
       pc = null
       table = null
       qList = false
+      qHtml = false
       continue
     }
     // 게으른 이음 줄이 아니면서 가장 안쪽 항목보다 덜 들여 쓴 줄은 그 항목을 닫는다.
@@ -1127,7 +1150,7 @@ function scanBlocks(lines, start = 0) {
     }
     // `>` 없는 새 블록이면 인용이 끝났다 — 항목 몸에서 본다. 원 줄을 보던 동안 `- > - 가` 뒤 `⇥>⇥> 글`(탭으로 시작한 항목 안 인용)에서
     // qList 를 꺼 첫 표지 자리 비교가 꺼졌다 (2026-12-12 #120 Claude 11차 리뷰 MAJOR-2, 146l189). 흉내 표 뒤 게으른 줄은 끄지 않는다 — 위 ghostRun
-    if (!lazy && !ghostLazy && !/^ {0,3}>/.test(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))) qList = false
+    if (!lazy && !ghostLazy && !/^ {0,3}>/.test(stripCols(line, items.filter((o) => colsOf(line) >= o).at(-1) ?? 0))) qList = qHtml = false
     // 이 줄이 연 항목들(한 줄에 여럿이면 차례로)과 가장 안쪽 몸 — 아래 항목 분기도 쓴다
     let inner = items.at(-1) ?? 0
     let body = line
@@ -1182,7 +1205,7 @@ function scanBlocks(lines, start = 0) {
         // 열지 않던 동안 각주 몸 칸(+4)을 몰라 `- [^b]: [참고 §1 | y` · `        -|-` 의 표를 거절해 § 를 밝히고 게으른 `  -|-` 를 구분 줄로
         // 받아 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 28차 부류 탐색 발견 3, 146l272e–146l272g. § 는 8856664 가 낳았고 링크는
         // 1차 리뷰 판부터 놓쳤다. main 은 잡는다)
-        const fn = /^ {0,3}\[\^[^\]\s]+\]:[ \t]*/.exec(body)
+        const fn = FOOTNOTE_HEAD.exec(body)
         more = !!fn
         // 각주 이름의 칸은 UTF-8 바이트로 센다 — cmark-gfm 은 블록 머리를 ASCII 로 여겨 글자마다 바이트만큼 칸을 민다. 칸을 달리 재던 동안
         // `[^가1]: -⇥` 뒤 탭 폭을 GitHub 과 달리 재 항목 몸 칸을 틀리고 끊긴 링크를 놓쳤다(2829086 부터, 146l273u). 거울 꼴의 § 는 글자로 센
@@ -1229,10 +1252,12 @@ function scanBlocks(lines, start = 0) {
     if (inPara && fitsIn(pc, line)) {
       const body = bodyIn(pc, line)
       if (pc?.kind === 'quote') {
-        // 인용 안에서 `>` 만 있는 줄은 빈 줄이다 — 문단이 끝난다 (GitHub 렌더, 하네스 143 계열)
+        // 인용 안에서 `>` 만 있는 줄은 빈 줄이다 — 문단이 끝난다 (GitHub 렌더, 하네스 143 계열). 인용 안 항목이 연 HTML 블록도
+        // 닫는다(위 qHtml) — 두던 동안 그 뒤 `>   - [참고 §1` 을 블록 안으로 보아 GitHub 이 그리는 링크 글 안 § 에 울었다(146l275e)
         if (body.trim() === '') {
           inPara = false
           pc = null
+          qHtml = false
           continue
         }
         // 인용 안의 펜스는 문단을 끊는다 — 항목 첫 줄의 인용 안 목록(`list`) 뒤는 몸 칸을 모르니 열지 않는다
@@ -1405,6 +1430,7 @@ function scanBlocks(lines, start = 0) {
         } else if (qh) openHtml(i, qh, qc, qb)
         else if (LIST_ITEM.test(qb.replace(/^[ \t]+/, ''))) {
           qList = true
+          qHtml = itemHtml(qb)   // 위 qHtml (`- > - <div>`, 146l275b)
           startPara(i, { ...qc, list: true }, true)
           // 그 글도 몸 칸을 모르는 항목의 글이다(curItem) — 인용 첫 줄의 `> - 항목` 과 같다(146l102). 빠뜨린 동안 `- > - > [글` 뒤
           // `  >   > 글](nope.md)` 를 새 블록으로 끊어 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 14차 격자, 146l221)
@@ -1445,6 +1471,9 @@ function scanBlocks(lines, start = 0) {
       }
       // 여기 온 몸의 머리 공백은 들여 쓴 코드가 아니다 — `>⇥글` 의 탭도 글의 머리다 (143r, 144j)
       const qb = q[1].replace(/^[ \t]+/, '')
+      // 앞 항목이 연 HTML 블록 안일 수 있는 들여 쓴 줄 — 위 qHtml. 들여 쓰지 않은 줄은 그 항목 밖이라 블록이 닫혔다
+      const inHtml = qHtml && /^[ \t]/.test(q[1])
+      if (!inHtml) qHtml = false
       if (LIST_ITEM.test(qb)) qList = true
       // 인용 몸의 각주 정의(`> [^b]: `)는 그 몸 칸(+4)을 들지 않는다 — 흉내 문단으로 둔다. 인용 몸에서 세 칸까지 들여 쓴 구분 줄은
       // 흉내 표로, 네 칸 이상은 흉내 문단의 mayEnd 가 approx 로 잇는다. 인용 몸 칸으로 재던 동안 `> [^b]: [참고 §1 | y` · `>     -|-` 의
@@ -1474,16 +1503,21 @@ function scanBlocks(lines, start = 0) {
           table.ghost = true
         }
       }
-      else if (startsParagraph(qb)) startPara(i, c, qfn)
+      else if (startsParagraph(qb)) startPara(i, c, qfn || inHtml)
       // `> - 항목`·`> > 인용` (144a·144l). 인용 안 목록은 항목의 몸 칸을 모르므로 뒤에서 펜스를 열지 않는다 — `- > - 항목` 과
       // 같다. 열면 항목 안 펜스(GitHub 은 다음 줄에서 닫는다)를 뒤 산문까지 잇는다 (4차 리뷰, 144zzq)
       else if (LIST_ITEM.test(qb)) {
-        startPara(i, { ...c, list: true }, true, plainItem(qb))
+        startPara(i, { ...c, list: true }, true, plainItem(qb) && !inHtml)
+        if (itemHtml(qb)) qHtml = true   // 위 qHtml (`> - <div>`, 146l275)
         curItem = true
         itemQD = bodyQD(qb)
         seedItemQuote(i, c, qb)
       }
-      else if (qb.startsWith('>')) ghostQuote(i, c, qb)
+      else if (qb.startsWith('>')) {
+        ghostQuote(i, c, qb)
+        // 블록 안일 수 있는 `>   > [참고 §1` 도 확실한 인용 문단이 아니다 — 위 qHtml (`>   # h` 뒤, 146l275f)
+        if (inHtml) unsure()
+      }
       continue
     }
     // 항목 안의 문단은 항목의 몸으로 가른다 — 줄 머리 네 칸은 항목 안에서는 들여쓰기가 아니다 (144f·144g)
