@@ -498,6 +498,13 @@ function scanBlocks(lines, start = 0) {
   let cur = 0   // 지금 문단의 번호 — 이음 줄이 물려받는다. 이어 붙인 인용 안 인용 문단(ghostQuote)에서는 pid 와 다르다
   let curGhost = false   // 지금 문단이 몸을 모르는 컨테이너의 문단인가 — 그 문단에 바깥 이음 줄이 붙는 것도 흉내다
   let curSure = true   // 그 흉내 문단이 반드시 열린 맨 문단인가 — 아니면 바깥 이음 줄은 approx 다
+  // 몸 칸을 모르는 항목 글(curItem)의 몸이 여는 인용 깊이 — `> - > 글` 은 1, `> - 글` 은 0. 아래 joinNext 항목 줄 갈래가 본다
+  let itemQD = -1
+  const bodyQD = (qb) => {
+    const q = qb.replace(/^[ \t]+/, '')
+    const r = /^(?: {0,3}>[ \t]?)+/.exec(q.slice(LIST_ITEM.exec(q)[0].length).replace(/^[ \t]+/, ''))
+    return r ? r[0].split('>').length - 1 : 0
+  }
   let curItem = false   // 그 흉내 문단이 몸 칸을 모르는 항목(`> - 글`)의 글인가 — 바깥 이음 줄의 머리 공백이 뜻을 잃는다
   // 이 줄에서 여는 문단을 이 번호의 문단에 approx 로 잇는다(줄마다 비운다) — 몸을 모르는 항목에 붙는 들여 쓴 `>` 줄은 위
   // 판정이 새 블록으로 열지만 GitHub 에서는 그 항목 속 인용의 이음일 수 있다(146l102). 위 판정은 바꾸지 않는다
@@ -680,8 +687,11 @@ function scanBlocks(lines, start = 0) {
       if (at.depth < g.depth) {
         // 머리 공백 뒤의 `>` 는 그 얕은 깊이의 표지가 아니라 열린 더 깊은 인용의 표지일 수 있다 — 모른다
         if (/^ {1,3}>/.test(rest)) v = 'approx'
-        // 끊지 못하는 HTML(`<a>`)도 얕은 자리에서는 블록을 연다 — 모른다 (146l88)
-        else if ((g.state === 'para' || g.state === 'wrap') && !item && !blockish(rest)) v = g.state === 'para' && !htmlStart(rest, false) ? 'join' : 'approx'
+        // 끊지 못하는 HTML(`<a>`)도 얕은 자리에서는 블록을 연다 — 모른다 (146l88). 몸을 모르는 기억(wrap) 뒤에서는 문단을 끊지 못하는
+        // 항목 줄(`2. 글`)도 이음일 수 있다 — 아래 같은 깊이 wrap 갈래와 같다. 얕은 자리의 항목 줄을 다 끊던 동안 들여 쓴 인용 줄
+        // 기억(deepGhost)이나 씨 기억 뒤 `> > 2. 다](nope.md)` 를 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120
+        // Claude 리뷰어 22차 MAJOR-1, 146l237 · 146l237b. 앞 꼴은 a97bcb3 이 낳았고 main 은 둘 다 잡는다)
+        else if ((g.state === 'para' && !item || g.state === 'wrap') && !blockish(rest)) v = g.state === 'para' && !htmlStart(rest, false) ? 'join' : 'approx'
         // 첫 표지의 자리가 다르면 얕은 줄의 `>` 가 그 문단의 바깥 인용이 아니라 사이 항목 밖의 새 인용일 수 있다 — `>   > > - 글`
         // 뒤의 `> > 글` 은 GitHub 에서 항목이 끝나고 새 인용이다 (2026-12-12 #120 탭 격자, 146l175)
         if (v === 'join' && at.nest && at.lead !== g.lead) v = 'approx'
@@ -711,8 +721,12 @@ function scanBlocks(lines, start = 0) {
         if (inner !== null && fenceStep(null, inner).mark) v = 'break'
         // 항목 기억이 아니면 항목 줄도 문단을 끊지 못하는 꼴(`2. 글`)이면 이음일 수 있다 — 맨 문단(para)과 같다. 항목 줄을 다 끊던 동안
         // 몸을 모르는 기억(wrap) 뒤 `> > 2. 글](nope.md)` 을 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Grok
-        // 21차 리뷰 MAJOR 둘, 146l236 · 146l236b. main 은 잡는다)
-        else if (inner !== null || !(g.list && item) && !blockish(rest)) v = 'approx'
+        // 21차 리뷰 MAJOR 둘, 146l236 · 146l236b. main 은 잡는다). 항목 기억이어도 첫 표지 자리가 다른 줄(nest)은 그 항목 밖 문단의
+        // 이음일 수 있다 — 위 para 갈래와 같다. 끊던 동안 표지 자리가 다른 줄을 approx 로 이은 항목 기억 뒤 `> > > 2. 다](nope.md)` 의
+        // 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-3 의 변형, 146l239b. main 은 잡는다). 깊이를 모르는 기억(deep)도
+        // 같다 — 문단이 그 기억보다 깊을 수 있다. 끊던 동안 씨 항목 기억 뒤 `>   > 2. 속` 을 새 항목으로 끊어 끊긴 링크를 놓쳤다
+        // (22차 격자 g3, 146l245. a97bcb3 도 놓치고 main 은 잡는다)
+        else if (inner !== null || !(g.list && item && !(at.nest && at.lead !== g.lead) && !g.deep) && !blockish(rest)) v = 'approx'
       }
     }
     // approx 로 이은 줄 뒤는 그 문단인지 모른다 — 맨 문단 기억을 몸을 모르는 것(wrap)으로 바꾼다. 두면 그 다음 줄을 반드시 이어,
@@ -729,6 +743,16 @@ function scanBlocks(lines, start = 0) {
       approx[i] = v === 'approx'
       // 항목 몸으로 든 더 깊은 줄(deepIn)은 inner 가 없다 — 그 줄은 블록 안 글이지 닫는 펜스가 아니다. 보던 동안 게이트가 죽었다 (146l187)
       if (g.state === 'lit' && (g.fence ? inner !== null && fenceStep(g.fence, inner).mark : g.end?.test(rest))) g.state = 'closed'
+    // approx 로 이은 줄(joinNext)의 항목 표지가 문단을 끊지 못하면(`2.`) 그 줄은 앞 문단의 글일 수 있다 — 항목을 열지 않고 몸을
+    // 모르는 기억(wrap)으로 둔다. 확실한 항목으로 열던 동안 그 문단을 확실한 것(curSure)으로 쳐 다음 `3.` 줄을 새 항목으로 끊고,
+    // GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-3, 146l239. main 은 잡는다). 깊이를
+    // 모른다고(deep) 두지 않는다 — 그 표지가 글이 되는 것은 문단이 그 줄과 같은 깊이일 때뿐이라 더 깊은 다음 줄은 GitHub 도 끊는다
+    // (붙였을 때 격자에서 놓침은 그대로이고 헛경보만 늘었다). 같은 까닭으로 그 줄의 인용 깊이가 이어 받을 항목 몸 속 인용 깊이(itemQD)와
+    // 같을 때만 이 갈래로 온다 — 더 깊으면 새 인용을 연 줄이고, 더 얕으면 깊은 인용이 닫힌 줄이라 문단이 마지막으로 맞은 컨테이너가
+    // 아니어서 그 표지는 진짜 항목이다. 깊이를 보지 않던 첫 시안은 `> - x` · `>   > > -` 의 빈 항목을 잊고 그 안 인용 줄을 확실한 새
+    // 문단으로 열어 뒤 줄을 확실히 잇고 § 를 밝혔다 (2026-12-13 #120 23차 배터리 orc33 · orc39 · orc40, 146l243 · 146l243b. main 은 운다)
+    } else if (item && joinNext && at.depth === itemQD && !interruptsParagraph(rest)) {
+      gq = { ...at, pid: paraId[i], list: false, col: 0, base: 0, state: 'wrap' }
     } else if (item) {
       const mk = item[0].replace(/[ \t]$/, '').length   // 표지까지
       // 표지 뒤 공백 칸 — 다섯 칸 이상이면 글은 들여 쓴 코드다. 탭은 그 줄의 칸에서 센다 — rest 의 0 열부터 세던 동안 `>> -⇥[글` 의
@@ -769,8 +793,13 @@ function scanBlocks(lines, start = 0) {
       // 들여 쓴 항목 뒤 그 몸 칸에 못 미치는 HTML 블록·펜스·밑줄도 위 갈래처럼 바깥 항목의 몸 안일 수 있다 (Claude 14차 리뷰 MAJOR-3, 146l219d)
       if (g?.list && g.ind > 0 && at.depth === g.depth && rest.trim() !== '' && colsOf(rest) >= 1) Object.assign(gq, { list: true, col: Infinity, base: Infinity, ind: colsOf(rest), loose: g.loose })
       // 그 HTML 블록은 위 판정이 모른다 — 빈 줄까지 가며 그 안의 `> > - 글` 같은 줄을 삼키는데 위 판정은 새 블록으로 열어 확실한
-      // 문단으로 친다. 빈 줄까지 approx 로 잇는다 (2026-12-12 #120 목록 줄 격자, 146l163)
+      // 문단으로 친다. 빈 줄까지 approx 로 잇는다 (2026-12-12 #120 목록 줄 격자, 146l163). 원 줄이 항목 표지로 시작하면(`- > > <div>`)
+      // opensHtml 은 그 HTML 을 보지 못한다 — 그 줄의 몸(rest)으로 보고, 깊이는 줄 머리 컨테이너 표지의 `>` 수로 센다(뒤 줄은 항목
+      // 들여쓰기 뒤 같은 수의 표지로 온다). 원 줄만 보던 동안 뒤 줄을 확실히 이어 HTML 블록 안 링크 꼴 글의 § 를 밝혔다
+      // (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-5, 146l241. main 은 운다)
+      const ho = htmlStart(rest, false)
       if (opensHtml(lines[i])) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
+      else if (ho && !ho.end?.test(rest)) runs.push([i + 1, 0, true, (CONTAINER_MARKS.exec(raw)[0].match(/>/g) ?? []).length])
     }
     // 바로 앞 줄까지 이어 온 항목 기억의 깊이인 인용 빈 줄은 그 항목 안 문단·몸을 모르는 글(146l203)·HTML 블록(6·7 꼴, 146l202)을
     // 끝내고 항목은 둔다 — 펜스(146l201)·끝 표시가 있는 HTML 블록(146l209)은 빈 줄을 넘어 이어진다. 더 깊은 빈 줄은 항목을 닫는다
@@ -835,7 +864,8 @@ function scanBlocks(lines, start = 0) {
   // 인용 안 목록 뒤 네 칸 넘게 들여 쓴 줄이 인용(`>      > [글`)이면 그 줄은 항목 안 인용의 첫 줄일 수 있다 — 위 갈래가 연 흉내
   // 문단을 몸을 모르는 기억(wrap)으로 남겨 뒤 인용 줄(`>   > 글`)을 approx 로 잇게 한다. 기억 없이 두던 동안 ghostQuote 가 그 뒤
   // 줄을 새 블록으로 끊어 `> - 가` · `>` 뒤 GitHub 이 항목 안 인용의 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어
-  // 19차 격자, 146l233 계열. main 은 잡는다). 확실한 문단(para)으로 두지 않는다 — 그 줄은 항목 몸 칸에 따라 코드일 수도 있다
+  // 19차 격자, 146l233 계열. main 은 잡는다). 확실한 문단(para)으로 두지 않는다 — 그 줄은 항목 몸 칸에 따라 코드일 수도 있다.
+  // 흉내 문단에 approx 로 이은 들여 쓴 `>` 줄에도 쓴다 — 아래 문단 이음 갈래 (22차 MAJOR-2, 146l238)
   const deepGhost = (i, c, qb) => {
     if (!qb.startsWith('>') || gq?.pid === paraId[i]) return
     const raw = lines[i].replace(/\r$/, '')
@@ -860,11 +890,15 @@ function scanBlocks(lines, start = 0) {
   // 항목 글의 맨 § 를 밝혔다 (2026-12-13 #120 Grok 18차 리뷰 MAJOR 둘, 146l231 · 146l231b). 씨 기억 아래에서 연 기억은 그 칸을 물려받는다 —
   // 같은 컨테이너(off)이고 그 기억이 바로 앞 줄까지 이어 왔을 때만. 목록이 닫힌 뒤 맨 인용의 새 기억에도, 빈 줄로 인용이 닫힌 뒤
   // 같은 칸의 새 인용 기억에도 옮기던 동안 그 인용의 둘째 줄에서 기억을 버려 한 링크를 끊었다 (2026-12-13 #120 Grok 19차 리뷰 MAJOR,
-  // 146l232 · 146l232b · 19차 격자 orc47, 146l232c). 물려받지 않으면 씨 인용 안 새 블록 뒤가 헛경보로 는다(격자 orc48)
+  // 146l232 · 146l232b · 19차 격자 orc47, 146l232c). 물려받지 않으면 씨 인용 안 새 블록 뒤가 헛경보로 는다(격자 orc48).
+  // 씨 기억이 깊이를 모르는 것(deep — 앞 줄이 문단을 끝냈을 수 있는 줄이었다)이고 바로 앞 줄까지 이어 왔으면 버리지 않고 몸을 모르는
+  // 기억(wrap)으로 바꾼다 — `> 2. 나` 처럼 씨 항목을 닫았을 수 있는 줄 뒤에서는 앞 줄도 항목 밖이었을 수 있어 그 칸 왼쪽 줄이 앞 줄의
+  // 문단을 이을 수 있다. 버리던 동안 그 줄을 끊어 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-4, 146l240. main 은 잡는다).
+  // 씨 칸을 지우던 첫 시안은 그 칸 왼쪽 줄을 항목 안으로 붙여 146l229 부류의 링크를 다시 놓쳤다(22차 격자 g2 · g3)
   const ghostQuote = (i, c, qb, fresh = false) => {
     const raw = lines[i].replace(/\r$/, '')
     const rel = colAt(raw.slice(0, raw.length - qb.length)) - quoteBodyCol(c, raw)
-    if (gq?.seedRel !== undefined && gq.off === (c.offset ?? 0) && rel < gq.seedRel) gq = null
+    if (gq?.seedRel !== undefined && gq.off === (c.offset ?? 0) && rel < gq.seedRel) gq = gq.deep && paraId[i - 1] === gq.pid ? { ...gq, list: false, col: 0, base: 0, state: 'wrap', seedRel: undefined } : null
     const [seed, seedOff] = [gq?.seedRel, gq?.off]
     const live = !!gq && (paraId[i - 1] === gq.pid || gq.kept === i - 1)
     readGhostQuote(i, c, qb, fresh)
@@ -1057,14 +1091,32 @@ function scanBlocks(lines, start = 0) {
         // 항목 글이면 글 칸을 모르니 머리 공백을 다 뗀 글로 본다 — 인용의 글 칸은 알아서 들여 쓴 `# 글` 은 이음이다.
         // 인용 안 목록 뒤(qList)의 흉내 문단도 그렇다 — 위 몸은 바깥 인용에서 잰 것이라 사이 항목이 삼키는 들여쓰기를 못 뺀다.
         // 그 몸으로 재던 동안 `- > - > - 가` · `  >   > [글 §1` 뒤 `  >      > > 나](plan.md)` 의 `>` 를 이음 글로 읽어 확실히 잇고
-        // § 를 밝혔다 — GitHub 은 그 줄에서 새 인용을 연다 (2026-12-13 #120 Claude 리뷰어 19차 격자, 146l235)
-        approx[i] = !curSure || curGhost && mayEnd(curItem || qList ? body.replace(/^[ \t]+/, '') : body)
+        // § 를 밝혔다 — GitHub 은 그 줄에서 새 인용을 연다 (2026-12-13 #120 Claude 리뷰어 19차 격자, 146l235).
+        // 인용 안 목록 뒤의 확실한 문단도 그렇다 — 빈 줄 뒤 `>   글` 처럼 위 판정이 확실히 연 문단도 사이 항목 안일 수 있다. 흉내 문단만
+        // 보던 동안 `>     > 다](plan.md)` 를 이음 글로 읽어 확실히 잇고 § 를 밝혔다 — GitHub 은 그 줄에서 항목 안 새 인용을 연다
+        // (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-6, 146l242 · 146l242b. main 은 운다)
+        const tb = curItem || qList ? body.replace(/^[ \t]+/, '') : body
+        approx[i] = !curSure || (curGhost || qList) && mayEnd(tb)
         // 문단을 끝냈을 수도 있는 줄 뒤는 그 문단인지 모른다 — 표 구분 줄이었으면 뒤 줄은 표의 행(칸마다 따로)이다 (행 격자, 146l129)
         if (approx[i]) unsure()
-        // 그 이음 줄이 들여 쓴 `>` 줄이면 그 문단의 깊이를 모른다(deep) — 항목 몸 안 인용이 더 깊은 인용을 열었을 수 있다(`>     > > 나`).
-        // 두던 동안 그 뒤 더 깊은 줄(`>    > > 글](nope.md)`)을 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120
-        // Claude 리뷰어 19차 격자, 146l234. main 은 잡는다)
-        if (approx[i] && curItem && gq?.pid === cur && /^[ \t]+>/.test(body)) gq.deep = true
+        // 그 이음 줄이 들여 쓴 `>` 줄이거나 문단을 끝냈을 수 있는 줄이면 그 문단의 기억을 믿지 않는다.
+        // · 깊이를 모른다(deep) — 항목 몸 안 인용이 더 깊은 인용을 열었을 수 있다(`>     > > 나`). 두던 동안 그 뒤 더 깊은 줄
+        //   (`>    > > 글](nope.md)`)을 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 19차 격자, 146l234)
+        //   문단을 끝냈을 수 있는 줄(`> 2. 나` 는 씨 항목을 닫는 새 목록일 수 있다) 뒤도 그렇다 — 씨 기억이면 ghostQuote 가 그 칸 왼쪽
+        //   줄에서 버리지 않고 몸을 모르는 기억으로 바꾼다 (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-4, 146l240. main 은 잡는다)
+        // · 빈 항목의 닫힌 기억(closed)은 몸을 모르는 기억(wrap)이 된다 — 이은 줄은 그 빈 항목 안 문단일 수 있다. 닫힌 채 두던 동안
+        //   다음 줄을 끊어 끊긴 링크를 놓쳤다 (22차 격자 g3, 146l238c)
+        // · 그 문단의 기억이 없으면 들여 쓴 `>` 줄로 몸을 모르는 기억을 세운다(deepGhost). 항목 글(curItem)의 기억에만 손대던 동안
+        //   빈 인용(`>   >`) 뒤나 앞 줄이 항목 글 표시를 지운 뒤 그 다음 줄을 끊어 GitHub 이 항목 안 인용의 한 문단으로 그리는 끊긴
+        //   링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-2, 146l238 · 146l238b. main 은 잡는다). 그 기억에 deep 은 두지 않는다
+        //   — 붙였을 때 격자에서 놓침은 그대로이고 헛경보만 늘었다. 그렇게 이은 줄 사이의 백틱이 코드 스팬으로 짝지어 링크를 삼키는 일은
+        //   링크 색인이 막는다(linkIndex 의 approx 를 건너는 스팬, 146l244)
+        if (approx[i] && (/^[ \t]+>/.test(body) || mayEnd(tb))) {
+          if (gq?.pid === cur) {
+            gq.deep = true
+            if (gq.state === 'closed') gq.state = 'wrap'
+          } else if (/^[ \t]+>/.test(body)) deepGhost(i, pc, body.replace(/^[ \t]+/, ''))
+        }
         continue
       }
     } else if (inPara && !relStart) {
@@ -1154,6 +1206,7 @@ function scanBlocks(lines, start = 0) {
           // 그 글도 몸 칸을 모르는 항목의 글이다(curItem) — 인용 첫 줄의 `> - 항목` 과 같다(146l102). 빠뜨린 동안 `- > - > [글` 뒤
           // `  >   > 글](nope.md)` 를 새 블록으로 끊어 그 끊긴 링크를 놓쳤다 (2026-12-12 #120 14차 격자, 146l221)
           curItem = true
+          itemQD = bodyQD(qb)
           seedItemQuote(i, qc, qb)
         } else if (/^ {0,3}>/.test(qb)) ghostQuote(i, qc, qb.replace(/^ +/, ''), true)
         else startPara(i, qc, true, startsParagraph(qb))
@@ -1215,6 +1268,7 @@ function scanBlocks(lines, start = 0) {
       else if (LIST_ITEM.test(qb)) {
         startPara(i, { ...c, list: true }, true, plainItem(qb))
         curItem = true
+        itemQD = bodyQD(qb)
         seedItemQuote(i, c, qb)
       }
       else if (qb.startsWith('>')) ghostQuote(i, c, qb)
@@ -1312,7 +1366,8 @@ function linkIndex(text) {
   // [from, to) 를 왼쪽부터 걷는다. spans 는 건너뛸 코드 스팬(절대 자리, 차례대로). code 면 코드(글자 그대로인 영역·코드 스팬)
   // 안의 링크 꼴이다 — GitHub 에서는 링크가 아니니 끊긴 링크로는 보되, § 는 한 줄 안에서 맺힌 꼴로만 밝힌다(main 과 같다).
   // 여러 줄 꼴로 밝히던 동안 HTML 블록 안의 맨 § 가 초록이었다 (2026-12-12 #120 8차 격자, 146l130)
-  const walk = (from, to, spans, end = to, code = false) => {
+  // extra — 아래 덧붙인 걸음이다. 그 자리(closer)에 이미 맺힌 링크가 없을 때만 더하고, 확실하지 않은 링크(sure: false)로 더한다
+  const walk = (from, to, spans, end = to, code = false, extra = null) => {
     const stack = []
     let h = 0
     let bang = -1
@@ -1340,7 +1395,8 @@ function linkIndex(text) {
         // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
         if (!m || LINK_DEST.lastIndex > end) continue
-        links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i) })
+        if (extra) { if (!extra.has(i)) links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: false }) }
+        else links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i) })
         // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
@@ -1363,6 +1419,12 @@ function linkIndex(text) {
       holes.push(...spans.filter(([a, b]) => sureSpan(a, b) && !htmlSpan(a, b)))
       walk(reg.from, reg.to, spans)
       for (const [a, b] of spans) walk(a, b, null, reg.to, true)
+      // approx 줄을 건너는 스팬은 링크도 삼키지 않는다 — 흉내로 이은 줄들이 GitHub 에서 다른 블록이면 그 백틱은 짝을 이루지 않는다.
+      // 그런 스팬을 건너뛰지 않는 걸음을 한 번 더 하고 새로 맺힌 링크만 더한다. 스팬을 통째로 건너뛰고 안쪽만 걷던 동안 스팬 안의
+      // `[참고` 와 스팬 밖의 `](nope.md)` 가 어느 걸음에서도 맺히지 않아 그 끊긴 링크를 놓쳤다 (2026-12-13 #120 22차 격자 g3 를 23차
+      // 첫 시안으로 잰 결과, 146l244 · 146l244b. main 은 잡는다)
+      const sure = spans.filter(([a, b]) => sureSpan(a, b))
+      if (sure.length < spans.length) walk(reg.from, reg.to, sure, reg.to, false, new Set(links.map((l) => l.closer)))
     }
     reg = null
   }

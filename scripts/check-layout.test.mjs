@@ -6381,6 +6381,147 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> - 가' + NL + '> > [참고' + NL + '>     > 속' + NL + '> > 2. 나](nope.md) 를 본다.' + NL),
   },
   {
+    // 몸을 모르는 기억(wrap) 뒤 더 얕은 `2.` 줄도 문단을 끊지 못하면 이음일 수 있다 — 얕은 갈래가 항목 줄을 다 끊던 동안 들여 쓴
+    // 인용 줄 기억(deepGhost) 뒤 `> > 2. 다](nope.md)` 를 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude
+    // 리뷰어 22차 MAJOR-1, a97bcb3 이 낳았고 main 은 잡는다)
+    id: '146l237 들여 쓴 인용 줄 기억 뒤 더 얕은 2. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '>' + NL + '>      > > 나' + NL + '> > [참고' + NL + '> > 2. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l237 을 씨 기억 뒤에 둔 꼴 (22차 MAJOR-1, GitHub 은 항목 밖 인용의 한 링크다. main 은 잡는다).
+    id: '146l237b 씨 인용 뒤 들여 쓴 인용 줄 기억 다음 더 얕은 10. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > - 가' + NL + '>' + NL + '>    > > 나' + NL + '> > [참고' + NL + '>> 10. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 흉내 문단에 approx 로 이은 들여 쓴 `>` 줄은 그 문단의 기억이 없어도 깊이를 모르는 기억(deep)을 남긴다 — 항목 글의 기억에만 남기던
+    // 동안 빈 인용(`>   >`) 뒤 `>     > [참고` 의 다음 줄을 끊어 GitHub 이 항목 안 인용의 한 문단으로 그리는 끊긴 링크를 놓쳤다
+    // (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-2, main 은 잡는다)
+    id: '146l238 항목 안 빈 인용 줄 뒤 들여 쓴 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '>   >' + NL + '>     > [참고' + NL + '>   > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l238 의 씨 꼴 — 앞 줄이 항목 글 표시(curItem)를 지운 뒤라 깊이를 모르는 기억을 세우지 않았다 (22차 MAJOR-2, GitHub 은 한
+    // 링크다. main 은 잡는다).
+    id: '146l238b 씨 인용 항목 글에 이은 줄 뒤 들여 쓴 더 깊은 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > - 가' + NL + '>   > 나' + NL + '>      > > [참고' + NL + '>    > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 빈 항목의 기억(closed)에 approx 로 이은 줄은 그 항목 안 문단일 수 있다 — 닫힌 채 두던 동안 다음 줄을 끊어 GitHub 이 빈 항목
+    // 안 문단의 한 링크로 그리는 끊긴 링크를 놓쳤다 (22차 격자 g3, main 은 잡는다).
+    id: '146l238c 빈 항목 기억에 이은 들여 쓴 인용 줄 뒤 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > - 가' + NL + '>' + NL + '>' + '\t' + '> -' + NL + '>      > [참고' + NL + '>   > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // approx 로 이은 줄의 항목 표지가 문단을 끊지 못하면(`2.`) 항목을 열지 않는다 — 그 줄은 앞 문단의 글일 수 있다. 확실한 항목으로
+    // 기억하던 동안 다음 `3.` 줄을 새 항목으로 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어
+    // 22차 MAJOR-3, main 은 잡는다)
+    id: '146l239 항목 속 인용에 이은 2. 줄 뒤 3. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > 가' + NL + '>   > 2. [참고' + NL + '>   > 3. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 기억에 표지 자리가 다른 줄을 approx 로 이은 뒤의 `2.` 줄은 그 항목 밖 문단의 이음일 수 있다 — 항목 기억이라 끊던 동안
+    // 그 끊긴 링크를 놓쳤다 (22차 MAJOR-3 의 변형, GitHub 은 항목 밖 새 인용의 한 링크다. main 은 잡는다).
+    id: '146l239b 항목 기억에 표지 자리가 다른 줄을 이은 뒤 2. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > 가' + NL + '>    > > 1. 나' + NL + '> > > [참고' + NL + '> > > 2. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l239 를 바깥 목록 안 갈래(`- > - > 가`)에 둔 꼴 — 그 갈래도 항목 몸의 인용 깊이를 적는다 (22차 MAJOR-3, GitHub 은 한 링크다.
+    // main 은 잡는다).
+    id: '146l239c 바깥 목록 안 항목 속 인용에 이은 2. 줄 뒤 3. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '- > - > 가' + NL + '  >   > 2. [참고' + NL + '  >   > 3. 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 흉내 문단에 approx 로 이은 줄이 문단을 끝냈을 수 있으면(`> 2. 나` 는 새 목록일 수 있다) 씨 항목 기억을 믿지 않는다 — 씨 칸으로
+    // 그 뒤 인용 줄의 기억을 버리던 동안 다음 줄을 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어
+    // 22차 MAJOR-4, main 은 잡는다)
+    id: '146l240 씨 인용 뒤 2. 목록 줄 다음 더 깊은 인용 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> - > - 가' + NL + '> 2. 나' + NL + '>   >   > [참고' + NL + '> > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 항목 첫 줄의 인용 안 HTML 블록(`- > > <div>`)도 빈 줄까지 뒤 줄을 삼킨다 — 표지 앞 항목 표지 탓에 원 줄로 HTML 을 알아보지 못해
+    // 뒤 줄을 확실히 이어 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-5, GitHub 은 HTML 블록 안 맨 §1 이다. main 은 운다)
+    id: '146l241 항목 첫 줄 인용 안 HTML 블록 뒤 링크 꼴 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > > <div>' + NL + '  > > > [참고 §1' + NL + '  > > > 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 인용 안 목록 뒤(qList)의 확실한 문단도 들여 쓴 이음 줄이 문단을 끝냈을 수 있다 — 바깥 인용에서 잰 몸은 사이 항목이 삼키는
+    // 들여쓰기를 못 뺀다. 흉내 문단만 보던 동안 `>     > 다](plan.md)` 를 이음 글로 읽어 확실히 잇고 § 를 밝혔다 (2026-12-13 #120 Claude
+    // 리뷰어 22차 MAJOR-6, GitHub 은 항목 문단의 맨 §1 다음 새 인용이다. main 은 운다)
+    id: '146l242 인용 안 항목 뒤 빈 줄 다음 문단의 들여 쓴 인용 줄 너머 링크 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - > - > 가' + NL + '>' + NL + '>   <a> [참고 §1' + NL + '>     > 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 146l242 를 한 단 항목의 평범한 글 줄에 둔 꼴 (22차 MAJOR-6 의 변형, GitHub 은 맨 §1 이다. main 은 운다).
+    id: '146l242b 인용 안 항목 뒤 빈 줄 다음 항목 문단의 들여 쓴 인용 줄 너머 링크 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - 가' + NL + '>' + NL + '>   글 [참고 §1' + NL + '>     > 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // joinNext 로 이은 줄의 문단을 못 끊는 항목 표지는 그 줄의 인용 깊이가 이어 받을 항목 몸 속 인용 깊이와 같을 때만 글일 수 있다 —
+    // 더 깊으면 새 인용을 연 줄이라 진짜 항목이다. 깊이를 보지 않던 시안은 `>   > > -` 의 빈 항목을 잊고 그 안 인용 줄을 확실한 새
+    // 문단으로 열어 뒤 줄을 확실히 잇고 § 를 밝혔다 (2026-12-13 #120 23차 첫 시안의 배터리 orc33 · orc39 · orc40, GitHub 은 맨 §1 이다.
+    // main 은 운다)
+    id: '146l243 항목 글 뒤 새 인용 속 빈 항목 안 인용 너머 링크 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - x' + NL + '>   > > -' + NL + '>   > >   > [참고 §1' + NL + '>   > > > 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 146l243 을 글 있는 `2.` 항목에 둔 꼴 (23차 첫 시안의 형제 격자, GitHub 은 맨 §1 이다. main 은 운다).
+    id: '146l243b 항목 글 뒤 새 인용 속 2. 항목 안 인용 너머 링크 글의 맨 § 를 본다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - x' + NL + '>   > > 2. 나' + NL + '>   > >    > [참고 §1' + NL + '>   > > > 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // approx 줄을 건너는 코드 스팬은 링크를 삼키지 않는다 — 흉내로 이은 줄들이 GitHub 에서는 다른 블록이면 그 백틱은 짝을 이루지 않는다.
+    // 스팬을 통째로 건너뛰고 안쪽만 걷던 동안 스팬 안의 `[참고` 와 스팬 밖의 `](nope.md)` 가 어느 걸음에서도 맺히지 않아 그 끊긴 링크를
+    // 놓쳤다 (2026-12-13 #120 22차 격자 g3 를 23차 첫 시안으로 잰 결과, GitHub 은 펜스 뒤 새 인용의 한 링크다. main 은 잡는다)
+    id: '146l244 흉내로 이은 펜스 꼴 줄 사이 코드 스팬 꼴에 걸친 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '1. > 1. 가' + NL + '   >     > ' + F3 + NL + '   > >   [참고' + NL + '   >      > > ' + F3 + NL + '   >      > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 146l244 를 씨 인용 뒤에 둔 꼴 (22차 격자 g3, GitHub 은 한 링크다. main 은 잡는다).
+    id: '146l244b 씨 인용 뒤 흉내로 이은 펜스 꼴 줄 사이 코드 스팬 꼴에 걸친 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '>  - > - 가' + NL + '>       ' + F3 + NL + '> > [참고' + NL + '>      > ' + F3 + NL + '>      > > 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 깊이를 모르는 기억(deep)이면 같은 깊이의 항목 줄도 문단을 끊지 못하면 이음일 수 있다 — 문단이 그 기억보다 깊을 수 있다. 끊던
+    // 동안 씨 항목 기억 뒤 `>   > 2. 속` 을 새 항목으로 끊어 GitHub 이 한 문단으로 그리는 끊긴 링크를 놓쳤다 (22차 격자 g3, a97bcb3 도
+    // 놓친다. main 은 잡는다).
+    id: '146l245 깊이를 모르는 씨 항목 기억 뒤 2. 이음 줄로 맺은 끊긴 링크를 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '1. > - > 1. 가' + NL + '   >   >' + NL + '   >' + '\t' + '  >나' + NL + '   > [참고' + NL + '   >   > 2. 속' + NL + '   > 다](nope.md) 를 본다.' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
