@@ -8224,8 +8224,9 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[가 [^nx] 다](plan.md) §1 과 [^fx][나](plan.md) §2 를 본다.' + NL + NL + '[^fx]: 설명이다.' + NL),
   },
   {
-    // 안쪽 링크 대상의 NBSP — GitHub 은 링크로 그려 바깥 `[` 가 죽는다. JS `\s` 로 보던 동안 안쪽을 링크로 치지 않았다 (main 부터)
-    id: '147zzh 대상에 NBSP 가 든 안쪽 링크도 바깥을 죽인다',
+    // 안쪽 링크 대상의 NBSP — GitHub 은 링크로 그려 바깥 `[` 가 죽는다. 걸음은 JS `\s` 로 보아 링크로 치지 않지만(main 과 같은 구조)
+    // 그 바깥을 § 에 쓰지 않는다. 바깥 링크로 § 를 밝히던 동안 초록이었다 (main 부터)
+    id: '147zzh 대상에 NBSP 가 든 안쪽 링크를 품은 바깥으로 § 를 밝히지 않는다',
     expect: 'fail',
     mentions: ['무엇의 절인지 밝히지 않은 §1'],
     mutate: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
@@ -8306,6 +8307,15 @@ const CASES = [
     expect: 'fail',
     mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', 'docs/spec.md : 끊긴 링크 -> nope.md'],
     mutate: append('docs/spec.md', NL + '[가 ![나](https://e.com/a [y [b](https://e.com/c) z](plan.md) §1 을 본다.' + NL + NL + '![A [가](https://e.com/a [y [b](https://e.com/c) z](plan.md) §2 를 본다.' + NL + NL + '![A [가 [나]() 다](mailto:x[y) [b](https://e.com/c) z](plan.md) §3 을 본다.' + NL + NL + '1. > 1. 가' + NL + '   >     > ```' + NL + '   > >   [a](https://e.com/x y [b](nope.md) z) 를 본다.' + NL + '   >      > > ```' + NL + '   >      > 다 를 본다.' + NL),
+  },
+  {
+    // 링크 글 안의 § 는 가장 안쪽 링크로만 밝힌다 — 공백 든 안쪽 링크의 sure 를 낮추자 검사 24 가 바깥 plan.md 링크로 넘어가 § 를
+    // 밝혔다. GitHub 에서는 `</a>`·HTML 주석·속성 때문에 바깥이 링크가 아니라 맨 § 다 (2026-12-14 #122 7차 리뷰 — 6차 고침이 낳았다.
+    // main 은 안쪽 링크의 바깥 문서로 운다)
+    id: '147zzs 확실하지 않은 안쪽 링크의 § 를 바깥 링크로 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3'],
+    mutate: append('docs/spec.md', NL + '[가 </a> [바 §1 사](https://e.com x) 다](plan.md) 를 본다.' + NL + NL + '글 <!-- [ -->가 [바 §2 사](https://e.com x) 다](plan.md) 를 본다.' + NL + NL + '글 <span title="[">가</span> [바 §3 사](https://e.com x) 다](plan.md) 를 본다.' + NL),
   },
   {
     // 이름 안 `\` 뒤 U+2028 — 정의 머리도 `\` 뒤의 어느 글자든 받는다
@@ -8797,6 +8807,12 @@ const META = [
     id: 'M72 각주 이름을 통째로 맞추지 않으면 꺾쇠 든 이름 뒤 맨 § 가 통과한다',
     disable: (s) => s.replace(' || notes.has(refKey(x.slice(1)))', ''),
     inject: append('docs/spec.md', NL + '[가 [^a<b] 다](plan.md) §1 을 본다.' + NL + NL + '[^a<b]: 설명이다.' + NL),
+  },
+  {
+    // 확실하지 않은 안쪽 링크에서 바깥 링크로 넘어가면 그 바깥으로 § 를 밝힌다 (147zzs)
+    id: 'M73 안쪽 링크가 확실하지 않을 때 바깥으로 넘어가면 맨 § 가 통과한다',
+    disable: (s) => s.replace('const inLinkText = innermost && innermost.sure ? innermost : null', 'const inLinkText = idx.links.reduce((w, l) => (l.sure && l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)'),
+    inject: append('docs/spec.md', NL + '[가 </a> [바 §1 사](https://e.com x) 다](plan.md) 를 본다.' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

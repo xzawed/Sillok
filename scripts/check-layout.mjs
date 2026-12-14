@@ -1781,8 +1781,9 @@ function linkIndex(text) {
         // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
         // 걸음의 구조(어느 `[` 와 `]` 가 맺히고, 무엇을 죽이고 건너뛰는가)는 main 과 같다. GitHub 이 다르게 읽을 수 있는 꼴은 구조를
-        // 바꾸지 않고 `sure` 만 낮춘다 — 낮추기만 하면 맺히는 링크가 main 과 같아 놓침이 늘 수 없고, `§` 쪽은 경보만 는다. 구조를 고치던
-        // 동안 고칠 때마다 다음 리뷰가 그 고침의 회귀를 찾았다 (2026-12-14 #122 4·5·6차 리뷰 — 3·4·5차 고침이 낳았다)
+        // 바꾸지 않고 `sure` 만 낮춘다 — 낮추기만 하면 맺히는 링크가 main 과 같아 놓침이 늘 수 없고, 검사 24 가 sure 거짓인 안쪽 링크에서
+        // 바깥으로 넘어가지 않으므로 `§` 쪽은 경보만 는다. 구조를 고치던 동안 고칠 때마다 다음 리뷰가 그 고침의 회귀를 찾았다
+        // (2026-12-14 #122 4·5·6차 리뷰 — 3·4·5차 고침이 낳았다)
         if (!m || LINK_DEST.lastIndex > end) {
           // 빈 대상 `]()` 는 GitHub 에서 링크(href="")일 수 있다(HTML 속성·주석·자동 링크 안이면 글자다) — 품은 링크를 `§` 에 쓰지
           // 않는다. LINK_DEST 가 받지 않아 바깥 링크로 맨 § 를 밝혔다 (4차 리뷰 — main 부터). 빈 대상 이미지는 바깥을 끝내지 않는다
@@ -3238,7 +3239,11 @@ for (const p of md) {
       const rest = line.slice(at + mark.length)
       // 링크 글 안의 § 는 그 링크(가장 안쪽)의 대상에서 찾는다 — 대괄호가 든 링크 글도(146m)
       // 흉내로 이은 줄(approx)을 건너는 링크로는 밝히지 않는다 — 맨 § 로 운다(main 과 같다, scanBlocks 의 approx)
-      const inLinkText = idx.links.reduce((w, l) => (l.sure && l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)
+      // 가장 안쪽 링크가 확실하지 않으면(sure 거짓) 바깥 링크로 넘어가지 않고 맨 § 로 운다 — 넘어가던 동안 안쪽 링크의 sure 를 낮추자
+      // `[가 </a> [바 §7 사](https://e.com x) 다](plan.md)` 의 § 를 바깥 plan.md 로 밝혀 초록이었다 (2026-12-14 #122 7차 리뷰 — main 은
+      // 안쪽 링크의 바깥 문서로 운다). 이렇게 하면 밝히는 § 는 main 이 같은 링크로 밝히던 것을 넘지 않는다
+      const innermost = idx.links.reduce((w, l) => (l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)
+      const inLinkText = innermost && innermost.sure ? innermost : null
       const num = /^(D?)(\d+)/.exec(rest)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
