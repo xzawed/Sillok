@@ -1647,8 +1647,9 @@ const LINK_DEST = /\]\(([^)]+)\)/y
 // 떼므로 여기 오는 `[^…]:` 는 각주 이름이 아닌 것(`[^ x]:`·`[^]:`)이다. `\` 뒤의 어느 글자도, 줄 구분 글자 U+2028·U+2029(`.` 가
 // 넘지 못한다)도 받는다 — `(?!\^)` 와 `.` 를 쓰던 동안 그런 정의를 놓쳤다 (2026-12-14 #122 1차 리뷰)
 const DEF_HEAD = /^[ \t]*\[((?:[^[\]\\]|\\[^])+)\]:[ \t]*([^]*)$/
-// 각주 머리 — 정의 줄을 모을 때는 들여쓰기를 가리지 않는다(코드 줄은 이미 빠졌다). FOOTNOTE_HEAD 처럼 0–3칸만 받던 동안 목록 안
-// 4칸·`>` 뒤 탭의 각주 머리를 떼지 못해 그 몸을 대상으로 보거나(헛경보) 이름에 `[` 가 든 머리 뒤의 정의를 놓쳤다 (2026-12-14 #122 2차 리뷰)
+// 각주 머리 — 정의 줄을 모을 때는 들여쓰기를 가리지 않는다. FOOTNOTE_HEAD 처럼 0–3칸만 받던 동안 목록 안 4칸·`>` 뒤 탭의 각주
+// 머리를 떼지 못해 그 몸을 대상으로 보거나(헛경보) 이름에 `[` 가 든 머리 뒤의 정의를 놓쳤다 (2026-12-14 #122 2차 리뷰). 다만 들여 쓴
+// 머리는 문단의 이음 줄일 수 있다 — 아래 정의 모으기
 const FOOTNOTE_LEAD = new RegExp(`^[ \\t]*${FOOTNOTE_NAME}[ \\t]*`)
 // 여러 줄 이름의 끝 줄(`x]: 대상`) — 줄에 `[` 없이 `]:` 가 온다. `\[`·`\]` 는 글자라 넘는다
 const DEF_TAIL = /^(?:[^[\]\\]|\\[^])*\]:/
@@ -1674,25 +1675,40 @@ function linkIndex(text) {
   const bad = []
   const defLine = []
   const defZone = []
-  raw.forEach((l, i) => {
-    if (blocks.literal[i]) return
-    let body = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
-    for (let f; (f = FOOTNOTE_LEAD.exec(body)); ) body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')
+  const notes = new Set()
+  const readDef = (body, i) => {
     const m = DEF_HEAD.exec(body)
     if (m) {
       defLine[i] = true
       labels.add(refKey(m[1]))
       const rest = m[2]
       const close = rest.indexOf('>')
-      if (!rest.trim()) bad.push(i)
+      if (!rest.trim()) { if (bad.at(-1) !== i) bad.push(i) }
       else defs.push(rest[0] === '<' && close > 0 ? rest.slice(1, close) : rest.split(/[ \t]/)[0])
-    } else if (DEF_TAIL.test(body)) bad.push(i)
+    } else if (DEF_TAIL.test(body) && bad.at(-1) !== i) bad.push(i)
+  }
+  raw.forEach((l, i) => {
+    if (blocks.literal[i]) return
+    const whole = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+    let body = whole
+    for (let f; (f = FOOTNOTE_LEAD.exec(body)); ) {
+      notes.add(refKey(/\[(\^[^\]]*)\]:/.exec(f[0])[1]))
+      body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')
+    }
+    readDef(body, i)
+    // 앞 줄이 비지 않은 자리의 들여 쓴 각주 머리는 문단의 이음 줄일 수 있다 — 그러면 GitHub 은 각주를 열지 않고, 정의로 시작한
+    // 문단이면 `[^x]: 대상` 이 이름 `^x` 의 정의다. 떼지 않은 줄도 읽어 둘 다 모은다(틀려도 헛경보 쪽). 떼기만 하던 동안
+    // `[r0]: plan.md` / `    [^x]: nope.md` 를 놓쳤다 (2026-12-14 #122 3차 리뷰 — efe439a 가 낳았다. 79cef92 는 잡는다)
+    if (body !== whole && i > 0 && !isBlank(raw[i - 1]) && /^[ \t]/.test(whole)) readDef(whole, i)
   })
   // [a, b] 의 인라인 링크가 GitHub 에서 참조식 링크에 밀려 글자일 수 있는가 — 글 안의 `[이름]`, 또는 여는 `[` 바로 앞이 `]` 일 때
   // 이 링크의 글과 앞 대괄호의 글이 정의된 이름과 맞으면 그렇다. 정의가 없으면 안쪽 대괄호는 글자라 바깥이 링크다(147s)
   const refLike = (a, b) => {
-    if (!labels.size) return false
+    if (!labels.size && !notes.size) return false
     const names = [...text.slice(a + 1, b).matchAll(REF_LABEL)].map((m) => m[1])
+    // 정의된 각주를 가리키는 `[^이름]` 을 글에 품으면 GitHub 은 링크를 그 앞에서 닫고 뒤를 글자로 남긴다 — 링크 바로 뒤가 아니게 된
+    // § 가 맨 § 다. 참조 정의만 보던 동안 놓쳤다 (2026-12-14 #122 3차 리뷰 — main 부터). 앞 대괄호의 각주는 링크를 끊지 않는다
+    if (notes.size && names.some((x) => notes.has(refKey(x)))) return true
     if (text[a - 1] === ']') {
       names.push(text.slice(a + 1, b))
       const prev = PREV_LABEL.exec(text.slice(Math.max(0, a - 1001), a))
@@ -1762,7 +1778,9 @@ function linkIndex(text) {
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
         // 앞뒤 공백(`)` 앞 줄바꿈 하나도)은 GitHub 에서도 링크다 — 그래서 다듬은 대상으로 본다 (146t6 이 지킨다. 146t4 는
         // main 과 갈리는 자리의 증인이다 — 다듬지 않아도 링크로 기록돼 § 는 그 대상에서 찾는다)
-        if (/\s/.test(m[1].trim())) continue
+        // 공백은 ASCII 공백만 본다 — NBSP 가 든 대상도 GitHub 에서 링크라 바깥 `[` 를 죽인다. JS `\s` 로 보던 동안 그런 안쪽 링크를
+        // 링크로 치지 않아 바깥 링크로 맨 § 를 밝혔다 (2026-12-14 #122 3차 리뷰 — main 부터)
+        if (/[\t\n\v\f\r ]/.test(m[1].replace(/^[\t\n\v\f\r ]+|(?<![\t\n\v\f\r ])[\t\n\v\f\r ]+$/g, ''))) continue
         if (!o.image) for (const e of stack) if (!e.image) e.alive = false
         i = LINK_DEST.lastIndex - 1
       }
@@ -1813,7 +1831,8 @@ for (const p of md) {
   for (const dest of [...linkTargets(s), ...defs]) {
     // 앞뒤의 ASCII 공백만 다듬는다 — GitHub 은 NBSP·U+2028 같은 글자를 대상에 넣는다(href 의 %C2%A0). JS trim 으로 지우던 동안
     // `[가](plan.md<NBSP>)` 와 그런 정의를 있는 파일로 보고 놓쳤다 (2026-12-14 #122 2차 리뷰 — main 부터)
-    let t = dest.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
+    // 끝 공백은 공백 아닌 글자 바로 뒤에서만 맞춘다 — 공백 덩이의 자리마다 끝까지 읽어 이차 시간이 들었다 (3차 리뷰 NIT)
+    let t = dest.replace(/^[ \t\r\n]+|(?<![ \t\r\n])[ \t\r\n]+$/g, '')
     if (/^(https?:|mailto:|#)/.test(t)) continue
     t = t.split('#')[0]
     if (!t) continue
