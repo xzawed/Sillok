@@ -281,9 +281,12 @@ const HTML_BLOCK = [
   [new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TAGS})(?:[ \\t\\v\\f\\r>]|/>|$)`, 'i'), null],
 ]
 // 태그 안 공백은 스페이스 · 탭 · `\v` · `\f` · 줄바꿈뿐이다 — NBSP 는 글자다. 위 1 · 6 꼴과 7 꼴이 `\s` 로 보던 동안 `<div NBSP>` 를
-// 블록 머리로 보아 앞 문단을 끊어 끊긴 링크를 놓쳤다 (2026-12-14 #120 Claude 리뷰어 31차 부류 탐색 MAJOR-4, 146l279–146l279f)
+// 블록 머리로 보아 앞 문단을 끊어 끊긴 링크를 놓쳤다 (2026-12-14 #120 Claude 리뷰어 31차 부류 탐색 MAJOR-4, 146l279–146l279f).
+// 태그 뒤 줄 끝은 스페이스 · 탭 · `\f` 만 받는다(`\v` · NBSP 가 들면 문단 — GitHub 렌더). `\f` 를 받지 않던 동안 `<a>\f` 를 문단으로 보아
+// 뒤 `[참고 §1` · `다](plan.md)` 를 확실히 이어 GitHub 이 블록 날글로 그리는 § 를 밝혔다 (2026-12-14 #120 Claude 리뷰어 32차 회귀 리뷰
+// 발견 1, 146l281–146l281d. 2829086 부터 밝히고 main 은 운다)
 const HTML_TYPE7 =
-  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t\v\f\r]+[A-Za-z_:][\w.:-]*(?:[ \t\v\f\r]*=[ \t\v\f\r]*(?:[^ \t\v\f\r\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\v\f\r]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\v\f\r]*>)[ \t]*$/
+  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t\v\f\r]+[A-Za-z_:][\w.:-]*(?:[ \t\v\f\r]*=[ \t\v\f\r]*(?:[^ \t\v\f\r\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\v\f\r]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\v\f\r]*>)[ \t\f]*$/
 const ATX_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/
 const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
 // 링크 참조 정의 한 줄(`[a]: /u`, 제목 선택). 각주 정의(`[^1]:`)는 컨테이너라 아니다. 이것만으로 된 문단은 문단이 아니다 —
@@ -448,11 +451,14 @@ const plainItem = (l) => {
   return colsOf(l.slice(mk), mk) < 5 && startsParagraph(body) && !fenceStep(null, body).mark && !htmlStart(body, false)
 }
 // 인용 안 항목 줄의 몸이 그 줄에서 끝나지 않는 HTML 블록을 여는가 — 그 블록은 항목 몸 칸 이상의 줄을 빈 줄까지 날글로 삼킨다
-// (아래 scanBlocks 의 qHtml). 표지 하나만 뗀다 — 겹친 항목 · 각주 몸의 블록은 인용 몸 네 칸 이상이라 그 줄은 이미 흉내 문단으로
-// 연다(인용 안 목록 뒤 qList 의 네 칸 갈래). 더 떼던 시안의 조각은 돌연변이 시험에 걸리지 않았다 (2026-12-14 #120 31차 고침)
+// (아래 scanBlocks 의 qHtml). 항목 표지 하나만 뗀다 — 겹친 항목 · 각주 몸의 블록은 인용 몸 네 칸 이상이라 그 줄은 이미 흉내 문단으로
+// 연다(인용 안 목록 뒤 qList 의 네 칸 갈래). 더 떼던 시안의 조각은 돌연변이 시험에 걸리지 않았다 (2026-12-14 #120 31차 고침).
+// 몸이 인용이면 그 표지들도 뗀다 — 블록은 그 인용 안에 열리고 뒤 줄(`>   >`)도 항목 몸 칸 이상이다. 떼지 않던 동안 `> - > <textarea>`
+// 뒤 `>   >` · `>   > [참고 §1` 을 확실한 문단으로 이어 GitHub 이 블록 날글로 그리는 § 를 밝혔다 (2026-12-14 #120 Claude 리뷰어 32차
+// 부류 탐색 MAJOR-2, 146l283–146l283c. f86c8af 부터 밝히고 main 은 운다)
 // 돌려주는 값은 그 블록(끝 표시 end 를 든다)이거나 null 이다
 const itemHtml = (l) => {
-  const b = l.replace(/^[ \t]+/, '').replace(LIST_ITEM, '').replace(/^[ \t]+/, '')
+  const b = l.replace(/^[ \t]+/, '').replace(LIST_ITEM, '').replace(/^[ \t]+/, '').replace(/^(?: {0,3}>[ \t]?)+/, '')
   const h = htmlStart(b, false)
   return h && !h.end?.test(b) ? h : null
 }
@@ -495,10 +501,11 @@ const looseBody = (l) => {
     x = x.slice(1)
   }
 }
+// 돌려주는 값은 그 블록(끝 표시 end 를 든다)이거나 null 이다 — 아래 scanBlocks 의 runs 가 끝 표시를 본다
 const opensHtml = (l, loose = false) => {
   const x = loose ? looseBody(l) : quoteBody(l)
   const h = htmlStart(x, false)
-  return !!h && !h.end?.test(x)
+  return h && !h.end?.test(x) ? h : null
 }
 // 줄 머리의 인용 표지들(s 는 `>` 로 시작, col 은 그 `>` 의 칸) — 표지 뒤 한 칸은 표지 몫이고, 다음 `>` 가 그 뒤 세 칸 들여쓰기
 // 안이면 그것도 표지다. 칸으로 센다(탭은 다음 4 의 배수 칸까지). 글자로 세던 동안 `> > ⇥> 글` 의 `⇥>`(둘째 표지 뒤 공백·탭이
@@ -934,9 +941,11 @@ function scanBlocks(lines, start = 0) {
       // opensHtml 은 그 HTML 을 보지 못한다 — 그 줄의 몸(rest)으로 보고, 깊이는 줄 머리 컨테이너 표지의 `>` 수로 센다(뒤 줄은 항목
       // 들여쓰기 뒤 같은 수의 표지로 온다). 원 줄만 보던 동안 뒤 줄을 확실히 이어 HTML 블록 안 링크 꼴 글의 § 를 밝혔다
       // (2026-12-13 #120 Claude 리뷰어 22차 MAJOR-5, 146l241. main 은 운다)
+      // 다섯째 값은 그 블록의 끝 표시다 — 아래 runs (146l282)
       const ho = htmlStart(rest, false)
-      if (opensHtml(lines[i])) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
-      else if (ho && !ho.end?.test(rest)) runs.push([i + 1, 0, true, (CONTAINER_MARKS.exec(raw)[0].match(/>/g) ?? []).length])
+      const ob = opensHtml(lines[i])
+      if (ob) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth, ob.end])
+      else if (ho && !ho.end?.test(rest)) runs.push([i + 1, 0, true, (CONTAINER_MARKS.exec(raw)[0].match(/>/g) ?? []).length, ho.end])
     }
     // 바로 앞 줄까지 이어 온 항목 기억의 깊이인 인용 빈 줄은 그 항목 안 문단·몸을 모르는 글(146l203)·HTML 블록(6·7 꼴, 146l202)을
     // 끝내고 항목은 둔다 — 펜스(146l201)·끝 표시가 있는 HTML 블록(146l209)은 빈 줄을 넘어 이어진다. 더 깊은 빈 줄은 항목을 닫는다
@@ -1573,20 +1582,28 @@ function scanBlocks(lines, start = 0) {
   // 자기가 연 펜스 안으로 아는 줄(ghostFenced)은 뺀다 — 그 펜스를 닫는 줄에서 시작하던 시안은 그 뒤 항목 안 문단의 링크를 approx 로
   // 보아 § 를 울었다 (146l49 · 146l126)
   for (let i = 0; i < n; i++) if (!fence[i] && !html[i] && !literal[i] && !ghostFenced[i] && fenceStep(null, looseBody(lines[i])).mark) runs.push([i + 1, 0, true, quoteSplit(lines[i]).depth])
-  for (const [from, own, open, depth] of runs) {
+  // 끝 표시가 있는 블록(1–5 꼴, 다섯째 값)은 같은 깊이 빈 줄을 넘어 끝 표시까지 이어진다 — 그 블록이면 끝 표시를 본 뒤의 같은 깊이 빈
+  // 줄이나 더 얕은 빈 줄(블록을 연 인용이 닫힌다)에서 멈춘다. 꼴을 가리지 않고 같은 깊이 빈 줄에서 멈추던 동안 `> > <textarea>` · `> >`
+  // 뒤 `> > [참고 §1` 을 확실한 문단으로 이어 GitHub 이 블록 날글로 그리는 § 를 밝혔다 (2026-12-14 #120 Claude 리뷰어 32차 부류 탐색
+  // MAJOR-1, 146l282–146l282e. f86c8af 부터 밝히고 main 은 운다). 끝 표시 전의 빈 줄에서 멈추지 않는 것은 그 줄이 블록이 아니라
+  // 문단이었어도 경보 쪽이다. 다섯째 값은 흉내 인용의 HTML 갈래만 넘긴다 — 게으른 자리 HTML 줄과 runs 가 이은 줄이 연 블록에 넘기던
+  // 시안은 돌연변이 시험 · 격자에서 판정을 바꾸지 않거나 헛경보만 더했다 (2026-12-14 #120 32차 고침)
+  for (const [from, own, open, depth, end0] of runs) {
     // 앞 runs 가 이미 이은 줄에서 시작하면 그 문단에 잇는다 — 새 번호로 덮으면 흉내 표 뒤 링크가 그 줄에서 갈렸다 (146l143).
     // 번호가 0 이면 앞 줄의 문단이다 — 앞 runs 가 그 줄을 새로 이었을 수 있어 지금 읽는다
     const id = tail[from] ? paraId[from] : own || paraId[from - 1]
     let toBlank = open   // 빈 줄에서만 멈춘다 — HTML 블록(6·7 꼴)이 열렸을 수 있다
     let hd = depth   // 그 HTML 줄의 인용 깊이 — 그보다 깊은 표지만 있는 줄(`> >`)은 블록 안 글이지 빈 줄이 아니다
+    let end = end0   // 아직 보지 못한 끝 표시 — 위
     for (let j = from; j < n; j++) {
       const l = lines[j].replace(/\r$/, '')
       // 표지만 있는 줄에서 멈추던 동안 `> <a>` 뒤 `> >` 너머를 확실한 문단으로 열었다 (2026-12-12 #120 Claude 10차 리뷰 MAJOR-2, 146l180).
       // 몸이 빈 줄만 빈 줄이다 — `>     >` 의 둘째 `>` 는 네 칸 들여 쓴 글이라 표지만 있어 보여도 글이다 (Claude 11차 리뷰 MAJOR-3, 146l193)
       const qs = quoteSplit(l)
-      if (/^[ \t>]*$/.test(l) && (!toBlank || qs.depth <= hd && isBlank(qs.body)) || !toBlank && j > from && runEnds(l)) break
+      if (/^[ \t>]*$/.test(l) && (!toBlank || (end ? qs.depth < hd : qs.depth <= hd) && isBlank(qs.body)) || !toBlank && j > from && runEnds(l)) break
       paraId[j] = id
       approx[j] = tail[j] = true
+      if (end?.test(l)) end = null
       // 이은 줄이 HTML 블록을 열었을 수 있으면 그 뒤도 빈 줄까지 잇는다 — 흉내 표 뒤 `<a>`(표의 행이거나 블록), 인용 안 목록 뒤 HTML
       if (opensHtml(l)) {
         // 이미 열린 블록 안의 더 깊은 HTML 줄은 블록 안 글이다 — 그 깊이로 올리던 동안 뒤 `> >` 에서 멈췄다 (Claude 11차 리뷰 MAJOR-3, 146l194)

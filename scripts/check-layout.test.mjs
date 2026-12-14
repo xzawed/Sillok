@@ -7741,6 +7741,92 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> - <div>' + NL + '>   # h' + NL + '>   \u00a0' + NL + '>   [참고 §1' + NL + '> 다](plan.md)' + NL),
   },
   {
+    // 7 꼴 태그 뒤 줄 끝의 `\f` 는 블록을 연다 — GitHub 은 뒤 두 줄을 블록 날글로 그려 맨 §1 이다. 끝을 스페이스 · 탭만 받던 동안
+    // 문단으로 보아 링크로 이어 § 를 밝혔다 (32차 회귀 리뷰 발견 1. 2829086 부터 밝히고 main 은 운다)
+    id: '146l281 7 꼴 태그 뒤 줄 끝의 \f 는 HTML 블록을 연다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '<a>\f' + NL + '[참고 §1' + NL + '다](plan.md)' + NL + '</a>' + NL),
+  },
+  {
+    // 146l281 의 닫는 태그 꼴
+    id: '146l281b 닫는 태그 뒤 \f 도 HTML 블록을 연다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '</a>\f' + NL + '[참고 §1' + NL + '다](plan.md)' + NL),
+  },
+  {
+    // 146l281 의 인용 안 항목 꼴 — 탭 뒤 `\f`
+    id: '146l281c 인용 안 항목의 태그 뒤 탭과 \f 도 HTML 블록을 연다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - <a>\t\f' + NL + '>   [참고 §1' + NL + '>   다](plan.md)' + NL + '>   </a>' + NL),
+  },
+  {
+    // 146l281 의 대조 — 태그 뒤 `\v` 는 블록을 열지 않아 GitHub 은 문단 안 링크로 그린다(§ 가 링크 글 안)
+    id: '146l281d 태그 뒤 \v 는 HTML 블록을 열지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<a>\v' + NL + '[참고 §1' + NL + '다](plan.md)' + NL + '</a>' + NL),
+  },
+  {
+    // 두 겹 인용 안의 1–5 꼴 블록도 같은 깊이 빈 인용 줄 `> >` 을 넘어 끝 표시까지 이어진다 — GitHub 은 뒤 두 줄을 블록 날글로
+    // 그려 맨 §1 이다. 흉내 이음(runs)이 같은 깊이 빈 줄에서 멈추던 동안 확실한 문단으로 이어 § 를 밝혔다 (32차 부류 탐색 MAJOR-1.
+    // f86c8af 부터 밝히고 main 은 운다)
+    id: '146l282 두 겹 인용 안의 textarea 블록은 빈 인용 줄을 넘어 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > <textarea>' + NL + '> >' + NL + '> > [참고 §1' + NL + '> > 다](plan.md)' + NL + '> > </textarea>' + NL),
+  },
+  {
+    // 146l282 의 항목 안 두 겹 인용 꼴
+    id: '146l282b 항목 안 두 겹 인용의 script 블록도 빈 인용 줄을 넘어 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > > <script>' + NL + '  > >' + NL + '  > > [참고 §1' + NL + '  > > 다](plan.md)' + NL + '  > > </script>' + NL),
+  },
+  {
+    // 146l282 의 대조 — 더 얕은 빈 줄 `>` 은 안쪽 인용을 닫아 블록도 끝난다. GitHub 은 뒤를 새 인용 문단의 링크로 그린다
+    id: '146l282c 더 얕은 빈 인용 줄은 두 겹 인용의 textarea 블록을 닫는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > <textarea>' + NL + '>' + NL + '> > [참고 §1' + NL + '> > 다](plan.md)' + NL),
+  },
+  {
+    // 146l282 의 대조 — 끝 표시를 본 뒤의 같은 깊이 빈 줄은 블록 밖이라 뒤는 새 문단의 링크다
+    id: '146l282d 끝 표시 뒤의 빈 인용 줄 다음은 새 문단이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > <textarea>x' + NL + '> > </textarea>' + NL + '> >' + NL + '> > [참고 §1' + NL + '> > 다](plan.md)' + NL),
+  },
+  {
+    // 146l282 의 문단 뒤 꼴 — 1 꼴은 문단을 끊고 블록을 연다
+    id: '146l282e 두 겹 인용 문단 뒤의 style 블록도 빈 인용 줄을 넘어 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > 가' + NL + '> > <style>' + NL + '> >' + NL + '> > [참고 §1' + NL + '> > 다](plan.md)' + NL + '> > </style>' + NL),
+  },
+  {
+    // 인용 안 항목의 몸이 인용이고 그 인용이 1–5 꼴 블록을 열면 블록은 그 인용 안에서 빈 줄을 넘어 이어진다 — GitHub 은 맨 §1 이다.
+    // 항목 표지만 떼어 몸의 인용 표지 뒤 HTML 을 못 보던 동안 확실한 문단으로 이어 § 를 밝혔다 (32차 부류 탐색 MAJOR-2. f86c8af 부터
+    // 밝히고 main 은 운다)
+    id: '146l283 인용 안 항목 몸 인용의 textarea 블록은 빈 인용 줄을 넘어 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - > <textarea>' + NL + '>   >' + NL + '>   > [참고 §1' + NL + '>   > 다](plan.md)' + NL + '>   > </textarea>' + NL),
+  },
+  {
+    // 146l283 의 번호 항목 꼴
+    id: '146l283b 인용 안 번호 항목 몸 인용의 style 블록도 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> 1. > <style>' + NL + '>    >' + NL + '>    > [참고 §1' + NL + '>    > 다](plan.md)' + NL + '>    > </style>' + NL),
+  },
+  {
+    // 146l283 의 항목 안 인용 속 항목 꼴(인용 첫 줄 갈래)
+    id: '146l283c 항목 안 인용 속 항목 몸 인용의 textarea 블록도 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > - > <textarea>' + NL + '  >   >' + NL + '  >   > [참고 §1' + NL + '  >   > 다](plan.md)' + NL + '  >   > </textarea>' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
