@@ -8263,7 +8263,7 @@ const CASES = [
   {
     // 안쪽 대상의 `\v` 와 빈 대상 `()` 도 GitHub 에서 링크라 바깥 `[` 가 죽는다 (2026-12-14 #122 4차 리뷰 — main 부터). 공백이 든
     // 대상은 링크가 아니라 그 글 안의 § 는 맨 § 다(§3 — 그 링크를 § 에 쓰면 바깥 문서의 절로 운다. 메시지로 가려낸다)
-    id: '147zzm 대상에 수직 탭이 들거나 빈 안쪽 링크도 바깥을 죽인다',
+    id: '147zzm 대상에 수직 탭이 들거나 빈 안쪽 링크를 품은 바깥으로 § 를 밝히지 않는다',
     expect: 'fail',
     mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3'],
     mutate: append('docs/spec.md', NL + '[가 [나](https://e.com/a\u000bb) 다](plan.md) §1 과 [다 [라]() 마](plan.md) §2 를 본다.' + NL + NL + '[바 §3 사](https://e.com x) 를 본다.' + NL),
@@ -8284,8 +8284,8 @@ const CASES = [
   },
   {
     // 어림 못 하는 대상 안의 `]` 와 HTML·주석·자동 링크 안의 `]()` 가 바깥 링크를 가로채거나 죽이면 안 된다 — GitHub 에서 바깥이
-    // 링크다 (2026-12-14 #122 5차 리뷰 — 4차 고침이 낳았다. 9a88679 는 잡는다). 어림 못 하는 대상 안의 진짜 링크(nope5)는
-    // 건너뛰지 않는 걸음이 찾는다
+    // 링크다 (2026-12-14 #122 5차 리뷰 — 4차 고침이 낳았다. 9a88679 는 잡는다). 공백 든 대상 안의 진짜 링크(nope5)는 그 대상을
+    // 건너뛰지 않아 찾는다(main 과 같다)
     id: '147zzp 대상 안의 대괄호와 문맥 모를 빈 대상이 바깥 링크를 지우지 않는다',
     expect: 'fail',
     mentions: ['docs/spec.md : 끊긴 링크 -> nope.md', 'docs/spec.md : 끊긴 링크 -> nope2.md', 'docs/spec.md : 끊긴 링크 -> nope3.md', 'docs/spec.md : 끊긴 링크 -> nope4.md', 'docs/spec.md : 끊긴 링크 -> nope5.md'],
@@ -8297,6 +8297,15 @@ const CASES = [
     expect: 'fail',
     mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2'],
     mutate: append('docs/spec.md', NL + '[나](https://e.com/a(b[c)) x](plan.md) §1 을 본다.' + NL + NL + '[가 [^a<b] 다](plan.md) §2 를 본다.' + NL + NL + '[^a<b]: 설명이다.' + NL),
+  },
+  {
+    // 걸음의 구조를 main 과 다르게 고친 판(510605a)이 놓친 꼴 — 공백 든 대상을 건너뛰어 `[y` 가 스택에 오르지 않거나, `]()` 의 바깥이
+    // 살아 자기 대상을 건너뛰거나, approx 스팬 안 공백 든 대상 속 링크를 다시 걷지 않았다 (2026-12-14 #122 6차 리뷰 — 5차 고침이 낳았다.
+    // main 은 잡는다). 이제 걸음의 구조는 main 과 같고 `sure` 만 낮춘다
+    id: '147zzr 걸음의 구조를 main 과 같게 두어 그 링크와 맨 § 를 잡는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', 'docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가 ![나](https://e.com/a [y [b](https://e.com/c) z](plan.md) §1 을 본다.' + NL + NL + '![A [가](https://e.com/a [y [b](https://e.com/c) z](plan.md) §2 를 본다.' + NL + NL + '![A [가 [나]() 다](mailto:x[y) [b](https://e.com/c) z](plan.md) §3 을 본다.' + NL + NL + '1. > 1. 가' + NL + '   >     > ```' + NL + '   > >   [a](https://e.com/x y [b](nope.md) z) 를 본다.' + NL + '   >      > > ```' + NL + '   >      > 다 를 본다.' + NL),
   },
   {
     // 이름 안 `\` 뒤 U+2028 — 정의 머리도 `\` 뒤의 어느 글자든 받는다
@@ -8748,16 +8757,16 @@ const META = [
     inject: append('docs/spec.md', NL + '[가 [^fx] 다](plan.md) §1 을 본다.' + NL + NL + '[^fx]: 설명이다.' + NL),
   },
   {
-    // 안쪽 대상의 공백을 JS `\s` 로 보면 NBSP 가 든 안쪽 링크를 링크로 치지 않는다 (147zzh)
-    id: 'M66 안쪽 대상의 NBSP 를 공백으로 보면 바깥 링크로 맨 § 가 통과한다',
-    disable: (s) => s.replace('const gap = /[\\t\\n\\r ]/.test(t)', 'const gap = /\\s/.test(m[1].trim())'),
+    // 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 그 안쪽 링크를 품은 바깥 링크로 맨 § 를 밝힌다 (147zzh)
+    id: 'M66 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 바깥 링크로 맨 § 가 통과한다',
+    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m[1])', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
   },
   {
-    // 어림 못 하는 안쪽 대상을 링크로 치면 바깥을 죽여 그 끊긴 대상을 놓친다 (147zzj)
-    id: 'M67 어림 못 하는 안쪽 대상을 링크로 치면 바깥의 끊긴 대상이 통과한다',
-    disable: (s) => s.replace("const odd = /[(\\\\]/.test(t) || t[0] === '<' || (gap && /[\"']/.test(t))", 'const odd = false'),
-    inject: append('docs/spec.md', NL + '[가 [나](https://e.com/a\u00a0(b) 다](nope.md) 를 본다.' + NL),
+    // 어림 못 하는 안쪽 대상이 품은 링크를 표시하지 않으면 제목 붙은 안쪽 링크를 품은 바깥으로 맨 § 를 밝힌다 (147zzk)
+    id: 'M67 어림 못 하는 안쪽 대상이 바깥을 표시하지 않으면 맨 § 가 통과한다',
+    disable: (s) => s.replace('if (odd) for (const e of stack) e.maybe = true', ''),
+    inject: append('docs/spec.md', NL + '[가 [나](https://e.com "t") 다](plan.md) §1 을 본다.' + NL),
   },
   {
     // 어림 못 하는 안쪽을 품은 바깥을 § 에 쓰면 제목 붙은 안쪽 링크 뒤의 맨 § 가 통과한다 (147zzk)
@@ -8779,33 +8788,15 @@ const META = [
   },
   {
     // 빈 안쪽 대상을 보지 않으면 바깥 링크로 맨 § 를 밝힌다 (147zzm)
-    id: 'M71 빈 안쪽 대상을 링크로 치지 않으면 맨 § 가 통과한다',
-    disable: (s) => s.replace("if (text[i + 1] === '(' && text[i + 2] === ')' && !o.image) stack.forEach((e) => { if (!e.image) e.maybe = true })", ''),
+    id: 'M71 빈 안쪽 대상을 보지 않으면 맨 § 가 통과한다',
+    disable: (s) => s.replace("if (!m && !o.image && text[i + 1] === '(' && text[i + 2] === ')') for (const e of stack) e.maybe = true", ''),
     inject: append('docs/spec.md', NL + '[가 [나]() 다](plan.md) §1 을 본다.' + NL),
   },
   {
-    // 어림 못 하는 대상을 건너뛰지 않으면 그 안의 `]` 가 바깥 `[` 를 가로채 바깥의 끊긴 대상을 놓친다 (147zzp)
-    id: 'M72 어림 못 하는 대상을 건너뛰지 않으면 바깥의 끊긴 대상이 통과한다',
-    disable: (s) => s.replace('if (skipOdd) i = LINK_DEST.lastIndex - 1', ''),
-    inject: append('docs/spec.md', NL + '[가 ![나](https://e.com/(a]b)) 다](nope.md) 를 본다.' + NL),
-  },
-  {
-    // 문맥 모를 빈 대상에서 바깥을 죽이면 HTML 속성 안의 `]()` 가 바깥의 끊긴 대상을 지운다 (147zzp)
-    id: 'M73 빈 대상에서 바깥을 죽이면 HTML 안 빈 대상 꼴 뒤의 끊긴 대상이 통과한다',
-    disable: (s) => s.replace('stack.forEach((e) => { if (!e.image) e.maybe = true })', 'stack.forEach((e) => { if (!e.image) e.alive = false })'),
-    inject: append('docs/spec.md', NL + '[가 <span title="[나]()">y</span> 다](nope.md) 를 본다.' + NL),
-  },
-  {
     // 각주 이름을 첫 덩이로만 맞추면 `<` 가 든 이름을 놓친다 (147zzq)
-    id: 'M74 각주 이름을 통째로 맞추지 않으면 꺾쇠 든 이름 뒤 맨 § 가 통과한다',
+    id: 'M72 각주 이름을 통째로 맞추지 않으면 꺾쇠 든 이름 뒤 맨 § 가 통과한다',
     disable: (s) => s.replace(' || notes.has(refKey(x.slice(1)))', ''),
     inject: append('docs/spec.md', NL + '[가 [^a<b] 다](plan.md) §1 을 본다.' + NL + NL + '[^a<b]: 설명이다.' + NL),
-  },
-  {
-    // 어림 못 하는 대상을 건너뛴 걸음만 하면 그 안의 진짜 링크를 놓친다 (146t2 계열의 꼴)
-    id: 'M75 건너뛰지 않는 걸음을 하지 않으면 어림 못 하는 대상 안의 끊긴 링크가 통과한다',
-    disable: (s) => s.replace('if (sawOdd) walk(', 'if (false) walk('),
-    inject: append('docs/spec.md', NL + '[a](https://e.com/x y [b](nope.md) z) 를 본다.' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

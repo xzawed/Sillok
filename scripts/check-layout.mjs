@@ -1753,9 +1753,7 @@ function linkIndex(text) {
   // 안의 링크 꼴이다 — GitHub 에서는 링크가 아니니 끊긴 링크로는 보되, § 는 한 줄 안에서 맺힌 꼴로만 밝힌다(main 과 같다).
   // 여러 줄 꼴로 밝히던 동안 HTML 블록 안의 맨 § 가 초록이었다 (2026-12-12 #120 8차 격자, 146l130)
   // extra — 아래 덧붙인 걸음이다. 그 자리(closer)에 이미 맺힌 링크가 없을 때만 더하고, 확실하지 않은 링크(sure: false)로 더한다
-  // 어림 못 하는 대상(아래 odd)을 만난 걸음이 있으면 그 영역을 건너뛰지 않고 한 번 더 걷는다 — flush
-  let sawOdd = false
-  const walk = (from, to, spans, end = to, code = false, extra = null, skipOdd = true) => {
+  const walk = (from, to, spans, end = to, code = false, extra = null) => {
     const stack = []
     let h = 0
     let bang = -1
@@ -1782,40 +1780,29 @@ function linkIndex(text) {
         // 대상이 영역(문단)을 넘으면 링크가 아니다 — `)` 앞에 빈 줄이 끼면 GitHub 은 글자로 그린다. 넘던 동안 링크 글 안의 § 가
         // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
-        if (!m) {
-          // 빈 대상 `]()` 는 GitHub 에서 링크(href="")라 바깥을 끝내지만, HTML 속성·주석·자동 링크 안이면 글자다 — 걸음은 그 문맥을
-          // 모르므로 바깥을 죽이지 않고 `§` 에만 쓰지 않는다. LINK_DEST 가 받지 않아 바깥 링크로 맨 § 를 밝혔고(4차 리뷰 — main 부터),
-          // 죽이던 동안 `[가 <span title="[나]()">y</span> 다](nope.md)` 를 놓쳤다 (2026-12-14 #122 5차 리뷰 — 4차 고침이 낳았다)
-          if (text[i + 1] === '(' && text[i + 2] === ')' && !o.image) stack.forEach((e) => { if (!e.image) e.maybe = true })
+        // 걸음의 구조(어느 `[` 와 `]` 가 맺히고, 무엇을 죽이고 건너뛰는가)는 main 과 같다. GitHub 이 다르게 읽을 수 있는 꼴은 구조를
+        // 바꾸지 않고 `sure` 만 낮춘다 — 낮추기만 하면 맺히는 링크가 main 과 같아 놓침이 늘 수 없고, `§` 쪽은 경보만 는다. 구조를 고치던
+        // 동안 고칠 때마다 다음 리뷰가 그 고침의 회귀를 찾았다 (2026-12-14 #122 4·5·6차 리뷰 — 3·4·5차 고침이 낳았다)
+        if (!m || LINK_DEST.lastIndex > end) {
+          // 빈 대상 `]()` 는 GitHub 에서 링크(href="")일 수 있다(HTML 속성·주석·자동 링크 안이면 글자다) — 품은 링크를 `§` 에 쓰지
+          // 않는다. LINK_DEST 가 받지 않아 바깥 링크로 맨 § 를 밝혔다 (4차 리뷰 — main 부터). 빈 대상 이미지는 바깥을 끝내지 않는다
+          if (!m && !o.image && text[i + 1] === '(' && text[i + 2] === ')') for (const e of stack) e.maybe = true
           continue
         }
-        if (LINK_DEST.lastIndex > end) continue
-        const t = m[1].replace(/^[\t\n\v\f\r ]+|(?<![\t\n\v\f\r ])[\t\n\v\f\r ]+$/g, '')
-        const gap = /[\t\n\r ]/.test(t)
+        const t = m[1].trim()
+        const gap = /\s/.test(t)
         // GitHub 이 이 대상을 어떻게 읽을지 어림하지 못하는 꼴 — 괄호 짝·`\)` 를 넘어 읽고(첫 `)` 에서 멈추는 LINK_DEST 와 다르다),
-        // 꺾쇠 안 공백과 공백 뒤 제목(`"t"`·`'t'`·`(t)`)을 받는다. 링크인지 글자인지 정하지 않는다 — 대상은
-        // 확인하되 이 링크와 그것을 품은 바깥 링크를 `§` 에 쓰지 않고(sure 거짓), 바깥을 죽이지 않는다. 대상 안은 건너뛰는 걸음과
-        // 건너뛰지 않는 걸음(flush)을 둘 다 하고, 한쪽에서만 맺힌 링크는 `§` 에 쓰지 않는다. 링크로 쳐 바깥을 죽이던 동안
-        // `[가 [나](https://e.com/a<NBSP>(b) 다](nope.md)` 를 놓쳤고(3차 고침이 낳았다), 링크가 아니라고 쳐 바깥을 살리던 동안
-        // `[가 [나](https://e.com "t") 다](plan.md) §1` 이 초록이었다 (2026-12-14 #122 4차 리뷰 — 제목은 main 부터). 건너뛰지 않기만 하던
-        // 동안 대상 안의 `]`·`[` 가 바깥 `[` 를 가로채거나 가짜 링크를 맺었다 (5차 리뷰 — 4차 고침이 낳았다)
-        const odd = /[(\\]/.test(t) || t[0] === '<' || (gap && /["']/.test(t))
+        // 꺾쇠 안 공백과 공백 뒤 제목(`"t"`·`'t'`·`(t)`)을 받고, NBSP·`\v`·`\f` 같은 공백 아닌 공백을 대상의 글자로 본다. 이 링크와 그것을
+        // 품은 링크를 `§` 에 쓰지 않는다 (2026-12-14 #122 3·4차 리뷰 — main 부터: 바깥 링크로 맨 § 를 밝혔다)
+        const odd = /[(\\]/.test(t) || t[0] === '<' || /[^\S\t\n\r ]/.test(m[1]) || (gap && /["']/.test(t))
+        if (odd) for (const e of stack) e.maybe = true
         if (extra) { if (!extra.has(i)) links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: false }) }
         else links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: !gap && !odd && !o.maybe && (code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i)) && !refLike(o.at, i) })
-        if (odd) {
-          if (!o.image) for (const e of stack) if (!e.image) e.maybe = true
-          sawOdd = true
-          if (skipOdd) i = LINK_DEST.lastIndex - 1
-          continue
-        }
         // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
         // 앞뒤 공백(`)` 앞 줄바꿈 하나도)은 GitHub 에서도 링크다 — 그래서 다듬은 대상으로 본다 (146t6 이 지킨다. 146t4 는
-        // main 과 갈리는 자리의 증인이다 — 다듬지 않아도 링크로 기록돼 § 는 그 대상에서 찾는다)
-        // 공백은 스페이스·탭·줄바꿈만 본다 — NBSP·`\v`·`\f`·제어 글자가 든 대상도 GitHub 에서 링크라 바깥 `[` 를 죽인다. JS `\s` 로
-        // 보던 동안 그런 안쪽 링크를 링크로 치지 않아 바깥 링크로 맨 § 를 밝혔다 (2026-12-14 #122 3·4차 리뷰 — main 부터). 공백이 든
-        // 대상은 그 자신도 § 에 쓰지 않는다
+        // main 과 갈리는 자리의 증인이다 — 다듬지 않아도 링크로 기록돼 § 는 그 대상에서 찾는다). 그 링크 자신은 `§` 에 쓰지 않는다
         if (gap) continue
         if (!o.image) for (const e of stack) if (!e.image) e.alive = false
         i = LINK_DEST.lastIndex - 1
@@ -1840,8 +1827,6 @@ function linkIndex(text) {
       const sure = spans.filter(([a, b]) => sureSpan(a, b))
       if (sure.length < spans.length) walk(reg.from, reg.to, sure, reg.to, false, new Set(links.map((l) => l.closer)))
     }
-    if (sawOdd) walk(reg.from, reg.to, reg.code ? null : codeSpans(text.slice(reg.from, reg.to)).map(([a, b]) => [reg.from + a, reg.from + b]), reg.to, reg.code, new Set(links.map((l) => l.closer)), false)
-    sawOdd = false
     reg = null
   }
   raw.forEach((l, i) => {
