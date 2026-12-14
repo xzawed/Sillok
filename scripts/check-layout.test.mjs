@@ -8129,13 +8129,6 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[a\\' + NL + 'b][](plan.md) §1 을 본다.' + NL + NL + '[a\\ b]: plan.md' + NL),
   },
   {
-    // 각주 이름이 아닌 `[^ x]:` 줄은 정의라 뒤 `===` 는 밑줄이 아니다 — 밑줄로 받던 동안 그 뒤 들여 쓴 이음 줄을 코드로 숨겼다
-    id: '147zr 각주 이름이 아닌 ^ 정의 뒤 === 는 밑줄이 아니다',
-    expect: 'fail',
-    mentions: ['무엇의 절인지 밝히지 않은 §1'],
-    mutate: append('docs/spec.md', NL + '[^ x]: plan.md' + NL + '===' + NL + '    §1 을 본다.' + NL),
-  },
-  {
     // CRLF 줄의 있는 대상은 끊긴 링크가 아니다 — 줄 끝 `\r` 은 정의 줄에서 떼고, 남아도 검사 4 가 ASCII 공백으로 다듬는다
     id: '147zs CRLF 줄의 있는 대상 정의는 통과한다',
     expect: 'pass',
@@ -8328,6 +8321,15 @@ const CASES = [
       write('docs/orphan.md', FM + '# 고아')(dir)
       append('docs/spec.md', NL + '가 ```' + NL + '[r1]: plan.md [나 ```](orphan.md) 를 본다.' + NL)(dir)
     },
+  },
+  {
+    // 각주 이름이 아닌 `[^ x]:` 줄은 GitHub 에서 정의다. 그래도 scanBlocks 는 main 처럼 그 뒤 `===` 를 밑줄로 받아 문단을 끊는다 — 정의로 받아
+    // 문단을 잇던 동안 정의 줄의 `[`·백틱이 뒷줄의 `]`·백틱과 짝을 맺어 끊긴 링크와 맨 § 가 초록이었다 (2026-12-14 #122 9차 리뷰 —
+    // 1차 고침이 낳았다. main 은 운다). 정의를 떼어 내지 않는 것은 main 과 같은 알려진 틈이다(`[r1]:` 꼴은 main 도 놓친다)
+    id: '147zzu 각주 이름이 아닌 ^ 정의 뒤 === 가 정의 줄의 대괄호·백틱을 뒷줄과 맺게 하지 않는다',
+    expect: 'fail',
+    mentions: ['끊긴 링크 -> nope.md', '무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[^ x]: plan.md "[a"' + NL + '===' + NL + '](http:[b](nope.md) 를 본다.' + NL + NL + '[^ x]: plan.md "`"' + NL + '===' + NL + '가 ` 나 ` 다 §1 ` 라' + NL),
   },
   {
     // 이름 안 `\` 뒤 U+2028 — 정의 머리도 `\` 뒤의 어느 글자든 받는다
@@ -8834,6 +8836,12 @@ const META = [
       write('docs/orphan.md', FM + '# 고아')(dir)
       append('docs/spec.md', NL + '가 ```' + NL + '[r1]: plan.md [나 ```](orphan.md) 를 본다.' + NL)(dir)
     },
+  },
+  {
+    // scanBlocks 가 각주 이름이 아닌 `[^ x]:` 를 정의로 받으면 뒤 `===` 가 글이 되어 정의 줄이 뒷줄과 한 영역이 된다 (147zzu)
+    id: 'M75 scanBlocks 가 ^ 정의로 문단을 이으면 정의 줄과 짝 맺은 끊긴 링크·맨 § 가 통과한다',
+    disable: (s) => s.replace('const LINK_REF_DEF = /^[ \\t]*\\[(?!\\^)', 'const LINK_REF_DEF = /^[ \\t]*\\[(?!\\^[^\\] \\t\\r\\n]+\\]:)'),
+    inject: append('docs/spec.md', NL + '[^ x]: plan.md "[a"' + NL + '===' + NL + '](http:[b](nope.md) 를 본다.' + NL + NL + '[^ x]: plan.md "`"' + NL + '===' + NL + '가 ` 나 ` 다 §1 ` 라' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
