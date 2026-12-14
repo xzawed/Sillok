@@ -1737,13 +1737,17 @@ function linkIndex(text) {
     }
     return lo
   }
+  // approx 줄을 건너지 않는 스팬 — main 의 판정 그대로다. 아래 덧붙인 걸음이 건너뛸 스팬은 이것으로만 고른다
+  const approxSure = (a, b) => {
+    for (let k = lineAt(a) + 1, e = lineAt(b); k <= e; k++) if (blocks.approx[k]) return false
+    return true
+  }
   // 정의 영역(defZone)으로 들어오는 링크·스팬도 — 위 링크 색인 설명
   const sureSpan = (a, b) => {
     const s = lineAt(a)
     const e = lineAt(b)
     if (s < e && defZone[e]) return false
-    for (let k = s + 1; k <= e; k++) if (blocks.approx[k]) return false
-    return true
+    return approxSure(a, b)
   }
   const htmlSpan = (a, b) => {
     for (let k = lineAt(a), e = lineAt(b); k <= e; k++) if (blocks.html[k]) return true
@@ -1780,9 +1784,9 @@ function linkIndex(text) {
         // 대상이 영역(문단)을 넘으면 링크가 아니다 — `)` 앞에 빈 줄이 끼면 GitHub 은 글자로 그린다. 넘던 동안 링크 글 안의 § 가
         // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
-        // 걸음의 구조(어느 `[` 와 `]` 가 맺히고, 무엇을 죽이고 건너뛰는가)는 main 과 같다. GitHub 이 다르게 읽을 수 있는 꼴은 구조를
-        // 바꾸지 않고 `sure` 만 낮춘다 — 낮추기만 하면 맺히는 링크가 main 과 같아 놓침이 늘 수 없고, 검사 24 가 sure 거짓인 안쪽 링크에서
-        // 바깥으로 넘어가지 않으므로 `§` 쪽은 경보만 는다. 구조를 고치던 동안 고칠 때마다 다음 리뷰가 그 고침의 회귀를 찾았다
+        // 걸음의 구조(어느 `[` 와 `]` 가 맺히고, 무엇을 죽이고 건너뛰는가)는 main 과 같고, 덧붙인 걸음이 건너뛸 스팬도 main 의 판정으로
+        // 고른다 — 맺히는 링크가 main 과 같다. GitHub 이 다르게 읽을 수 있는 꼴은 `sure` 만 낮추고, 검사 24 는 sure 거짓인 링크에서 바깥으로
+        // 넘어가지 않으므로 `§` 쪽은 경보만 는다. 구조를 고치던 동안 고칠 때마다 다음 리뷰가 그 고침의 회귀를 찾았다
         // (2026-12-14 #122 4·5·6차 리뷰 — 3·4·5차 고침이 낳았다)
         if (!m || LINK_DEST.lastIndex > end) {
           // 빈 대상 `]()` 는 GitHub 에서 링크(href="")일 수 있다(HTML 속성·주석·자동 링크 안이면 글자다) — 품은 링크를 `§` 에 쓰지
@@ -1825,7 +1829,9 @@ function linkIndex(text) {
       // 그런 스팬을 건너뛰지 않는 걸음을 한 번 더 하고 새로 맺힌 링크만 더한다. 스팬을 통째로 건너뛰고 안쪽만 걷던 동안 스팬 안의
       // `[참고` 와 스팬 밖의 `](nope.md)` 가 어느 걸음에서도 맺히지 않아 그 끊긴 링크를 놓쳤다 (2026-12-13 #120 22차 격자 g3 를 23차
       // 첫 시안으로 잰 결과, 146l244 · 146l244b. main 은 잡는다)
-      const sure = spans.filter(([a, b]) => sureSpan(a, b))
+      // 건너뛸 스팬은 정의 영역과 상관없이 고른다 — 맺히는 링크는 main 과 같아야 한다(검사 4·5·23 이 모두 읽는다). sureSpan 으로 고르던
+      // 동안 정의를 더 모으면 이 걸음이 건너뛰는 스팬이 달라져 링크가 사라지거나 늘었다 (2026-12-14 #122 8차 리뷰 — 79cef92 부터)
+      const sure = spans.filter(([a, b]) => approxSure(a, b))
       if (sure.length < spans.length) walk(reg.from, reg.to, sure, reg.to, false, new Set(links.map((l) => l.closer)))
     }
     reg = null
@@ -1841,7 +1847,7 @@ function linkIndex(text) {
   })
   flush()
   links.sort((a, b) => a.closer - b.closer)
-  const index = { links, holes, defs, bad, sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
+  const index = { links, holes, defs, bad, closers: new Set(links.map((l) => l.closer)), sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
   linkIndexCache.set(text, index)
   return index
 }
@@ -3257,9 +3263,10 @@ for (const p of md) {
         return { file: path ? rel(resolve(ROOT, dirname(p), path)) : p }
       }
       // 그 `]` 가 링크 색인의 확실한(sure) 닫는 자리일 때만 링크다 — 검사 4 의 판정에서 approx 줄을 건너는 링크를 뺀 것.
-      // 아니면 아래 갈래를 지나 맨 § 로 운다 (146l82)
-      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && idx.sureClosers.has(starts[i] + m.index)) {
-        qual = linkQual(m[1])
+      // 아니면 아래 갈래를 지나 맨 § 로 운다 (146l82). 확실하지 않은 링크의 닫는 자리 바로 뒤면 그 링크를 품은 바깥 링크로도 밝히지
+      // 않는다 — 가장 안쪽 링크와 같은 까닭이다(바깥으로 넘어가면 sure 를 낮춘 링크 뒤의 § 를 바깥 대상으로 밝힌다, 2026-12-14 #122 8차 Grok)
+      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && idx.closers.has(starts[i] + m.index)) {
+        if (idx.sureClosers.has(starts[i] + m.index)) qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
         qual = cands.length === 1 ? { file: cands[0] } : { missing: m[1], count: cands.length }

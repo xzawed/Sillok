@@ -8318,6 +8318,18 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[가 </a> [바 §1 사](https://e.com x) 다](plan.md) 를 본다.' + NL + NL + '글 <!-- [ -->가 [바 §2 사](https://e.com x) 다](plan.md) 를 본다.' + NL + NL + '글 <span title="[">가</span> [바 §3 사](https://e.com x) 다](plan.md) 를 본다.' + NL),
   },
   {
+    // 맺히는 링크는 main 과 같아야 한다 — 검사 5·23 도 읽는다. 덧붙인 걸음이 건너뛸 스팬을 정의 영역까지 보고 고르던 동안, 정의 꼴 이음
+    // 줄로 확실하지 않게 된 스팬 안의 `[` 로 GitHub 에 없는 링크를 맺어 고아 문서를 도달한다고 쳤다 (2026-12-14 #122 8차 리뷰 — 79cef92 부터.
+    // main 은 운다)
+    id: '147zzt 정의 영역이 덧붙인 걸음의 링크를 늘려 고아 문서를 숨기지 않는다',
+    expect: 'fail',
+    mentions: ['docs/orphan.md : 진입점 README.md 에서 도달 불가'],
+    mutate: (dir) => {
+      write('docs/orphan.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '가 ```' + NL + '[r1]: plan.md [나 ```](orphan.md) 를 본다.' + NL)(dir)
+    },
+  },
+  {
     // 이름 안 `\` 뒤 U+2028 — 정의 머리도 `\` 뒤의 어느 글자든 받는다
     id: '147zt 백슬래시 뒤 줄 구분 글자가 든 이름의 정의도 본다',
     expect: 'fail',
@@ -8813,6 +8825,15 @@ const META = [
     id: 'M73 안쪽 링크가 확실하지 않을 때 바깥으로 넘어가면 맨 § 가 통과한다',
     disable: (s) => s.replace('const inLinkText = innermost && innermost.sure ? innermost : null', 'const inLinkText = idx.links.reduce((w, l) => (l.sure && l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)'),
     inject: append('docs/spec.md', NL + '[가 </a> [바 §1 사](https://e.com x) 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 덧붙인 걸음이 건너뛸 스팬을 정의 영역까지 보고 고르면 GitHub 에 없는 링크로 고아 문서가 도달된다 (147zzt)
+    id: 'M74 덧붙인 걸음이 정의 영역으로 스팬을 고르면 고아 문서가 통과한다',
+    disable: (s) => s.replace('const sure = spans.filter(([a, b]) => approxSure(a, b))', 'const sure = spans.filter(([a, b]) => sureSpan(a, b))'),
+    inject: (dir) => {
+      write('docs/orphan.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '가 ```' + NL + '[r1]: plan.md [나 ```](orphan.md) 를 본다.' + NL)(dir)
+    },
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
