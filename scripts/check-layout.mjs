@@ -1643,10 +1643,13 @@ const fencedLines = (lines) => scanBlocks(lines).fence
 // 앞선 판(closesLink, 오른쪽에서 짝을 세던 것)의 이력: 예전 정규식은 링크 글의 대괄호를 넘지 못해 배지의 바깥 대상을
 // 보지 않았고(145 계열), 대상을 먹던 판은 짝 없는 `](` 가 뒤 링크를 삼켰다(145j 계열). 둘 다 이 색인이 그대로 잡는다.
 const LINK_DEST = /\]\(([^)]+)\)/y
-// 정의 줄의 머리(`[이름]:` 과 그 뒤). 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다. 각주 머리(FOOTNOTE_HEAD)는 먼저
+// 정의 줄의 머리(`[이름]:` 과 그 뒤). 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다. 각주 머리(FOOTNOTE_LEAD)는 먼저
 // 떼므로 여기 오는 `[^…]:` 는 각주 이름이 아닌 것(`[^ x]:`·`[^]:`)이다. `\` 뒤의 어느 글자도, 줄 구분 글자 U+2028·U+2029(`.` 가
 // 넘지 못한다)도 받는다 — `(?!\^)` 와 `.` 를 쓰던 동안 그런 정의를 놓쳤다 (2026-12-14 #122 1차 리뷰)
 const DEF_HEAD = /^[ \t]*\[((?:[^[\]\\]|\\[^])+)\]:[ \t]*([^]*)$/
+// 각주 머리 — 정의 줄을 모을 때는 들여쓰기를 가리지 않는다(코드 줄은 이미 빠졌다). FOOTNOTE_HEAD 처럼 0–3칸만 받던 동안 목록 안
+// 4칸·`>` 뒤 탭의 각주 머리를 떼지 못해 그 몸을 대상으로 보거나(헛경보) 이름에 `[` 가 든 머리 뒤의 정의를 놓쳤다 (2026-12-14 #122 2차 리뷰)
+const FOOTNOTE_LEAD = new RegExp(`^[ \\t]*${FOOTNOTE_NAME}[ \\t]*`)
 // 여러 줄 이름의 끝 줄(`x]: 대상`) — 줄에 `[` 없이 `]:` 가 온다. `\[`·`\]` 는 글자라 넘는다
 const DEF_TAIL = /^(?:[^[\]\\]|\\[^])*\]:/
 const REF_LABEL = /\[((?:[^[\]\\]|\\[^])*)\]/g
@@ -1674,7 +1677,7 @@ function linkIndex(text) {
   raw.forEach((l, i) => {
     if (blocks.literal[i]) return
     let body = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
-    for (let f; (f = FOOTNOTE_HEAD.exec(body)); ) body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')
+    for (let f; (f = FOOTNOTE_LEAD.exec(body)); ) body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')
     const m = DEF_HEAD.exec(body)
     if (m) {
       defLine[i] = true
@@ -1808,7 +1811,9 @@ for (const p of md) {
   const s = readFileSync(join(ROOT, p), 'utf8')
   const { defs, bad } = linkIndex(s)
   for (const dest of [...linkTargets(s), ...defs]) {
-    let t = dest.trim()
+    // 앞뒤의 ASCII 공백만 다듬는다 — GitHub 은 NBSP·U+2028 같은 글자를 대상에 넣는다(href 의 %C2%A0). JS trim 으로 지우던 동안
+    // `[가](plan.md<NBSP>)` 와 그런 정의를 있는 파일로 보고 놓쳤다 (2026-12-14 #122 2차 리뷰 — main 부터)
+    let t = dest.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
     if (/^(https?:|mailto:|#)/.test(t)) continue
     t = t.split('#')[0]
     if (!t) continue
