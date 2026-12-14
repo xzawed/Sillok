@@ -7505,6 +7505,242 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> - <div>' + NL + '> - x' + NL + '>   - [참고 §1' + NL + '>     다](plan.md)' + NL),
   },
   {
+    // GFM 의 빈 줄은 스페이스 · 탭만 든 줄이다 — NBSP 줄은 글이라 GitHub 은 `[참고` · NBSP · `다](nope.md)` 를 한 링크로 그린다. `trim()` 으로
+    // 빈 줄을 가르던 동안 그 줄에서 문단을 끊어 끊긴 링크를 놓쳤다 (31차 부류 탐색 MAJOR-1. 9665df9 부터 놓치고 main 은 잡는다)
+    id: '146l276 NBSP 만 든 줄은 빈 줄이 아니라 그 줄을 넘는 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[참고' + NL + '\u00a0' + NL + '다](nope.md)' + NL),
+  },
+  {
+    // 146l276 의 인용 꼴
+    id: '146l276b 인용 안 NBSP 줄을 넘는 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> [참고' + NL + '> \u00a0' + NL + '> 다](nope.md)' + NL),
+  },
+  {
+    // 6 꼴 HTML 블록은 빈 줄에서 닫힌다 — NBSP 줄은 블록의 글이라 GitHub 은 뒤 `[참고 §1` · `다](plan.md)` 도 블록 날글로 그려 맨 § 가 남는다.
+    // 빈 줄로 보던 동안 블록을 닫고 뒤를 확실한 문단으로 이어 § 를 밝혔다 (31차 부류 탐색 MAJOR-1)
+    id: '146l276c NBSP 줄은 HTML 블록을 닫지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '\u00a0' + NL + '[참고 §1' + NL + '다](plan.md)' + NL),
+  },
+  {
+    // NBSP 줄은 표 행이다 — GitHub 은 뒤 `[참고 §1` 도 표 칸으로 그려 링크가 없다. 빈 줄로 보던 동안 표를 끝내고 뒤를 한 문단으로 이었다
+    // (31차 부류 탐색 MAJOR-1)
+    id: '146l276d NBSP 줄은 표를 끝내지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + 'a|b' + NL + '-|-' + NL + '\u00a0' + NL + '[참고 §1' + NL + '다](plan.md)' + NL),
+  },
+  {
+    // NBSP 줄이 문단을 잇고 있으니 뒤의 네 칸 들여 쓴 줄은 게으른 이음이지 코드가 아니다 — GitHub 은 맨 §1 을 그린다. main 도 숨기는
+    // 꼴이고 같은 뿌리라 함께 닫힌다 (31차 부류 탐색 MINOR)
+    id: '146l276e NBSP 줄 뒤 들여 쓴 줄을 코드로 숨기지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '글' + NL + '\u00a0' + NL + '    글 §1 이다' + NL),
+  },
+  {
+    // 146l276 의 `\v` 꼴 — 세로 탭도 GFM 의 빈 줄 글자가 아니다
+    id: '146l276f \\v 만 든 줄도 빈 줄이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[참고' + NL + '\v' + NL + '다](nope.md)' + NL),
+  },
+  {
+    // 들여 쓴 코드 뒤의 NBSP 줄은 빈 줄이 아니라 문단을 연다 — 뒤 `    §1 본문` 은 그 문단의 게으른 이음이라 GitHub 은 맨 §1 을 그린다.
+    // startsParagraph 가 NBSP 줄을 빈 줄로 보면 코드가 이어져 § 를 숨긴다 (32차 고침의 돌연변이 시험, 빈 줄 판정 자리마다)
+    id: '146l276g NBSP 줄 뒤 네 칸 줄을 앞 코드에 잇지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '    코드' + NL + '\u00a0' + NL + '    §1 본문' + NL),
+  },
+  {
+    // 146l276g 의 인용 꼴 — 인용 몸의 빈 줄 판정 자리를 시험한다
+    id: '146l276h 인용 안 NBSP 줄 뒤 네 칸 줄도 앞 코드에 잇지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '>     코드' + NL + '> \u00a0' + NL + '>     §1 본문' + NL),
+  },
+  {
+    // `> > [가` · `> > VT` · `> > 나` 는 한 문단이라 GitHub 은 `> 다](nope.md)` 까지 한 링크로 그린다 — 흉내 인용 기억이 VT 줄을 빈 줄로
+    // 보면 끊어 그 끊긴 링크를 놓친다 (32차 고침의 돌연변이 시험)
+    id: '146l276i 흉내 인용 문단 안 VT 줄을 넘는 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > [가' + NL + '> > \v' + NL + '> > 나' + NL + '> 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // `> > -` 뒤 `> >NBSP` 는 빈 항목 다음 글이라 항목이 닫히지 않는다 — GitHub 은 `> >   > [다` · `> > > 라](nope.md)` 를 한 링크로 그린다.
+    // 빈 줄로 보면 항목을 끝내 끊긴 링크를 놓친다 (32차 고침의 돌연변이 시험)
+    id: '146l276j 빈 항목 뒤 NBSP 줄은 항목을 닫는 빈 줄이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > -' + NL + '> >\u00a0' + NL + '> >   > [다' + NL + '> > > 라](nope.md) 를 본다.' + NL),
+  },
+  {
+    // `> > 10.` 항목 안 펜스가 닫힌 뒤의 `> >     NBSP` 는 항목 몸의 글이다 — GitHub 은 `> >     [가` · `> > 나](nope.md)` 를 한 링크로 그린다
+    // (32차 고침의 돌연변이 시험)
+    id: '146l276k 항목 안 펜스 뒤 NBSP 줄을 빈 줄로 보아 링크를 놓치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '> > 10. ```' + NL + '> >     코드' + NL + '> >     ```' + NL + '> >     \u00a0' + NL + '> >     [가' + NL + '> > 나](nope.md) 를 본다.' + NL),
+  },
+  {
+    // `> >   ***` 뒤 `> >   NBSP` 는 문단을 연다 — 뒤 `> >   > [참고 §1` 은 그 문단을 끊는 인용이라 GitHub 은 맨 §1 을 그린다
+    // (32차 고침의 돌연변이 시험)
+    id: '146l276l 구분선 뒤 NBSP 줄을 빈 줄로 보아 항목 안 인용 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> > - 가' + NL + '> >   - 나' + NL + '> >   ***' + NL + '> >   \u00a0' + NL + '> >   > [참고 §1' + NL + '> > > 다](plan.md) 를 본다.' + NL),
+  },
+  {
+    // `- ` 뒤가 NBSP 로 시작해도 빈 항목이 아니라 GitHub 은 앞 문단을 끊고 새 목록을 연다 — 맨 §1 이다. 표지 뒤를 `\S` 로 보던 동안
+    // 빈 항목으로 여겨 한 문단으로 이어 § 를 밝혔다 (31차 부류 탐색 MAJOR-2. 9665df9 부터 밝히고 main 은 운다)
+    id: '146l277 표지 뒤 NBSP 로 시작하는 항목은 앞 문단을 끊는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '- \u00a0다](plan.md)' + NL),
+  },
+  {
+    // 146l277 의 `1.` 꼴
+    id: '146l277b 번호 표지 뒤 NBSP 로 시작하는 항목도 앞 문단을 끊는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '1. \u00a0다](plan.md)' + NL),
+  },
+  {
+    // 146l277 의 `\v` 꼴
+    id: '146l277c 표지 뒤 \\v 로 시작하는 항목도 앞 문단을 끊는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '- \v다](plan.md)' + NL),
+  },
+  {
+    // GFM 은 표 줄 앞의 스페이스 · 탭만 뗀다 — `NBSP|a` 는 칸이 둘이라 `-|-` 와 표를 이루고 GitHub 은 `[참고 §1` 을 따로 끊는다. `trim()` 으로
+    // 칸을 세던 동안 칸 하나로 보아 한 문단으로 이어 § 를 밝혔다 (31차 부류 탐색 MAJOR-3)
+    id: '146l278 앞 NBSP 칸을 세어 표 머리를 가린다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '\u00a0|a' + NL + '-|-' + NL + '다](plan.md)' + NL),
+  },
+  {
+    // `a|b|NBSP` 는 칸이 셋이라 `-|-` 와 표가 아니다 — GitHub 은 한 링크로 그린다. 칸 둘로 보던 동안 표로 끊어 끊긴 링크를 놓쳤다
+    // (31차 부류 탐색 MAJOR-3)
+    id: '146l278b 끝 NBSP 칸을 세어 표가 아닌 줄을 표로 끊지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[참고' + NL + 'a|b|\u00a0' + NL + '-|-' + NL + '다](nope.md)' + NL),
+  },
+  {
+    // 146l278b 의 거울 — 줄 끝의 `\v` · `\f` 는 GitHub 도 떼어 `a|b|\v` 는 칸 둘인 표다. 끝도 스페이스 · 탭만 떼면 이 표를 놓쳐 § 를
+    // 밝힌다 (31차 부류 탐색 MAJOR-3 의 시안 부작용)
+    id: '146l278c 끝 \\v 는 칸이 아니다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + 'a|b|\v' + NL + '-|-' + NL + '다](plan.md)' + NL),
+  },
+  {
+    // `\v` 만 든 줄은 빈 줄도 칸 없는 행도 아니다 — GitHub 은 표의 행(칸 하나)으로 그려 뒤 `[참고 §1` 도 표 칸이다. 줄 끝의 `\v` 를 떼면
+    // 칸이 0 이 되어 표를 끝내고 뒤를 한 문단으로 이었다 (31차 고침 시안, 부류 탐색 격자 G2)
+    id: '146l278d \\v 만 든 행은 표를 끝내지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + 'a|b' + NL + '-|-' + NL + '\v' + NL + '[참고 §1' + NL + '다](plan.md)' + NL),
+  },
+  {
+    // 146l272n 의 머리 칸이 둘인 꼴 — 줄 머리 `\f` 는 구분 줄에서 떼지 않아 `\f| - |` 는 칸 둘이어도 구분 줄이 아니다. GitHub 은 표를 열지
+    // 않고 링크 안에 §1 을 그린다. 칸 셈이 `\f` 를 떼지 않게 된 뒤로 146l272n 은 구분 줄 판정을 시험하지 못한다 — 이 꼴이 대신 문다
+    // (31차 고침의 돌연변이 시험, VF)
+    id: '146l278e 머리 칸 둘 뒤 줄 머리 폼피드 `| - |` 앞 링크 글 안 § 를 맨 § 로 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + 'a | 다](plan.md)' + NL + '\f| - |' + NL),
+  },
+  {
+    // `<div` 뒤 NBSP 는 공백이 아니라 GitHub 은 HTML 블록을 열지 않고 한 링크로 그린다. `[\s>]` 로 보던 동안 6 꼴 블록으로 끊어
+    // 끊긴 링크를 놓쳤다 (31차 부류 탐색 MAJOR-4. 9665df9 부터 놓치고 main 은 잡는다)
+    id: '146l279 태그 이름 뒤 NBSP 는 HTML 블록 머리가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[참고' + NL + '<div\u00a0>다](nope.md)' + NL),
+  },
+  {
+    // 146l279 의 거울 — `\v` · `\f` 는 GitHub 도 공백으로 보아 6 꼴 블록이 앞 문단을 끊는다. 맨 §1 이다
+    id: '146l279b 태그 이름 뒤 \\v 는 HTML 블록 머리다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '<div\v>다](plan.md)' + NL),
+  },
+  {
+    // 146l279 를 고치면 `<div NBSP>` 가 7 꼴(`\s`)로 넘어가 뒤 줄을 블록으로 삼킬 수 있다 — GitHub 은 글로 그리고 뒤 링크를 그린다
+    id: '146l279c 태그 이름 뒤 NBSP 인 줄을 7 꼴 블록으로 보지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '<div\u00a0>' + NL + '[가' + NL + '나](nope.md)' + NL),
+  },
+  {
+    // 146l279 의 1 꼴 — `<pre NBSP>` 는 글이라 GitHub 은 한 링크로 그린다 (32차 고침의 돌연변이 시험)
+    id: '146l279d 태그 이름 뒤 NBSP 는 pre 블록 머리가 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[참고' + NL + '<pre\u00a0>다](nope.md)' + NL + '</pre>' + NL),
+  },
+  {
+    // `> <div NBSP>` 는 글이라 뒤 `> ~~~` 펜스가 빈 줄을 품고 `> ~~~` 에서 닫힌다 — GitHub 은 `> §1 본문` 을 맨 §1 로 그린다. 7 꼴로
+    // 보면 빈 줄까지 블록이라 펜스가 어긋나 § 를 코드로 숨긴다 (32차 고침의 돌연변이 시험)
+    id: '146l279e 태그 이름 뒤 NBSP 인 줄은 7 꼴 블록이 아니라 펜스가 그 뒤를 연다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> <div\u00a0>' + NL + '> ~~~' + NL + '>' + NL + '> ~~~' + NL + '> §1 본문' + NL + '> ~~~' + NL),
+  },
+  {
+    // 146l279e 의 속성 꼴(`<a NBSP b>`)
+    id: '146l279f 속성 앞 NBSP 인 태그 줄도 7 꼴 블록이 아니다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> <a\u00a0b>' + NL + '> ~~~' + NL + '>' + NL + '> ~~~' + NL + '> §1 본문' + NL + '> ~~~' + NL),
+  },
+  {
+    // 1–5 꼴 HTML 블록은 끝 표시까지 이어진다 — 빈 인용 줄 `>` 에서도 닫히지 않아 GitHub 은 뒤 `- [참고 §1` 을 블록 날글로 그린다(맨 §).
+    // 빈 인용 줄에서 기억을 끄던 동안 뒤를 확실한 문단으로 이어 § 를 밝혔다 (31차 회귀 리뷰 MAJOR-1. 6c96f99 도 밝히고 main 은 운다)
+    id: '146l280 인용 안 항목의 textarea 블록은 빈 인용 줄을 넘어 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - <textarea>' + NL + '>' + NL + '>   - [참고 §1' + NL + '>     다](plan.md)' + NL),
+  },
+  {
+    // 146l280 의 `- > - <style>` 꼴
+    id: '146l280b 항목 안 인용의 style 블록도 빈 인용 줄을 넘어 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '- > - <style>' + NL + '  >' + NL + '  >   - [참고 §1' + NL + '  >     다](plan.md)' + NL),
+  },
+  {
+    // 146l280 의 두 빈 인용 줄 꼴 — 둘째 빈 줄은 문단 밖 인용 갈래로 온다
+    id: '146l280c 빈 인용 줄이 둘이어도 script 블록은 이어진다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - <script>' + NL + '>' + NL + '>' + NL + '>   - [참고 §1' + NL + '>     다](plan.md)' + NL),
+  },
+  {
+    // 146l280 의 `>  ` 꼴 — 뒤를 `>   [참고 §1` · `> 다](plan.md)` 로 둔다
+    id: '146l280d 공백만 든 인용 줄도 textarea 블록을 닫지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - <textarea>' + NL + '>  ' + NL + '>   [참고 §1' + NL + '> 다](plan.md)' + NL),
+  },
+  {
+    // `> - <div>` 블록 속 `>   NBSP` 는 빈 줄이 아니라 블록이 이어진다 — GitHub 은 뒤 `>   [참고 §1` 도 블록 날글로 그린다(맨 §)
+    // (32차 고침의 돌연변이 시험)
+    id: '146l280e 인용 안 항목의 div 블록 속 NBSP 줄은 블록을 닫지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> - <div>' + NL + '>   # h' + NL + '>   \u00a0' + NL + '>   [참고 §1' + NL + '> 다](plan.md)' + NL),
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
@@ -7858,8 +8094,8 @@ const META = [
     id: 'M51 링크 색인이 빈 줄로만 자르면 인용의 빈 줄 너머의 ](x) 로 밝힌 § 가 통과한다',
     disable: (s) =>
       s.replace(
-        "const key = l.trim() === '' ? null : blocks.literal[i] ? 'code' : blocks.paraId[i] ? `p${blocks.paraId[i]}` : `l${i}`",
-        "const key = l.trim() === '' ? null : 'p'"
+        "const key = isBlank(l) ? null : blocks.literal[i] ? 'code' : blocks.paraId[i] ? `p${blocks.paraId[i]}` : `l${i}`",
+        "const key = isBlank(l) ? null : 'p'"
       ),
     inject: append('docs/spec.md', NL + '> [a' + NL + '>' + NL + '> b](plan.md) §1 을 본다.' + NL),
   },
