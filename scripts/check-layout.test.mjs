@@ -8237,6 +8237,52 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '본문[^fy] 을 본다.' + NL + NL + '[r0]: plan.md' + NL + '[^fy]: 설명이다.' + NL),
   },
   {
+    // 안쪽 대상이 괄호·`\)` 를 품으면 GitHub 은 첫 `)` 를 넘어 읽다가 NBSP 뒤가 아닌 공백에서 깨질 수 있다 — 그때 바깥이 링크다.
+    // 안쪽을 링크로 쳐 바깥을 죽이던 동안 놓쳤다 (2026-12-14 #122 4차 리뷰 — 3차 고침이 낳았다. efe439a 는 잡는다)
+    id: '147zzj 어림 못 하는 안쪽 대상은 바깥 링크를 죽이지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md', 'docs/spec.md : 끊긴 링크 -> nope2.md'],
+    mutate: append('docs/spec.md', NL + '[가 [나](https://e.com/a\u00a0(b) 다](nope.md) 와' + NL + NL + '[가 [나](https://e.com/a\u00a0\\) 다](nope2.md) 를 본다.' + NL),
+  },
+  {
+    // 제목·꺾쇠가 붙은 안쪽 대상은 GitHub 에서 링크라 바깥 `[` 가 죽는다 — 공백이 들었다고 링크가 아니라고 쳐 바깥 링크로 § 를
+    // 밝히던 동안 초록이었다 (2026-12-14 #122 4차 Grok 리뷰 — main 부터)
+    id: '147zzk 제목·꺾쇠가 붙은 안쪽 링크를 품은 바깥으로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4'],
+    mutate: append('docs/spec.md', NL + '[가 [나](https://e.com "t") 다](plan.md) §1 을 본다.' + NL + NL + '[가 [나](https://e.com (t)) 다](plan.md) §2 를 본다.' + NL + NL + '[가 [나](https://e.com' + NL + '"t") 다](plan.md) §3 을 본다.' + NL + NL + '[가 [나](<https://e.com/a b>) 다](plan.md) §4 를 본다.' + NL),
+  },
+  {
+    // 각주 참조의 이름은 `^` 뒤 첫 덩이를 다듬은 것이다 — 대괄호 안 전체로 맞추던 동안 `[^ fx]`·`[^fx`y`]`·줄 넘긴 이름이 각주 `fx`
+    // 와 어긋나 그 링크로 맨 § 를 밝혔다 (2026-12-14 #122 4차 리뷰 — main 부터)
+    id: '147zzl 각주 참조 이름을 GitHub 처럼 다듬어 맞춘다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3'],
+    mutate: append('docs/spec.md', NL + '[가 [^ fx] 다](plan.md) §1 과 [나 [^fx`y`] 다](plan.md) §2 와 [다 [^fx' + NL + 'abcdefghi] 라](plan.md) §3 을 본다.' + NL + NL + '[^fx]: 설명이다.' + NL),
+  },
+  {
+    // 안쪽 대상의 `\v` 와 빈 대상 `()` 도 GitHub 에서 링크라 바깥 `[` 가 죽는다 (2026-12-14 #122 4차 리뷰 — main 부터). 공백이 든
+    // 대상은 링크가 아니라 그 글 안의 § 는 맨 § 다(§3 — 그 링크를 § 에 쓰던 동안 초록이었다)
+    id: '147zzm 대상에 수직 탭이 들거나 빈 안쪽 링크도 바깥을 죽인다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3'],
+    mutate: append('docs/spec.md', NL + '[가 [나](https://e.com/a\u000bb) 다](plan.md) §1 과 [다 [라]() 마](plan.md) §2 를 본다.' + NL + NL + '[바 §3 사](https://e.com x) 를 본다.' + NL),
+  },
+  {
+    // 링크 글 안의 자동 링크·raw `<a` 는 GitHub 에서 겹친 앵커가 되어 바깥 링크를 그 자리에서 닫는다 (4차 리뷰 — main 부터)
+    id: '147zzn 링크 글 안의 자동 링크와 raw a 로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3'],
+    mutate: append('docs/spec.md', NL + '[가 <https://e.com> 다](plan.md) §1 과 [나 <a href="https://e.com">y</a> 다](plan.md) §2 와 [다 <me@e.com> 라](plan.md) §3 을 본다.' + NL),
+  },
+  {
+    // 링크를 끊지 않는 것들 — 이름이 맞지 않는 각주 꼴, 확장 자동 링크 꼴, 빈 대상 이미지, 다른 HTML, 제어 글자가 든 안쪽 대상
+    // (GitHub 에서 링크라 바깥이 글자다)
+    id: '147zzo 링크를 끊지 않는 안쪽 것들은 § 를 그대로 밝힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[가 [^fx*y*] 다](plan.md) §1 과 [나 www.e.com 다](plan.md) §2 와 [다 ![라]() 마](plan.md) §3 과 [바 <b>굵게</b> 사](plan.md) §4 와 [가 [나](https://e.com/a\u0001b) 다](nope.md) 를 본다.' + NL + NL + '[^fx]: 설명이다.' + NL),
+  },
+  {
     // 이름 안 `\` 뒤 U+2028 — 정의 머리도 `\` 뒤의 어느 글자든 받는다
     id: '147zt 백슬래시 뒤 줄 구분 글자가 든 이름의 정의도 본다',
     expect: 'fail',
@@ -8682,14 +8728,44 @@ const META = [
   {
     // 각주 이름을 refLike 가 보지 않으면 정의된 각주를 품은 링크로 맨 § 를 밝힌다 (147zzf)
     id: 'M65 링크 글 안의 정의된 각주를 보지 않으면 맨 § 가 통과한다',
-    disable: (s) => s.replace('if (notes.size && names.some((x) => notes.has(refKey(x)))) return true', ''),
+    disable: (s) => s.replace("if (notes.size && names.some((x) => x[0] === '^' && notes.has(noteKey(x)))) return true", ''),
     inject: append('docs/spec.md', NL + '[가 [^fx] 다](plan.md) §1 을 본다.' + NL + NL + '[^fx]: 설명이다.' + NL),
   },
   {
     // 안쪽 대상의 공백을 JS `\s` 로 보면 NBSP 가 든 안쪽 링크를 링크로 치지 않는다 (147zzh)
     id: 'M66 안쪽 대상의 NBSP 를 공백으로 보면 바깥 링크로 맨 § 가 통과한다',
-    disable: (s) => s.replace("if (/[\\t\\n\\v\\f\\r ]/.test(m[1].replace(/^[\\t\\n\\v\\f\\r ]+|(?<![\\t\\n\\v\\f\\r ])[\\t\\n\\v\\f\\r ]+$/g, ''))) continue", 'if (/\\s/.test(m[1].trim())) continue'),
+    disable: (s) => s.replace('const gap = /[\\t\\n\\r ]/.test(t)', 'const gap = /\\s/.test(m[1].trim())'),
     inject: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 어림 못 하는 안쪽 대상을 링크로 치면 바깥을 죽여 그 끊긴 대상을 놓친다 (147zzj)
+    id: 'M67 어림 못 하는 안쪽 대상을 링크로 치면 바깥의 끊긴 대상이 통과한다',
+    disable: (s) => s.replace("const odd = /[(\\\\]/.test(t) || t[0] === '<' || (gap && /[\"']/.test(t))", 'const odd = false'),
+    inject: append('docs/spec.md', NL + '[가 [나](https://e.com/a\u00a0(b) 다](nope.md) 를 본다.' + NL),
+  },
+  {
+    // 어림 못 하는 안쪽을 품은 바깥을 § 에 쓰면 제목 붙은 안쪽 링크 뒤의 맨 § 가 통과한다 (147zzk)
+    id: 'M68 어림 못 하는 안쪽을 품은 바깥을 § 에 쓰면 맨 § 가 통과한다',
+    disable: (s) => s.replace('sure: !gap && !odd && !o.maybe && (code', 'sure: !gap && !odd && (code'),
+    inject: append('docs/spec.md', NL + '[가 [나](https://e.com "t") 다](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 각주 참조 이름을 첫 덩이에서 끊지 않으면 `[^fx`y`]` 가 각주 `fx` 와 어긋나 맨 § 가 통과한다 (147zzl. 앞뒤 공백은 refKey 도 다듬는다)
+    id: 'M69 각주 참조 이름을 다듬지 않으면 맨 § 가 통과한다',
+    disable: (s) => s.replace("notes.has(noteKey(x))", "notes.has(refKey(x.slice(1)))"),
+    inject: append('docs/spec.md', NL + '[가 [^fx`y`] 다](plan.md) §1 을 본다.' + NL + NL + '[^fx]: 설명이다.' + NL),
+  },
+  {
+    // 링크 글 안의 자동 링크를 보지 않으면 바깥 링크로 맨 § 를 밝힌다 (147zzn)
+    id: 'M70 링크 글 안의 자동 링크를 보지 않으면 맨 § 가 통과한다',
+    disable: (s) => s.replace("if (inner.includes('<') && ANCHOR_IN_TEXT.test(inner)) return true", ''),
+    inject: append('docs/spec.md', NL + '[가 <https://e.com> 다](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 빈 안쪽 대상을 링크로 치지 않으면 바깥 링크로 맨 § 를 밝힌다 (147zzm)
+    id: 'M71 빈 안쪽 대상을 링크로 치지 않으면 맨 § 가 통과한다',
+    disable: (s) => s.replace("if (text[i + 1] === '(' && text[i + 2] === ')' && !o.image) stack.forEach((e) => { if (!e.image) e.alive = false })", ''),
+    inject: append('docs/spec.md', NL + '[가 [나]() 다](plan.md) §1 을 본다.' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

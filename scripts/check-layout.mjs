@@ -1655,11 +1655,17 @@ const FOOTNOTE_LEAD = new RegExp(`^[ \\t]*${FOOTNOTE_NAME}[ \\t]*`)
 const DEF_TAIL = /^(?:[^[\]\\]|\\[^])*\]:/
 const REF_LABEL = /\[((?:[^[\]\\]|\\[^])*)\]/g
 const PREV_LABEL = /\[((?:[^[\]\\]|\\[^])*)\]$/
+// 링크 글 안에서 앵커를 여는 것 — 자동 링크(`<scheme:…>`·`<a@b>`)와 raw `<a`. GitHub 은 겹친 앵커를 그 자리에서 닫아 바깥 링크가
+// 일찍 끝난다 (2026-12-14 #122 4차 리뷰 — main 부터)
+const ANCHOR_IN_TEXT = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\x00-\x20]*>|<[^\s<>@]+@[^\s<>]+>|<a[\s>/]/i
 // 이름 비교 — 공백(줄바꿈도)을 하나로 접고 대소문자를 접는다(소문자 뒤 대문자 — ẞ 와 ss 가 같아진다). 인용 표지 `>` 는 자리를
 // 가리지 않고 지운다 — 인용 이음 줄의 `>` 는 GitHub 이 떼는 표지다(넓게 맞추는 쪽이라 틀려도 경보 쪽이다). 목록 표지 꼴은 둔다 —
 // 이름이 걸친 문단의 이음 줄 머리에 온 `2. c`·`+` 는 GitHub 에서 글자다(목록을 열면 문단이 끊겨 이름이 되지 않는다). 이음 줄 머리의
 // 목록 표지까지 떼던 동안 `[b` / `2. c]` 가 정의 `[b 2. c]` 와 어긋나 그 뒤의 맨 § 가 초록이었다 (2026-12-14 #122 1차 리뷰 A)
 const refKey = (s) => s.replace(/>/g, ' ').replace(/[ \t\r\n]+/g, ' ').trim().toLowerCase().toUpperCase()
+// 각주 참조 `[^…]` 의 이름 — GitHub 은 `^` 뒤 첫 덩이(줄바꿈·코드 스팬·HTML·자동 링크 앞까지)를 앞뒤 공백을 다듬어 쓴다. 대괄호 안
+// 전체로 맞추던 동안 `[^ fx]`·`[^fx`y`]` 가 각주 `fx` 와 어긋났다 (2026-12-14 #122 4차 리뷰)
+const noteKey = (s) => refKey(s.slice(1).split(/[\n`<]/)[0])
 const linkIndexCache = new Map()
 function linkIndex(text) {
   const hit = linkIndexCache.get(text)
@@ -1692,7 +1698,7 @@ function linkIndex(text) {
     const whole = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
     let body = whole
     for (let f; (f = FOOTNOTE_LEAD.exec(body)); ) {
-      notes.add(refKey(/\[(\^[^\]]*)\]:/.exec(f[0])[1]))
+      notes.add(refKey(/\[\^([^\]]*)\]:/.exec(f[0])[1]))
       body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')
     }
     readDef(body, i)
@@ -1704,11 +1710,13 @@ function linkIndex(text) {
   // [a, b] 의 인라인 링크가 GitHub 에서 참조식 링크에 밀려 글자일 수 있는가 — 글 안의 `[이름]`, 또는 여는 `[` 바로 앞이 `]` 일 때
   // 이 링크의 글과 앞 대괄호의 글이 정의된 이름과 맞으면 그렇다. 정의가 없으면 안쪽 대괄호는 글자라 바깥이 링크다(147s)
   const refLike = (a, b) => {
+    const inner = text.slice(a + 1, b)
+    if (inner.includes('<') && ANCHOR_IN_TEXT.test(inner)) return true
     if (!labels.size && !notes.size) return false
-    const names = [...text.slice(a + 1, b).matchAll(REF_LABEL)].map((m) => m[1])
+    const names = [...inner.matchAll(REF_LABEL)].map((m) => m[1])
     // 정의된 각주를 가리키는 `[^이름]` 을 글에 품으면 GitHub 은 링크를 그 앞에서 닫고 뒤를 글자로 남긴다 — 링크 바로 뒤가 아니게 된
     // § 가 맨 § 다. 참조 정의만 보던 동안 놓쳤다 (2026-12-14 #122 3차 리뷰 — main 부터). 앞 대괄호의 각주는 링크를 끊지 않는다
-    if (notes.size && names.some((x) => notes.has(refKey(x)))) return true
+    if (notes.size && names.some((x) => x[0] === '^' && notes.has(noteKey(x)))) return true
     if (text[a - 1] === ']') {
       names.push(text.slice(a + 1, b))
       const prev = PREV_LABEL.exec(text.slice(Math.max(0, a - 1001), a))
@@ -1770,17 +1778,36 @@ function linkIndex(text) {
         // 대상이 영역(문단)을 넘으면 링크가 아니다 — `)` 앞에 빈 줄이 끼면 GitHub 은 글자로 그린다. 넘던 동안 링크 글 안의 § 가
         // 그 대상의 절로 확인돼 초록이었다 (2026-12-11 #120 Grok 리뷰, 하네스 146t5·146t7). 코드 스팬 안쪽을 걸을 때의 끝(end)은
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
-        if (!m || LINK_DEST.lastIndex > end) continue
+        if (!m) {
+          // 빈 대상 `]()` 도 GitHub 에서 링크다(href="") — 바깥 `[` 를 죽인다. LINK_DEST 가 받지 않아 바깥 링크로 맨 § 를 밝혔다
+          // (2026-12-14 #122 4차 리뷰 — main 부터)
+          if (text[i + 1] === '(' && text[i + 2] === ')' && !o.image) stack.forEach((e) => { if (!e.image) e.alive = false })
+          continue
+        }
+        if (LINK_DEST.lastIndex > end) continue
+        const t = m[1].replace(/^[\t\n\v\f\r ]+|(?<![\t\n\v\f\r ])[\t\n\v\f\r ]+$/g, '')
+        const gap = /[\t\n\r ]/.test(t)
+        // GitHub 이 이 대상을 어떻게 읽을지 어림하지 못하는 꼴 — 괄호 짝·`\)` 를 넘어 읽고(첫 `)` 에서 멈추는 LINK_DEST 와 다르다),
+        // 꺾쇠 안 공백과 공백 뒤 제목(`"t"`·`'t'`·`(t)`)을 받는다. 링크인지 글자인지 정하지 않는다 — 대상은
+        // 확인하되 이 링크와 그것을 품은 바깥 링크를 `§` 에 쓰지 않고(sure 거짓), 바깥을 죽이지도 그 안을 건너뛰지도 않는다. 링크로 쳐
+        // 바깥을 죽이던 동안 `[가 [나](https://e.com/a<NBSP>(b) 다](nope.md)` 를 놓쳤고(3차 고침이 낳았다), 링크가 아니라고 쳐 바깥을
+        // 살리던 동안 `[가 [나](https://e.com "t") 다](plan.md) §1` 이 초록이었다 (2026-12-14 #122 4차 리뷰 — 제목은 main 부터)
+        const odd = /[(\\]/.test(t) || t[0] === '<' || (gap && /["']/.test(t))
         if (extra) { if (!extra.has(i)) links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: false }) }
-        else links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: (code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i)) && !refLike(o.at, i) })
+        else links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: !gap && !odd && !o.maybe && (code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i)) && !refLike(o.at, i) })
+        if (odd) {
+          if (!o.image) for (const e of stack) if (!e.image) e.maybe = true
+          continue
+        }
         // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
         // 앞뒤 공백(`)` 앞 줄바꿈 하나도)은 GitHub 에서도 링크다 — 그래서 다듬은 대상으로 본다 (146t6 이 지킨다. 146t4 는
         // main 과 갈리는 자리의 증인이다 — 다듬지 않아도 링크로 기록돼 § 는 그 대상에서 찾는다)
-        // 공백은 ASCII 공백만 본다 — NBSP 가 든 대상도 GitHub 에서 링크라 바깥 `[` 를 죽인다. JS `\s` 로 보던 동안 그런 안쪽 링크를
-        // 링크로 치지 않아 바깥 링크로 맨 § 를 밝혔다 (2026-12-14 #122 3차 리뷰 — main 부터)
-        if (/[\t\n\v\f\r ]/.test(m[1].replace(/^[\t\n\v\f\r ]+|(?<![\t\n\v\f\r ])[\t\n\v\f\r ]+$/g, ''))) continue
+        // 공백은 스페이스·탭·줄바꿈만 본다 — NBSP·`\v`·`\f`·제어 글자가 든 대상도 GitHub 에서 링크라 바깥 `[` 를 죽인다. JS `\s` 로
+        // 보던 동안 그런 안쪽 링크를 링크로 치지 않아 바깥 링크로 맨 § 를 밝혔다 (2026-12-14 #122 3·4차 리뷰 — main 부터). 공백이 든
+        // 대상은 그 자신도 § 에 쓰지 않는다
+        if (gap) continue
         if (!o.image) for (const e of stack) if (!e.image) e.alive = false
         i = LINK_DEST.lastIndex - 1
       }
