@@ -7418,10 +7418,13 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '[^a\vb]: 다](plan.md)' + NL),
   },
   {
-    // 146l274 의 거울 — 이름에 스페이스가 들면 각주 정의가 아니라 GitHub 은 문단을 이어 링크 안에 §1 을 그린다. 이름을 넓히며 스페이스까지
-    // 받으면 끊어 운다 (2026-12-14 #120 31차 고침의 탐침)
-    id: '146l274e 스페이스가 든 이름은 각주 정의가 아니라 이은 링크 글 안 § 를 맨 § 로 보지 않는다',
-    expect: 'pass',
+    // 146l274 의 거울 — 이름에 스페이스가 들면 각주 정의가 아니라 GitHub 은 문단을 이어 링크 안에 §1 을 그린다 (2026-12-14 #120 31차
+    // 고침의 탐침). #122 1차 고침부터 `[^a b]:` 는 각주 이름이 아니라 정의 꼴이라, 문단 이음 줄이어도 그 대상을 확인하고(conventions —
+    // 헛경보 쪽) 그 줄부터 정의 영역이라 줄을 건너는 링크로 § 를 밝히지 않는다 — 헛경보로 운다. 이름의 스페이스 규칙(FOOTNOTE_NAME)은
+    // 147zc · 147ze 가 지킨다(스페이스를 받는 FOOTNOTE_NAME 을 주입하면 둘이 붉다)
+    id: '146l274e 스페이스가 든 이름은 각주가 아니라 정의 꼴로 본다 — 이은 링크 글 안 § 는 헛경보로 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> 다](plan.md)', '무엇의 절인지 밝히지 않은 §1'],
     mutate: append('docs/spec.md', NL + '[참고 §1' + NL + '[^a b]: 다](plan.md)' + NL),
   },
   {
@@ -7981,11 +7984,175 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[가 [r9] 다](plan.md) §1 을 본다.' + NL + NL + '[ r9 ]: plan.md' + NL),
   },
   {
-    // CRLF 줄의 정의 — 줄 끝 `\r` 을 떼지 않으면 정의 머리(`.` 는 `\r` 을 넘지 못한다)가 맞지 않아 Windows 작업 트리에서만 놓친다
+    // CRLF 줄의 정의 — `.` 로 읽던 판은 줄 끝 `\r` 에서 머리가 맞지 않아 Windows 작업 트리에서만 놓쳤다. 지금 머리는 `\r` 을
+    // 넘어 읽고, 대상 끝에 남는 `\r` 은 검사 4 가 다듬는다(147zs)
     id: '147x CRLF 줄의 참조 정의도 본다',
     expect: 'fail',
     mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
     mutate: append('docs/spec.md', CRLF + '[가][r1] 를 본다.' + CRLF + CRLF + '[r1]: nope.md' + CRLF),
+  },
+  {
+    // 이음 줄의 `2. c` 는 문단을 끊지 못해 이름의 글자다(GitHub) — 이음 줄 머리의 표지로 떼던 동안 정의 `[b 2. c]` 와 어긋나
+    // 바깥 링크로 § 를 밝혔다 (2026-12-14 #122 1차 리뷰 A)
+    id: '147y 게으른 이음 줄의 번호 꼴도 이름으로 맞춘다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[가 [b' + NL + '2. c] 다](plan.md) §1 을 본다.' + NL + NL + '[b 2. c]: plan.md' + NL),
+  },
+  {
+    // 인용 안 이음 줄 — `>` 는 진짜 표지라 지우고 `2.` 는 글자라 두고 맞춘다
+    id: '147z 인용 안 이음 줄의 번호 꼴도 이름으로 맞춘다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> [가 [b' + NL + '> 2. c] 다](plan.md) §1 을 본다.' + NL + NL + '[b 2. c]: plan.md' + NL),
+  },
+  {
+    // 정의가 다른 이름뿐이면 안쪽 대괄호는 글자라 바깥이 링크다(GitHub) — 표지를 지워 넓게 맞춰도 다른 이름과는 맞지 않는다
+    id: '147za 이음 줄 번호 꼴의 이름이 정의되지 않았으면 바깥 링크로 § 를 밝힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[가 [b' + NL + '2. c] 다](plan.md) §1 을 본다.' + NL + NL + '[zz]: plan.md' + NL),
+  },
+  {
+    // 이름의 끝 줄에 `\]` 가 들어도 여러 줄 정의다(GitHub) — `[`·`]` 없는 글자로만 끝 줄을 찾던 동안 그 끊긴 대상이 통과했다
+    id: '147zb 이스케이프 대괄호가 든 여러 줄 정의도 실패한다',
+    expect: 'fail',
+    mentions: ['여러 줄에 걸친 참조 정의'],
+    mutate: append('docs/spec.md', NL + '[가][r x\\]y] 를 본다.' + NL + NL + '[r' + NL + 'x\\]y]: nope.md' + NL),
+  },
+  {
+    // `^` 로 시작해도 공백이 든 이름은 각주가 아니라 정의다(GitHub) — `[^` 를 모두 각주로 빼던 동안 그 끊긴 대상이 통과했다
+    id: '147zc 각주 이름이 아닌 ^ 이름의 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][^ x] 를 본다.' + NL + NL + '[^ x]: nope.md' + NL),
+  },
+  {
+    // `]` 를 이스케이프한 `^` 이름도 각주 이름(FOOTNOTE_NAME)이 아니라 정의다(GitHub)
+    id: '147zd 대괄호를 이스케이프한 ^ 이름의 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][^a\\]b] 를 본다.' + NL + NL + '[^a\\]b]: nope.md' + NL),
+  },
+  {
+    // 정의된 `[^ x]` 를 품은 바깥은 GitHub 에서 글자다 — § 를 밝히지 않는다
+    id: '147ze 각주 이름이 아닌 ^ 이름을 품은 링크로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[가 [^ x] 다](plan.md) §1 을 본다.' + NL + NL + '[^ x]: plan.md' + NL),
+  },
+  {
+    // 각주 정의의 몸은 대상이 아니다 — 각주 이름의 머리는 떼고 본다
+    id: '147zf 각주 정의의 몸을 대상으로 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문[^fx] 을 본다.' + NL + NL + '[^fx]: 설명 문장이다.' + NL),
+  },
+  {
+    // NBSP 는 각주 이름의 글자다(GitHub, FOOTNOTE_NAME) — JS `\s` 로 끊으면 각주 몸을 대상으로 본다
+    id: '147zg NBSP 가 든 각주 이름의 몸을 대상으로 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문[^a\u00a0b] 을 본다.' + NL + NL + '[^a\u00a0b]: 설명 문장이다.' + NL),
+  },
+  {
+    // 제목 안의 U+2028 — `.` 는 줄 구분 글자를 넘지 못해 정의 머리가 맞지 않았다
+    id: '147zh 제목에 줄 구분 글자가 든 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][r1] 를 본다.' + NL + NL + '[r1]: nope.md "a\u2028b"' + NL),
+  },
+  {
+    // 각주 머리 뒤의 정의도 GitHub 은 파일 전체에 쓴다
+    id: '147zi 각주 머리 뒤의 참조 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][r1] 를 본다.' + NL + NL + '[^f]: [r1]: nope.md' + NL),
+  },
+  {
+    // 각주 머리를 뗀 뒤에도 인용·목록 표지를 다시 뗀다
+    id: '147zj 목록 속 각주 머리 뒤 인용 안의 참조 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][r1] 를 본다.' + NL + NL + '- [^f]: > [r1]: nope.md' + NL),
+  },
+  {
+    // 각주 머리가 겹쳐도 모두 뗀다(GitHub 은 안쪽 정의를 쓴다)
+    id: '147zk 겹친 각주 머리 뒤의 참조 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][r1] 를 본다.' + NL + NL + '[^f]: [^g]: [r1]: nope.md' + NL),
+  },
+  {
+    // 각주 머리 뒤에 정의된 이름을 품은 바깥은 GitHub 에서 글자다
+    id: '147zl 각주 머리 뒤에 정의된 이름을 품은 링크로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[가 [r1] 다](plan.md) §1 과 본문[^f] 을 본다.' + NL + NL + '[^f]: [r1]: plan.md' + NL),
+  },
+  {
+    // 정의 제목의 `[` 는 다음 줄의 `](…)` 와 맺히지 않는다 — GitHub 은 정의를 떼어 내 다음 줄이 새 문단이다 (#122 1차 리뷰 D)
+    id: '147zm 정의 줄의 대괄호와 다음 줄로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[r1]: plan.md "[x"' + NL + 'z](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 정의 제목의 백틱은 다음 줄의 백틱과 코드 스팬을 이루지 않는다 — § 를 숨기지 않는다
+    id: '147zn 정의 줄의 백틱과 다음 줄로 § 를 숨기지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[r1]: plan.md "`x"' + NL + '§1 을 본다 `.' + NL),
+  },
+  {
+    // 다음 줄의 제목도 정의의 것이다 — 그 `[` 는 그다음 줄과 맺히지 않는다
+    id: '147zo 다음 줄 제목의 대괄호로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[r1]: plan.md' + NL + '"[x"' + NL + 'z](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 정의 뒤 줄의 한 줄 링크는 GitHub 에서 링크다 — 정의 영역이어도 줄을 건너지 않는 링크는 § 를 밝힌다
+    id: '147zp 정의 뒤 줄의 한 줄 링크는 § 를 밝힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[r1]: plan.md' + NL + '[가](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 이름 안 `\` 뒤 줄바꿈 — `\\.` 는 줄바꿈을 넘지 못해 안쪽 이름을 보지 못했다
+    id: '147zq 백슬래시 뒤 줄바꿈이 든 이름도 맞춘다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[가 [a\\' + NL + 'b] 다](plan.md) §1 을 본다.' + NL + NL + '[a\\ b]: plan.md' + NL),
+  },
+  {
+    // 앞 대괄호 쪽도 — `[a\` / `b][](x)` 의 앞 이름을 줄바꿈 너머까지 본다
+    id: '147zu 백슬래시 뒤 줄바꿈이 든 앞 이름도 맞춘다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[a\\' + NL + 'b][](plan.md) §1 을 본다.' + NL + NL + '[a\\ b]: plan.md' + NL),
+  },
+  {
+    // 각주 이름이 아닌 `[^ x]:` 줄은 정의라 뒤 `===` 는 밑줄이 아니다 — 밑줄로 받던 동안 그 뒤 들여 쓴 이음 줄을 코드로 숨겼다
+    id: '147zr 각주 이름이 아닌 ^ 정의 뒤 === 는 밑줄이 아니다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '[^ x]: plan.md' + NL + '===' + NL + '    §1 을 본다.' + NL),
+  },
+  {
+    // CRLF 줄의 있는 대상은 끊긴 링크가 아니다 — 대상 끝의 `\r` 은 검사 4 가 다듬는다
+    id: '147zs CRLF 줄의 있는 대상 정의는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', CRLF + '[가][r1] 를 본다.' + CRLF + CRLF + '[r1]: plan.md' + CRLF),
+  },
+  {
+    // 정의 영역은 그 블록에서 끝난다 — 빈 줄 뒤 문단의 줄을 건너는 링크는 GitHub 에서 링크라 § 를 밝힌다
+    id: '147zv 정의 뒤 빈 줄 다음 문단의 여러 줄 링크는 § 를 밝힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[r1]: plan.md' + NL + NL + '[가' + NL + '나](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 이름 안 `\` 뒤 U+2028 — 정의 머리도 `\` 뒤의 어느 글자든 받는다
+    id: '147zt 백슬래시 뒤 줄 구분 글자가 든 이름의 정의도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    mutate: append('docs/spec.md', NL + '[가][r\\\u2028x] 를 본다.' + NL + NL + '[r\\\u2028x]: nope.md' + NL),
   },
   {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
@@ -8380,6 +8547,30 @@ const META = [
     id: 'M57 여러 줄 참조 정의를 실패시키지 않으면 그 정의가 통과한다',
     disable: (s) => s.replace('for (const i of bad) fail(', 'for (const i of []) fail('),
     inject: append('docs/spec.md', NL + '[가][r1] 를 본다.' + NL + NL + '[r1]:' + NL + 'nope.md' + NL),
+  },
+  {
+    // 각주 줄을 예전처럼 건너뛰면 그 머리 뒤의 참조 정의를 놓친다 (147zi). 떼기만 끄면 각주 줄 통째가 정의 꼴이 되어 다른 경보로 운다
+    id: 'M58 각주 머리 뒤를 보지 않으면 그 뒤 정의의 끊긴 대상이 통과한다',
+    disable: (s) => s.replace("for (let f; (f = FOOTNOTE_HEAD.exec(body)); ) body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')", 'if (FOOTNOTE_HEAD.test(body)) return'),
+    inject: append('docs/spec.md', NL + '[가][r1] 를 본다.' + NL + NL + '[^f]: [r1]: nope.md' + NL),
+  },
+  {
+    // 정의 영역으로 들어오는 링크도 § 를 밝히면 정의 제목의 `[` 와 다음 줄로 맺은 링크 뒤 맨 § 가 통과한다 (147zm)
+    id: 'M59 정의 영역을 건너는 링크로 § 를 밝히면 맨 § 가 통과한다',
+    disable: (s) => s.replace('if (s < e && defZone[e]) return false', 'if (false) return false'),
+    inject: append('docs/spec.md', NL + '[r1]: plan.md "[x"' + NL + 'z](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 정의 영역을 정의 줄 하나로 좁히면 다음 줄 제목의 `[` 가 그다음 줄과 맺는다 (147zo)
+    id: 'M60 정의 영역을 정의 줄로만 두면 다음 줄 제목 뒤 맨 § 가 통과한다',
+    disable: (s) => s.replace('(reg !== null && reg.from < starts[i] && defZone[i - 1] === true)', 'false'),
+    inject: append('docs/spec.md', NL + '[r1]: plan.md' + NL + '"[x"' + NL + 'z](plan.md) §1 을 본다.' + NL),
+  },
+  {
+    // 이름의 `>` 를 지우지 않으면 인용 이음 줄을 건너는 이름이 정의와 어긋난다 (147r)
+    id: 'M61 이름의 인용 표지를 지우지 않으면 인용 이음 줄을 건너는 이름 뒤 맨 § 가 통과한다',
+    disable: (s) => s.replace("const refKey = (s) => s.replace(/>/g, ' ').replace(", 'const refKey = (s) => s.replace('),
+    inject: append('docs/spec.md', NL + '> [가 [b' + NL + '> c] 다](plan.md) §1 을 본다.' + NL + NL + '[b c]: plan.md' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

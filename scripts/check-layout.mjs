@@ -291,8 +291,10 @@ const ATX_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/
 const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
 // 링크 참조 정의 한 줄(`[a]: /u`, 제목 선택). 각주 정의(`[^1]:`)는 컨테이너라 아니다. 이것만으로 된 문단은 문단이 아니다 —
 // 뒤 `===` 는 글이고 `---` 는 수평선이다(GitHub). 밑줄로 받으면 뒤 들여 쓴 이음 줄을 코드로 숨겼다 (4차 리뷰, 144zzr).
-// 넓게 잡아도 밑줄을 받지 않는 쪽이라 틀려도 경보 쪽이다. 여러 줄에 걸친 정의는 모른다(밑줄로 받는다 — 전과 같다)
-const LINK_REF_DEF = /^[ \t]*\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
+// 넓게 잡아도 밑줄을 받지 않는 쪽이라 틀려도 경보 쪽이다. 여러 줄에 걸친 정의는 모른다(밑줄로 받는다 — 전과 같다).
+// 각주 이름은 아래 FOOTNOTE_NAME 과 같다 — 각주 이름이 아닌 `[^ x]:`·`[^]:` 는 GitHub 에서 정의다. 모두 빼던 동안 `[^ x]: /u` 뒤
+// `===` 를 밑줄로 받아 그 뒤 들여 쓴 이음 줄의 맨 § 를 숨겼다 (2026-12-14 #122 1차 리뷰, 하네스 147zr)
+const LINK_REF_DEF = /^[ \t]*\[(?!\^[^\] \t\r\n]+\]:)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
 const CONTAINER_MARKS = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)))*/
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
@@ -1630,23 +1632,30 @@ const fencedLines = (lines) => scanBlocks(lines).fence
 // 배지 `[![…](…)](대상)` 가 링크다. 대상은 예전처럼 `(` 뒤 첫 `)` 앞까지다 — 제목·꺾쇠 대상·괄호 든 대상은 모른다.
 // 참조식 링크(`[글][이름]`·`[이름][]`·`[이름]`)의 쓰임은 링크로 기록하지 않는다 — 대신 정의 줄(`[이름]: 대상`)의 대상을
 // 검사 4 가 쓰임과 상관없이 직접 확인한다(defs). 이름이나 대상이 다음 줄로 넘어간 정의는 읽지 못해 실패한다(bad).
-// 정의는 코드가 아닌 줄에서 인용·목록 표지를 떼고 본다 — GitHub 은 인용·목록 안의 정의도 파일 전체에 쓴다. 문단을 끊지 못해
+// 정의는 코드가 아닌 줄에서 인용·목록 표지와 각주 머리(`[^1]:`)를 떼고 본다 — GitHub 은 그 안의 정의도 파일 전체에 쓴다.
+// 각주 이름은 FOOTNOTE_NAME(`^` 뒤가 `]`·공백·탭 없는 글자뿐)이다 — `[^ x]:`·`[^]:`·`[^a\]b]:` 는 GitHub 에서 참조 정의다. 문단을 끊지 못해
 // GitHub 이 글로 그리는 줄(문단 이음·게으른 이음)이나 대상 뒤에 군말이 붙은 줄도 정의로 받는다 — 더 보는 쪽이라 헛경보다.
+// 정의 줄부터 그 영역 끝까지(defZone)는 줄을 건너는 링크·코드 스팬을 확실하지 않은 것으로 본다(approx 줄처럼) — GitHub 은 정의와
+// 다음 줄의 제목을 떼어 내 그 `[`·백틱이 다음 줄과 맺히지 않는다. 맺던 동안 그 뒤의 맨 § 가 초록이었다 (2026-12-14 #122 1차 리뷰 D).
 // 정의된 이름과 맞는 `[이름]` 을 글에 품은 인라인 링크는 GitHub 에서 글자다(안쪽 참조식 링크가 맺혀 바깥 `[` 가 죽는다).
 // `[글][이름](x)`·`[이름][](x)` 도 앞 대괄호와 참조식 링크가 맺혀 `(x)` 는 글자다. 둘 다 대상은 확인하되 § 를 밝히지 않는다
 // (sure: false) — 기록하지 않던 동안 그 뒤의 맨 § 가 초록이었다 (2026-12-14 #120 의 남긴 것, Grok 설계 판정 25aa9a0, 하네스 147 계열).
 // 앞선 판(closesLink, 오른쪽에서 짝을 세던 것)의 이력: 예전 정규식은 링크 글의 대괄호를 넘지 못해 배지의 바깥 대상을
 // 보지 않았고(145 계열), 대상을 먹던 판은 짝 없는 `](` 가 뒤 링크를 삼켰다(145j 계열). 둘 다 이 색인이 그대로 잡는다.
 const LINK_DEST = /\]\(([^)]+)\)/y
-// 정의 줄의 머리(`[이름]:` 과 그 뒤). 각주 정의(`[^1]:`)는 아니다. 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다
-const DEF_HEAD = /^[ \t]*\[(?!\^)((?:[^[\]\\]|\\.)+)\]:[ \t]*(.*)$/
-// 여러 줄 이름의 끝 줄(`x]: 대상`) — 줄에 `[` 없이 `]:` 가 온다
-const DEF_TAIL = /^[^[\]]*\]:/
-const REF_LABEL = /\[((?:[^[\]\\]|\\.)*)\]/g
-const PREV_LABEL = /\[((?:[^[\]\\]|\\.)*)\]$/
-// 이름 비교 — 이음 줄의 인용·목록 표지를 떼고, 공백을 하나로 접고, 대소문자를 접는다(소문자 뒤 대문자 — ẞ 와 ss 가 같아진다)
-const refKey = (s) =>
-  s.split('\n').map((l, k) => (k ? l.replace(CONTAINER_MARKS, '') : l)).join(' ').replace(/[ \t\r]+/g, ' ').trim().toLowerCase().toUpperCase()
+// 정의 줄의 머리(`[이름]:` 과 그 뒤). 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다. 각주 머리(FOOTNOTE_HEAD)는 먼저
+// 떼므로 여기 오는 `[^…]:` 는 각주 이름이 아닌 것(`[^ x]:`·`[^]:`)이다. `\` 뒤의 어느 글자도, 줄 구분 글자 U+2028·U+2029(`.` 가
+// 넘지 못한다)도 받는다 — `(?!\^)` 와 `.` 를 쓰던 동안 그런 정의를 놓쳤다 (2026-12-14 #122 1차 리뷰)
+const DEF_HEAD = /^[ \t]*\[((?:[^[\]\\]|\\[^])+)\]:[ \t]*([^]*)$/
+// 여러 줄 이름의 끝 줄(`x]: 대상`) — 줄에 `[` 없이 `]:` 가 온다. `\[`·`\]` 는 글자라 넘는다
+const DEF_TAIL = /^(?:[^[\]\\]|\\[^])*\]:/
+const REF_LABEL = /\[((?:[^[\]\\]|\\[^])*)\]/g
+const PREV_LABEL = /\[((?:[^[\]\\]|\\[^])*)\]$/
+// 이름 비교 — 공백(줄바꿈도)을 하나로 접고 대소문자를 접는다(소문자 뒤 대문자 — ẞ 와 ss 가 같아진다). 인용 표지 `>` 는 자리를
+// 가리지 않고 지운다 — 인용 이음 줄의 `>` 는 GitHub 이 떼는 표지다(넓게 맞추는 쪽이라 틀려도 경보 쪽이다). 목록 표지 꼴은 둔다 —
+// 이름이 걸친 문단의 이음 줄 머리에 온 `2. c`·`+` 는 GitHub 에서 글자다(목록을 열면 문단이 끊겨 이름이 되지 않는다). 이음 줄 머리의
+// 목록 표지까지 떼던 동안 `[b` / `2. c]` 가 정의 `[b 2. c]` 와 어긋나 그 뒤의 맨 § 가 초록이었다 (2026-12-14 #122 1차 리뷰 A)
+const refKey = (s) => s.replace(/>/g, ' ').replace(/[ \t\r\n]+/g, ' ').trim().toLowerCase().toUpperCase()
 const linkIndexCache = new Map()
 function linkIndex(text) {
   const hit = linkIndexCache.get(text)
@@ -1660,11 +1669,15 @@ function linkIndex(text) {
   const labels = new Set()
   const defs = []
   const bad = []
+  const defLine = []
+  const defZone = []
   raw.forEach((l, i) => {
     if (blocks.literal[i]) return
-    const body = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+    let body = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+    for (let f; (f = FOOTNOTE_HEAD.exec(body)); ) body = body.slice(f[0].length).replace(CONTAINER_MARKS, '')
     const m = DEF_HEAD.exec(body)
     if (m) {
+      defLine[i] = true
       labels.add(refKey(m[1]))
       const rest = m[2]
       const close = rest.indexOf('>')
@@ -1695,8 +1708,12 @@ function linkIndex(text) {
     }
     return lo
   }
+  // 정의 영역(defZone)으로 들어오는 링크·스팬도 — 위 링크 색인 설명
   const sureSpan = (a, b) => {
-    for (let k = lineAt(a) + 1, e = lineAt(b); k <= e; k++) if (blocks.approx[k]) return false
+    const s = lineAt(a)
+    const e = lineAt(b)
+    if (s < e && defZone[e]) return false
+    for (let k = s + 1; k <= e; k++) if (blocks.approx[k]) return false
     return true
   }
   const htmlSpan = (a, b) => {
@@ -1774,6 +1791,7 @@ function linkIndex(text) {
       flush()
       if (key) reg = { key, code: key === 'code', from: starts[i] }
     }
+    defZone[i] = defLine[i] === true || (reg !== null && reg.from < starts[i] && defZone[i - 1] === true)
     if (reg) reg.to = starts[i] + l.length
   })
   flush()
