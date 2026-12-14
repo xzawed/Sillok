@@ -1666,7 +1666,8 @@ const refKey = (s) => s.replace(/>/g, ' ').replace(/[ \t\r\n]+/g, ' ').trim().to
 // 각주 참조 `[^…]` 의 이름 — GitHub 은 `^` 뒤 첫 덩이(줄바꿈·코드 스팬·HTML·자동 링크 앞까지)를 앞뒤 공백을 다듬어 쓴다. 대괄호 안
 // 전체로 맞추던 동안 `[^ fx]`·`[^fx`y`]` 가 각주 `fx` 와 어긋났다 (2026-12-14 #122 4차 리뷰)
 const noteKey = (s) => refKey(s.slice(1).split(/[\n`<]/)[0])
-// 읽기 B 의 낱말 — linkIndex 의 '읽기 B' 설명. 날 HTML 은 CommonMark 의 여섯 꼴(여는 · 닫는 태그, 주석, 처리 지시, 선언, CDATA)이다.
+// 읽기 B 의 낱말 — linkIndex 의 '읽기 B' 설명. 날 HTML 은 CommonMark 의 여섯 꼴(여는 · 닫는 태그, 주석, 처리 지시, 선언, CDATA)이다 —
+// 주석은 ghRead 의 commentEnd 가 읽고 나머지 다섯을 GH_HTML 이 읽는다.
 // 태그 안 공백은 스페이스 · 탭 · 줄바꿈 · `\v` · `\f` 뿐이다(NBSP 는 글자 — 위 HTML_TYPE7 설명)
 const ASCII_PUNCT = /[!-/:-@[-`{-~]/
 const GH_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\x00-\x20]*>|<[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>/y
@@ -1675,7 +1676,6 @@ const GH_HTML = new RegExp(
   [
     `<([A-Za-z][A-Za-z0-9-]*)(?:${TAG_WS}+[A-Za-z_:][A-Za-z0-9_.:-]*(?:${TAG_WS}*=${TAG_WS}*(?:[^ \\t\\n\\v\\f\\r"'=<>\`]+|'[^']*'|"[^"]*"))?)*${TAG_WS}*/?>`,
     `</([A-Za-z][A-Za-z0-9-]*)${TAG_WS}*>`,
-    '<!--(?!>|->)(?:-?[^-])*-->',
     '<\\?[^]*?\\?>',
     '<![A-Za-z][^>]*>',
     '<!\\[CDATA\\[[^]*?\\]\\]>',
@@ -1800,6 +1800,30 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt) {
       }
       return p < s.length ? { text: s.slice(k + 1, p), end: p + 1 } : null
     }
+    // `<!--` 에서 시작하는 주석의 끝(없으면 -1) — GitHub(cmark-gfm)의 꼴: `<!-->` · `<!--->`, 또는 몸을 `[^-]` · `-[^-]` · `--[^>]` 덩이로
+    // 읽다가 덩이 경계에서 `-->` 를 만나면 닫힌다(`--` 뒤가 `>` 가 아니면 글자다). 안에 `--` 를 금하는 옛 꼴로 보던 동안
+    // `<!-- a -- [가](x) -->` 를 주석으로 보지 않아 그 안의 링크로 고아를 숨겼다 (2026-12-15 #123 1차 리뷰 발견 2 — main 부터. 꼴은 GitHub
+    // 렌더 대조로 정했다: 주석 몸을 전수 · 무작위로 만들어 어긋남이 없는 꼴). 대시 아닌 글자는 늘 덩이를 끝내므로 대시 줄은 덩이 경계에서
+    // 시작한다 — 그 길이를 3 으로 나눈 나머지가 2 이고 `>` 가 이으면 닫힌다. 그 경계는 어디서 읽기 시작해도 같아, 닫히지 않은 주석의 첫
+    // 경계(shut) 뒤로는 어느 주석도 닫히지 않는다 — 적어 두고 다시 훑지 않는다(닫히지 않은 `<!--` 가 많은 문단에서 이차 시간이 든다)
+    let shut = Infinity
+    const commentEnd = (i) => {
+      if (s[i + 4] === '>') return i + 5
+      if (s[i + 4] === '-' && s[i + 5] === '>') return i + 6
+      let first = -1
+      for (let k = i + 4; ; ) {
+        let d = 0
+        while (s[k + d] === '-') d++
+        if (d % 3 === 2 && s[k + d] === '>') return k + d + 1
+        const next = k + d + 1
+        if (first < 0) first = next
+        if (next > s.length || next >= shut) {
+          shut = Math.min(shut, first)
+          return -1
+        }
+        k = next
+      }
+    }
     const stack = []
     let dead = 0 // stack[0..dead) 의 링크 여는 것은 죽었다 — 링크가 맺히면 그 아래가 모두 죽는다(이미지 여는 것은 살아 있다)
     let breaks = 0 // 지금까지 지난, 앵커를 일찍 닫는 낱말(자동 링크 · 앵커와 블록 태그 · 각주 참조)의 수
@@ -1838,7 +1862,12 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt) {
         GH_AUTOLINK.lastIndex = i
         let m = GH_AUTOLINK.exec(s)
         if (m) breaks++
-        else {
+        else if (s.startsWith('<!--', i)) {
+          // 자동 링크가 먼저다 — `<!--x@e.com>` 은 전자우편 자동 링크다 (GitHub 렌더)
+          const e = commentEnd(i)
+          i = e < 0 ? i + 1 : e
+          continue
+        } else {
           GH_HTML.lastIndex = i
           m = GH_HTML.exec(s)
           if (m && ANCHOR_BREAK.test(m[1] || m[2] || '')) breaks++
@@ -1917,7 +1946,9 @@ function linkIndex(text) {
       const close = rest.indexOf('>')
       // 대상이 비었는지는 스페이스 · 탭으로만 본다 — NBSP · U+2028 뿐인 대상은 GitHub 에서 `%C2%A0` 로 가는 끊긴 링크다. JS trim 으로 보던
       // 동안 그런 정의를 '여러 줄 정의' 로 울었다 (2026-12-15 #122 10차 리뷰 NIT. 우는 것은 같고 까닭이 맞게 된다)
-      if (!/[^ \t]/.test(rest)) { if (bad.at(-1) !== i) bad.push(i) }
+      // 줄 가운데의 낱 CR 은 GitHub 에서 줄 끝이다 — 그 앞이 비면 대상은 다음 줄이라 여러 줄 정의다. 줄 전체로 보던 동안 `[x]:` CR NBSP 를
+      // 대상 CR 로 defs 에 넣어 검사 4 의 다듬기로 사라졌다 (2026-12-15 #123 1차 리뷰 발견 1 — 위 NIT 고침이 낳았다)
+      if (!/[^ \t]/.test(rest.split('\r')[0])) { if (bad.at(-1) !== i) bad.push(i) }
       else defs.push(rest[0] === '<' && close > 0 ? rest.slice(1, close) : rest.split(/[ \t]/)[0])
     } else if (DEF_TAIL.test(body) && bad.at(-1) !== i) bad.push(i)
   }

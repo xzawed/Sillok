@@ -8476,6 +8476,48 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '\\[가](nope.md) 를 본다.' + NL),
   },
   {
+    // 줄 가운데의 낱 CR 은 GitHub 에서 줄 끝이다 — 대상이 다음 줄(NBSP)에 있는 여러 줄 정의라 GitHub 은 %C2%A0 로 가는 끊긴 링크를 그린다.
+    // 줄 전체로 대상이 비었는지 보던 동안 대상 CR 을 defs 에 넣어 검사 4 의 다듬기로 사라졌다 (2026-12-15 #123 1차 리뷰 발견 1, GitHub 렌더)
+    id: '148r 정의 줄 가운데 낱 CR 뒤에 NBSP 만 남은 정의는 여러 줄 정의다',
+    expect: 'fail',
+    mentions: ['여러 줄에 걸친 참조 정의'],
+    mutate: append('docs/spec.md', NL + '[zq]:' + String.fromCharCode(13) + ' ' + String.fromCharCode(0xa0) + NL + NL + '끝 [가][zq].' + NL),
+  },
+  {
+    // 같은 꼴에서 다음 줄이 파일이면 GitHub 은 nope.md 로 가는 링크를 그린다 — 한 줄로 읽던 판(main 도)은 대상 CR 로 보고 놓쳤다 (같은 리뷰)
+    id: '148s 정의 줄 가운데 낱 CR 뒤의 대상은 여러 줄 정의다',
+    expect: 'fail',
+    mentions: ['여러 줄에 걸친 참조 정의'],
+    mutate: append('docs/spec.md', NL + '[zq]:' + String.fromCharCode(13) + ' nope.md' + NL + NL + '끝 [가][zq].' + NL),
+  },
+  {
+    // GitHub 의 HTML 주석은 `-->` 를 만나기 전의 `--` 도 품는다 — 그 안의 링크는 링크가 아니고 백틱은 코드 스팬을 열지 않는다.
+    // `<!----->` 는 `--->` 를 글자로 넘어 다음 `-->` 까지 주석이다 (2026-12-15 #123 1차 리뷰 발견 2 — main 부터, GitHub 렌더)
+    id: '148t GitHub 주석 안의 링크로 고아 문서에 닿았다고 치지 않고 그 안의 백틱은 § 를 숨기지 않는다',
+    expect: 'fail',
+    mentions: ['docs/orphan.md : 진입점 README.md 에서 도달 불가', 'docs/orphan2.md : 진입점 README.md 에서 도달 불가', '§1'],
+    mutate: (dir) => {
+      write('docs/orphan.md', FM + '# 고아')(dir)
+      write('docs/orphan2.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '글 <!-- a -- [가](orphan.md) --> 끝.' + NL + NL + '글 <!-----> [가](orphan2.md) --> 다.' + NL + NL + '글 <!-- -- ` --> §1 ` 끝.' + NL)(dir)
+    },
+  },
+  {
+    // `--->` 는 주석을 닫지 않는다 — 뒤에 `-->` 가 없으면 `<!--` 는 글자이고 그 뒤 링크는 링크다. 주석을 넓게 보면 헛경보다 (GitHub 렌더)
+    id: '148u 닫히지 않은 주석 꼴 뒤의 링크는 링크다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <!-- [가 ---> §1 나](plan.md) 를 본다.' + NL),
+  },
+  {
+    // `<` 에서는 자동 링크가 먼저다 — `<!--x@e.com>` 은 전자우편 자동 링크라 뒤의 `-->` 까지 주석이 아니고 그 사이 링크는 링크다 (GitHub 렌더)
+    id: '148v 주석 꼴로 시작하는 전자우편 자동 링크 뒤의 링크는 링크다',
+    expect: 'pass',
+    mutate: (dir) => {
+      write('docs/orphan.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '글 <!--x@e.com> [가](orphan.md) --> 다.' + NL)(dir)
+    },
+  },
+  {
     // 항목 문단 뒤의 항목 줄은 번호가 1 이 아니어도 새 항목이다 — GitHub 은 <li> 둘로 그려 맨 §1 이다.
     id: '146l25 인용 안 인용 속 번호 항목 뒤의 다음 번호 항목은 잇지 않는다',
     expect: 'fail',
@@ -9086,6 +9128,19 @@ const META = [
     inject: (dir) => {
       write('docs/orphan.md', FM + '# 고아')(dir)
       append('docs/spec.md', NL + '[r1]: plan.md' + NL + '[r2]: plan.md "[a"' + NL + '](orphan.md) 를 본다.' + NL)(dir)
+    },
+  },
+  {
+    id: 'M95 정의 줄의 빈 대상을 줄 가운데 낱 CR 앞까지만 보지 않으면 CR 뒤 NBSP 대상의 여러 줄 정의가 통과한다',
+    disable: (s) => s.replace("if (!/[^ \\t]/.test(rest.split('\\r')[0]))", 'if (!/[^ \\t]/.test(rest))'),
+    inject: append('docs/spec.md', NL + '[zq]:' + String.fromCharCode(13) + ' ' + String.fromCharCode(0xa0) + NL + NL + '끝 [가][zq].' + NL),
+  },
+  {
+    id: 'M96 둘째 걸음이 주석을 옛 꼴로 보면 안에 -- 를 품은 주석 속 링크로만 닿는 고아 문서가 통과한다',
+    disable: (s) => s.replace("else if (s.startsWith('<!--', i)) {", 'else if (false) {').replace('    `</([A-Za-z][A-Za-z0-9-]*)${TAG_WS}*>`,', '    `</([A-Za-z][A-Za-z0-9-]*)${TAG_WS}*>`,' + NL + "    '<!--(?!>|->)(?:-?[^-])*-->',"),
+    inject: (dir) => {
+      write('docs/orphan.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '글 <!-- a -- [가](orphan.md) --> 끝.' + NL)(dir)
     },
   },
   {
