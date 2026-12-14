@@ -1628,10 +1628,25 @@ const fencedLines = (lines) => scanBlocks(lines).fence
 // `[` 는 쌓고(바로 앞이 `!` 면 이미지), `]` 는 가장 가까운 여는 것을 꺼낸다 — 죽은 것이거나 뒤가 `(대상)` 이 아니면 글자다.
 // 링크가 맺히면 그 앞의 `[` 는 모두 죽는다 — 링크는 링크를 품지 못한다(P6). 이미지는 죽이지 않고 죽지도 않는다 —
 // 배지 `[![…](…)](대상)` 가 링크다. 대상은 예전처럼 `(` 뒤 첫 `)` 앞까지다 — 제목·꺾쇠 대상·괄호 든 대상은 모른다.
-// 참조식 링크(`[글][이름]`)는 링크로 보지 않고, 그 안쪽 `[이름]` 도 바깥 `[` 를 죽이지 않는다.
+// 참조식 링크(`[글][이름]`·`[이름][]`·`[이름]`)의 쓰임은 링크로 기록하지 않는다 — 대신 정의 줄(`[이름]: 대상`)의 대상을
+// 검사 4 가 쓰임과 상관없이 직접 확인한다(defs). 이름이나 대상이 다음 줄로 넘어간 정의는 읽지 못해 실패한다(bad).
+// 정의는 코드가 아닌 줄에서 인용·목록 표지를 떼고 본다 — GitHub 은 인용·목록 안의 정의도 파일 전체에 쓴다. 문단을 끊지 못해
+// GitHub 이 글로 그리는 줄(문단 이음·게으른 이음)이나 대상 뒤에 군말이 붙은 줄도 정의로 받는다 — 더 보는 쪽이라 헛경보다.
+// 정의된 이름과 맞는 `[이름]` 을 글에 품은 인라인 링크는 GitHub 에서 글자다(안쪽 참조식 링크가 맺혀 바깥 `[` 가 죽는다).
+// `[글][이름](x)`·`[이름][](x)` 도 앞 대괄호와 참조식 링크가 맺혀 `(x)` 는 글자다. 둘 다 대상은 확인하되 § 를 밝히지 않는다
+// (sure: false) — 기록하지 않던 동안 그 뒤의 맨 § 가 초록이었다 (2026-12-14 #120 의 남긴 것, Grok 설계 판정 25aa9a0, 하네스 147 계열).
 // 앞선 판(closesLink, 오른쪽에서 짝을 세던 것)의 이력: 예전 정규식은 링크 글의 대괄호를 넘지 못해 배지의 바깥 대상을
 // 보지 않았고(145 계열), 대상을 먹던 판은 짝 없는 `](` 가 뒤 링크를 삼켰다(145j 계열). 둘 다 이 색인이 그대로 잡는다.
 const LINK_DEST = /\]\(([^)]+)\)/y
+// 정의 줄의 머리(`[이름]:` 과 그 뒤). 각주 정의(`[^1]:`)는 아니다. 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다
+const DEF_HEAD = /^[ \t]*\[(?!\^)((?:[^[\]\\]|\\.)+)\]:[ \t]*(.*)$/
+// 여러 줄 이름의 끝 줄(`x]: 대상`) — 줄에 `[` 없이 `]:` 가 온다
+const DEF_TAIL = /^[^[\]]*\]:/
+const REF_LABEL = /\[((?:[^[\]\\]|\\.)*)\]/g
+const PREV_LABEL = /\[((?:[^[\]\\]|\\.)*)\]$/
+// 이름 비교 — 이음 줄의 인용·목록 표지를 떼고, 공백을 하나로 접고, 대소문자를 접는다(소문자 뒤 대문자 — ẞ 와 ss 가 같아진다)
+const refKey = (s) =>
+  s.split('\n').map((l, k) => (k ? l.replace(CONTAINER_MARKS, '') : l)).join(' ').replace(/[ \t\r]+/g, ' ').trim().toLowerCase().toUpperCase()
 const linkIndexCache = new Map()
 function linkIndex(text) {
   const hit = linkIndexCache.get(text)
@@ -1642,6 +1657,33 @@ function linkIndex(text) {
   const blocks = scanBlocks(raw)
   const links = []
   const holes = []
+  const labels = new Set()
+  const defs = []
+  const bad = []
+  raw.forEach((l, i) => {
+    if (blocks.literal[i]) return
+    const body = l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+    const m = DEF_HEAD.exec(body)
+    if (m) {
+      labels.add(refKey(m[1]))
+      const rest = m[2]
+      const close = rest.indexOf('>')
+      if (!rest.trim()) bad.push(i)
+      else defs.push(rest[0] === '<' && close > 0 ? rest.slice(1, close) : rest.split(/[ \t]/)[0])
+    } else if (DEF_TAIL.test(body)) bad.push(i)
+  })
+  // [a, b] 의 인라인 링크가 GitHub 에서 참조식 링크에 밀려 글자일 수 있는가 — 글 안의 `[이름]`, 또는 여는 `[` 바로 앞이 `]` 일 때
+  // 이 링크의 글과 앞 대괄호의 글이 정의된 이름과 맞으면 그렇다. 정의가 없으면 안쪽 대괄호는 글자라 바깥이 링크다(147s)
+  const refLike = (a, b) => {
+    if (!labels.size) return false
+    const names = [...text.slice(a + 1, b).matchAll(REF_LABEL)].map((m) => m[1])
+    if (text[a - 1] === ']') {
+      names.push(text.slice(a + 1, b))
+      const prev = PREV_LABEL.exec(text.slice(Math.max(0, a - 1001), a))
+      if (prev) names.push(prev[1])
+    }
+    return names.some((x) => labels.has(refKey(x)))
+  }
   // 링크가 approx 줄(흉내로 이은 줄)을 건너면 § 를 밝히는 데 쓰지 않는다 — scanBlocks 의 approx 설명
   const lineAt = (pos) => {
     let lo = 0
@@ -1694,7 +1736,7 @@ function linkIndex(text) {
         // 스팬이 아니라 그 문단의 끝이다 — 코드로 쓴 링크 꼴은 `)` 가 스팬 밖이어도 main 처럼 본다(146t8)
         if (!m || LINK_DEST.lastIndex > end) continue
         if (extra) { if (!extra.has(i)) links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: false }) }
-        else links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i) })
+        else links.push({ opener: o.at, closer: i, dest: m[1], image: o.image, sure: (code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i)) && !refLike(o.at, i) })
         // 안에 공백(줄바꿈도)이 든 대상은 GitHub 에서 링크가 아니다(제목 `"…"` 만 예외). 예전처럼 대상으로는 내되(제목 붙은 링크가
         // 그 대상째 운다 — conventions) 링크로 치지 않는다: 바깥 `[` 를 죽이지 않고, 그 안을 건너뛰지 않는다. 건너뛰던 동안
         // `[a](https://… y [b](nope.md) z)` 의 안쪽 진짜 링크를 삼켰다 (2026-12-11 #120 Claude 리뷰 MINOR-2, 하네스 146t2 계열).
@@ -1736,7 +1778,7 @@ function linkIndex(text) {
   })
   flush()
   links.sort((a, b) => a.closer - b.closer)
-  const index = { links, holes, sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
+  const index = { links, holes, defs, bad, sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
   linkIndexCache.set(text, index)
   return index
 }
@@ -1746,7 +1788,8 @@ const linkTargets = (s) => linkIndex(s).links.map((l) => l.dest)
 let links = 0
 for (const p of md) {
   const s = readFileSync(join(ROOT, p), 'utf8')
-  for (const dest of linkTargets(s)) {
+  const { defs, bad } = linkIndex(s)
+  for (const dest of [...linkTargets(s), ...defs]) {
     let t = dest.trim()
     if (/^(https?:|mailto:|#)/.test(t)) continue
     t = t.split('#')[0]
@@ -1754,6 +1797,7 @@ for (const p of md) {
     links++
     if (!existsSync(resolve(ROOT, dirname(p), t))) fail(`${p} : 끊긴 링크 -> ${t}`)
   }
+  for (const i of bad) fail(`${p}:${i + 1} : 여러 줄에 걸친 참조 정의 — 대상을 확인할 수 없다. 이름과 대상을 한 줄에 쓴다`)
 }
 
 // 5. 진입점에서 모든 색인 문서에 도달하는가 (고정점까지 확장)
