@@ -218,7 +218,8 @@ Either entrance speaks both MCP generations — the `initialize` handshake and
 Every tool takes the `project` label.
 A tool call over HTTP needs no session. It returns the same envelope as the HTTP face,
 carried as text — [docs/service-and-mcp.md](docs/service-and-mcp.md) describes the result.
-A call by hand sends `Accept: application/json, text/event-stream`.
+A call by hand sends two headers —
+`Content-Type: application/json` and `Accept: application/json, text/event-stream`.
 
 ### Claude Code
 

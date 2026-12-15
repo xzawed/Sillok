@@ -218,7 +218,8 @@ Invoke-Sillok "/v1/events" @{ project = "demo" }
 광고하는 것은 도구뿐이고, 모든 도구가 `project` 라벨을 받습니다.
 HTTP 위의 도구 호출에는 세션이 필요 없습니다. HTTP 얼굴과 같은 봉투를 텍스트로 실어 돌려줍니다 —
 결과는 [docs/service-and-mcp.md](docs/service-and-mcp.md)가 설명합니다.
-손으로 부를 때는 `Accept: application/json, text/event-stream`을 보냅니다.
+손으로 부를 때는 헤더 둘을 보냅니다 —
+`Content-Type: application/json`, `Accept: application/json, text/event-stream`.
 
 ### Claude Code
 
@@ -356,7 +357,7 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 - **`save_event`** — 필수 필드 여섯이 다 있거나, 아니면 `VALIDATION`으로 거절합니다.
   반쯤 채운 행은 저장하지 않습니다. 멱등이 아니라서 재시도하면 행이 하나 더 생깁니다.
 - **`event_stats`** — 필터와 `COUNT` / `AVG`만 쓰고 벡터는 쓰지 않습니다.
-  `repeat_causes`는 한 모듈 안에서 두 번 이상 나온 `root_cause`만 셉니다.
+  `repeat_causes`에는 한 모듈 안에서 두 번 이상 나온 `root_cause`만 들어갑니다.
   한 원인이 두 모듈에 한 번씩 있으면 반복이 아닙니다.
   해결되지 않은 이벤트는 평균에서 빠집니다 — 전부 미해결인 구간은 `0`이 아니라 `null`입니다.
   `by_*`는 JSON 객체라 키 순서는 보장하지 않습니다.
