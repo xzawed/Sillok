@@ -2474,12 +2474,8 @@ const RETIRED = [
   ['D16–D29 가 그 안에 있고', 'D62 의 면제는 D26–D29 넷이다'],
   // 2026-12-10 교차검증 — #96 뒤로 게이트는 인용 안의 펜스·들여 쓴 코드를 한 겹까지 코드로 본다
   ['인용 안의 펜스는 보지 않는다', '게이트는 인용 안의 펜스와 들여 쓴 코드를 한 겹까지 코드로 본다'],
-  // 2026-12-10 T절(Q44–Q47)이 열리면서 등록했던 현재형 셋은 같은 날 D80 이 Q47 을 닫아 다시 참이 됐다 — 등록을 뺐다
-  // (Q33 이 D65 로 닫혔을 때와 같다).
-  // 같은 날 U절(Q48)이 열리면서 그 셋이 다시 거짓이 됐다 — 다시 등록한다. Q48 이 닫혀 다시 참이 되면 또 뺀다.
-  ['**열린 Q 는 없다**', 'U절의 Q48 이 열려 있다 (open-questions.md)'],
-  ['지금 열린 질문은 하나도 없다', 'U절의 Q48 이 열려 있다 (open-questions.md)'],
-  ['열린 항목은 다시 하나도 없다', 'U절의 Q48 이 열려 있다 — 지난 날의 일이면 날짜를 붙여 과거형으로'],
+  // `열린 Q 는 없다` 같은 현재형은 여기 두지 않는다 — Q 가 열리고 닫힐 때마다 등록하고 빼기를 되풀이했다(2026-12-10 하루에 등록 · 뺌 · 다시 등록).
+  // 검사 26 이 그 문장을 open-questions.md 의 열린 집합과 맞춰 본다.
   // 같은 날 리뷰 — `Authorization` 은 정확히 하나다(D16). 둘 이상도 401 인데 세 표가 빠뜨렸다
   ['헤더가 없거나 다를 때', '`UNAUTHORIZED` 는 헤더가 없거나 다르거나 둘 이상일 때다 (D16)'],
   ['헤더가 없거나 다르다 |', '`UNAUTHORIZED` 는 헤더가 없거나 다르거나 둘 이상일 때다 (D16)'],
@@ -2492,6 +2488,10 @@ const RETIRED = [
   ['키가 있으면 search_docs 는 필터 없이 0건을', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 이 수의 뜻이 좁아진다', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 들어온 뒤에는 조건이 붙는다', 'D65 의 조건은 키가 아니라 문서 벡터다'],
+  // 2026-12-16 — #124 리뷰가 README 의 `score` 문장 두 자리에서 찾았다. 이 목록에 없어 게이트가 못 잡았다.
+  ['비교되고, 키가 있으면 달라집니다', 'score 가 달라지는 조건은 키가 아니라 문서 벡터다 (D65)'],
+  ['and a key changes it', 'score 가 달라지는 조건은 키가 아니라 문서 벡터다 (D65)'],
+  ['키가 있으면 값이 바뀝니다', 'score 가 달라지는 조건은 키가 아니라 문서 벡터다 (D65)'],
   // zero_hit_queries 에 기간 창은 없다. `최근` 은 보존 규칙이 생긴 뒤의 선택을
   // 이미 고른 것처럼 적은 사본이었다 — 그 선택은 ADR 이 미뤄 둔 자리다 (D48–D52).
   ['최근 hit_count=0 질의 수', 'zero_hit_queries 에 기간 창이 없다 — 구현은 남은 행 전부를 센다'],
@@ -3763,6 +3763,88 @@ else {
         fail(`${p} : 존재하지 않는 D${n} 을 참조한다 (${adrPath} 의 결정은 D1..D${decisionMax}).`)
       }
     }
+  }
+}
+
+// 26. `열린 Q 는 …` 이라는 현재형이 open-questions.md 의 열린 집합과 맞는가 — 검사 21 의 Q 판이다.
+//     CLAUDE.md 의 두 문장이 Q 가 열리고 닫힐 때마다 낡았고, 폐기 문구로 등록했다가 빼기를 되풀이했다
+//     (2026-12-10 하루에 등록 · 뺌 · 다시 등록). 사후 등록은 다음에 또 낡는 것을 막지 못한다. 앞을 보게 만든다.
+//     열린 집합 = 정의된 Q(검사 7 과 같은 `**Qnn.`) − 해결된 Q(Q 게이트와 같은 덩어리 안의 `해결 →`).
+//     **정해진 두 꼴만 본다.** 산문에서 주장을 읽어 내는 검사는 거짓 양성 부류다 — #125 의 앞선 두 판이 과거형 · 조사 ·
+//     맺음 꼴을 어림으로 가르다가 판마다 새 헛경보와 거짓 초록을 냈다. 다른 꼴로 쓴 현재 상태는 읽는 감사의 몫이다.
+//     - 방아쇠: 주제 조사가 붙은 `열린 Q 는`·`열린 질문은`·`열린 항목은`. 문장은 그 뒤 첫 `다`(한글 바로 뒤, 뒤에 한글이 없는 것)까지다.
+//     - 빈 꼴: 몸이 꼭 `(지금 )(다시 )(하나도 )없다` 또는 `…없습니다` — 열린 Q 가 없어야 한다.
+//     - 목록 꼴: `… Q1·Q2 둘이다`(가운뎃점 앞뒤 공백 허용) · `… Q48 하나입니다` — 번호 앞의 글은 쉼표 · 마침표 · `없` · 다른 번호를
+//       품지 않는다(`Q47 과 Q48`·`Q44–Q47` 은 꼴 밖이다). 수와 집합이 맞아야 한다.
+//     읽기 전에 접는다: 낱 CR · HTML 주석 · 링크는 글만 · 강조 표시 · 공백(NBSP 포함) · 방아쇠 안의 줄 나눔(인용 표지 포함).
+//     HTML 주석은 `<!--` 부터 첫 `-->` 까지로 걷는다 — GitHub 의 주석 범위(문단 경계 · 닫히지 않은 줄머리 `<!--`)와는 갈릴 수 있다.
+//     저장소 문서에 `<!--` 가 없는 동안(2026-12-16 실측) 이 차이는 닿지 않는다. 쓰게 되면 블록 판정(scanBlocks)을 빌린다.
+//     대상은 모든 `.md` 의 코드를 걷은 글이다 — 코드 스팬 안은 인용이라 보지 않는다(폐기 문구와 같다).
+//     **닻:** CLAUDE.md 의 두 문장이 정해진 꼴을 벗어나면 이 검사가 조용히 비게 된다(검사 9 의 `0 === 0` 과 같다).
+//     그래서 CLAUDE.md 에서는 방아쇠에 걸린 문장이 **모두** 정해진 꼴이어야 하고, 그런 문장이 하나도 없어도 실패다.
+//     `하나 이상` 만 보던 판은 둘째 문장이 꼴 밖의 거짓으로 바뀌어도, 둘 다 바뀐 자리에 HTML 주석 속 문장이 있어도 통과했다
+//     (#125 3차 리뷰 실측, Grok 재판정 ACCEPT). CLAUDE.md 에 예시를 적으려면 코드 스팬에 넣는다.
+{
+  const oqText = existsSync(join(ROOT, oqPath)) ? readFileSync(join(ROOT, oqPath), 'utf8') : ''
+  const openQs = new Set([...oqText.matchAll(/\*\*Q(\d+)\./g)].map((m) => Number(m[1])))
+  for (const block of oqText.split(/(?=\*\*Q\d+\.)/)) {
+    const head = /^\*\*Q(\d+)\./.exec(block)
+    if (head && block.includes('해결 →')) openQs.delete(Number(head[1]))
+  }
+  const openList = [...openQs].sort((a, b) => a - b)
+  const said = openList.length ? openList.map((n) => `Q${n}`).join('·') : '없다'
+  const COUNT = ['하나', '둘', '셋', '넷', '다섯', '여섯', '일곱', '여덟', '아홉', '열']
+  const GAP = '(?:[ \\t]|\\n[ \\t]*(?:>[ \\t]*)*)+'
+  const TRIGGER = new RegExp(`열린${GAP}(?:Q|질문|항목)(?:${GAP})?(?:은|는)(?![가-힣])`, 'g')
+  const HEAD = /^열린 (?:Q|질문|항목) ?(?:은|는) /
+  const offForm = (p, s) =>
+    fail(
+      `${p} : "${s}" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴("열린 Q 는 없다" · "열린 Q 는 … Q48 하나다")로 쓴다. ` +
+        '현재형이 아닌 예시라면 코드 스팬에 넣는다.',
+    )
+  const EMPTY = /^(?:지금 )?(?:다시 )?(?:하나도 )?(?:없다|없습니다)$/
+  const LIST = /^((?:(?![,.;]|없|Q\d).)*?)(Q\d+(?: ?[·ㆍ] ?Q\d+)*) ([가-힣]+?)(?:이)?(?:다|입니다)$/
+  let anchored = 0
+  for (const p of md) {
+    const prose = stripCode(readFileSync(join(ROOT, p), 'utf8'))
+      .prose.replace(/\r/g, '')
+      .replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '))
+      .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+      .replace(/[*_]/g, '')
+      .replace(/[ \t\u00a0]+/g, ' ')
+    for (const m of prose.matchAll(TRIGGER)) {
+      const rest = prose.slice(m.index, m.index + 400)
+      const end = /(?<=[가-힣])다(?![가-힣])/.exec(rest)
+      if (!end || /\n[ \t>]*\n/.test(rest.slice(0, end.index))) {
+        if (p === 'CLAUDE.md') offForm(p, rest.split('\n')[0].trim())
+        continue
+      }
+      const s = rest.slice(0, end.index + 1).replace(/\n[ \t]*(?:>[ \t]*)*/g, ' ').replace(/\s+/g, ' ').trim()
+      const body = s.replace(HEAD, '')
+      if (EMPTY.test(body)) {
+        if (p === 'CLAUDE.md') anchored++
+        if (openList.length) fail(`${p} : "${s}" — 열린 Q 가 없다는데 ${oqPath} 의 열린 Q: ${said}.`)
+        continue
+      }
+      const list = LIST.exec(body)
+      const n = list ? COUNT.indexOf(list[3]) + 1 : 0
+      if (n === 0) {
+        if (p === 'CLAUDE.md') offForm(p, s)
+        continue
+      }
+      if (p === 'CLAUDE.md') anchored++
+      const ids = [...list[2].matchAll(/Q(\d+)/g)].map((q) => Number(q[1]))
+      const sorted = [...new Set(ids)].sort((a, b) => a - b)
+      if (sorted.length !== ids.length) fail(`${p} : "${s}" — 같은 Q 를 두 번 적었다.`)
+      else if (n !== ids.length) fail(`${p} : "${s}" — 적은 Q 는 ${ids.length}개, 센 수는 "${list[3]}".`)
+      else if (sorted.join() !== openList.join()) fail(`${p} : "${s}" — ${oqPath} 의 열린 Q: ${said}.`)
+    }
+  }
+  if (existsSync(join(ROOT, 'CLAUDE.md')) && anchored === 0) {
+    fail(
+      'CLAUDE.md : 정해진 꼴("열린 Q 는 없다" · "열린 Q 는 … Q48 하나다")의 열린 Q 현재형이 하나도 없다 — ' +
+        '꼴을 벗어나면 검사 26 이 그 문장을 보지 못한다.',
+    )
   }
 }
 

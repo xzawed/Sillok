@@ -139,6 +139,20 @@ const edit = (dir, rel, fn) => {
   writeFileSync(p, after, 'utf8')
 }
 const append = (rel, text) => (dir) => edit(dir, rel, (s) => s + text)
+// 닻이 없으면 조용히 아무것도 바꾸지 않는 주입이 된다 — 그것은 통과가 아니라 무효 시행이다.
+const anchored = (t, now, after) => {
+  if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
+  return t.replace(now, after)
+}
+// CLAUDE.md 의 열린 Q 현재형 두 문장을 방아쇠에 걸리지 않는 글로 바꾼다 — 검사 26 의 닻(하나도 없음)만 울게 한다.
+const dropBoth = (dir) =>
+  edit(dir, 'CLAUDE.md', (t) =>
+    anchored(
+      anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**U절의 Q48 이 남아 있다**'),
+      '**지금 열린 질문은 U절의 Q48 하나다**',
+      '**U절의 Q48 이 남아 있다**',
+    ),
+  )
 const prepend = (rel, text) => (dir) => edit(dir, rel, (s) => text + s)
 // 파일 안의 `](#조각)` 을 바깥 주소로 돌린다 — 검사 23 이 그 파일의 헤딩을 보지 않게 (케이스 32·33).
 const outwardFragments = (rel) => (dir) => edit(dir, rel, (s) => s.split('](#').join('](https://example.invalid/#'))
@@ -773,6 +787,7 @@ const CASES = [
   })),
   // 2026-12-10 T절(Q44–Q47)을 열면서 둔 현재형 셋(25y·25z·25za)은 같은 날 D80 이 Q47 을 닫아 다시 참이 됐다 — 등록과 함께 뺐다.
   // 같은 날 U절(Q48)이 열려 그 셋이 다시 거짓이 됐다 — 같은 모양으로 다시 둔다. 고친 자리에 옛 문장을 그대로 되돌린다.
+  // 2026-12-16 부터는 폐기 문구가 아니라 검사 26 이 운다 — 그 문장을 열린 집합과 맞춰 본다(폐기 문구 등록은 뺐다).
   ...[
     ['25zb', 'CLAUDE.md', '**열린 Q 는 U절의 Q48 하나다**(D63 해시 범위) — 단계를 막지 않는다.', '**열린 Q 는 없다** — Q47 까지 D80 이 닫았다.', '**열린 Q 는 없다**'],
     ['25zc', 'CLAUDE.md', '**지금 열린 질문은 U절의 Q48 하나다**(D63 해시 범위) —', '**지금 열린 질문은 하나도 없다** —', '지금 열린 질문은 하나도 없다'],
@@ -780,12 +795,126 @@ const CASES = [
   ].map(([id, rel, now, before, needle]) => ({
     id: `${id} U절이 열리면서 낡은 ${rel} 의 현재형이 되살아나면 운다`,
     expect: 'fail',
-    mentions: ['폐기된 문구', needle],
+    mentions: ['열린 Q 가 없다는데', 'docs/open-questions.md 의 열린 Q: Q48', needle.replaceAll('*', '').replace(/^지금 /, '')],
     mutate: (dir) => edit(dir, rel, (t) => {
       if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
       return t.replace(now, before)
     }),
   })),
+  // 검사 26 — `열린 Q 는 …` 현재형이 open-questions.md 의 열린 집합과 맞는가 (2026-12-16, Grok 설계 판정).
+  // 정해진 두 꼴(빈 꼴 · 목록 꼴)만 본다. CLAUDE.md 의 두 현재형 문장이 닻이다 — 문장이 바뀌면 닻이 없다고 운다.
+  // 접기(강조 · 링크 글 · 방아쇠 안 줄 나눔 · NBSP)는 케이스마다 다른 번호를 적어 메시지가 갈리게 한다 — 한 케이스에 섞으면
+  // 접은 뒤 같은 메시지라 접기 하나가 죽어도 초록이었다 (#125 2차 리뷰 실측).
+  ...[
+    {
+      id: '149a Q48 이 닫혔는데 CLAUDE.md 가 Q48 하나가 열려 있다고 하면 운다',
+      mentions: ['"열린 Q 는 U절의 Q48 하나다"', '열린 Q: 없다', '"열린 질문은 U절의 Q48 하나다"'],
+      mutate: append('docs/open-questions.md', NL + '— **해결 → D80** (시험)' + NL),
+    },
+    {
+      id: '149b 새 Q 가 열렸는데 CLAUDE.md 가 Q48 하나라고 하면 운다',
+      mentions: ['"열린 Q 는 U절의 Q48 하나다"', '열린 Q: Q48·Q49'],
+      mutate: append('docs/open-questions.md', NL + '**Q49. 시험 항목.**' + NL),
+    },
+    {
+      id: '149c 적은 번호와 센 수가 다르면 운다',
+      mentions: ['적은 Q 는 1개, 센 수는 "둘"'],
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**열린 Q 는 U절의 Q48 둘이다**')),
+    },
+    {
+      id: '149i 같은 Q 를 두 번 적어 수를 맞추면 운다',
+      mentions: ['"열린 Q 는 U절의 Q48·Q48 둘이다" — 같은 Q 를 두 번 적었다'],
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**열린 Q 는 U절의 Q48·Q48 둘이다**')),
+    },
+    {
+      id: '149e 두 문장 중 하나만 낡아도 운다 — 닫힌 Q47 을 열렸다고 하면',
+      mentions: ['"열린 질문은 U절의 Q47 하나다"', '열린 Q: Q48'],
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은 U절의 Q47 하나다**')),
+    },
+    {
+      // 닻 — 두 문장이 모두 사라지면 검사 26 이 볼 문장이 없어 조용히 빈다(검사 9 의 `0 === 0` 과 같은 자리).
+      id: '149d CLAUDE.md 에서 열린 Q 현재형이 모두 사라지면 운다',
+      mentions: ['CLAUDE.md : 정해진 꼴', '열린 Q 현재형이 하나도 없다'],
+      mutate: dropBoth,
+    },
+    {
+      // `하나 이상` 만 보던 판은 둘째 문장이 꼴 밖의 거짓으로 바뀌어도 통과했다 (#125 3차 리뷰).
+      id: '149o CLAUDE.md 의 현재형 하나가 정해진 꼴을 벗어나면 운다',
+      mentions: ['CLAUDE.md : "열린 질문은 T절의 Q47 하나뿐이다" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴'],
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은 T절의 Q47 하나뿐이다**')),
+    },
+    {
+      // 149o 는 꼴 밖 갈래만 친다. 끝(…다)을 찾지 못하는 갈래는 다른 문장이 닻을 채워 주면 조용히 지나갔다 (#125 4차 리뷰).
+      id: '149r CLAUDE.md 의 현재형이 빈 줄로 끊겨 끝을 찾지 못해도 운다',
+      mentions: ['CLAUDE.md : "열린 질문은" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴'],
+      mutate: (dir) =>
+        edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은**' + NL + NL + '**U절의 Q47 하나다**')),
+    },
+    {
+      id: '149p HTML 주석 속 문장은 닻을 채우지 못한다',
+      mentions: ['열린 Q 현재형이 하나도 없다'],
+      mutate: (dir) => {
+        dropBoth(dir)
+        append('CLAUDE.md', NL + '<!-- 열린 Q 는 U절의 Q48 하나다 -->' + NL)(dir)
+      },
+    },
+    {
+      id: '149k 강조 표시를 걷고 읽는다',
+      mentions: ['"열린 Q 는 Q1 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mutate: append('docs/spec.md', NL + '**열린 Q** 는 Q1 하나다.' + NL),
+    },
+    {
+      id: '149l 링크는 글만 읽는다',
+      mentions: ['"열린 Q 는 Q2 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mutate: append('docs/spec.md', NL + '[열린 Q](open-questions.md) 는 [Q2](open-questions.md) 하나다.' + NL),
+    },
+    {
+      id: '149m 방아쇠 안의 줄 나눔(인용 표지 포함)을 공백으로 읽는다',
+      mentions: ['"열린 Q 는 Q3 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mutate: append('docs/spec.md', NL + '> 지금 열린' + NL + '> Q 는 Q3 하나다.' + NL),
+    },
+    {
+      id: '149n 겹친 공백과 NBSP 를 공백 하나로 읽는다',
+      mentions: ['"열린 Q 는 Q4 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mutate: append('docs/spec.md', NL + '열린  Q' + String.fromCharCode(0xa0) + '는 Q4 하나다.' + NL),
+    },
+  ].map((c) => ({ ...c, expect: 'fail' })),
+  {
+    // 정해진 꼴 밖의 문장은 보지 않는다 — 참 · 이력 · 다른 꼴 모두. 거짓인 다른 꼴(`Q47 하나가 있습니다`)도 지나간다:
+    // 그 꼴은 이 검사의 범위 밖이고 읽는 감사의 몫이다(conventions). 여기 넣은 것은 이 검사가 물면 헛경보인 문장들이다.
+    id: '149h 정해진 꼴 밖의 문장 · 과거형 · 코드 스팬 · 펜스 · HTML 주석 안의 열린 Q 문장은 물지 않고, 꼴 안의 참 문장(인용 · 합쇼체 · 링크 · 줄 나눔)은 통과한다',
+    expect: 'pass',
+    mutate: append(
+      'docs/spec.md',
+      NL + '> 그날 이 파일에 열린 항목은 다시 하나도 없었다.' + NL +
+        NL + '그 뒤 열린 질문은 U절의' + NL + '**Q48** 하나다.' + NL +
+        NL + '> 열린 Q 는 U절의 Q48 하나다.' + NL +
+        NL + '`열린 Q 는 없다`' + NL +
+        NL + '그때 열린 질문은 D80 으로 모두 닫혔다.' + NL +
+        NL + '그날 열린 Q 는 D80 이 다 닫았다.' + NL +
+        NL + '열린 질문은 어디에 적나? open-questions.md 에 적는다.' + NL +
+        NL + '열린 질문은 Q48밖에 없습니다.' + NL +
+        NL + '열린 Q가 막는 단계는 하나도 없다.' + NL +
+        NL + '열린 질문이 없으면 다음 단계로 넘어간다.' + NL +
+        NL + '열린 질문은 Q48 하나입니다.' + NL +
+        NL + '열린 Q 는 [U절의 Q48](open-questions.md) 하나다.' + NL +
+        NL + '<!-- 열린 Q 는 없다 -->' + NL +
+        NL + '```text' + NL + '열린 Q 는 없다' + NL + '```' + NL
+    ),
+  },
+  {
+    // 가운뎃점 앞뒤의 공백은 이 저장소 산문의 버릇이다. `과` · 범위 꼴은 꼴 밖이라 보지 않는다 (#125 3차 리뷰 m1).
+    id: '149q 열린 Q 가 둘일 때 띄운 가운뎃점 목록은 참으로 읽고, 과 · 범위 꼴은 물지 않는다',
+    expect: 'pass',
+    mutate: (dir) => {
+      edit(dir, 'docs/open-questions.md', (t) => anchored(t, '`sillok` 이다.** — **해결 → D80**', '`sillok` 이다.**'))
+      edit(dir, 'CLAUDE.md', (t) => {
+        if (t.split('U절의 Q48 하나다').length !== 3) throw new Error('닻이 없다: U절의 Q48 하나다 (두 자리)')
+        return t.replaceAll('U절의 Q48 하나다', 'Q47 · Q48 둘이다')
+      })
+      append('docs/spec.md', NL + '열린 Q 는 Q47ㆍQ48 둘이다.' + NL + NL + '열린 Q 는 Q47 과 Q48 둘이다.' + NL + NL + '열린 Q 는 Q47–Q48 둘이다.' + NL)(dir)
+    },
+  },
   {
     // 2026-09-06 감사가 고친 넷의 **대조군**. 넷 다 문맥에 따라 참이 되므로 RETIRED 에 넣지 않았다.
     // 그래서 이 넷은 통과해야 한다 — 누가 다시 등록하면 여기가 붉어져 거짓 양성을 드러낸다.
@@ -8603,6 +8732,11 @@ const META = [
       for (const f of ['docs/plan.md', 'CLAUDE.md', 'docs/open-questions.md']) {
         edit(dir, f, (t) => t.replaceAll(CLAIM_NOW, claim(6)))
       }
+      // Q19 가 다시 열렸으니 CLAUDE.md 의 열린 Q 현재형 둘도 따라 고친다 — 그러지 않으면 검사 26 이 같이 운다.
+      edit(dir, 'CLAUDE.md', (t) => {
+        if (t.split('U절의 Q48 하나다').length !== 3) throw new Error('닻이 없다: U절의 Q48 하나다 (두 자리)')
+        return t.replaceAll('U절의 Q48 하나다', 'Q19·Q48 둘이다')
+      })
     },
   },
   {
@@ -9143,6 +9277,17 @@ const META = [
       write('docs/orphan.md', FM + '# 고아')(dir)
       append('docs/spec.md', NL + '글 <!-- a -- [가](orphan.md) --> 끝.' + NL)(dir)
     },
+  },
+  {
+    // 루프를 통째로 끄면 닻(하나도 없음)이 대신 울어 떼어 낼 수 없었다 (#125 3차 리뷰) — 수 비교 한 줄만 끈다.
+    id: 'M97 검사 26 의 수 비교를 끄면 적은 번호와 센 수가 다른 문장이 통과한다',
+    disable: (s) => s.replace('else if (n !== ids.length) fail(', 'else if (false) fail('),
+    inject: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**열린 Q 는 U절의 Q48 둘이다**')),
+  },
+  {
+    id: 'M98 검사 26 의 닻을 끄면 CLAUDE.md 의 열린 Q 현재형이 모두 사라져도 통과한다',
+    disable: (s) => s.replace("if (existsSync(join(ROOT, 'CLAUDE.md')) && anchored === 0) {", 'if (false) {'),
+    inject: dropBoth,
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
