@@ -34,7 +34,7 @@ jobs:
   evidence:
     runs-on: ubuntu-24.04
     # 막힌 작업이 기본 6시간을 쓰지 않게 하는 상한.
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # 손(Windows)이 못 돌리는 하네스 케이스(링크·FIFO)가 여기서 돈다. 여기서도 건너뛰면 어디서도 돌지 않으므로 실패다.
       SILLOK_EVIDENCE_STRICT: '1'
