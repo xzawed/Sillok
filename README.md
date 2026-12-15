@@ -217,7 +217,8 @@ Either entrance speaks both MCP generations — the `initialize` handshake and
 2026-07-28's per-request form, found through `server/discover` — and advertises the tools only.
 Every tool takes the `project` label.
 A tool call over HTTP needs no session. It returns the same envelope as the HTTP face,
-carried as text — [docs/service-and-mcp.md](docs/service-and-mcp.md) shows the result shape.
+carried as text — [docs/service-and-mcp.md](docs/service-and-mcp.md) describes the result.
+A call by hand sends `Accept: application/json, text/event-stream`.
 
 ### Claude Code
 
@@ -355,8 +356,10 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
 - **`save_event`** — the six required fields, or a `VALIDATION` refusal.
   Nothing is stored half-filled. It is not idempotent: a retry stores a second row.
 - **`event_stats`** — filters plus `COUNT` / `AVG`, never vectors.
-  `repeat_causes` counts a `root_cause` per module, so one cause in two modules is two repeats.
+  `repeat_causes` lists a `root_cause` seen two or more times in one module.
+  The same cause once in each of two modules is not a repeat.
   Unresolved events stay out of the average — an all-unresolved window gives `null`, not `0`.
+  `by_*` are JSON objects; key order is not guaranteed.
 - **`search_events`** — filters first: `project`, `kind`, `module` and a `[since, until)` window.
   The keyword runs over what is left; without `query` the set comes back newest first.
   A tie goes to the newer `occurred_at`, then the higher id. `summary` is clipped at 800 characters.
@@ -371,7 +374,7 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
 - **`save_doc`** — takes the whole new body of an indexed document and answers with a diff.
   It never writes to Git. With `base_hash`, a document that changed underneath gets `CONFLICT`.
 - **`kb_status`** — a snapshot of one label.
-  A label never indexed shows zeros, not `NOT_FOUND`.
+  A label Sillok has never seen shows zeros, not `NOT_FOUND`.
   `zero_hit_queries` counts the searches that found nothing.
 
 ## How it works
@@ -591,7 +594,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":4,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.
