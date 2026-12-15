@@ -844,6 +844,13 @@ const CASES = [
       mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은 T절의 Q47 하나뿐이다**')),
     },
     {
+      // 149o 는 꼴 밖 갈래만 친다. 끝(…다)을 찾지 못하는 갈래는 다른 문장이 닻을 채워 주면 조용히 지나갔다 (#125 4차 리뷰).
+      id: '149r CLAUDE.md 의 현재형이 빈 줄로 끊겨 끝을 찾지 못해도 운다',
+      mentions: ['CLAUDE.md : "열린 질문은" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴'],
+      mutate: (dir) =>
+        edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은**' + NL + NL + '**U절의 Q47 하나다**')),
+    },
+    {
       id: '149p HTML 주석 속 문장은 닻을 채우지 못한다',
       mentions: ['열린 Q 현재형이 하나도 없다'],
       mutate: (dir) => {
