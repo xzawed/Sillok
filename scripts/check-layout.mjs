@@ -3774,12 +3774,14 @@ else {
 //     맺음 꼴을 어림으로 가르다가 판마다 새 헛경보와 거짓 초록을 냈다. 다른 꼴로 쓴 현재 상태는 읽는 감사의 몫이다.
 //     - 방아쇠: 주제 조사가 붙은 `열린 Q 는`·`열린 질문은`·`열린 항목은`. 문장은 그 뒤 첫 `다`(한글 바로 뒤, 뒤에 한글이 없는 것)까지다.
 //     - 빈 꼴: 몸이 꼭 `(지금 )(다시 )(하나도 )없다` 또는 `…없습니다` — 열린 Q 가 없어야 한다.
-//     - 목록 꼴: `… Q1·Q2 둘이다` · `… Q48 하나입니다` — 번호 앞의 글은 쉼표 · 마침표 · `없` 을 품지 않는다. 수와 집합이 맞아야 한다.
-//     읽기 전에 접는다: 낱 CR · 링크는 글만 · 강조 표시 · 공백(NBSP 포함) · 방아쇠 안의 줄 나눔(인용 표지 포함).
+//     - 목록 꼴: `… Q1·Q2 둘이다`(가운뎃점 앞뒤 공백 허용) · `… Q48 하나입니다` — 번호 앞의 글은 쉼표 · 마침표 · `없` · 다른 번호를
+//       품지 않는다(`Q47 과 Q48`·`Q44–Q47` 은 꼴 밖이다). 수와 집합이 맞아야 한다.
+//     읽기 전에 접는다: 낱 CR · HTML 주석 · 링크는 글만 · 강조 표시 · 공백(NBSP 포함) · 방아쇠 안의 줄 나눔(인용 표지 포함).
 //     대상은 모든 `.md` 의 코드를 걷은 글이다 — 코드 스팬 안은 인용이라 보지 않는다(폐기 문구와 같다).
 //     **닻:** CLAUDE.md 의 두 문장이 정해진 꼴을 벗어나면 이 검사가 조용히 비게 된다(검사 9 의 `0 === 0` 과 같다).
-//     그래서 CLAUDE.md 에 정해진 꼴의 문장이 하나도 없으면 실패다. 하나만 남아도 그 문장은 대조된다(Grok 판정 — 둘을 요구하면
-//     문장 하나로 줄인 참인 파일이 운다).
+//     그래서 CLAUDE.md 에서는 방아쇠에 걸린 문장이 **모두** 정해진 꼴이어야 하고, 그런 문장이 하나도 없어도 실패다.
+//     `하나 이상` 만 보던 판은 둘째 문장이 꼴 밖의 거짓으로 바뀌어도, 둘 다 바뀐 자리에 HTML 주석 속 문장이 있어도 통과했다
+//     (#125 3차 리뷰 실측, Grok 재판정 ACCEPT). CLAUDE.md 에 예시를 적으려면 코드 스팬에 넣는다.
 {
   const oqText = existsSync(join(ROOT, oqPath)) ? readFileSync(join(ROOT, oqPath), 'utf8') : ''
   const openQs = new Set([...oqText.matchAll(/\*\*Q(\d+)\./g)].map((m) => Number(m[1])))
@@ -3793,19 +3795,25 @@ else {
   const GAP = '(?:[ \\t]|\\n[ \\t]*(?:>[ \\t]*)*)+'
   const TRIGGER = new RegExp(`열린${GAP}(?:Q|질문|항목)(?:${GAP})?(?:은|는)(?![가-힣])`, 'g')
   const HEAD = /^열린 (?:Q|질문|항목) ?(?:은|는) /
+  const offForm = (p, s) =>
+    fail(`${p} : "${s}" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴("열린 Q 는 없다" · "열린 Q 는 … Q48 하나다")로 쓴다.`)
   const EMPTY = /^(?:지금 )?(?:다시 )?(?:하나도 )?(?:없다|없습니다)$/
-  const LIST = /^((?:(?![,.;]|없).)*?)(Q\d+(?:·Q\d+)*) ([가-힣]+?)(?:이)?(?:다|입니다)$/
+  const LIST = /^((?:(?![,.;]|없|Q\d).)*?)(Q\d+(?: ?[·ㆍ] ?Q\d+)*) ([가-힣]+?)(?:이)?(?:다|입니다)$/
   let anchored = 0
   for (const p of md) {
     const prose = stripCode(readFileSync(join(ROOT, p), 'utf8'))
       .prose.replace(/\r/g, '')
+      .replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '))
       .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
       .replace(/[*_]/g, '')
       .replace(/[ \t\u00a0]+/g, ' ')
     for (const m of prose.matchAll(TRIGGER)) {
       const rest = prose.slice(m.index, m.index + 400)
       const end = /(?<=[가-힣])다(?![가-힣])/.exec(rest)
-      if (!end || /\n[ \t>]*\n/.test(rest.slice(0, end.index))) continue
+      if (!end || /\n[ \t>]*\n/.test(rest.slice(0, end.index))) {
+        if (p === 'CLAUDE.md') offForm(p, rest.split('\n')[0].trim())
+        continue
+      }
       const s = rest.slice(0, end.index + 1).replace(/\n[ \t]*(?:>[ \t]*)*/g, ' ').replace(/\s+/g, ' ').trim()
       const body = s.replace(HEAD, '')
       if (EMPTY.test(body)) {
@@ -3815,7 +3823,10 @@ else {
       }
       const list = LIST.exec(body)
       const n = list ? COUNT.indexOf(list[3]) + 1 : 0
-      if (n === 0) continue
+      if (n === 0) {
+        if (p === 'CLAUDE.md') offForm(p, s)
+        continue
+      }
       if (p === 'CLAUDE.md') anchored++
       const ids = [...list[2].matchAll(/Q(\d+)/g)].map((q) => Number(q[1]))
       const sorted = [...new Set(ids)].sort((a, b) => a - b)
