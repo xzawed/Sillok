@@ -752,8 +752,9 @@ const CASES = [
   ...[
     ['25k', 'docs/service-and-mcp.md', '사람용 UI는 이 HTTP API만 호출하고, MCP 도구는 같은 Service 함수를 인프로세스로 부른다 (D45·D46).', 'MCP와 사람용 UI는 이 HTTP API만 호출한다.', 'MCP와 사람용 UI는 이 HTTP API만 호출한다'],
     ['25l', 'CLAUDE.md', '사람용 UI는 HTTP API만 부르고 MCP 도구는 Service 함수를 인프로세스로 부른다 (D45·D46).', '둘 다 Service의 HTTP API만 호출하고,', '둘 다 Service의 HTTP API만 호출하고'],
-    ['25m', 'README.md', 'Searching or counting a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result'],
-    ['25n', 'README.ko.md', '색인하지 않은 라벨로 검색하거나 세면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가'],
+    // 25m·25n 의 주입 자리는 2026-12-15 README 축소(`Check status` 절 삭제) 뒤 `kb_status` 약속 줄로 옮겼다 — 옛 문장이 되살아나는 자리는 그 사실을 말하는 줄이다.
+    ['25m', 'README.md', 'A label never indexed shows zeros, not `NOT_FOUND`.', 'Asking for a label you never indexed returns an empty result,', 'Asking for a label you never indexed returns an empty result'],
+    ['25n', 'README.ko.md', '색인한 적 없는 라벨은 `NOT_FOUND`가 아니라 0을 보입니다.', '색인하지 않은 라벨을 물으면 빈 결과가 돌아오고,', '색인하지 않은 라벨을 물으면 빈 결과가'],
     ['25o', 'README.md', 'The documentation gate. It reads code and config too, so a code-only change can fail it', 'The documentation gate. Independent of the code', 'documentation gate. Independent of the code'],
     ['25p', 'README.ko.md', '문서 게이트. 코드·설정도 읽어 코드만 바꿔도 실패할 수 있다', '문서 게이트. 코드와 무관하다', '문서 게이트. 코드와 무관하다'],
     ['25q', 'docs/service-and-mcp.md', '17 KiB 이하는 두 자리 모두 봉투였다.', '(큰 헤더 자체는 여기 해당하지 않는다 — 64KB 헤더도 봉투로 응답하는 것을 실측했다.)', '64KB 헤더도 봉투로'],

@@ -44,8 +44,8 @@
 - [왜 Sillok인가](#왜-sillok인가) — 무엇을 막으려고 만들었는가
 - [빠른 시작](#빠른-시작) — 설치, 확인, 색인, 정지
 - [AI 에이전트 연결](#ai-에이전트-연결) — Claude Code, stdio 클라이언트, 저장 위치 스킬
-- [사용법](#사용법) — 도구 전부를 실제 요청과 응답으로
-- [동작 방식](#동작-방식) — 구조, 배포, 요청 경로, 색인, 검색, 데이터 모델
+- [사용법](#사용법) — 호출 셋과 도구마다의 약속
+- [동작 방식](#동작-방식) — 구조, 배포, 색인, 검색, 데이터 모델
 - [API 레퍼런스](#api-레퍼런스) — 라우트, 봉투, 에러 코드, 응답 한도
 - [설정](#설정) — 환경변수, 벡터 검색
 - [보안](#보안) — 무엇이 열려 있고, 무엇이 막히고, 무엇이 새지 않는가
@@ -216,6 +216,8 @@ Invoke-Sillok "/v1/events" @{ project = "demo" }
 어느 입구든 MCP의 두 세대에 답합니다 —
 `initialize` 핸드셰이크와, `server/discover`로 찾는 2026-07-28의 요청별 형식입니다.
 광고하는 것은 도구뿐이고, 모든 도구가 `project` 라벨을 받습니다.
+HTTP 위의 도구 호출에는 세션이 필요 없습니다. HTTP 얼굴과 같은 봉투를 텍스트로 실어 돌려주고,
+결과의 모양은 [docs/service-and-mcp.md](docs/service-and-mcp.md)에 있습니다.
 
 ### Claude Code
 
@@ -236,35 +238,6 @@ claude mcp add --transport http sillok http://127.0.0.1:8080/mcp
       "args": ["compose", "-f", "/absolute/path/to/Sillok/docker-compose.yml",
                "exec", "-T", "api", "sillok", "mcp"]
     }
-  }
-}
-```
-
-### 엔드포인트를 손으로 확인
-
-HTTP로 부르는 도구 호출에는 세션이 필요 없습니다.
-결과는 HTTP 얼굴이 돌려주는 것과 **같은 봉투**를 텍스트로 나릅니다:
-
-```bash
-curl -s http://127.0.0.1:8080/mcp \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
-       "params":{"name":"kb_status","arguments":{"project":"demo"}}}'
-```
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": {
-    "content": [
-      {
-        "text": "{\"ok\":true,\"data\":{\"documents\":0,\"chunks\":0,\"events\":0,\"last_ingest_at\":null,\"zero_hit_queries\":0,\"chunks_without_embedding\":0}}",
-        "type": "text"
-      }
-    ],
-    "isError": false
   }
 }
 ```
@@ -308,6 +281,8 @@ status: current 문서만 현재 규칙으로 쓴다.
 디렉터리가 아니고, 같을 필요도 없습니다.
 긴 응답은 읽기 좋게 펼쳐 적었습니다 — 서비스는 압축된 JSON을 보냅니다.
 값은 서비스가 보낸 그대로이고, 고친 자리에는 그렇다고 적었습니다.
+요청과 응답의 필드 전부와 JSON 예시는
+[docs/service-and-mcp.md](docs/service-and-mcp.md)에 있습니다.
 
 ### 이벤트 기록 — 채워 주지 않고 거절한다
 
@@ -323,147 +298,23 @@ curl -s -X POST http://127.0.0.1:8080/v1/events \
 {"ok":false,"error":{"code":"VALIDATION","message":"missing required field: kind, title, summary, occurred_at, result"}}
 ```
 
-같은 실패를 `auth`에 두 번, `billing`에 두 번 남겨 봅니다.
+여섯이 다 있으면 저장하고 그 id를 돌려줍니다.
+빈 DB에서 id는 1부터 시작해 하나씩 늘어납니다.
 
 ```bash
-for m in auth auth billing billing; do
-  curl -s -X POST http://127.0.0.1:8080/v1/events \
-    -H 'Content-Type: application/json' \
-    -d "{\"project\":\"demo\",\"kind\":\"failure\",
-         \"title\":\"pool exhausted after deploy\",
-         \"summary\":\"connection pool ran out\",
-         \"occurred_at\":\"2026-08-31T09:00:00Z\",
-         \"resolved_at\":\"2026-08-31T10:00:00Z\",
-         \"result\":\"failure\",\"module\":\"$m\",
-         \"root_cause\":\"pool exhausted\"}"
-  echo
-done
+curl -s -X POST http://127.0.0.1:8080/v1/events \
+  -H 'Content-Type: application/json' \
+  -d '{"project":"demo","kind":"failure","title":"pool exhausted after deploy",
+       "summary":"connection pool ran out","occurred_at":"2026-08-31T09:00:00Z",
+       "result":"failure","module":"auth","root_cause":"pool exhausted"}'
 ```
-
-네 번 부르면 응답도 넷입니다. 빈 DB 기준으로 `id`는 1부터 증가합니다.
 
 ```json
 {"ok":true,"data":{"id":1}}
-{"ok":true,"data":{"id":2}}
-{"ok":true,"data":{"id":3}}
-{"ok":true,"data":{"id":4}}
 ```
 
 성공이든 실패든 **앱이 보내는 `/v1` 본문은 언제나 같은 봉투**입니다.
 프레임워크 기본 응답이 새어 나오지 않습니다.
-`save_event`는 멱등이 아닙니다 — 재시도하면 행이 하나 더 생깁니다.
-
-### 반복은 모듈까지 갈라서 센다
-
-같은 `root_cause`라도 모듈이 다르면 다른 반복입니다.
-합치면 **있지도 않은 네 번의 반복**을 보고하게 됩니다.
-
-```bash
-curl -s "http://127.0.0.1:8080/v1/stats/events?project=demo"
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "total": 4,
-    "by_kind": { "failure": 4 },
-    "by_result": { "failure": 4 },
-    "by_module": { "auth": 2, "billing": 2 },
-    "by_module_omitted": 0,
-    "repeat_causes": [
-      { "module": "auth", "root_cause": "pool exhausted", "count": 2 },
-      { "module": "billing", "root_cause": "pool exhausted", "count": 2 }
-    ],
-    "avg_resolution_seconds": 3600
-  }
-}
-```
-
-통계는 **벡터를 쓰지 않고** 필터와 `COUNT`/`AVG`만 씁니다.
-미해결 건은 평균에서 빠지므로 전부 미해결이면 `0`이 아니라 `null`입니다.
-`by_*`는 JSON 객체라 키 순서는 보장하지 않습니다.
-
-### 이벤트 검색
-
-필터가 먼저입니다 — `project`, `kind`, `module`, 그리고 `[since, until)` 기간 —
-키워드는 남은 집합에만 걸립니다.
-여기서는 `query`가 선택이고, 없으면 거른 집합이 최신순으로 돌아옵니다.
-
-```bash
-curl -s -X POST http://127.0.0.1:8080/v1/search/events \
-  -H 'Content-Type: application/json' \
-  -d '{"project":"demo","query":"pool","module":"auth","top_k":2}'
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "results": [
-      {
-        "id": 2,
-        "title": "pool exhausted after deploy",
-        "summary": "connection pool ran out",
-        "kind": "failure",
-        "result": "failure",
-        "module": "auth",
-        "occurred_at": "2026-08-31T09:00:00+00:00",
-        "score": 0.016393
-      },
-      {
-        "id": 1,
-        "title": "pool exhausted after deploy",
-        "summary": "connection pool ran out",
-        "kind": "failure",
-        "result": "failure",
-        "module": "auth",
-        "occurred_at": "2026-08-31T09:00:00+00:00",
-        "score": 0.016129
-      }
-    ]
-  }
-}
-```
-
-두 `auth` 행은 키워드에 똑같이 걸리므로,
-동점은 더 늦은 `occurred_at`이, 그다음은 더 큰 id가 이깁니다.
-`score`는 그 순위를 따르고 이 응답 안에서만 비교됩니다.
-여기서 `summary`는 800자에서 잘립니다 — 행 전체는 `get_event` 한 번이면 봅니다.
-
-### 이벤트 하나 읽기
-
-```bash
-curl -s "http://127.0.0.1:8080/v1/events/1?project=demo"
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "id": 1,
-    "project": "demo",
-    "module": "auth",
-    "kind": "failure",
-    "title": "pool exhausted after deploy",
-    "summary": "connection pool ran out",
-    "root_cause": "pool exhausted",
-    "resolution": null,
-    "result": "failure",
-    "severity": null,
-    "occurred_at": "2026-08-31T09:00:00+00:00",
-    "resolved_at": "2026-08-31T10:00:00+00:00",
-    "source": "agent",
-    "related_doc_path": null,
-    "payload": {},
-    "created_at": "2026-12-09T00:10:23.558820+00:00",
-    "created_by": null
-  }
-}
-```
-
-`project`는 필수입니다. 없는 id와 다른 project의 id는 같은 `NOT_FOUND`를 받습니다 —
-하나를 지목한 조회라서 빈 결과 대신 404로 답합니다.
 
 ### 문서 검색
 
@@ -499,86 +350,29 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 키워드 인덱스가 보는 텍스트에서 잘라 내는데, 그 텍스트는 heading 경로로 시작합니다.
 서비스는 800자에서 자릅니다. `commit_sha`는 v1 내내 빈 문자열입니다.
 
-### 파일의 창 읽기
+### 도구마다의 약속
 
-```bash
-curl -s "http://127.0.0.1:8080/v1/files?project=sillok&path=docs/plan.md"
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "project": "sillok",
-    "path": "docs/plan.md",
-    "text": "---\ntitle: Sillok 구현 계약\ndoc_type: other\n…",
-    "offset": 0,
-    "next_offset": 5762,
-    "total_bytes": 17309,
-    "truncated": true
-  }
-}
-```
-
-`text`는 페이지 폭 때문에 여기서 줄인 것이고 `…`도 이 페이지가 붙였습니다.
-`text`는 파일의 원본 바이트이고 정규화하지 않습니다:
-줄끝이 CRLF인 체크아웃이면 여기에 `\r\n`이 오고 바이트 수도 커집니다.
-`offset`·`next_offset`·`total_bytes`는 글자가 아니라 **바이트**를 세므로,
-한글 창은 글자 수보다 많은 바이트에 걸칩니다. 숫자는 파일을 따라 바뀝니다.
-이어 읽으려면 `offset=`에 `next_offset`을 넘깁니다.
-색인된 경로만 열립니다 — 색인이 곧 허용 목록입니다.
-
-### 문서 변경 제안
-
-`save_doc`은 색인된 문서의 **전체** 새 본문을 받고 diff로 답합니다.
-Git에는 쓰지 않습니다. `base_hash`를 주면 그사이 바뀐 문서는 거절합니다:
-
-```bash
-curl -s -X POST http://127.0.0.1:8080/v1/docs/proposals \
-  -H 'Content-Type: application/json' \
-  -d '{"project":"sillok","path":"docs/spec.md","body":"# Sillok\n",
-       "base_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}'
-```
-
-```json
-{"ok":false,"error":{"code":"CONFLICT","message":"document changed since base_hash"}}
-```
-
-`base_hash` 없이 같은 요청을 보내면 제안이 돌아옵니다
-(`diff`는 페이지 폭 때문에 여기서 줄였습니다):
-
-```json
-{
-  "ok": true,
-  "data": {
-    "proposal": {
-      "project": "sillok",
-      "path": "docs/spec.md",
-      "exists": true,
-      "diff": "--- a/docs/spec.md\n+++ b/docs/spec.md\n@@ … @@\n----\n-title: Sillok 명세\n…\n+# Sillok\n",
-      "body": "# Sillok\n"
-    }
-  }
-}
-```
-
-diff는 체크아웃의 줄끝과 무관하게 정규화한 텍스트 — BOM 없음, LF 줄끝 — 위에서 만듭니다.
-`base_hash`는 `sha256:`에 그 같은 텍스트의 소문자 16진 64자를 붙인 것입니다.
-
-### 현황 확인
-
-```bash
-curl -s "http://127.0.0.1:8080/v1/status?project=demo"
-```
-
-```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":4,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
-```
-
-색인하지 않은 라벨로 검색하거나 세면 빈 결과가 돌아오고,
-그것이 올바른 답입니다 — 여기서는 `NOT_FOUND`가 아니라 같은 0입니다.
-`get_file`은 경로 하나를 지목하므로 대신 `NOT_FOUND`로 답합니다.
-`zero_hit_queries`는 검색 로그에서 옵니다. 검색 도구 둘이 질의마다 한 행을 남깁니다.
+- **`save_event`** — 필수 필드 여섯이 다 있거나, 아니면 `VALIDATION`으로 거절합니다.
+  반쯤 채운 행은 저장하지 않습니다. 멱등이 아니라서 재시도하면 행이 하나 더 생깁니다.
+- **`event_stats`** — 필터와 `COUNT` / `AVG`만 쓰고 벡터는 쓰지 않습니다.
+  `repeat_causes`는 `root_cause`를 모듈마다 세므로, 한 원인이 두 모듈에 있으면 반복 둘입니다.
+  해결되지 않은 이벤트는 평균에서 빠집니다 — 전부 미해결인 구간은 `0`이 아니라 `null`입니다.
+- **`search_events`** — 필터가 먼저입니다: `project`, `kind`, `module`, `[since, until)` 구간.
+  키워드는 남은 집합에만 걸리고, `query`가 없으면 최신순으로 돌려줍니다.
+  동점은 `occurred_at`이 늦은 쪽, 다음은 id가 큰 쪽입니다. `summary`는 800자에서 자릅니다.
+- **`get_event`** — 행 하나를 통째로 돌려줍니다. `project`는 필수이고,
+  없는 id와 다른 project의 id는 똑같이 `NOT_FOUND`입니다.
+- **`search_docs`** — `query`가 필수입니다. `score`는 한 응답 안에서만 비교되고,
+  키가 있으면 값이 바뀝니다. 한 문서에서는 두 행까지만 나옵니다.
+- **`get_file`** — 색인된 경로 하나의 4000자 창을 파일의 원래 바이트 그대로 돌려줍니다.
+  `offset`·`next_offset`·`total_bytes`는 바이트를 셉니다.
+  이어 읽으려면 `next_offset`을 `offset=`에 넘깁니다.
+  색인된 경로만 열립니다 — 인덱스가 곧 허용 목록입니다.
+- **`save_doc`** — 색인된 문서의 새 본문 **전체**를 받아 diff로 답합니다.
+  Git에는 절대 쓰지 않습니다. `base_hash`를 주면, 그사이 바뀐 문서는 `CONFLICT`로 거절합니다.
+- **`kb_status`** — 라벨 하나의 스냅숏입니다.
+  색인한 적 없는 라벨은 `NOT_FOUND`가 아니라 0을 보입니다.
+  `zero_hit_queries`는 아무것도 찾지 못한 검색의 수입니다.
 
 ## 동작 방식
 
@@ -617,162 +411,54 @@ flowchart LR
   svc -. "선택" .-> openai
 ```
 
-| 층 | 구성 요소 | 책임 |
-|---|---|---|
-| 1 | PostgreSQL + pgvector | 이벤트 원장, 문서 인덱스, ingest run, 검색 로그 |
-| 2 | Knowledge Service (FastAPI) | 검색·저장·통계·색인. DB를 만지는 유일한 문 |
-| 3 | 접근 | MCP 도구(AI의 손) · 저장 위치 스킬(판단 기준) · JSON 현황 API |
-
 - **DB에 질의하는 코드는 Service뿐입니다.**
   옆의 마이그레이션 러너는 스키마만 만듭니다.
   사람용 UI는 HTTP API를 거치고, MCP 도구와 CLI는 같은 함수를 인프로세스로 부릅니다.
   금지되는 것은 어디서든 **두 번째 SQL 계층**이 생기는 것입니다.
 - **계약 하나, 얼굴 셋.** 같은 인자면 HTTP, HTTP 위의 MCP, stdio 위의 MCP가 같은 봉투를 돌려줍니다.
 
-### 배포 토폴로지
+### 배포와 요청
 
-```mermaid
-flowchart LR
-  client["curl · MCP 클라이언트"] -- "127.0.0.1:8080<br/>게시되는 유일한 포트" --> api
-  repo[/"저장소 작업 나무"/] -- "읽기 전용<br/>/workspace" --> api
-  subgraph compose["docker compose"]
-    api["api<br/>uid 10001 · 읽기 전용 루트<br/>capability 전부 제거"] -- "db:5432<br/>내부 네트워크만" --> db[("db<br/>pgvector/pgvector:pg16")]
-    db --- vol[("볼륨<br/>db_data")]
-  end
-```
+Compose는 내부 네트워크에 컨테이너 둘을 띄웁니다: `db`와 `api`.
+api는 uid 10001, 읽기 전용 루트, 모든 capability를 뗀 채로 돌고,
+작업 트리를 `/workspace`에 읽기 전용으로 마운트합니다.
+커밋된 Compose 파일은 `5432`를 절대 게시하지 않습니다 — 게시하는 포트는 `127.0.0.1:8080` 하나입니다.
+`serve`는 bind 하기 전에 마이그레이션을 전부 다시 돌립니다 — 하나하나가 멱등이라
+새 볼륨도 스키마를 갖춘 채로 뜹니다.
 
-커밋된 Compose 파일은 `5432`를 게시하지 않습니다.
-`serve`는 bind하기 전에 마이그레이션을 전부 다시 돌립니다 — 하나하나가 멱등입니다 —
-그래서 새 볼륨도 스키마를 갖춘 채로 뜹니다.
-
-### 요청 경로
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant A as AI 에이전트
-  participant G as HTTP 게이트
-  participant E as MCP 입구
-  participant S as Service
-  participant P as PostgreSQL
-  A->>G: POST /mcp · tools/call search_docs
-  G->>E: 본문 상한, 그다음 Host/Origin 또는 Bearer
-  E->>S: HTTP와 같은 함수
-  S->>P: 필터 · 키워드 (+ 벡터)
-  P-->>S: 순위 매긴 행
-  S->>P: kb_query_logs 한 행
-  S-->>E: {"ok": true, "data": {...}}
-  E-->>A: 같은 봉투를 텍스트로
-```
-
-게이트는 `/mcp`를 포함한 모든 HTTP 경로를 감쌉니다. stdio는 게이트를 지나지 않습니다 —
-부모 프로세스의 파이프이고 토큰을 나르지 않습니다.
+HTTP 경로는 `/mcp`까지 전부 본문 상한을 지나고, 다음에 `Host`/`Origin` 게이트나 bearer 게이트를
+지나서야 Service에 닿습니다.
+stdio는 게이트를 건너뜁니다 — 부모 프로세스의 파이프라서 토큰이 없습니다.
 
 ### 색인
 
-```mermaid
-flowchart TD
-  run["sillok ingest --project sillok"] --> lock{{"같은 project의 ingest가<br/>이미 도는가?"}}
-  lock -- 예 --> refuse["거절<br/>HTTP는 CONFLICT<br/>CLI는 종료 코드 1"]
-  lock -- 아니오 --> walk["세 경로를 걷는다<br/>docs/** · adr/**<br/>루트 README*"]
-  walk --> skipped["보고하고 건너뛴다<br/>not-md · symlink<br/>not-regular"]
-  walk --> hash[".md마다 해시<br/>BOM·줄끝 정규화"]
-  walk --> gone["나무에서 사라진 파일은<br/>행을 잃는다"]
-  hash --> changed{{"본문이나 유도 규칙이<br/>바뀌었는가?"}}
-  changed -- 아니오 --> keep["청크를 그대로 둔다"]
-  changed -- 예 --> chunk["그 경로의 청크를 지우고<br/>헤딩에서 쪼개 넣는다<br/>tsv는 Postgres가 생성"]
-  keep --> embed{{"OPENAI_API_KEY가 있는가?"}}
-  chunk --> embed
-  embed -- 아니오 --> nulls["embedding은 NULL<br/>키워드 검색만"]
-  embed -- 예 --> backfill["벡터가 빈 청크를<br/>전부 임베딩"]
-  nulls --> status["run 상태<br/>ok · partial · failed"]
-  backfill --> status
-```
+`sillok ingest`는 세 경로를 걷습니다 — `docs/**`, `adr/**`, 루트의 `README*`.
+건너뛰는 것은 보고합니다: 마크다운이 아닌 파일, 심볼릭 링크, 정규 파일이 아닌 것.
+`.md` 파일은 BOM과 줄 끝을 정규화한 뒤 해시합니다.
+본문이나 유도 규칙이 바뀌면 그 경로의 청크를 지우고 제목에서 다시 나눕니다.
+`tsv`는 Postgres가 만듭니다.
+전체 스캔이 곧 삭제 판정입니다: 걸음에 더는 보이지 않는 것은 인덱스에서 지웁니다.
 
-전체 스캔이 곧 삭제 판정입니다: 걸음이 더 보지 못한 것은 인덱스에서 지웁니다.
-HTTP 얼굴 `POST /v1/ingest`도 같은 함수를 돌리고, MCP에는 노출하지 않습니다.
+`OPENAI_API_KEY`가 없으면 청크의 임베딩은 NULL로 남습니다.
+키가 있으면 벡터가 비어 있는 청크를 전부 임베딩합니다.
+같은 라벨의 ingest가 도는 중에 하나 더 오면 거절합니다 —
+HTTP에서는 `CONFLICT`, CLI에서는 종료 코드 `1`입니다.
+HTTP 얼굴 `POST /v1/ingest`는 같은 함수를 부릅니다. MCP에는 노출하지 않습니다.
 
 ### 검색 순위
 
-`search_docs` — 질의가 필수이고, 순위 목록 둘을 합칩니다:
+`search_docs`에는 질의가 필수입니다. `project`·`module`·`doc_type`·`status`로 거른 뒤
+키워드 팔(`tsv`, `simple` 구성)과 벡터 팔을 RRF(`k = 60`)로 합칩니다.
+벡터 팔은 벡터가 있을 때만 돕니다.
+한 문서에서는 두 행까지만 나옵니다 — 기본 8행, 최대 12행입니다.
 
-```mermaid
-flowchart LR
-  d1["질의"] --> d2["필터<br/>project · module<br/>doc_type · status"]
-  d2 --> d3["키워드 팔<br/>tsv · simple 구성"]
-  d2 --> d4["벡터 팔<br/>벡터가 있을 때만"]
-  d3 --> d5["RRF 병합<br/>k = 60"]
-  d4 --> d5
-  d5 --> d6["문서당 최대 2행<br/>top_k: 기본 8, 최대 12"]
-```
+`search_events`는 필터를 먼저 겁니다 — `project`, `kind`, `module`, `since`, `until`.
+`title`·`summary`·`root_cause`·`resolution`에 거는 키워드는 남은 집합을 좁힐 뿐입니다.
 
-`search_events` — 필터가 먼저이고, 키워드는 남은 집합을 좁히기만 합니다:
-
-```mermaid
-flowchart LR
-  e1["필터 먼저<br/>project · kind · module<br/>since · until"] --> e2{"질의?"}
-  e2 -- 있음 --> e3["키워드 검색<br/>title · summary<br/>root_cause · resolution"]
-  e2 -- 없음 --> e4["최신순"]
-  e3 --> e5["top_k 행<br/>summary는 800자에서 자름"]
-  e4 --> e5
-```
-
-식별자·에러 코드·날짜·건수는 벡터로 풀지 않습니다 — 필터와 SQL이 맡습니다.
+식별자·에러 코드·날짜·건수는 벡터로 풀지 않습니다 — 필터와 SQL입니다.
 v1은 이벤트를 아예 임베딩하지 않습니다.
 
 ### 데이터 모델
-
-```mermaid
-erDiagram
-  kb_documents ||--o{ kb_chunks : "쪼갬"
-  kb_documents {
-    bigint id PK
-    text project
-    text path
-    text doc_type
-    text status
-    text content_hash
-    timestamptz indexed_at
-  }
-  kb_chunks {
-    bigint id PK
-    bigint document_id FK
-    int chunk_idx
-    text heading_path
-    text content
-    vector embedding "1536차원, 키 없으면 NULL"
-    tsvector tsv "생성 컬럼"
-  }
-  kb_events {
-    bigint id PK
-    text project
-    text module
-    text kind
-    text title
-    text summary
-    text root_cause
-    text result
-    timestamptz occurred_at
-    timestamptz resolved_at
-    jsonb payload
-    tsvector tsv "생성 컬럼"
-  }
-  kb_ingest_runs {
-    bigint id PK
-    text project
-    text status
-    int files_seen
-    int chunks_upserted
-  }
-  kb_query_logs {
-    bigint id PK
-    text client "http 또는 mcp"
-    text tool
-    text query
-    int hit_count
-    int latency_ms
-  }
-```
 
 | 테이블 | 담는 것 | 백업 |
 |---|---|---|

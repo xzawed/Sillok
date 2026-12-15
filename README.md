@@ -44,8 +44,8 @@ The agent gets a few rows, not a pile of files.
 - [Why Sillok](#why-sillok) — the problems it is built against
 - [Quick start](#quick-start) — install, check, index, stop
 - [Connect an AI agent](#connect-an-ai-agent) — Claude Code, any stdio client, the storage skill
-- [Usage](#usage) — every tool, with real requests and responses
-- [How it works](#how-it-works) — architecture, deployment, requests, indexing, search, data model
+- [Usage](#usage) — three calls, and what each tool promises
+- [How it works](#how-it-works) — architecture, deployment, indexing, search, data model
 - [API reference](#api-reference) — routes, envelope, error codes, response limits
 - [Configuration](#configuration) — environment variables, vector search
 - [Security](#security) — what is open, what is gated, what never leaves
@@ -216,6 +216,8 @@ until then do not treat the index as complete.
 Either entrance speaks both MCP generations — the `initialize` handshake and
 2026-07-28's per-request form, found through `server/discover` — and advertises the tools only.
 Every tool takes the `project` label.
+A tool call over HTTP needs no session. It returns the same envelope as the HTTP face,
+carried as text — [docs/service-and-mcp.md](docs/service-and-mcp.md) shows the result shape.
 
 ### Claude Code
 
@@ -236,35 +238,6 @@ Replace the path with the absolute path of your clone.
       "args": ["compose", "-f", "/absolute/path/to/Sillok/docker-compose.yml",
                "exec", "-T", "api", "sillok", "mcp"]
     }
-  }
-}
-```
-
-### Check the endpoint by hand
-
-A tool call over HTTP needs no session. The result is the **same envelope** the HTTP face returns,
-carried as text:
-
-```bash
-curl -s http://127.0.0.1:8080/mcp \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
-       "params":{"name":"kb_status","arguments":{"project":"demo"}}}'
-```
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "result": {
-    "content": [
-      {
-        "text": "{\"ok\":true,\"data\":{\"documents\":0,\"chunks\":0,\"events\":0,\"last_ingest_at\":null,\"zero_hit_queries\":0,\"chunks_without_embedding\":0}}",
-        "type": "text"
-      }
-    ],
-    "isError": false
   }
 }
 ```
@@ -308,6 +281,8 @@ Events here use the label `demo` and indexing uses `sillok` — two labels on th
 not directories, and they do not have to match.
 Long responses are pretty-printed for the page — the service sends compact JSON.
 The values are what the service sent, except where a note says so.
+Every field of every request and response, with JSON examples, is in
+[docs/service-and-mcp.md](docs/service-and-mcp.md) (Korean).
 
 ### Record events — refused, not filled in
 
@@ -323,146 +298,23 @@ curl -s -X POST http://127.0.0.1:8080/v1/events \
 {"ok":false,"error":{"code":"VALIDATION","message":"missing required field: kind, title, summary, occurred_at, result"}}
 ```
 
-Record the same failure twice in `auth` and twice in `billing`:
+With all six, the event is stored and the answer is its id.
+Ids start at 1 on an empty database and increment.
 
 ```bash
-for m in auth auth billing billing; do
-  curl -s -X POST http://127.0.0.1:8080/v1/events \
-    -H 'Content-Type: application/json' \
-    -d "{\"project\":\"demo\",\"kind\":\"failure\",
-         \"title\":\"pool exhausted after deploy\",
-         \"summary\":\"connection pool ran out\",
-         \"occurred_at\":\"2026-08-31T09:00:00Z\",
-         \"resolved_at\":\"2026-08-31T10:00:00Z\",
-         \"result\":\"failure\",\"module\":\"$m\",
-         \"root_cause\":\"pool exhausted\"}"
-  echo
-done
+curl -s -X POST http://127.0.0.1:8080/v1/events \
+  -H 'Content-Type: application/json' \
+  -d '{"project":"demo","kind":"failure","title":"pool exhausted after deploy",
+       "summary":"connection pool ran out","occurred_at":"2026-08-31T09:00:00Z",
+       "result":"failure","module":"auth","root_cause":"pool exhausted"}'
 ```
-
-Four calls, four envelopes. Ids start at 1 on an empty database and increment.
 
 ```json
 {"ok":true,"data":{"id":1}}
-{"ok":true,"data":{"id":2}}
-{"ok":true,"data":{"id":3}}
-{"ok":true,"data":{"id":4}}
 ```
 
 Success or failure, **every `/v1` body the app sends is the same envelope.**
-Framework defaults never leak through. `save_event` is not idempotent — a retry stores a second row.
-
-### Count repeats per module
-
-The same `root_cause` in a different module is a different repeat.
-Collapsing them would report **four recurrences that never happened**.
-
-```bash
-curl -s "http://127.0.0.1:8080/v1/stats/events?project=demo"
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "total": 4,
-    "by_kind": { "failure": 4 },
-    "by_result": { "failure": 4 },
-    "by_module": { "auth": 2, "billing": 2 },
-    "by_module_omitted": 0,
-    "repeat_causes": [
-      { "module": "auth", "root_cause": "pool exhausted", "count": 2 },
-      { "module": "billing", "root_cause": "pool exhausted", "count": 2 }
-    ],
-    "avg_resolution_seconds": 3600
-  }
-}
-```
-
-Statistics **never use vectors** — filters plus `COUNT` / `AVG` only.
-Unresolved events are excluded from the average,
-so an all-unresolved window returns `null` rather than `0`.
-`by_*` are JSON objects; key order is not guaranteed.
-
-### Search events
-
-Filters go first — `project`, `kind`, `module`, and a `[since, until)` window —
-and the keyword runs over what is left.
-`query` is optional here; without it the filtered set comes back newest first.
-
-```bash
-curl -s -X POST http://127.0.0.1:8080/v1/search/events \
-  -H 'Content-Type: application/json' \
-  -d '{"project":"demo","query":"pool","module":"auth","top_k":2}'
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "results": [
-      {
-        "id": 2,
-        "title": "pool exhausted after deploy",
-        "summary": "connection pool ran out",
-        "kind": "failure",
-        "result": "failure",
-        "module": "auth",
-        "occurred_at": "2026-08-31T09:00:00+00:00",
-        "score": 0.016393
-      },
-      {
-        "id": 1,
-        "title": "pool exhausted after deploy",
-        "summary": "connection pool ran out",
-        "kind": "failure",
-        "result": "failure",
-        "module": "auth",
-        "occurred_at": "2026-08-31T09:00:00+00:00",
-        "score": 0.016129
-      }
-    ]
-  }
-}
-```
-
-Both `auth` rows match the keyword equally, so the tie goes to the newer `occurred_at`,
-then the higher id. `score` follows that rank and compares rows inside this response only.
-`summary` is clipped at 800 characters here — the whole row is one `get_event` away.
-
-### Read one event
-
-```bash
-curl -s "http://127.0.0.1:8080/v1/events/1?project=demo"
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "id": 1,
-    "project": "demo",
-    "module": "auth",
-    "kind": "failure",
-    "title": "pool exhausted after deploy",
-    "summary": "connection pool ran out",
-    "root_cause": "pool exhausted",
-    "resolution": null,
-    "result": "failure",
-    "severity": null,
-    "occurred_at": "2026-08-31T09:00:00+00:00",
-    "resolved_at": "2026-08-31T10:00:00+00:00",
-    "source": "agent",
-    "related_doc_path": null,
-    "payload": {},
-    "created_at": "2026-12-09T00:10:23.558820+00:00",
-    "created_by": null
-  }
-}
-```
-
-`project` is required. An id that does not exist and an id from another project get the same
-`NOT_FOUND` — a lookup names one thing, so it answers 404 instead of an empty result.
+Framework defaults never leak through.
 
 ### Search documents
 
@@ -498,85 +350,29 @@ An install without `OPENAI_API_KEY` — this example — ranks by keyword.
 It is cut from the text the keyword index sees, which starts with the heading path,
 and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
 
-### Read a window of a file
+### What each tool promises
 
-```bash
-curl -s "http://127.0.0.1:8080/v1/files?project=sillok&path=docs/plan.md"
-```
-
-```json
-{
-  "ok": true,
-  "data": {
-    "project": "sillok",
-    "path": "docs/plan.md",
-    "text": "---\ntitle: Sillok 구현 계약\ndoc_type: other\n…",
-    "offset": 0,
-    "next_offset": 5762,
-    "total_bytes": 17309,
-    "truncated": true
-  }
-}
-```
-
-`text` is shortened here for page width — that `…` is the page's, not the service's.
-It is the file's raw bytes, never normalised:
-a checkout with CRLF line endings returns `\r\n` here, and larger byte counts.
-`offset`, `next_offset` and `total_bytes` count **bytes**, not characters,
-so a Korean window spans more bytes than it has characters. The numbers follow the file.
-Pass `offset=` the `next_offset` to read on. Only indexed paths open; the index is the allow-list.
-
-### Propose a document change
-
-`save_doc` takes the **whole** new body of an indexed document and answers with a diff.
-It never writes to Git. With `base_hash`, a document that changed underneath is refused:
-
-```bash
-curl -s -X POST http://127.0.0.1:8080/v1/docs/proposals \
-  -H 'Content-Type: application/json' \
-  -d '{"project":"sillok","path":"docs/spec.md","body":"# Sillok\n",
-       "base_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}'
-```
-
-```json
-{"ok":false,"error":{"code":"CONFLICT","message":"document changed since base_hash"}}
-```
-
-Without `base_hash` the same request returns the proposal
-(`diff` is shortened here for page width):
-
-```json
-{
-  "ok": true,
-  "data": {
-    "proposal": {
-      "project": "sillok",
-      "path": "docs/spec.md",
-      "exists": true,
-      "diff": "--- a/docs/spec.md\n+++ b/docs/spec.md\n@@ … @@\n----\n-title: Sillok 명세\n…\n+# Sillok\n",
-      "body": "# Sillok\n"
-    }
-  }
-}
-```
-
-The diff is taken over normalised text — no BOM, LF line ends — whatever the checkout uses.
-`base_hash` is `sha256:` and the 64 lowercase hex digits of that same text.
-
-### Check status
-
-```bash
-curl -s "http://127.0.0.1:8080/v1/status?project=demo"
-```
-
-```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":4,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
-```
-
-Searching or counting a label you never indexed returns an empty result,
-and that is the correct answer — here, the same zeros rather than `NOT_FOUND`.
-`get_file` names one path, so it answers `NOT_FOUND` instead.
-`zero_hit_queries` comes from the search log; the two search tools write one row per query.
+- **`save_event`** — the six required fields, or a `VALIDATION` refusal.
+  Nothing is stored half-filled. It is not idempotent: a retry stores a second row.
+- **`event_stats`** — filters plus `COUNT` / `AVG`, never vectors.
+  `repeat_causes` counts a `root_cause` per module, so one cause in two modules is two repeats.
+  Unresolved events stay out of the average — an all-unresolved window gives `null`, not `0`.
+- **`search_events`** — filters first: `project`, `kind`, `module` and a `[since, until)` window.
+  The keyword runs over what is left; without `query` the set comes back newest first.
+  A tie goes to the newer `occurred_at`, then the higher id. `summary` is clipped at 800 characters.
+- **`get_event`** — one whole row. `project` is required,
+  and an unknown id and another project's id get the same `NOT_FOUND`.
+- **`search_docs`** — `query` is required. `score` compares rows inside one response only,
+  and a key changes it. At most two rows come from one document.
+- **`get_file`** — a 4000-character window of an indexed path, in the file's raw bytes.
+  `offset`, `next_offset` and `total_bytes` count bytes.
+  Pass `next_offset` as `offset=` to read on.
+  Only indexed paths open — the index is the allow-list.
+- **`save_doc`** — takes the whole new body of an indexed document and answers with a diff.
+  It never writes to Git. With `base_hash`, a document that changed underneath gets `CONFLICT`.
+- **`kb_status`** — a snapshot of one label.
+  A label never indexed shows zeros, not `NOT_FOUND`.
+  `zero_hit_queries` counts the searches that found nothing.
 
 ## How it works
 
@@ -615,12 +411,6 @@ flowchart LR
   svc -. "optional" .-> openai
 ```
 
-| Layer | Component | Responsibility |
-|---|---|---|
-| 1 | PostgreSQL + pgvector | The event ledger, the document index, ingest runs and the search log |
-| 2 | Knowledge Service (FastAPI) | Search, save, statistics and indexing. The only door to the database |
-| 3 | Access | MCP tools (the agent's hands) · the storage skill (the rule) · the JSON status API |
-
 - **Only the Service queries the database.**
   The migration runner beside it only builds the schema.
   A human UI goes through the HTTP API;
@@ -629,150 +419,48 @@ flowchart LR
 - **One contract, three faces.** The same arguments produce the same envelope over HTTP,
   MCP over HTTP and MCP over stdio.
 
-### Deployment topology
+### Deployment and requests
 
-```mermaid
-flowchart LR
-  client["curl · MCP client"] -- "127.0.0.1:8080<br/>the only published port" --> api
-  repo[/"Repository working tree"/] -- "read-only<br/>at /workspace" --> api
-  subgraph compose["docker compose"]
-    api["api<br/>uid 10001 · read-only root<br/>all capabilities dropped"] -- "db:5432<br/>internal network only" --> db[("db<br/>pgvector/pgvector:pg16")]
-    db --- vol[("volume<br/>db_data")]
-  end
-```
-
-The committed Compose file never publishes `5432`.
+Compose runs two containers on an internal network: `db` and `api`.
+The api runs as uid 10001 with a read-only root and every capability dropped,
+and mounts the working tree read-only at `/workspace`.
+The committed Compose file never publishes `5432` — `127.0.0.1:8080` is the only published port.
 Before it binds, `serve` re-runs every migration — each one is idempotent —
 so a fresh volume comes up with the schema in place.
 
-### Request path
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant A as AI agent
-  participant G as HTTP gates
-  participant E as MCP entrance
-  participant S as Service
-  participant P as PostgreSQL
-  A->>G: POST /mcp · tools/call search_docs
-  G->>E: body cap, then Host/Origin or Bearer
-  E->>S: the same function as HTTP
-  S->>P: filters · keyword (+ vector)
-  P-->>S: ranked rows
-  S->>P: one kb_query_logs row
-  S-->>E: {"ok": true, "data": {...}}
-  E-->>A: the same envelope, as text
-```
-
-The gates wrap every HTTP path, `/mcp` included. stdio skips them —
-it is the parent process's pipe and carries no token.
+Every HTTP path, `/mcp` included, passes the body cap and then the `Host`/`Origin` or bearer gate
+before it reaches the Service.
+stdio skips the gates — it is the parent process's pipe and carries no token.
 
 ### Indexing
 
-```mermaid
-flowchart TD
-  run["sillok ingest --project sillok"] --> lock{{"Another ingest of the<br/>same project running?"}}
-  lock -- yes --> refuse["Refused<br/>CONFLICT over HTTP<br/>exit 1 from the CLI"]
-  lock -- no --> walk["Walk the three paths<br/>docs/** · adr/**<br/>root README*"]
-  walk --> skipped["Report and skip<br/>not-md · symlink<br/>not-regular"]
-  walk --> hash["Hash each .md file<br/>BOM and line endings<br/>normalised"]
-  walk --> gone["Files no longer in the tree<br/>lose their rows"]
-  hash --> changed{{"Text or derivation<br/>rules changed?"}}
-  changed -- no --> keep["Keep its chunks"]
-  changed -- yes --> chunk["Delete that path's chunks,<br/>split at headings, insert<br/>tsv is generated by Postgres"]
-  keep --> embed{{"OPENAI_API_KEY set?"}}
-  chunk --> embed
-  embed -- no --> nulls["embedding stays NULL<br/>keyword search only"]
-  embed -- yes --> backfill["Embed every chunk<br/>whose vector is empty"]
-  nulls --> status["run status<br/>ok · partial · failed"]
-  backfill --> status
-```
-
+`sillok ingest` walks three paths — `docs/**`, `adr/**` and a root `README*` —
+and reports what it skips: non-Markdown files, symlinks and anything that is not a regular file.
+Each `.md` file is hashed with its BOM and line endings normalised.
+When its text or the derivation rules change, its chunks are deleted and it is split again
+at headings; Postgres generates `tsv`.
 A full scan is the delete decision: whatever the walk no longer sees is removed from the index.
+
+Without `OPENAI_API_KEY` the chunk embeddings stay NULL.
+With one, every chunk whose vector is empty is embedded.
+A second ingest of the same label while one runs is refused —
+`CONFLICT` over HTTP, exit `1` from the CLI.
 The HTTP face `POST /v1/ingest` runs the same function; it is not exposed over MCP.
 
 ### Search ranking
 
-`search_docs` — the query is required, and two ranked lists are merged:
+`search_docs` needs a query. It filters by `project`, `module`, `doc_type` and `status`,
+then merges a keyword arm (`tsv`, `simple` configuration) and a vector arm with RRF (`k = 60`).
+The vector arm runs only if vectors exist.
+At most two rows come from one document — 8 rows by default and 12 at most.
 
-```mermaid
-flowchart LR
-  d1["query"] --> d2["filters<br/>project · module<br/>doc_type · status"]
-  d2 --> d3["keyword arm<br/>tsv · simple config"]
-  d2 --> d4["vector arm<br/>only if vectors exist"]
-  d3 --> d5["RRF merge<br/>k = 60"]
-  d4 --> d5
-  d5 --> d6["at most 2 rows<br/>per document<br/>top_k: 8 by default<br/>and 12 at most"]
-```
-
-`search_events` — filters first, and the keyword only narrows what is left:
-
-```mermaid
-flowchart LR
-  e1["filters first<br/>project · kind · module<br/>since · until"] --> e2{"query?"}
-  e2 -- yes --> e3["keyword over<br/>title · summary<br/>root_cause · resolution"]
-  e2 -- no --> e4["newest first"]
-  e3 --> e5["top_k rows<br/>summary clipped at 800"]
-  e4 --> e5
-```
+`search_events` applies its filters first — `project`, `kind`, `module`, `since` and `until` —
+and the keyword over `title`, `summary`, `root_cause` and `resolution` only narrows what is left.
 
 Identifiers, error codes, dates and counts are never solved with vectors — they are filters and SQL.
 v1 does not embed events at all.
 
 ### Data model
-
-```mermaid
-erDiagram
-  kb_documents ||--o{ kb_chunks : "split into"
-  kb_documents {
-    bigint id PK
-    text project
-    text path
-    text doc_type
-    text status
-    text content_hash
-    timestamptz indexed_at
-  }
-  kb_chunks {
-    bigint id PK
-    bigint document_id FK
-    int chunk_idx
-    text heading_path
-    text content
-    vector embedding "1536 dims, NULL without a key"
-    tsvector tsv "generated"
-  }
-  kb_events {
-    bigint id PK
-    text project
-    text module
-    text kind
-    text title
-    text summary
-    text root_cause
-    text result
-    timestamptz occurred_at
-    timestamptz resolved_at
-    jsonb payload
-    tsvector tsv "generated"
-  }
-  kb_ingest_runs {
-    bigint id PK
-    text project
-    text status
-    int files_seen
-    int chunks_upserted
-  }
-  kb_query_logs {
-    bigint id PK
-    text client "http or mcp"
-    text tool
-    text query
-    int hit_count
-    int latency_ms
-  }
-```
 
 | Table | Holds | Back up? |
 |---|---|---|
