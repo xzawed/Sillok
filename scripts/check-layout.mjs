@@ -2488,9 +2488,10 @@ const RETIRED = [
   ['키가 있으면 search_docs 는 필터 없이 0건을', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 있으면 이 수의 뜻이 좁아진다', 'D65 의 조건은 키가 아니라 문서 벡터다'],
   ['키가 들어온 뒤에는 조건이 붙는다', 'D65 의 조건은 키가 아니라 문서 벡터다'],
-  // 2026-12-16 — #124 리뷰가 README 의 `score` 문장에서 찾았다. 이 목록에 없어 게이트가 못 잡았다.
+  // 2026-12-16 — #124 리뷰가 README 의 `score` 문장 두 자리에서 찾았다. 이 목록에 없어 게이트가 못 잡았다.
   ['비교되고, 키가 있으면 달라집니다', 'score 가 달라지는 조건은 키가 아니라 문서 벡터다 (D65)'],
   ['and a key changes it', 'score 가 달라지는 조건은 키가 아니라 문서 벡터다 (D65)'],
+  ['키가 있으면 값이 바뀝니다', 'score 가 달라지는 조건은 키가 아니라 문서 벡터다 (D65)'],
   // zero_hit_queries 에 기간 창은 없다. `최근` 은 보존 규칙이 생긴 뒤의 선택을
   // 이미 고른 것처럼 적은 사본이었다 — 그 선택은 ADR 이 미뤄 둔 자리다 (D48–D52).
   ['최근 hit_count=0 질의 수', 'zero_hit_queries 에 기간 창이 없다 — 구현은 남은 행 전부를 센다'],
@@ -3769,11 +3770,16 @@ else {
 //     CLAUDE.md 의 두 문장이 Q 가 열리고 닫힐 때마다 낡았고, 폐기 문구로 등록했다가 빼기를 되풀이했다
 //     (2026-12-10 하루에 등록 · 뺌 · 다시 등록). 사후 등록은 다음에 또 낡는 것을 막지 못한다. 앞을 보게 만든다.
 //     열린 집합 = 정의된 Q(검사 7 과 같은 `**Qnn.`) − 해결된 Q(Q 게이트와 같은 덩어리 안의 `해결 →`).
-//     대상은 모든 `.md` 의 코드를 걷은 글이다. 방아쇠는 주제 조사가 붙은 `열린 Q 는`·`열린 질문은`·`열린 항목은` 이고,
-//     문장은 그 뒤 첫 `다`(뒤에 한글이 오지 않는 것)에서 끝난다. 빈 줄을 넘지 않는다.
-//     과거형(`…었다`·`…였다` 로 끝나고 가운데에 `었다가` 같은 이음이 없는 것)은 이력이라 보지 않는다.
-//     현재형은 둘만 읽는다 — `없다`(`다시`·`하나도` 를 붙여도 된다)와 `… Q48·Q49 둘이다` 처럼 번호와 수를 다 적는 꼴.
-//     **읽지 못한 현재형은 실패다** — 조용히 지나가면 이 검사가 비어 있는 것과 같다.
+//     대상은 모든 `.md` 의 코드를 걷은 글이다 — 코드 스팬 안은 인용이라 보지 않는다(폐기 문구와 같다).
+//     읽기 전에 접는다: 낱 CR · 링크는 글만 · 강조 표시 · 공백(NBSP 포함). 방아쇠는 `열린`·`열려 있는` + `Q`·`질문`·`항목`(+`들`)
+//     + 조사 `은`·`는`·`이`·`가` 이고, 낱말 사이의 줄 나눔(인용 표지 포함)도 공백으로 본다.
+//     문장은 한글 바로 뒤의 첫 `다`(뒤에 한글이 오지 않는 것)에서 끝난다 — 낱말 `다`(부사)는 끝이 아니다. 빈 줄을 넘지 않는다.
+//     읽는 현재형은 둘이다 — 끝이 `없다`·`없습니다`·`없게 되었다`·`없어졌다` 인 빈 꼴과,
+//     `… Q1·Q2 둘이다`·`… Q48 하나입니다` 처럼 번호와 수를 다 적는 목록 꼴(번호 앞의 글은 쉼표 · 마침표 · `없` 을 품지 않는다).
+//     그 밖의 문장 중 끝 음절의 받침이 ㅆ 인 과거형(`했다`·`닫혔다`·`없었다`, 합쇼체는 `습니다` 앞)은 이력이라 보지 않는다 —
+//     다만 가운데에 과거 이음(`없었다가`·`닫혔고` 처럼 ㅆ 뒤의 `다가`·`고`·`지만`·`으나`·`는데`)이 있으면 비켜 가지 않는다.
+//     **번호 · `없` · 수 낱말 끝을 품었는데 읽지 못한 문장은 실패다** — 조용히 지나가면 이 검사가 비어 있는 것과 같다.
+//     그 셋이 없는 문장(`열린 Q가 막는 단계의 표면` · `열린 질문은 어디에 적나?`)은 상태 주장이 아니라 보지 않는다.
 {
   const oqText = existsSync(join(ROOT, oqPath)) ? readFileSync(join(ROOT, oqPath), 'utf8') : ''
   const openQs = new Set([...oqText.matchAll(/\*\*Q(\d+)\./g)].map((m) => Number(m[1])))
@@ -3784,38 +3790,55 @@ else {
   const openList = [...openQs].sort((a, b) => a - b)
   const said = openList.length ? openList.map((n) => `Q${n}`).join('·') : '없다'
   const COUNT = ['하나', '둘', '셋', '넷', '다섯', '여섯', '일곱', '여덟', '아홉', '열']
-  const TRIGGER = /열린 (?:Q|질문|항목) ?(?:은|는)(?![가-힣])/g
+  // 받침이 ㅆ 인 음절 — 과거 시제의 표지다(했 · 었 · 였 · 닫았 · 혔 · 졌 …).
+  const pastSyllable = (ch) => !!ch && ch >= '가' && ch <= '힣' && (ch.charCodeAt(0) - 0xac00) % 28 === 20
+  const GAP = '(?:[ \\t]|\\n[ \\t]*(?:>[ \\t]*)*)+'
+  const TRIGGER = new RegExp(`(?:열린|열려${GAP}있는)${GAP}(?:Q|질문|항목)(?:들)?(?:${GAP})?(?:은|는|이|가)(?![가-힣])`, 'g')
+  const HEAD = /^(?:열린|열려 있는) (?:Q|질문|항목)(?:들)? ?(?:은|는|이|가) /
+  const EMPTY = /(?:^| )(?:없다|없습니다|없게 (?:되었|됐)다|없게 되었습니다|없어졌다|없어졌습니다)$/
+  const LIST = /^((?:(?![,.;]|없).)*?)(Q\d+(?:(?:·|, ?| 과 | 와 | 및 )Q\d+)*) ([가-힣]+?)(?:이)?(?:다|입니다)$/
+  const COUNT_END = new RegExp(`(?:${COUNT.join('|')})(?:이)?(?:다|입니다)$`)
   for (const p of md) {
-    const { prose } = stripCode(readFileSync(join(ROOT, p), 'utf8'))
+    const prose = stripCode(readFileSync(join(ROOT, p), 'utf8'))
+      .prose.replace(/\r/g, '')
+      .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+      .replace(/[*_]/g, '')
+      .replace(/[ \t ]+/g, ' ')
     for (const m of prose.matchAll(TRIGGER)) {
       const rest = prose.slice(m.index, m.index + 400)
-      const end = /다(?![가-힣])/.exec(rest)
-      const cut = end ? rest.slice(0, end.index + 1) : null
-      if (cut === null || /\n[ \t>]*\n/.test(cut)) {
-        fail(`${p} : "${m[0]}" 으로 시작한 문장의 끝(…다)을 찾지 못했다 — 열린 Q 의 현재형으로 읽을 수 없다.`)
-        continue
+      const end = /(?<=[가-힣])다(?![가-힣])/.exec(rest)
+      let cut = end ? rest.slice(0, end.index + 1) : rest
+      const blank = /\n[ \t>]*\n/.exec(cut)
+      const ended = !!end && !blank
+      if (blank) cut = cut.slice(0, blank.index)
+      const s = cut.replace(/\n[ \t]*(?:>[ \t]*)*/g, ' ').replace(/\s+/g, ' ').trim()
+      const body = s.replace(HEAD, '')
+      const claimLike = /Q\d/.test(body) || /없/.test(body) || COUNT_END.test(body)
+      if (ended) {
+        if (EMPTY.test(body)) {
+          if (openList.length) fail(`${p} : "${s}" — 열린 Q 가 없다는데 ${oqPath} 의 열린 Q: ${said}.`)
+          continue
+        }
+        const list = LIST.exec(body)
+        const n = list ? COUNT.indexOf(list[3]) + 1 : 0
+        if (n > 0) {
+          const ids = [...list[2].matchAll(/Q(\d+)/g)].map((q) => Number(q[1]))
+          const sorted = [...new Set(ids)].sort((a, b) => a - b)
+          if (sorted.length !== ids.length) fail(`${p} : "${s}" — 같은 Q 를 두 번 적었다.`)
+          else if (n !== ids.length) fail(`${p} : "${s}" — 적은 Q 는 ${ids.length}개, 센 수는 "${list[3]}".`)
+          else if (sorted.join() !== openList.join()) fail(`${p} : "${s}" — ${oqPath} 의 열린 Q: ${said}.`)
+          continue
+        }
+        const tail = /습니다$/.test(s) ? s.slice(-4, -3) : s.slice(-2, -1)
+        const medial = [...body.matchAll(/([가-힣])(?:다가|고 |지만|으나|는데)/g)].some((x) => pastSyllable(x[1]))
+        if (pastSyllable(tail) && !medial) continue
       }
-      // 줄 나눔 · 인용 표지 · 강조 표시를 걷고 공백을 하나로 접는다.
-      const s = cut.replace(/\n[ \t]*(?:>[ \t]*)*/g, ' ').replace(/[*_]/g, '').replace(/\s+/g, ' ')
-      if (/(?:었|였)다$/.test(s) && !/(?:었|였|았)다[가-힣]/.test(s)) continue
-      const claimEmpty = /^열린 (?:Q|질문|항목) ?(?:은|는) (?:지금 )?(?:다시 )?(?:하나도 )?없다$/.test(s)
-      const list = /^열린 (?:Q|질문|항목) ?(?:은|는) .*?(Q\d+(?:[·, ]+Q\d+)*) ([가-힣]+?)(?:이)?다$/.exec(s)
-      if (claimEmpty) {
-        if (openList.length) fail(`${p} : "${s}" — 열린 Q 가 없다는데 ${oqPath} 의 열린 Q: ${said}.`)
-        continue
-      }
-      const n = list ? COUNT.indexOf(list[2]) + 1 : 0
-      if (!list || n === 0) {
-        fail(`${p} : "${s}" — 열린 Q 의 현재형으로 읽을 수 없다. "열린 Q 는 없다" 나 "… Q48·Q49 둘이다" 꼴로 쓰거나 과거형으로 쓴다.`)
-        continue
-      }
-      const ids = [...list[1].matchAll(/Q(\d+)/g)].map((q) => Number(q[1]))
-      const sorted = [...new Set(ids)].sort((a, b) => a - b)
-      if (sorted.length !== ids.length) fail(`${p} : "${s}" — 같은 Q 를 두 번 적었다.`)
-      else if (n !== ids.length) fail(`${p} : "${s}" — 적은 Q 는 ${ids.length}개, 센 수는 "${list[2]}".`)
-      else if (sorted.join() !== openList.join()) {
-        fail(`${p} : "${s}" — ${oqPath} 의 열린 Q: ${said}.`)
-      }
+      if (!claimLike) continue
+      fail(
+        ended
+          ? `${p} : "${s}" — 열린 Q 의 현재형으로 읽을 수 없다. "열린 Q 는 없다" 나 "… Q48·Q49 둘이다" 꼴로 쓰거나 과거형으로 쓴다.`
+          : `${p} : "${s}" — 문장의 끝(…다)을 찾지 못해 열린 Q 의 현재형으로 읽을 수 없다.`,
+      )
     }
   }
 }
