@@ -273,7 +273,7 @@ const expectedWorkflow = (strictEnv) =>
     'jobs:',
     '  evidence:',
     '    runs-on: ubuntu-24.04',
-    '    timeout-minutes: 30',
+    '    timeout-minutes: 45',
     '    env:',
     `      ${strictEnv}: '1'`,
     '    steps:',
