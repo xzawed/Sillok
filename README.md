@@ -45,7 +45,7 @@ The agent gets a few rows, not a pile of files.
 - [Quick start](#quick-start) — install, check, index, stop
 - [Connect an AI agent](#connect-an-ai-agent) — Claude Code, any stdio client, the storage skill
 - [Usage](#usage) — three calls, and what each tool promises
-- [How it works](#how-it-works) — architecture, deployment, indexing, search, data model
+- [How it works](#how-it-works) — architecture, deployment, requests, indexing, search, data model
 - [API reference](#api-reference) — routes, envelope, error codes, response limits
 - [Configuration](#configuration) — environment variables, vector search
 - [Security](#security) — what is open, what is gated, what never leaves
@@ -347,7 +347,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 ```
 
 An install without `OPENAI_API_KEY` — this example — ranks by keyword.
-`score` is not a similarity; it is only comparable inside this response, and a key changes it.
+`score` is not a similarity; it is only comparable inside this response,
+and document vectors change it.
 `excerpt` is shortened here for page width — that `…` is the page's, not the service's.
 It is cut from the text the keyword index sees, which starts with the heading path,
 and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
@@ -367,7 +368,7 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
 - **`get_event`** — one whole row. `project` is required,
   and an unknown id and another project's id get the same `NOT_FOUND`.
 - **`search_docs`** — `query` is required. `score` compares rows inside one response only,
-  and a key changes it. At most two rows come from one document.
+  and document vectors change it. At most two rows come from one document.
 - **`get_file`** — a 4000-character window of an indexed path, in the file's raw bytes.
   `offset`, `next_offset` and `total_bytes` count bytes.
   Pass `next_offset` as `offset=` to read on.
@@ -376,7 +377,7 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
   It never writes to Git. With `base_hash`, a document that changed underneath gets `CONFLICT`.
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
-  `zero_hit_queries` counts the searches that found nothing.
+  `zero_hit_queries` counts the searches that returned no rows.
 
 ## How it works
 
