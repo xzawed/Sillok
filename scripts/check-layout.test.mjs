@@ -8801,6 +8801,60 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '글 <!-- a' + NL + NL + '본문.' + NL),
   },
+  {
+    // 인라인 처리 지시는 날 HTML 로 나가는데 HTML 은 첫 `>` 에서 닫는다 — 몸 안의 `<!--` 가 살아 뒤를 삼킨다
+    // (2026-12-16 #126 Claude 리뷰어 1차 MAJOR-1, GitHub 렌더. 9f38a41 은 통과했다)
+    id: '150n 문단의 인라인 처리 지시 안 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글 <? a > <!-- b ?> 끝' + NL),
+  },
+  {
+    id: '150o 여러 줄 항목 문단의 처리 지시 안 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '- 글 <? a > <!--' + NL + '  b ?>' + NL),
+  },
+  {
+    // 헤딩 안의 `-->` 는 글자라 그 주석을 닫지 못한다
+    id: '150p 헤딩의 처리 지시 안 주석은 뒤 글자 닫는 표지가 있어도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '# <? x > <!-- y ?> -->' + NL),
+  },
+  {
+    id: '150q 문단의 CDATA 안 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글 <![CDATA[ > <!-- ]]> 끝' + NL),
+  },
+  {
+    // 낱 CR 이 뒤 줄의 펜스 판정을 바꾼다 — GitHub 에서는 펜스가 CR 뒤에서 닫혀 `<!-- a` 가 맨 위 블록이 된다 (#126 1차 MAJOR-2)
+    id: '150r 낱 CR 이 닫은 펜스 뒤의 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + F3 + NL + 'code' + CRLF.slice(0, 1) + F3 + NL + '<!-- a' + NL + F3 + NL),
+  },
+  {
+    // 낱 CR 뒤 `<div>` 가 문단을 끊고 블록을 연다 — 뒤 줄은 확실한 문단 이음이 아니다 (#126 1차 MAJOR-2)
+    id: '150s 낱 CR 뒤 줄의 문단 판정도 믿지 않는다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글' + CRLF.slice(0, 1) + '<div>' + NL + 'x <!-- a' + NL),
+  },
+  {
+    // GitHub 은 파일 머리 BOM 을 떼고 `<!--` 를 블록으로 연다 (#126 1차 MINOR)
+    id: '150t 머리말 없는 파일의 BOM 뒤 주석은 운다',
+    expect: 'fail',
+    mentions: ['AGENTS.md:1', '닫히지 않은 HTML 주석'],
+    mutate: (dir) => edit(dir, 'AGENTS.md', (t) => String.fromCharCode(0xfeff) + '<!-- a' + NL + NL + t),
+  },
+  {
+    // 선언 `<!X … >` 는 cmark 도 첫 `>` 에서 닫는다 — 뒤 `<!--` 는 글자다. 닫힌 처리 지시 뒤의 제 짝 주석도 삼키지 않는다
+    id: '150u 선언 뒤와 닫힌 처리 지시 뒤의 주석 꼴은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <!X a > <!-- b > 끝' + NL + NL + '글 <? a ?> 그리고 <!-- b --> 끝' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9398,9 +9452,19 @@ const META = [
     inject: append('docs/spec.md', NL + '> <!-- a' + CRLF.slice(0, 1) + '[가](plan.md) -->' + NL),
   },
   {
-    id: 'M103 검사 27 의 낱 CR 줄 판정을 끄면 문단 줄 안 낱 CR 뒤 인용 주석이 통과한다',
-    disable: (s) => s.replace("const lone = l.includes('\\r')", 'const lone = false'),
+    id: 'M103 검사 27 의 낱 CR 뒤 줄 판정을 끄면 문단 줄 안 낱 CR 뒤 인용 주석이 통과한다',
+    disable: (s) => s.replace('const lost = (i) => crAt >= 0 && i >= crAt', 'const lost = () => false'),
     inject: append('docs/spec.md', NL + '글' + CRLF.slice(0, 1) + '> <!-- a' + NL),
+  },
+  {
+    id: 'M104 검사 27 의 처리 지시 · CDATA 판정을 끄면 문단의 처리 지시 안 주석이 통과한다',
+    disable: (s) => s.replace('if (BOGUS_THEN_COMMENT.test(g.text))', 'if (false)'),
+    inject: append('docs/spec.md', NL + '글 <? a > <!-- b ?> 끝' + NL),
+  },
+  {
+    id: 'M105 검사 27 의 BOM 떼기를 끄면 BOM 뒤 주석이 통과한다',
+    disable: (s) => s.replace("text.replace(/^\\uFEFF/, '')", 'text'),
+    inject: (dir) => edit(dir, 'AGENTS.md', (t) => String.fromCharCode(0xfeff) + '<!-- a' + NL + NL + t),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
