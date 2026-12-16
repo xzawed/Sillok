@@ -276,7 +276,7 @@ const HTML_BLOCK = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?:[ \t\v\f\r>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
   [/^ {0,3}<!--/, /-->/],
   [/^ {0,3}<\?/, /\?>/],
-  [/^ {0,3}<![A-Z]/, />/],   // 대문자만 — GitHub(cmark-gfm, spec 0.29)은 `<!x` · `<!doctype` 를 문단으로 그린다(2026-12-16 렌더, 하네스 151p)
+  [/^ {0,3}<![A-Z]/, />/],   // 대문자만 — GitHub(cmark-gfm, spec 0.29)은 `<!x` · `<!doctype` 를 문단으로 그린다(2026-12-16 렌더, 하네스 151o · 151v)
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TAGS})(?:[ \\t\\v\\f\\r>]|/>|$)`, 'i'), null],
 ]
@@ -2291,17 +2291,30 @@ for (const p of md) {
 //     닫히지 않은 태그는 cmark 가 글자로 내보내 무해하다. 인용 · 항목 끝의 따옴표 없는 꼴은 닫는 태그 하나만 먹어 보이는 차이가 없지만
 //     같이 운다(경보 쪽 — 맨 위와 가르지 않는다).
 //     - 줄은 검사 27 과 같은 자리에서 같은 규칙으로 본다(같은 블록끼리만 잇고 · 모르는 줄은 그 줄 안에서 닫고 · 낱 CR 뒤는 줄마다).
-//       다만 확실한 헤딩 · 표 줄은 보지 않는다(아래 루프).
+//       다만 컨테이너 밖 맨 위의 헤딩 · 표 줄은 보지 않는다(아래 루프).
 //       인용 표지 `>` 는 태그 안에서 태그를 닫는 글자라 날 글과 줄머리 표지를 뗀 글을 둘 다 이어 읽고 어느 쪽이든 열려 있으면 운다.
-//     - 드러난 몸(인라인 처리 지시 · CDATA · tagfilter 태그 — 위 예외)도 그 몸을 HTML 차례로 읽어 태그 안에서 끝나면 운다.
+//     - 드러난 몸(인라인 처리 지시 · CDATA · tagfilter 태그 — 위 예외, 그리고 `--!>` 를 품은 인라인 주석)도 그 몸을 HTML 차례로 읽어
+//       태그 안에서 끝나면 운다.
 //     - 주석 안은 이 검사가 보지 않는다 — 검사 27 의 몫이다.
 // HTML 차례(WHATWG 토크나이저)를 태그 · 주석의 경계만큼 흉내 낸다. 상태: data · comment · bogus(`<?` · `<!` · `</` 뒤 글자 아닌 것)
 // · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq. cr 은 태그 안에서 낱 CR 을 만났는가다
 const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\v\f\r >]|\/>)/i
+const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10 }
 const isTagSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
-function htmlRead(s, st) {
+// from · memo 는 드러난 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 끝 상태를 memo 에 적어 두고, 다른 몸이
+// 같은 자리에 같은 상태로 닿으면 거기서 멈춘다. 차례는 결정적이라 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다
+function htmlRead(s, st, from = 0, memo = null) {
   let cr = false
-  for (let i = 0; i < s.length; i++) {
+  const seen = []
+  for (let i = from; i < s.length; i++) {
+    if (memo) {
+      const key = i * 16 + TAG_STATES[st]
+      if (memo.has(key)) {
+        st = memo.get(key)
+        break
+      }
+      seen.push(key)
+    }
     const c = s[i]
     if (c === '\r' && st !== 'data' && st !== 'comment') cr = true
     if (st === 'data') {
@@ -2364,6 +2377,7 @@ function htmlRead(s, st) {
       if (isTagSpace(c)) st = 'before'
     }
   }
+  for (const k of seen) memo.set(k, st)
   return { st, cr }
 }
 const inTag = (st) => st !== 'data' && st !== 'comment'
@@ -2372,7 +2386,7 @@ function openComments(text) {
   const lines = src.split('\n').map((l) => l.replace(/\r$/, ''))
   const fm = src.match(FRONT_MATTER)
   const start = fm ? fm[0].split('\n').length : 0
-  const { fence, para, literal, approx, hblock, paraId } = scanBlocks(lines, start)
+  const { fence, para, literal, approx, hblock, paraId, listCtx } = scanBlocks(lines, start)
   const bad = []
   const crAt = lines.findIndex((l) => l.includes('\r'))
   const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
@@ -2420,18 +2434,42 @@ function openComments(text) {
   for (const g of groups.values()) {
     if ([g.text, g.raw].some((t) => BOGUS_THEN_COMMENT.test(t) || filteredComment(t))) inline.push(g.first + 1)
   }
-  // 검사 28 의 드러난 몸 — 처리 지시 · CDATA 는 통째로(여는 표지는 htmlRead 가 가짜 주석으로 읽는다), tagfilter 태그는 여는 `<` 를 뺀
+  // 검사 28 의 드러난 몸 — 처리 지시 · CDATA · 주석은 통째로(여는 표지는 htmlRead 가 가짜 주석 · 주석으로 읽는다), tagfilter 태그는 여는 `<` 를 뺀
   // 글을 HTML 차례로 읽어 태그 안에서 끝나면 운다. `글 <? x > <b c="y ?>` · `<xmp a="<b c='">` 는 GitHub 에서 뒤를 삼킨다(2026-12-16 렌더)
-  const EXPOSED = /<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>/g
+  // 여는 표지가 나오는 자리마다 제 닫는 표지까지 따로 읽는다 — 겹치지 않는 매치만 보면 코드 스팬 안 앞 `<?` 가 진짜 처리 지시의 몸을
+  // 같이 먹어 글 상태로 끝났다(`` `<? a >` <i j=" 글 <? x > <b c="y ?> 끝``, 2026-12-16 #127 Grok 1차 g2 Q1·Q2, GitHub 은 삼킨다).
+  // 인라인 주석도 드러난 몸이다 — cmark 는 `-->` 까지를 주석 하나로 내보내는데 HTML 은 `--!>` 에서 닫아 그 뒤 `<b c="` 가 살아난다
+  // (`글 <!-- a --!> <b c=" --> 끝`, #127 Claude 리뷰어 1차 MAJOR-2, GitHub 은 삼킨다)
+  const EXPOSED_OPEN = /<\?|<!\[CDATA\[|<!--/g
+  const EXPOSED_CLOSE = { '<?': '?>', '<![CDATA[': ']]>', '<!--': '-->' }
   const inlineTags = []
   for (const g of groups.values()) {
     for (const t of [g.text, g.raw]) {
-      const bodies = [...t.matchAll(EXPOSED)].map((m) => m[0])
+      const ends = new Map()   // 몸의 끝 → 그 끝을 가진 여는 자리들
+      // 닫는 표지 자리는 한 번만 모으고 여는 자리 차례로 짚는다 — 자리마다 indexOf 로 찾던 판은 한 문단의 `<?` 2만 개에 제곱이었다
+      const closes = new Map(Object.values(EXPOSED_CLOSE).map((c) => [c, { at: [], j: 0 }]))
+      for (const [c, x] of closes) for (let k = t.indexOf(c); k >= 0; k = t.indexOf(c, k + 1)) x.at.push(k)
+      for (const m of t.matchAll(EXPOSED_OPEN)) {
+        const close = EXPOSED_CLOSE[m[0]]
+        const x = closes.get(close)
+        while (x.j < x.at.length && x.at[x.j] < m.index + m[0].length) x.j++
+        if (x.j === x.at.length) continue
+        const k = x.at[x.j]
+        if (!ends.has(k + close.length)) ends.set(k + close.length, [])
+        ends.get(k + close.length).push(m.index)
+      }
+      let open = false
+      for (const [end, starts] of ends) {
+        const body = t.slice(0, end)
+        const memo = new Map()
+        for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
+      }
+      const bodies = []
       for (const m of t.matchAll(FILTERED_START)) {
         FILTERED_TAG.lastIndex = m.index
         bodies.push(FILTERED_TAG.exec(t)[0].slice(1))
       }
-      if (bodies.some((b) => inTag(htmlRead(b, 'data').st))) {
+      if (open || bodies.some((b) => inTag(htmlRead(b, 'data').st))) {
         inlineTags.push(g.first + 1)
         break
       }
@@ -2484,11 +2522,11 @@ function openComments(text) {
       tagAt = -1
     }
     if (!lone && (code || (para[i] && !literal[i] && !approx[i]))) continue
-    // 검사 28 — 확실한 헤딩 · 표 줄(HTML 블록 밖 · 흉내 아님 · 낱 CR 앞, 줄머리가 ATX 헤딩이거나 `|` 가 든 줄)은 보지 않는다. 그 안의 닫히지
-    // 않은 태그는 cmark 가 글자로 내보낸다(`## a<b` · `| x<y |`, 2026-12-16 렌더 — 검사 27 과 달리 Grok 설계 판정 Q2 로 경보를 줄였다).
-    // 헤딩은 날 줄로 본다 — 표지를 떼고 보던 시안은 인용 안 항목의 HTML 블록 이음 줄 `>   # <span a="x` 를 헤딩으로 보아 통과했다(퍼지,
-    // GitHub 은 삼킨다)
-    if (!lone && !approx[i] && !hblock[i] && (ATX_LINE.test(l) || l.includes('|'))) continue
+    // 검사 28 — 컨테이너 밖 맨 위의 헤딩 · 표 줄(인용 표지 없음 · 목록 맥락 아님 · HTML 블록 밖 · 흉내 아님 · 낱 CR 앞, 날 줄이 ATX 헤딩이거나
+    // `|` 가 든 줄)은 보지 않는다. 그 안의 닫히지 않은 태그는 cmark 가 글자로 내보낸다(`## a<b` · `| x<y |`, 2026-12-16 렌더 — 검사 27 과
+    // 달리 Grok 설계 판정 Q2 로 경보를 줄였다). 컨테이너 안은 블록 판정이 모르는 HTML 블록 줄일 수 있다 — 가드를 뺀 판은 두 겹 인용이 연
+    // 블록 줄 `> > <div a='x | y` 를 표 줄로 보아 통과했다(#127 Claude 리뷰어 1차 MAJOR-1, GitHub 은 삼킨다)
+    if (!lone && !approx[i] && !hblock[i] && !listCtx[i] && !/^[ \t]*>/.test(l) && (ATX_LINE.test(l) || l.includes('|'))) continue
     // 줄 끝은 `\n` 이다(`</` 뒤 줄 끝은 가짜 주석을 연다). 표지를 뗀 글은 줄머리의 `>` 만 뗀다 — 낱 CR 뒤는 cr 이 운다
     const reads = [l, l.replace(/^(?:[ \t]*>)+/, '')].map((t, v) => htmlRead(t + '\n', tagSt[v]))
     tagSt = reads.map((x) => x.st)

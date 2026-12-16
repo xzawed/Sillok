@@ -9085,6 +9085,29 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + "<div title=\"a > b\">" + NL + NL + "본문." + NL),
   },
+  {
+    // 두 겹 인용이 연 HTML 블록 줄은 블록 판정이 모른다 — `|` 가 들었다고 표 줄로 보아 건너뛰면 안 된다
+    // (2026-12-16 #127 Claude 리뷰어 1차 MAJOR-1, GitHub 은 뒤 본문을 삼킨다)
+    id: '151x 두 겹 인용 HTML 블록 줄의 | 는 표 줄이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> > <div a='x | y" + NL + NL + '본문 하나.' + NL),
+  },
+  {
+    // 코드 스팬 안 앞 `<?` 가 진짜 처리 지시의 몸을 같이 먹으면 글 상태로 끝난다 — 여는 자리마다 따로 읽는다
+    // (2026-12-16 #127 Grok 1차 g2 Q1, GitHub 은 뒤 헤딩을 삼킨다)
+    id: '151y 코드 스팬 안 앞 처리 지시 표지 뒤의 진짜 처리 지시 몸도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '`<? a >` <i j=" 글 <? x > <b c="y ?> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    // cmark 는 `-->` 까지를 인라인 주석 하나로 내보내는데 HTML 은 `--!>` 에서 닫는다 (#127 Claude 리뷰어 1차 MAJOR-2, GitHub 렌더)
+    id: '151z 인라인 주석의 --!> 뒤에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9748,7 +9771,7 @@ const META = [
   },
   {
     id: 'M116 검사 28 이 처리 지시 · CDATA 몸을 모으지 않으면 문단의 CDATA 몸에서 연 태그가 통과한다',
-    disable: (s) => s.replace('const bodies = [...t.matchAll(EXPOSED)].map((m) => m[0])', 'const bodies = []'),
+    disable: (s) => s.replace('for (const m of t.matchAll(EXPOSED_OPEN)) {', 'for (const m of []) {'),
     inject: append('docs/spec.md', NL + '글 <![CDATA[ a > <b c=" ]]> 끝' + NL),
   },
   {
@@ -9795,6 +9818,21 @@ const META = [
     id: 'M125 블록 판정이 소문자 <! 로 HTML 블록을 열면 뒤 HTML 블록의 닫히지 않은 주석이 통과한다',
     disable: (s) => s.replace('[/^ {0,3}<![A-Z]/, />/]', '[/^ {0,3}<![A-Za-z]/, />/]'),
     inject: append('docs/spec.md', NL + '<!x' + NL + '<div>' + NL + '글 <!-- a' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M126 검사 28 의 헤딩 · 표 면제가 컨테이너 안 줄도 받으면 두 겹 인용 HTML 블록 줄의 따옴표가 통과한다',
+    disable: (s) => s.replace("&& !listCtx[i] && !/^[ \\t]*>/.test(l) &&", '&&'),
+    inject: append('docs/spec.md', NL + "> > <div a='x | y" + NL + NL + '본문 하나.' + NL),
+  },
+  {
+    id: 'M127 검사 28 이 드러난 몸을 첫 여는 자리에서만 읽으면 코드 스팬 뒤 진짜 처리 지시 몸의 태그가 통과한다',
+    disable: (s) => s.replace('for (const m of t.matchAll(EXPOSED_OPEN)) {', 'for (const m of [...t.matchAll(EXPOSED_OPEN)].slice(0, 1)) {'),
+    inject: append('docs/spec.md', NL + '`<? a >` <i j=" 글 <? x > <b c="y ?> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M128 검사 28 이 인라인 주석 몸을 읽지 않으면 --!> 뒤에서 연 태그가 통과한다',
+    disable: (s) => s.replace('const EXPOSED_OPEN = /<\\?|<!\\[CDATA\\[|<!--/g', 'const EXPOSED_OPEN = /<\\?|<!\\[CDATA\\[/g'),
+    inject: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
