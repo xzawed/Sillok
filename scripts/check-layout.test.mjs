@@ -8810,10 +8810,11 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '글 <? a > <!-- b ?> 끝' + NL),
   },
   {
+    // 문단마다 모아 본다 — `<?` 와 `<!--` 가 다른 줄이어도 같은 문단이다 (2026-12-16 #126 Claude 리뷰어 2차 MINOR-2: 줄마다 보는 돌연변이가 살았다)
     id: '150o 여러 줄 항목 문단의 처리 지시 안 주석도 운다',
     expect: 'fail',
     mentions: ['닫히지 않은 HTML 주석'],
-    mutate: append('docs/spec.md', NL + '- 글 <? a > <!--' + NL + '  b ?>' + NL),
+    mutate: append('docs/spec.md', NL + '- 글 <? a >' + NL + '  b <!-- c ?> -->' + NL),
   },
   {
     // 헤딩 안의 `-->` 는 글자라 그 주석을 닫지 못한다
@@ -8854,6 +8855,33 @@ const CASES = [
     id: '150u 선언 뒤와 닫힌 처리 지시 뒤의 주석 꼴은 통과한다',
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '글 <!X a > <!-- b > 끝' + NL + NL + '글 <? a ?> 그리고 <!-- b --> 끝' + NL),
+  },
+  {
+    // 첫 낱 CR 이 든 문단부터는 빈 줄 사이를 한 묶음으로 본다 — 줄마다 보던 동안 통과했다 (#126 Claude 리뷰어 2차 MAJOR-1, GitHub 은 삼킨다)
+    id: '150v 낱 CR 뒤 두 줄에 걸친 처리 지시 안 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + 'a' + CRLF.slice(0, 1) + 'b' + NL + NL + '글 <? a >' + NL + 'b <!-- c ?> -->' + NL),
+  },
+  {
+    id: '150w 두 줄에 걸친 CDATA 안 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글 <![CDATA[ >' + NL + 'b <!-- c ]]> -->' + NL),
+  },
+  {
+    // GitHub 은 CDATA 를 첫 `>` 까지 지운다 — 그 앞의 `<!--` 는 주석을 열지 않는다 (#126 Claude 리뷰어 2차 MINOR-1, GitHub 렌더)
+    id: '150x CDATA 의 첫 > 앞 주석 꼴은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <![CDATA[ a <!-- b > c ]]> 끝' + NL),
+  },
+  {
+    // 흉내로 이은 줄의 펜스 판정은 믿지 않는다 — 게이트는 "> ```" 를 펜스로 보지만 GitHub 은 바깥 인용의 `<a>` 블록 날글로 내보내
+    // `  > 글 <!-- c` 가 뒤를 삼킨다 (2026-12-16 #126 3차 퍼지, GitHub 렌더)
+    id: '150y 흉내로 이은 펜스 줄 뒤 블록 날글의 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> > <pre>' + NL + '>   <a>' + NL + '> ' + F3 + NL + '  > 글 <!-- c' + NL),
   },
 ]
 
@@ -9433,7 +9461,7 @@ const META = [
   },
   {
     id: 'M99 검사 27 을 끄면 인용 안 닫히지 않은 주석 뒤 삼켜진 헤딩으로 조각 링크가 통과한다',
-    disable: (s) => s.replace("for (const n of openComments(readFileSync(join(ROOT, p), 'utf8'))) {", 'for (const n of []) {'),
+    disable: (s) => s.replace('for (const n of block) {', 'for (const n of []) {'),
     inject: append('docs/spec.md', NL + '> <!-- a' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
@@ -9465,6 +9493,21 @@ const META = [
     id: 'M105 검사 27 의 BOM 떼기를 끄면 BOM 뒤 주석이 통과한다',
     disable: (s) => s.replace("text.replace(/^\\uFEFF/, '')", 'text'),
     inject: (dir) => edit(dir, 'AGENTS.md', (t) => String.fromCharCode(0xfeff) + '<!-- a' + NL + NL + t),
+  },
+  {
+    id: 'M106 검사 27 의 문단 묶기를 끄면 두 줄에 걸친 처리 지시 안 주석이 통과한다',
+    disable: (s) => s.replace("paraId[i] ? `p${paraId[i]}` : `l${i}`", '`l${i}`'),
+    inject: append('docs/spec.md', NL + '- 글 <? a >' + NL + '  b <!-- c ?> -->' + NL),
+  },
+  {
+    id: 'M107 검사 27 의 낱 CR 뒤 묶기를 끄면 낱 CR 뒤 두 줄에 걸친 처리 지시 안 주석이 통과한다',
+    disable: (s) => s.replace('const key = far ? `c${seg}` :', 'const key = far ? `l${i}` :'),
+    inject: append('docs/spec.md', NL + 'a' + CRLF.slice(0, 1) + 'b' + NL + NL + '글 <? a >' + NL + 'b <!-- c ?> -->' + NL),
+  },
+  {
+    id: 'M108 검사 27 이 흉내로 이은 줄의 펜스 판정을 믿으면 그 뒤 블록 날글의 주석이 통과한다',
+    disable: (s) => s.replace('const code = fence[i] && !approx[i]', 'const code = fence[i]'),
+    inject: append('docs/spec.md', NL + '> > <pre>' + NL + '>   <a>' + NL + '> ' + F3 + NL + '  > 글 <!-- c' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

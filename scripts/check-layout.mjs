@@ -2269,12 +2269,15 @@ for (const p of md) {
 //     - 같은 HTML 블록(scanBlocks 의 hblock)의 줄끼리만 열린 주석을 잇는다 — 블록이 바뀌는 줄에서 열려 있으면 실패다. 바로 붙은 다른
 //       블록에서 닫혀도 실패다: 그 사이 GitHub 이 만든 `</blockquote>` 같은 태그가 삼켜진다.
 //     - 확실한 문단 줄(para 이고 literal · approx 가 아님)은 이 읽기로 보지 않는다 — 인라인의 닫히지 않은 `<!--` 는 GitHub 이 글자로
-//       그린다. 펜스 · 들여 쓴 코드 줄도 보지 않는다. 그 밖의 줄(헤딩 · 표 · 흉내 문단 · approx 줄)은 그 줄 안에서 닫혀야 한다 — 블록인지
+//       그린다. 펜스 · 들여 쓴 코드 줄도 보지 않는다 — 다만 흉내로 이은 줄(approx)의 펜스 판정은 믿지 않는다(`> > <pre>` · `>   <a>` 뒤
+//       "> ```" 를 펜스로 보아 GitHub 이 블록 날글로 내보내는 `  > 글 <!-- c` 를 건너뛰었다 — #126 3차 퍼지, GitHub 렌더).
+//       그 밖의 줄(헤딩 · 표 · 흉내 문단 · approx 줄)은 그 줄 안에서 닫혀야 한다 — 블록인지
 //       모르는 줄이라 경보 쪽으로 본다(헤딩 · 표 칸의 `<!--` 는 GitHub 이 글자로 그려 헛경보다).
-//     - 예외 — 인라인 처리 지시 `<? … ?>` · CDATA `<![CDATA[ … ]]>` 는 GitHub 이 날 HTML 로 내보내는데 HTML 은 그것을 첫 `>` 에서
-//       닫는다. 그 뒤 몸 안의 `<!--` 는 살아 남아 뒤를 삼킨다(`글 <? a > <!-- b ?> 끝`, 2026-12-16 #126 Claude 리뷰어 1차 MAJOR-1,
-//       GitHub 렌더). 그래서 블록이 아닌 줄은 문단(paraId)마다 모아 `<?` · `<![CDATA[` 뒤 그 닫는 표지 전에 `<!--` 가 오면 실패다 — 그 둘이 글자여도
-//       운다(경보 쪽). 선언 `<!X … >` 는 cmark 도 첫 `>` 에서 닫아 갈리지 않는다.
+//     - 예외 — 인라인 처리 지시 `<? … ?>` · CDATA `<![CDATA[ … ]]>` 는 cmark 가 날 HTML 로 내보내는데 GitHub 은 그 끝을 달리 읽는다.
+//       처리 지시는 `<?` 만 지우고 몸을 글로 두어 몸 안의 `<!--` 가 어디서든 주석을 열고, CDATA 는 첫 `>` 까지만 지워 그 뒤 몸의 `<!--`
+//       가 주석을 연다 — 뒤를 삼킨다(`글 <? a > <!-- b ?> 끝`, 2026-12-16 #126 Claude 리뷰어 1차 MAJOR-1 · 2차 MINOR-1, GitHub 렌더).
+//       그래서 블록이 아닌 줄은 문단(paraId)마다 모아, 처리 지시는 `?>` 전에, CDATA 는 첫 `>` 뒤 `]]>` 전에 `<!--` 가 오면 실패다 —
+//       그 표지들이 코드 스팬 안 글자여도 운다(경보 쪽). 선언 `<!X … >` 는 cmark 도 첫 `>` 에서 닫아 갈리지 않는다.
 //     - 낱 CR 은 GitHub 에서 줄 끝이다 — 게이트는 LF 로만 줄을 나누므로 **파일의 첫 낱 CR 부터 끝까지** 모든 줄(펜스 · 문단도)의 판정을
 //       믿지 않고 그 줄 안에서 닫혀야 하며, 주석이 열린 채 낱 CR 을 만나면 실패다. 낱 CR 은 그 뒤 줄의 펜스 · 문단 판정까지 바꾼다
 //       (`code` 낱 CR "```" 가 펜스를 닫아 뒤 `<!-- a` 가 맨 위 블록이 된다 — #126 1차 MAJOR-2, GitHub 렌더).
@@ -2288,18 +2291,29 @@ function openComments(text) {
   const bad = []
   const crAt = lines.findIndex((l) => l.includes('\r'))
   const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
-  // 인라인 처리 지시 · CDATA 뒤 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄과 낱 CR 뒤 줄은 줄마다) 모은다
+  // 인라인 처리 지시 · CDATA 안 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄은 줄마다) 모은다. 첫 낱 CR 이 든 문단의 머리
+  // (앞 빈 줄 다음)부터는 블록 판정을 믿지 않고 빈 줄 사이를 한 묶음으로 본다 — 줄마다 보던 동안 `a` 낱 CR `b` 뒤 `글 <? a >` ·
+  // `b <!-- c ?> -->` 가 통과했다(2026-12-16 #126 Claude 리뷰어 2차 MAJOR-1, GitHub 은 삼킨다)
+  let farFrom = crAt
+  if (crAt >= 0) while (farFrom > start && !isBlank(lines[farFrom - 1])) farFrom--
   const groups = new Map()
+  let seg = 0
   for (let i = start; i < lines.length; i++) {
-    if (!lost(i) && (fence[i] || hblock[i])) continue
-    const key = !lost(i) && paraId[i] ? `p${paraId[i]}` : `l${i}`
+    const far = crAt >= 0 && i >= farFrom
+    if (far && isBlank(lines[i])) {
+      seg++
+      continue
+    }
+    if (!far && ((fence[i] && !approx[i]) || hblock[i])) continue
+    const key = far ? `c${seg}` : paraId[i] ? `p${paraId[i]}` : `l${i}`
     const g = groups.get(key)
     if (g) g.text += '\n' + lines[i]
     else groups.set(key, { first: i, text: lines[i] })
   }
-  // 몸 안의 `<!--` 만 — 닫는 `?>` · `]]>` 뒤의 `<!--` 는 제 짝으로 닫히는 인라인 주석이거나 글자다
-  const BOGUS_THEN_COMMENT = /<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[\s\S])*?<!--/
-  for (const g of groups.values()) if (BOGUS_THEN_COMMENT.test(g.text)) bad.push(g.first + 1)
+  // 몸 안의 `<!--` 만 — 닫는 `?>` · `]]>` 뒤의 `<!--` 는 제 짝으로 닫히는 인라인 주석이거나 글자다. CDATA 의 첫 `>` 앞은 GitHub 이 지운다
+  const BOGUS_THEN_COMMENT = /<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[^>])*>(?:(?!\]\]>)[\s\S])*?<!--/
+  const inline = []
+  for (const g of groups.values()) if (BOGUS_THEN_COMMENT.test(g.text)) inline.push(g.first + 1)
   // s 를 open(열려 있나)에서 시작해 읽고 끝 상태를 돌려준다. 열린 채 낱 CR 을 만나면 lone 이 참이다
   const scan = (s, open) => {
     let i = 0
@@ -2329,12 +2343,13 @@ function openComments(text) {
   for (let i = start; i < lines.length; i++) {
     const l = lines[i]
     const lone = lost(i)
+    const code = fence[i] && !approx[i]   // 흉내로 이은 줄(approx)의 펜스 판정은 믿지 않는다 — 위
     const blk = lone || fence[i] ? 0 : hblock[i]
     if (openAt >= 0 && blk !== openBlock) {
       bad.push(openAt + 1)
       openAt = -1
     }
-    if (!lone && (fence[i] || (para[i] && !literal[i] && !approx[i]))) continue
+    if (!lone && (code || (para[i] && !literal[i] && !approx[i]))) continue
     const r = scan(l, openAt >= 0)
     if (r.lone || (r.open && !blk)) {
       bad.push((openAt >= 0 ? openAt : i) + 1)
@@ -2345,11 +2360,15 @@ function openComments(text) {
     } else if (!r.open) openAt = -1
   }
   if (openAt >= 0) bad.push(openAt + 1)
-  return [...new Set(bad)].sort((a, b) => a - b)
+  return { block: [...new Set(bad)].sort((a, b) => a - b), inline }
 }
 for (const p of md) {
-  for (const n of openComments(readFileSync(join(ROOT, p), 'utf8'))) {
+  const { block, inline } = openComments(readFileSync(join(ROOT, p), 'utf8'))
+  for (const n of block) {
     fail(`${p}:${n} : 닫히지 않은 HTML 주석 — GitHub 은 그 HTML 블록이 끝난 뒤의 본문을 다음 \`-->\` 까지 주석으로 삼킨다. 주석은 그 블록 안에서 닫는다.`)
+  }
+  for (const n of inline) {
+    fail(`${p}:${n} : 닫히지 않은 HTML 주석 — 인라인 처리 지시 \`<?\` · CDATA 안의 \`<!--\` 를 GitHub 은 주석으로 열어 뒤 본문을 다음 \`-->\` 까지 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
   }
 }
 
