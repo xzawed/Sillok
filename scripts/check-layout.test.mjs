@@ -8938,6 +8938,198 @@ const CASES = [
     mentions: ['닫히지 않은 HTML 주석'],
     mutate: append('docs/spec.md', NL + '> - ' + NL + '>   <div> <!-- d' + NL + '> > ' + NL + '> 1. <!-->' + NL),
   },
+  // 151 계열 — 검사 28(닫히지 않은 HTML 태그). HTML 블록이 태그 · 속성값 따옴표 안에서 끝나면 GitHub 은 뒤 출력을 다음 `>` · 같은 따옴표까지
+  // 태그로 먹는다 (2026-12-16 GitHub 렌더 · cmark-gfm 원시 출력)
+  {
+    // 고치기 전에는 통과했다 — GitHub 은 열린 따옴표부터 뒤를 통째로 삼키는데 조각 검사가 그 헤딩을 셌다
+    id: '151 맨 위 HTML 블록이 속성값 따옴표 안에서 끝나면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "<div a='x" + NL + NL + "## 숨은 절" + NL + NL + "[a](#숨은-절)" + NL),
+  },
+  {
+    // 따옴표가 없어도 다음 `>` 까지 먹는다 — `<h2>` 가 먹혀 헤딩이 글이 되고 앵커가 사라진다
+    id: '151b 맨 위 HTML 블록이 태그 이름 뒤에서 끝나도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "<div" + NL + NL + "## 숨은 절" + NL + NL + "[a](#숨은-절)" + NL),
+  },
+  {
+    // 인용이 끝나 블록이 닫혀도 GitHub 은 블록 날글을 내보낸다
+    id: '151c 인용 안 HTML 블록이 따옴표 안에서 끝나면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> <div a=\"x" + NL + "본문." + NL),
+  },
+  {
+    id: '151d 목록 항목 안 HTML 블록이 따옴표 안에서 끝나면 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "- <div a='x" + NL + "본문." + NL),
+  },
+  {
+    // 블록 첫 줄이 아니어도 같다
+    id: '151e 블록 뒤 줄에서 연 태그가 닫히지 않아도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "<div>" + NL + "<span a=\"x" + NL + NL + "본문." + NL),
+  },
+  {
+    // 인용 표지 `>` 는 날 글에서 태그를 닫는다 — 표지를 뗀 글로도 읽어야 한다
+    id: '151f 인용 표지 너머로 이은 태그 안 따옴표도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> <div" + NL + "> a=\"x" + NL + NL + "본문." + NL),
+  },
+  {
+    // 인라인 처리 지시는 GitHub 이 첫 `>` 까지만 지운다 — 그 뒤 몸의 태그가 살아 뒤를 삼킨다
+    id: '151g 문단의 인라인 처리 지시 몸에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "글 <? x > <b c=\"y ?> 끝" + NL),
+  },
+  {
+    id: '151h 문단의 CDATA 몸에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "글 <![CDATA[ a > <b c=\" ]]> 끝" + NL),
+  },
+  {
+    // tagfilter 는 여는 `<` 만 글자로 바꾼다 — 속성값 안의 `<b c='` 가 드러난다
+    id: '151i tagfilter 태그 속성값 안에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "글 <xmp a=\"<b c='\"> 끝" + NL),
+  },
+  {
+    // 블록 안에서도 tagfilter 태그는 태그가 아니다
+    id: '151j HTML 블록 안 tagfilter 태그 속성값의 태그도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "<div>" + NL + "<xmp a=\"<b c='\">" + NL + NL + "본문." + NL),
+  },
+  {
+    // 낱 CR 은 GitHub 에서 줄 끝이다 — 게이트에는 한 줄이라 따옴표가 닫혀 보인다
+    id: '151k 태그 안 낱 CR 은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> <div a=\"x" + CRLF.slice(0, 1) + "\">" + NL + NL + "본문." + NL),
+  },
+  {
+    // 두 겹 인용은 블록 판정이 모르는 줄이다 — 그 줄 안에서 닫혀야 한다
+    id: '151l 두 겹 인용 안 열린 태그는 그 줄에서 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> > <div\ta=" + NL + "width=\"1\">" + NL + NL + "본문." + NL),
+  },
+  {
+    // 다른 블록에서 따옴표가 닫혀도 그 사이 GitHub 이 만든 `</blockquote>` 가 먹혀 뒤 글이 인용 안으로 들어간다
+    id: '151m 다른 블록에서 닫힌 따옴표는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> <div a=\"x" + NL + "<div b=\"y\">" + NL + NL + "본문." + NL),
+  },
+  {
+    // 따옴표 안의 `>` 는 태그를 닫지 않는다
+    id: '151n 따옴표 안 > 뒤에서 끝난 태그도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "<div title='a > b>" + NL + NL + "본문." + NL),
+  },
+  {
+    // GitHub(cmark-gfm)은 `<!` 뒤 대문자만 HTML 블록으로 연다 — `<!x` 를 블록으로 보던 동안 `<div>` 가 그 가짜 블록을 닫아 뒤 `글 <!-- a` 를 문단으로 보았다(검사 27 거짓 초록, main 부터)
+    id: '151o 소문자 <!x 는 문단이라 뒤 HTML 블록의 주석이 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + "<!x" + NL + "<div>" + NL + "글 <!-- a" + NL + NL + "## 숨은 절" + NL + NL + "[a](#숨은-절)" + NL),
+  },
+  {
+    // 파일 끝까지 열린 태그도 실패다 — 검사 27 의 파일 끝 주석과 같다
+    id: '151q 파일 끝까지 열린 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "<div a=\"x" + NL),
+  },
+  {
+    // README 의 여러 줄 `<img …>` 꼴 — 같은 블록 안에서 닫힌다
+    id: '151r 같은 블록 안에서 여러 줄로 닫힌 태그는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + "<p align=\"center\">" + NL + "  <img src=\"a.svg\" width=\"100%\"" + NL + "  alt=\"x\">" + NL + "</p>" + NL + NL + "본문." + NL),
+  },
+  {
+    // 글 속 `"` 는 아무것도 아니다
+    id: '151s HTML 블록 글 속 따옴표는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + "<div>" + NL + "그는 \"말했다" + NL + NL + "본문." + NL),
+  },
+  {
+    // 문단의 닫히지 않은 태그는 cmark 가 글자로 내보낸다
+    id: '151t 문단 글의 닫히지 않은 태그는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + "글 <span a=\"x" + NL + NL + "본문." + NL),
+  },
+  {
+    // 맨 위 헤딩 · 표 줄의 닫히지 않은 태그도 글자다 — 보지 않는다(Grok 설계 판정)
+    id: '151u 헤딩과 표 칸의 닫히지 않은 태그는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + "## a<b 절" + NL + NL + "| a | b |" + NL + "|---|---|" + NL + "| x<y | z |" + NL),
+  },
+  {
+    // 소문자 선언은 문단이다
+    id: '151v 소문자 doctype 뒤 줄은 문단이다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + "<!doctype html>" + NL + "[a](plan.md) 를 본다." + NL),
+  },
+  {
+    id: '151w 따옴표 안 > 를 품은 닫힌 태그는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + "<div title=\"a > b\">" + NL + NL + "본문." + NL),
+  },
+  {
+    // 두 겹 인용이 연 HTML 블록 줄은 블록 판정이 모른다 — `|` 가 들었다고 표 줄로 보아 건너뛰면 안 된다
+    // (2026-12-16 #127 Claude 리뷰어 1차 MAJOR-1, GitHub 은 뒤 본문을 삼킨다)
+    id: '151x 두 겹 인용 HTML 블록 줄의 | 는 표 줄이 아니다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + "> > <div a='x | y" + NL + NL + '본문 하나.' + NL),
+  },
+  {
+    // 코드 스팬 안 앞 `<?` 가 진짜 처리 지시의 몸을 같이 먹으면 글 상태로 끝난다 — 여는 자리마다 따로 읽는다
+    // (2026-12-16 #127 Grok 1차 g2 Q1, GitHub 은 뒤 헤딩을 삼킨다)
+    id: '151y 코드 스팬 안 앞 처리 지시 표지 뒤의 진짜 처리 지시 몸도 본다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '`<? a >` <i j=" 글 <? x > <b c="y ?> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    // cmark 는 `-->` 까지를 인라인 주석 하나로 내보내는데 HTML 은 `--!>` 에서 닫는다 (#127 Claude 리뷰어 1차 MAJOR-2, GitHub 렌더)
+    id: '151z 인라인 주석의 --!> 뒤에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    // `<!-->` · `<!--->` 는 그 자리에서 닫힌다 — 뒤 `<b c="` 는 GitHub 이 글자로 그린다 (#127 Claude 리뷰어 2차 MINOR-1, GitHub 렌더)
+    id: '151z2 그 자리에서 닫힌 인라인 주석 뒤 글자 태그는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <!--> <b c=" --> 끝' + NL + NL + '글 <!---> <b c=" --> 끝' + NL + NL + '글 <!----> <b c=" --> 끝' + NL),
+  },
+  {
+    // cmark 는 `--->` 에서 주석을 닫지 않아 먼 `-->` 까지 날 HTML 로 내보내고 HTML 은 `--->` 에서 닫는다
+    // (2026-12-16 #127 Claude 리뷰어 3차 MAJOR-1, GitHub 은 뒤 헤딩을 삼킨다)
+    id: '151z3 cmark 가 지나치는 ---> 뒤에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <!--<!---> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    // cmark 는 대시 줄기 나머지 2 의 `>`(`----->`)에서 주석을 닫는다 — HTML 은 앞 `--!>` 에서 닫아 그 사이 `<b c="` 가 산다
+    // (2026-12-16 #127 Claude 리뷰어 4차 MAJOR-1, GitHub 은 끝을 삼킨다)
+    id: '151z4 cmark 가 -----> 에서 닫는 주석 몸 안 --!> 뒤에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" -----> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9588,6 +9780,91 @@ const META = [
     id: 'M113 검사 27 이 낱 CR 뒤 표지를 남기면 낱 CR 로 이은 인용 줄의 tagfilter 태그 속성값 안 주석이 통과한다',
     disable: (s) => s.replace('lines[i].replace(/(^|\\r)(?:', 'lines[i].replace(/(^)(?:'),
     inject: append('docs/spec.md', NL + '> 글 <xmp' + CRLF.slice(0, 1) + '> a="<!--"> 끝 -->' + NL),
+  },
+  {
+    id: 'M114 검사 28 을 끄면 따옴표 안에서 끝난 HTML 블록 뒤 삼켜진 헤딩으로 조각 링크가 통과한다',
+    disable: (s) => s.replace('for (const n of tags) {', 'for (const n of []) {'),
+    inject: append('docs/spec.md', NL + "<div a='x" + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M115 검사 28 의 드러난 몸 판정을 끄면 문단의 처리 지시 몸에서 연 태그가 통과한다',
+    disable: (s) => s.replace('for (const n of inlineTags) {', 'for (const n of []) {'),
+    inject: append('docs/spec.md', NL + '글 <? x > <b c="y ?> 끝' + NL),
+  },
+  {
+    id: 'M116 검사 28 이 처리 지시 · CDATA 몸을 모으지 않으면 문단의 CDATA 몸에서 연 태그가 통과한다',
+    disable: (s) => s.replace('for (const m of t.matchAll(EXPOSED_OPEN)) {', 'for (const m of []) {'),
+    inject: append('docs/spec.md', NL + '글 <![CDATA[ a > <b c=" ]]> 끝' + NL),
+  },
+  {
+    id: 'M117 검사 28 이 tagfilter 태그 몸을 모으지 않으면 속성값 안에서 연 태그가 통과한다',
+    disable: (s) => s.replace('bodies.push(FILTERED_TAG.exec(t)[0].slice(1))', 'FILTERED_TAG.exec(t)'),
+    inject: append('docs/spec.md', NL + "글 <xmp a=\"<b c='\"> 끝" + NL),
+  },
+  {
+    id: 'M118 검사 28 이 표지를 뗀 글을 읽지 않으면 인용 표지 너머로 이은 태그 안 따옴표가 통과한다',
+    disable: (s) => s.replace("const reads = [l, l.replace(/^(?:[ \\t]*>)+/, '')]", 'const reads = [l, l]'),
+    inject: append('docs/spec.md', NL + '> <div' + NL + '> a="x' + NL + NL + '본문.' + NL),
+  },
+  {
+    id: 'M119 검사 28 의 블록 바뀜 판정을 끄면 다른 블록에서 닫힌 따옴표가 통과한다',
+    disable: (s) => s.replace('if (tagAt >= 0 && blk !== tagBlock) {', 'if (false) {'),
+    inject: append('docs/spec.md', NL + '> <div a="x' + NL + '<div b="y">' + NL + NL + '본문.' + NL),
+  },
+  {
+    id: 'M120 검사 28 의 모르는 줄 판정을 끄면 두 겹 인용 안 열린 태그가 통과한다',
+    disable: (s) => s.replace('if (crossed || (held && !blk)) {', 'if (crossed) {'),
+    inject: append('docs/spec.md', NL + '> > <div\ta=' + NL + 'width="1">' + NL + NL + '본문.' + NL),
+  },
+  {
+    id: 'M121 검사 28 의 태그 안 낱 CR 판정을 끄면 낱 CR 너머에서 닫은 따옴표가 통과한다',
+    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment') cr = true", ''),
+    inject: append('docs/spec.md', NL + '> <div a="x' + CRLF.slice(0, 1) + '">' + NL + NL + '본문.' + NL),
+  },
+  {
+    id: 'M122 검사 28 이 블록 안 tagfilter 태그를 태그로 읽으면 그 속성값에서 연 태그가 통과한다',
+    disable: (s) => s.replace('if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue', ''),
+    inject: append('docs/spec.md', NL + '<div>' + NL + "<xmp a=\"<b c='\">" + NL + NL + '본문.' + NL),
+  },
+  {
+    id: 'M123 검사 28 이 따옴표 안 > 로 태그를 닫으면 그 뒤에서 끝난 따옴표가 통과한다',
+    disable: (s) => s.replace("if (c === (st === 'dq' ? '\"' : \"'\")) st = 'before'", "if (c === (st === 'dq' ? '\"' : \"'\") || c === '>') st = 'data'"),
+    inject: append('docs/spec.md', NL + "<div title='a > b>" + NL + NL + '본문.' + NL),
+  },
+  {
+    id: 'M124 검사 28 의 파일 끝 판정을 끄면 파일 끝까지 열린 태그가 통과한다',
+    disable: (s) => s.replace('if (tagAt >= 0 && tagSt.some(inTag)) tags.push(tagAt + 1)', ''),
+    inject: append('docs/spec.md', NL + '<div a="x' + NL),
+  },
+  {
+    id: 'M125 블록 판정이 소문자 <! 로 HTML 블록을 열면 뒤 HTML 블록의 닫히지 않은 주석이 통과한다',
+    disable: (s) => s.replace('[/^ {0,3}<![A-Z]/, />/]', '[/^ {0,3}<![A-Za-z]/, />/]'),
+    inject: append('docs/spec.md', NL + '<!x' + NL + '<div>' + NL + '글 <!-- a' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M126 검사 28 의 헤딩 · 표 면제가 컨테이너 안 줄도 받으면 두 겹 인용 HTML 블록 줄의 따옴표가 통과한다',
+    disable: (s) => s.replace("&& !listCtx[i] && !/^[ \\t]*>/.test(l) &&", '&&'),
+    inject: append('docs/spec.md', NL + "> > <div a='x | y" + NL + NL + '본문 하나.' + NL),
+  },
+  {
+    id: 'M127 검사 28 이 드러난 몸을 첫 여는 자리에서만 읽으면 코드 스팬 뒤 진짜 처리 지시 몸의 태그가 통과한다',
+    disable: (s) => s.replace('for (const m of t.matchAll(EXPOSED_OPEN)) {', 'for (const m of [...t.matchAll(EXPOSED_OPEN)].slice(0, 1)) {'),
+    inject: append('docs/spec.md', NL + '`<? a >` <i j=" 글 <? x > <b c="y ?> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M129 검사 28 이 대시 줄기 나머지를 세지 않고 --> 마다 주석을 닫으면 cmark 가 지나치는 ---> 뒤 태그가 통과한다',
+    disable: (s) => s.replace("c === '-' ? cmClose[(p + 1) * 3 + ((r + 1) % 3)]", "c === '-' ? cmClose[(p + 1) * 3 + Math.min(r + 1, 2)]"),
+    inject: append('docs/spec.md', NL + '글 <!--x---> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M130 검사 28 이 대시 줄기 나머지 2 의 > 를 닫힘으로 보지 않으면 cmark 가 -----> 에서 닫는 몸 안 태그가 통과한다',
+    disable: (s) => s.replace("c === '>' && r === 2 ? p :", "c === '>' && r === 2 && t[p - 3] !== '-' ? p :"),
+    inject: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" -----> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M128 검사 28 이 인라인 주석 몸을 읽지 않으면 --!> 뒤에서 연 태그가 통과한다',
+    disable: (s) => s.replace('const EXPOSED_OPEN = /<\\?|<!\\[CDATA\\[|<!--/g', 'const EXPOSED_OPEN = /<\\?|<!\\[CDATA\\[/g'),
+    inject: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
