@@ -2297,27 +2297,49 @@ for (const p of md) {
 //       태그 안에서 끝나면 운다.
 //     - 주석 안은 이 검사가 보지 않는다 — 검사 27 의 몫이다.
 // HTML 차례(WHATWG 토크나이저)를 태그 · 주석의 경계만큼 흉내 낸다. 상태: data · comment · bogus(`<?` · `<!` · `</` 뒤 글자 아닌 것)
-// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq. cr 은 태그 안에서 낱 CR 을 만났는가다
-const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\v\f\r >]|\/>)/i
-const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10 }
+// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq · cdata · raw. cr 은 태그 · 원시 글 안에서
+// 낱 CR 을 만났는가다.
+// - GitHub 의 tagfilter 는 아래 TAGFILTER_AT 의 이름 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만 `<` 를 글자로 바꾼다 — `\f` · `\v` · `/` 뒤 `>` 아닌
+//   것(`<xmp/x>` · `<xmp\f>`)은 거르지 않는다(2026-12-16 GitHub 렌더). 거르지 않은 여는 태그는 원시 글 원소(raw)를 열어 뒤 문서를 통째로
+//   글로 삼키고, 거르지 않은 닫는 태그 `</이름` + `\f` · `/`(뒤가 `>` 아님) 만 닫는다(`</xmp >` · `</xmp>` 는 걸러져 닫지 못한다).
+//   plaintext 는 닫히지 않는다. raw 는 열린 상태라 블록 끝에서 태그처럼 운다. 이 집합을 `\v` · `\f` 까지 거른다고 보던 동안
+//   `<div>` · `<xmp/x>` 와 `글 <xmp\f> 끝` 이 통과했다(main 부터, GitHub 은 뒤 헤딩을 글로 삼킨다).
+// - foreign 은 svg · math 안의 읽기다 — `<![CDATA[` 가 `]]>` 까지 간다(HTML 이름공간에서는 첫 `>` 까지의 가짜 주석). 원소를 따라가지
+//   않고 부르는 쪽이 두 읽기를 다 해 어느 쪽이든 열려 있으면 운다(경보 쪽, Grok 설계 판정). `<svg><![CDATA[ a > b` 가 통과했다
+//   (main 부터, GitHub 은 뒤를 삼킨다)
+const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\r >]|\/>)/i
+const RAW_START = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\t\n\f\r />])/i
+const RAW_NAMES = ['', 'title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext']
+const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10, cdata: 11, raw: 12 }
 const isTagSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
+// 상태 글자는 `바탕|원시 이름` 이다 — 이름은 거르지 않은 여는 태그 안(그 태그가 `>` 로 닫히면 raw 로 간다)과 raw 안에서만 붙는다.
 // from · memo 는 드러난 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 끝 상태를 memo 에 적어 두고, 다른 몸이
 // 같은 자리에 같은 상태로 닿으면 거기서 멈춘다. 차례는 결정적이라 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다
-function htmlRead(s, st, from = 0, memo = null) {
+function htmlRead(s, state, from = 0, memo = null, foreign = false) {
+  let [st, pend = ''] = state.split('|')
   let cr = false
   const seen = []
   for (let i = from; i < s.length; i++) {
     if (memo) {
-      const key = i * 16 + TAG_STATES[st]
+      const key = (i * 13 + TAG_STATES[st]) * 10 + RAW_NAMES.indexOf(pend)
       if (memo.has(key)) {
-        st = memo.get(key)
+        ;[st, pend = ''] = memo.get(key).split('|')
         break
       }
       seen.push(key)
     }
     const c = s[i]
-    if (c === '\r' && st !== 'data' && st !== 'comment') cr = true
-    if (st === 'data') {
+    if (c === '\r' && st !== 'data' && st !== 'comment' && st !== 'cdata') cr = true
+    if (st === 'raw') {
+      if (c !== '<' || s[i + 1] !== '/' || pend === 'plaintext') continue
+      if (s.slice(i + 2, i + 2 + pend.length).toLowerCase() !== pend) continue
+      const e = s[i + 2 + pend.length]
+      if (e === '\f' || (e === '/' && s[i + 3 + pend.length] !== '>')) {
+        i += 1 + pend.length
+        st = 'name'
+        pend = ''
+      }
+    } else if (st === 'data') {
       if (c !== '<') continue
       // GitHub 의 tagfilter 는 이 태그들의 여는 `<` 를 글자로 바꾼다 — 블록 안에서도 그 뒤는 글이다
       if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue
@@ -2329,6 +2351,9 @@ function htmlRead(s, st, from = 0, memo = null) {
           st = 'comment'
           i += 3
         }
+      } else if (foreign && s.startsWith('![CDATA[', i + 1)) {
+        st = 'cdata'
+        i += 8
       } else if (d === '!' || d === '?') {
         st = 'bogus'
         i += 1
@@ -2343,7 +2368,11 @@ function htmlRead(s, st, from = 0, memo = null) {
           st = 'bogus'
           i += 1
         }
-      } else if (d !== undefined && /[A-Za-z]/.test(d)) st = 'name'
+      } else if (d !== undefined && /[A-Za-z]/.test(d)) {
+        st = 'name'
+        const m = RAW_START.exec(s.slice(i + 1, i + 11))
+        if (m) pend = m[0].toLowerCase()
+      }
     } else if (st === 'comment') {
       if (s.startsWith('-->', i)) {
         st = 'data'
@@ -2352,11 +2381,16 @@ function htmlRead(s, st, from = 0, memo = null) {
         st = 'data'
         i += 3
       }
+    } else if (st === 'cdata') {
+      if (s.startsWith(']]>', i)) {
+        st = 'data'
+        i += 2
+      }
     } else if (st === 'bogus') {
       if (c === '>') st = 'data'
     } else if (st === 'dq' || st === 'sq') {
       if (c === (st === 'dq' ? '"' : "'")) st = 'before'
-    } else if (c === '>') st = 'data'   // 따옴표 밖 태그 안의 `>` 는 태그를 닫는다(값 앞이어도)
+    } else if (c === '>') st = pend ? 'raw' : 'data'   // 따옴표 밖 태그 안의 `>` 는 태그를 닫는다(값 앞이어도). 원시 글 원소는 raw 로
     else if (st === 'name') {
       if (isTagSpace(c) || c === '/') st = 'before'
     } else if (st === 'before') {
@@ -2377,10 +2411,14 @@ function htmlRead(s, st, from = 0, memo = null) {
       if (isTagSpace(c)) st = 'before'
     }
   }
-  for (const k of seen) memo.set(k, st)
-  return { st, cr }
+  const out = pend ? `${st}|${pend}` : st
+  for (const k of seen) memo.set(k, out)
+  return { st: out, cr }
 }
 const inTag = (st) => st !== 'data' && st !== 'comment'
+// 두 읽기(HTML · foreign) 중 어느 쪽이든 태그 · 원시 글 · CDATA 안에서 끝나는가
+const readsOpen = (s, from = 0, memos = [null, null]) =>
+  [false, true].some((f, v) => inTag(htmlRead(s, 'data', from, memos[v], f).st))
 function openComments(text) {
   const src = text.replace(/^\uFEFF/, '')
   const lines = src.split('\n').map((l) => l.replace(/\r$/, ''))
@@ -2442,6 +2480,10 @@ function openComments(text) {
   // (`글 <!-- a --!> <b c=" --> 끝`, #127 Claude 리뷰어 1차 MAJOR-2, GitHub 은 삼킨다)
   const EXPOSED_OPEN = /<\?|<!\[CDATA\[|<!--/g
   const EXPOSED_CLOSE = { '<?': '?>', '<![CDATA[': ']]>' }   // 주석의 끝은 아래 cmClose
+  // 문단 · 헤딩 · 표 칸의 `<이름\f` — cmark 는 `<xmp\f>` 를 날 HTML 로 내보내고 tagfilter 는 거르지 않아 원시 글 원소가 열린다
+  // (`글 <xmp\f> 끝` 은 뒤 문서를 글로 삼킨다, 2026-12-16 GitHub 렌더, main 부터 통과). 닫는 `</xmp\f>` 가 따라와도 운다 — 속성값 안의
+  // 닫는 꼴을 가르지 않는 경보 쪽이다. `<xmp/x>` 는 cmark 가 글자로 내보내 무해하다
+  const RAW_INLINE = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)\f/i
   const inlineTags = []
   for (const g of groups.values()) {
     for (const t of [g.text, g.raw]) {
@@ -2485,15 +2527,15 @@ function openComments(text) {
       let open = false
       for (const [end, starts] of ends) {
         const body = t.slice(0, end)
-        const memo = new Map()
-        for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
+        const memos = [new Map(), new Map()]
+        for (const at of starts) if (readsOpen(body, at, memos)) open = true
       }
       const bodies = []
       for (const m of t.matchAll(FILTERED_START)) {
         FILTERED_TAG.lastIndex = m.index
         bodies.push(FILTERED_TAG.exec(t)[0].slice(1))
       }
-      if (open || bodies.some((b) => inTag(htmlRead(b, 'data').st))) {
+      if (open || bodies.some((b) => readsOpen(b)) || RAW_INLINE.test(t)) {
         inlineTags.push(g.first + 1)
         break
       }
@@ -2526,7 +2568,8 @@ function openComments(text) {
   let openAt = -1   // 열린 주석을 연 줄
   let openBlock = 0   // 그 주석이 든 블록
   const tags = []   // 검사 28
-  let tagSt = ['data', 'data']   // 날 글 · 줄머리 표지를 뗀 글의 HTML 차례 상태
+  const DATA4 = ['data', 'data', 'data', 'data']
+  let tagSt = DATA4   // 날 글 · 줄머리 표지를 뗀 글의 HTML 차례 상태 — 앞 둘은 HTML 읽기, 뒤 둘은 foreign 읽기(svg · math 안 CDATA)
   let tagAt = -1   // 그 상태가 data 를 떠난 줄
   let tagBlock = 0
   for (let i = start; i < lines.length; i++) {
@@ -2542,7 +2585,7 @@ function openComments(text) {
     }
     if (tagAt >= 0 && blk !== tagBlock) {
       if (tagSt.some(inTag)) tags.push(tagAt + 1)
-      tagSt = ['data', 'data']
+      tagSt = DATA4
       tagAt = -1
     }
     if (!lone && (code || (para[i] && !literal[i] && !approx[i]))) continue
@@ -2552,13 +2595,14 @@ function openComments(text) {
     // 블록 줄 `> > <div a='x | y` 를 표 줄로 보아 통과했다(#127 Claude 리뷰어 1차 MAJOR-1, GitHub 은 삼킨다)
     if (!lone && !approx[i] && !hblock[i] && !listCtx[i] && !/^[ \t]*>/.test(l) && (ATX_LINE.test(l) || l.includes('|'))) continue
     // 줄 끝은 `\n` 이다(`</` 뒤 줄 끝은 가짜 주석을 연다). 표지를 뗀 글은 줄머리의 `>` 만 뗀다 — 낱 CR 뒤는 cr 이 운다
-    const reads = [l, l.replace(/^(?:[ \t]*>)+/, '')].map((t, v) => htmlRead(t + '\n', tagSt[v]))
+    const texts = [l, l.replace(/^(?:[ \t]*>)+/, '')]
+    const reads = tagSt.map((st, v) => htmlRead(texts[v % 2] + '\n', st, 0, null, v >= 2))
     tagSt = reads.map((x) => x.st)
     const held = tagSt.some((s) => s !== 'data')
     const crossed = reads.some((x) => x.cr)
     if (crossed || (held && !blk)) {
       if (crossed || tagSt.some(inTag)) tags.push((tagAt >= 0 ? tagAt : i) + 1)
-      tagSt = ['data', 'data']
+      tagSt = DATA4
       tagAt = -1
     } else if (held && tagAt < 0) {
       tagAt = i
@@ -2580,10 +2624,10 @@ function openComments(text) {
 for (const p of md) {
   const { block, inline, tags, inlineTags } = openComments(readFileSync(join(ROOT, p), 'utf8'))
   for (const n of tags) {
-    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. 태그는 그 블록 안에서 닫는다.`)
+    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)와 svg · math 안 CDATA(\`]]>\` 까지)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)
   }
   for (const n of inlineTags) {
-    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — 인라인 처리 지시 \`<?\` 안 · CDATA · tagfilter 태그(\`<xmp>\` 등) 속성 안에서 연 태그를 GitHub 은 그대로 읽어 뒤 본문을 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
+    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — 인라인 처리 지시 \`<?\` 안 · CDATA · tagfilter 태그(\`<xmp>\` 등) 속성 안에서 연 태그와 tagfilter 가 거르지 않는 \`<xmp\\f>\` 꼴 원시 글 원소를 GitHub 은 그대로 읽어 뒤 본문을 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
   }
   for (const n of block) {
     fail(`${p}:${n} : 닫히지 않은 HTML 주석 — GitHub 은 그 HTML 블록이 끝난 뒤의 본문을 다음 \`-->\` 까지 주석으로 삼킨다. 주석은 그 블록 안에서 닫는다.`)

@@ -9130,6 +9130,98 @@ const CASES = [
     mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
     mutate: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" -----> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
+  // 152 계열 — 검사 28 의 원시 글 원소 · svg CDATA. GitHub 의 tagfilter 는 그 이름들 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만
+  // `<` 를 글자로 바꾼다 — `/x` · `\f` · `\v` 는 거르지 않아 원시 글 원소가 열려 뒤 문서를 글로 삼키고, svg · math 안 CDATA 는 `]]>` 까지
+  // 간다 (2026-12-16 GitHub 렌더. 고치기 전에는 fail 케이스가 모두 통과했다 — main 부터)
+  {
+    id: '152 HTML 블록의 tagfilter 를 비껴간 <xmp/x> 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<xmp/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: '152b HTML 블록의 <xmp\\f> 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<xmp\f>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // plaintext 는 닫는 태그가 없다 — 거르지 않은 닫는 꼴로도 닫히지 않는다
+    id: '152c plaintext 는 닫는 꼴이 따라와도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<plaintext/x>a</plaintext/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // `</xmp >` 는 tagfilter 가 걸러 글자가 된다 — 원소를 닫지 못한다
+    id: '152d 걸러지는 닫는 태그로는 원시 글 원소가 닫히지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<xmp/x>a</xmp >b' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // cmark 는 문단의 `<xmp\f>` 를 날 HTML 로 내보낸다
+    id: '152e 문단의 <xmp\\f> 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <xmp\f> 끝' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: '152f 헤딩의 <style\\f> 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '## a <style\f> b' + NL + NL + '본문.' + NL),
+  },
+  {
+    // 처리 지시는 GitHub 이 첫 `>` 까지만 지운다 — 그 뒤 몸의 `<xmp/x>` 가 원소를 연다
+    id: '152g 문단의 처리 지시 몸에서 연 원시 글 원소는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <? a > <xmp/x> ?> 끝' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // `\v` 는 태그 이름의 글자다 — `xmp\v` 는 보통 원소라 그 속성값 따옴표가 뒤를 먹는다. `\v` 를 거른다고 보던 동안 글자로 건너뛰었다
+    id: '152h <xmp\\v 뒤 열린 따옴표는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<xmp\v a="x' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: '152i svg 안 닫히지 않은 CDATA 는 > 가 앞에 있어도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<svg><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: '152j 인용 안 대문자 <Style/x> 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '> <div>' + NL + '> <Style/x>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 거르지 않은 닫는 태그 `</xmp/x>` · `</xmp\f…>` 는 원소를 닫는다 — 이름은 대소문자를 가리지 않는다
+    id: '152k 거르지 않은 닫는 태그로 같은 블록에서 닫힌 원시 글 원소는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<XMP/x>a</xmp/x>b' + NL + '<xmp/x>a</XMP\fb>c' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: '152l svg 안 닫힌 CDATA 는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<svg><![CDATA[ a > b ]]></svg>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 걸러지는 꼴 · 문단의 `<xmp/x>`(cmark 가 글자로 내보낸다) · 속성값 안 꼴은 원소를 열지 않는다
+    id: '152m 걸러지거나 글자인 원시 글 원소 꼴은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<xmp>' + NL + '<xmp\tx>' + NL + '</div>' + NL + NL + '글 <xmp/x> 끝' + NL + NL + '<div title="<xmp/x>">' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 문단의 `<svg>` 뒤에서는 드러난 몸의 CDATA 도 `]]>` 까지 간다 (2026-12-16 GitHub 렌더 — `<svg>` 가 없으면 무해해 헛경보로 운다)
+    id: '152n 문단 svg 뒤 처리 지시 몸의 닫히지 않은 CDATA 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<svg> 글 <? a > <![CDATA[ b ?> 끝' + NL + NL + '## 숨은 절' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9803,7 +9895,7 @@ const META = [
   },
   {
     id: 'M118 검사 28 이 표지를 뗀 글을 읽지 않으면 인용 표지 너머로 이은 태그 안 따옴표가 통과한다',
-    disable: (s) => s.replace("const reads = [l, l.replace(/^(?:[ \\t]*>)+/, '')]", 'const reads = [l, l]'),
+    disable: (s) => s.replace("const texts = [l, l.replace(/^(?:[ \\t]*>)+/, '')]", 'const texts = [l, l]'),
     inject: append('docs/spec.md', NL + '> <div' + NL + '> a="x' + NL + NL + '본문.' + NL),
   },
   {
@@ -9818,12 +9910,13 @@ const META = [
   },
   {
     id: 'M121 검사 28 의 태그 안 낱 CR 판정을 끄면 낱 CR 너머에서 닫은 따옴표가 통과한다',
-    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment') cr = true", ''),
+    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment' && st !== 'cdata') cr = true", ''),
     inject: append('docs/spec.md', NL + '> <div a="x' + CRLF.slice(0, 1) + '">' + NL + NL + '본문.' + NL),
   },
   {
+    // 끄면 그 태그를 보통 태그로 읽게 한다 — 원시 글 원소로 열면 M122 의 주입이 그 경보로 운다(152 계열이 생긴 뒤)
     id: 'M122 검사 28 이 블록 안 tagfilter 태그를 태그로 읽으면 그 속성값에서 연 태그가 통과한다',
-    disable: (s) => s.replace('if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue', ''),
+    disable: (s) => s.replace('if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue', '').replace('if (m) pend = m[0].toLowerCase()', "if (m) pend = ''"),
     inject: append('docs/spec.md', NL + '<div>' + NL + "<xmp a=\"<b c='\">" + NL + NL + '본문.' + NL),
   },
   {
@@ -9865,6 +9958,46 @@ const META = [
     id: 'M128 검사 28 이 인라인 주석 몸을 읽지 않으면 --!> 뒤에서 연 태그가 통과한다',
     disable: (s) => s.replace('const EXPOSED_OPEN = /<\\?|<!\\[CDATA\\[|<!--/g', 'const EXPOSED_OPEN = /<\\?|<!\\[CDATA\\[/g'),
     inject: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M131 검사 28 이 tagfilter 가 \\v · \\f 도 거른다고 보면 <xmp\\v 뒤 열린 따옴표가 통과한다',
+    disable: (s) => s.replace('plaintext)(?:[\\t\\n\\r >]|\\/>)/i', 'plaintext)(?:[\\t\\n\\v\\f\\r >]|\\/>)/i'),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<xmp\v a="x' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M132 검사 28 이 원시 글 원소를 열지 않으면 tagfilter 를 비껴간 <xmp/x> 가 통과한다',
+    disable: (s) => s.replace("else if (c === '>') st = pend ? 'raw' : 'data'", "else if (c === '>') [st, pend] = ['data', '']"),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<xmp/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M133 검사 28 이 원시 글 원소의 이름을 적지 않으면 <xmp\\f> 가 통과한다',
+    disable: (s) => s.replace('if (m) pend = m[0].toLowerCase()', "if (m) pend = ''"),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<xmp\f>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M134 검사 28 이 걸러지는 닫는 태그로도 원시 글 원소를 닫으면 </xmp > 뒤가 통과한다',
+    disable: (s) => s.replace("if (e === '\\f' || (e === '/' && s[i + 3 + pend.length] !== '>')) {", 'if (true) {'),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<xmp/x>a</xmp >b' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M135 검사 28 이 plaintext 도 닫으면 닫는 꼴이 따라온 plaintext 가 통과한다',
+    disable: (s) => s.replace("if (c !== '<' || s[i + 1] !== '/' || pend === 'plaintext') continue", "if (c !== '<' || s[i + 1] !== '/') continue"),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<plaintext/x>a</plaintext/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M136 검사 28 이 블록 줄을 foreign 으로 읽지 않으면 svg 안 닫히지 않은 CDATA 가 통과한다',
+    disable: (s) => s.replace('st, 0, null, v >= 2))', 'st, 0, null, false))'),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<svg><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M137 검사 28 이 드러난 몸을 foreign 으로 읽지 않으면 문단 svg 뒤 처리 지시 몸의 CDATA 가 통과한다',
+    disable: (s) => s.replace('[false, true].some((f, v) =>', '[false].some((f, v) =>'),
+    inject: append('docs/spec.md', NL + '<svg> 글 <? a > <![CDATA[ b ?> 끝' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M138 검사 28 의 문단 <이름\\f> 판정을 끄면 문단의 <xmp\\f> 가 통과한다',
+    disable: (s) => s.replace('|| RAW_INLINE.test(t)) {', ') {'),
+    inject: append('docs/spec.md', NL + '글 <xmp\f> 끝' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
