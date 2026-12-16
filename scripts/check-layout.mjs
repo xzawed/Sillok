@@ -2418,8 +2418,10 @@ const inTag = (st) => st !== 'data' && st !== 'comment'
 // 본다(경보 쪽).
 // select 도 방아쇠다 — select 안에서는 원시 글 시작 태그(textarea · script 밖)가 무시되어 원시 글이 열리지 않는다. 열린 것으로 읽으면
 // `<div><select><xmp/x><i c="</xmp/x></select></div>` 의 열린 따옴표를 놓쳤다(main 이 잡던 것, #128 Claude 리뷰어 4차 BLOCKER-1,
-// GitHub 은 뒤를 삼킨다). 함께 우는 CDATA 꼴은 경보 쪽이다
-const SVG_TAG = /<(?:svg|math|select)(?=[\t\n\f\r />]|$)/im
+// GitHub 은 뒤를 삼킨다). 함께 우는 CDATA 꼴은 경보 쪽이다.
+// template 도 방아쇠다 — template 안 col 뒤(column group 모드)에서는 원시 글 시작 태그가 무시된다. `<div><template><col><xmp/x><i c="</xmp/x>`
+// 의 열린 따옴표를 놓쳤다(main 이 잡던 것, #128 Claude 리뷰어 5차 BLOCKER-1, GitHub 은 뒤를 삼킨다). col 로 좁히면 `<table><col>` 이 헛경보다
+const SVG_TAG = /<(?:svg|math|select|template)(?=[\t\n\f\r />]|$)/im
 const SVG_CDATA = /<!\[CDATA\[(?:(?!\]\]>)[^>])*>/
 const SVG_RAW = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\f|\/(?!>))/i
 function openComments(text) {
@@ -2431,7 +2433,7 @@ function openComments(text) {
   const bad = []
   const crAt = lines.findIndex((l) => l.includes('\r'))
   const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
-  // svg · math 를 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다. 첫 낱 CR 부터는 코드 줄도 본다 — 게이트가
+  // svg · math · select · template 를 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다. 첫 낱 CR 부터는 코드 줄도 본다 — 게이트가
   // 한 줄로 보는 `    code` 낱 CR `<div><svg><xmp/x><i c="</xmp/x>` 를 GitHub 은 코드 줄과 HTML 블록 줄로 나눠 뒤를 삼키는데, 코드 줄로 빼던
   // 동안 svg 를 못 보아 통과했다(main 이 잡던 것, #128 Claude 리뷰어 3차 BLOCKER-1 · MAJOR-1)
   // front matter 줄도 본다 — GitHub API 의 렌더는 그것을 구분선과 setext 헤딩으로 그려 그 안 `<svg>` 가 날 HTML 이 된다(Grok 3차 g2 [추론],
@@ -2636,7 +2638,7 @@ function openComments(text) {
 for (const p of md) {
   const { block, inline, tags, inlineTags, mixed } = openComments(readFileSync(join(ROOT, p), 'utf8'))
   if (mixed) {
-    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math · select 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꾸고 select 안에서는 원시 글을 열지 않아 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
+    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math · select · template 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꾸고 select 안과 template 안 col 뒤에서는 원시 글을 열지 않아 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
   }
   for (const n of tags) {
     fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)
