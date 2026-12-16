@@ -9112,7 +9112,15 @@ const CASES = [
     // `<!-->` · `<!--->` 는 그 자리에서 닫힌다 — 뒤 `<b c="` 는 GitHub 이 글자로 그린다 (#127 Claude 리뷰어 2차 MINOR-1, GitHub 렌더)
     id: '151z2 그 자리에서 닫힌 인라인 주석 뒤 글자 태그는 통과한다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + '글 <!--> <b c=" --> 끝' + NL + NL + '글 <!---> <b c=" --> 끝' + NL),
+    mutate: append('docs/spec.md', NL + '글 <!--> <b c=" --> 끝' + NL + NL + '글 <!---> <b c=" --> 끝' + NL + NL + '글 <!----> <b c=" --> 끝' + NL),
+  },
+  {
+    // cmark 는 `--->` 에서 주석을 닫지 않아 먼 `-->` 까지 날 HTML 로 내보내고 HTML 은 `--->` 에서 닫는다
+    // (2026-12-16 #127 Claude 리뷰어 3차 MAJOR-1, GitHub 은 뒤 헤딩을 삼킨다)
+    id: '151z3 cmark 가 지나치는 ---> 뒤에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <!--<!---> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
 ]
 
@@ -9834,6 +9842,11 @@ const META = [
     id: 'M127 검사 28 이 드러난 몸을 첫 여는 자리에서만 읽으면 코드 스팬 뒤 진짜 처리 지시 몸의 태그가 통과한다',
     disable: (s) => s.replace('for (const m of t.matchAll(EXPOSED_OPEN)) {', 'for (const m of [...t.matchAll(EXPOSED_OPEN)].slice(0, 1)) {'),
     inject: append('docs/spec.md', NL + '`<? a >` <i j=" 글 <? x > <b c="y ?> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M129 검사 28 이 앞 글자가 - 인 --> 도 주석 닫힘으로 보면 cmark 가 지나치는 ---> 뒤 태그가 통과한다',
+    disable: (s) => s.replace("if (c !== '-->' || t[k - 1] !== '-') x.at.push(k)", 'x.at.push(k)'),
+    inject: append('docs/spec.md', NL + '글 <!--x---> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
     id: 'M128 검사 28 이 인라인 주석 몸을 읽지 않으면 --!> 뒤에서 연 태그가 통과한다',

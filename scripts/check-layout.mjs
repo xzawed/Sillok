@@ -2448,10 +2448,15 @@ function openComments(text) {
       const ends = new Map()   // 몸의 끝 → 그 끝을 가진 여는 자리들
       // 닫는 표지 자리는 한 번만 모으고 여는 자리 차례로 짚는다 — 자리마다 indexOf 로 찾던 판은 한 문단의 `<?` 2만 개에 제곱이었다
       const closes = new Map(Object.values(EXPOSED_CLOSE).map((c) => [c, { at: [], j: 0 }]))
-      for (const [c, x] of closes) for (let k = t.indexOf(c); k >= 0; k = t.indexOf(c, k + 1)) x.at.push(k)
+      // cmark 는 앞 글자가 `-` 인 `-->`(`--->` 의 끝)에서 주석을 닫지 않는다 — 몸은 먼 `-->` 까지 날 HTML 로 나가고 HTML 은 `--->` 에서 닫는다
+      // (`글 <!--<!---> <b c=" --> 끝`, 2026-12-16 #127 Claude 리뷰어 3차 MAJOR-1, 로컬 cmark · GitHub 렌더)
+      for (const [c, x] of closes) {
+        for (let k = t.indexOf(c); k >= 0; k = t.indexOf(c, k + 1)) if (c !== '-->' || t[k - 1] !== '-') x.at.push(k)
+      }
       for (const m of t.matchAll(EXPOSED_OPEN)) {
-        // `<!-->` · `<!--->` 는 cmark 도 HTML 도 그 자리에서 닫는다 — 먼 `-->` 까지 읽으면 뒤 글자 태그로 헛경보였다(#127 Claude 리뷰어 2차 MINOR-1)
-        if (m[0] === '<!--' && /^-?>/.test(t.slice(m.index + 4, m.index + 6))) continue
+        // `<!-->` · `<!--->` · `<!---->` 는 cmark 도 HTML 도 그 자리에서 닫는다 — 먼 `-->` 까지 읽으면 뒤 글자 태그로 헛경보였다
+        // (#127 Claude 리뷰어 2차 MINOR-1 · 3차)
+        if (m[0] === '<!--' && /^(?:-?>|-->)/.test(t.slice(m.index + 4, m.index + 7))) continue
         const close = EXPOSED_CLOSE[m[0]]
         const x = closes.get(close)
         while (x.j < x.at.length && x.at[x.j] < m.index + m[0].length) x.j++
