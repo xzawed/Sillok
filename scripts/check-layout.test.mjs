@@ -6095,8 +6095,11 @@ const CASES = [
   {
     // 끝 표시가 있는 HTML 블록(`<!--`)은 인용 빈 줄을 넘어 이어진다 — 빈 줄에서 닫는 돌연변이(BL-closeend)는 뒤 줄을 항목 몸 안
     // 인용으로 이어 주석 속 링크 꼴을 끊긴 링크로 울었다 (2026-12-12 #120 돌연변이 시험, GitHub 은 주석이 뒤를 삼킨다. main 은 운다).
+    // 이 주석은 블록 안에서 닫히지 않아 검사 27 이 운다(150 계열) — 끊긴 링크로는 울지 않는지를 absent 로 본다
     id: '146l209 항목 안 닫히지 않은 HTML 주석 속 링크 꼴은 인용 빈 줄 뒤에도 끊긴 링크로 보지 않는다',
-    expect: 'pass',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    absent: ['nope.md'],
     mutate: append('docs/spec.md', NL + '> > - <!--' + NL + '> >' + NL + '> >   > [가' + NL + '> > 나](nope.md) 를 본다.' + NL),
   },
   {
@@ -8713,6 +8716,91 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '\\![a [b](plan.md) c](nope.md)' + NL),
   },
+  // 150 계열 — 검사 27(닫히지 않은 HTML 주석). 인용 · 항목이 끝나 HTML 블록이 닫혀도 GitHub 은 블록의 날 HTML 을 내보내고, 닫히지
+  // 않은 `<!--` 는 정화 단계에서 뒤 본문을 다음 날 `-->` 까지 삼킨다 (2026-12-16 GitHub 렌더 · cmark-gfm 원시 출력)
+  {
+    // 고치기 전에는 통과했다 — 조각 검사가 GitHub 에 없는 헤딩을 셌다
+    id: '150 인용 안 닫히지 않은 주석 뒤 헤딩은 GitHub 에서 삼켜진다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> <!-- a' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: '150b 목록 항목 안 닫히지 않은 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '- <!-- a' + NL + '본문은 삼켜진다.' + NL),
+  },
+  {
+    // 블록 판정이 몸을 모르는 두 겹 인용 — 블록으로 표시하지 않는 줄도 그 줄 안에서 닫혀야 한다
+    id: '150c 두 겹 인용 안 닫히지 않은 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> > <!-- a' + NL + '[가](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 컨테이너 밖도 같다 — 6 꼴 블록은 빈 줄에서 끝나고 주석은 열린 채 남는다
+    id: '150d 빈 줄에서 끝나는 블록 안 닫히지 않은 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<!-- a' + NL + NL + '본문은 삼켜진다.' + NL),
+  },
+  {
+    // 파일 끝까지 열린 주석도 실패다 — 닫히지 않은 코드 펜스와 같다
+    id: '150e 파일 끝까지 열린 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '<!-- a' + NL + NL + '본문.' + NL),
+  },
+  {
+    // 바로 붙은 다른 블록에서 닫혀도 그 사이 GitHub 이 만든 `</blockquote>` 가 삼켜진다
+    id: '150f 다른 블록에서 닫힌 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> <!-- a' + NL + '<div> -->' + NL),
+  },
+  {
+    // 낱 CR 은 GitHub 에서 줄 끝이다 — 게이트에는 한 줄이라 `-->` 가 같은 줄에 있어 보인다
+    id: '150g 열린 주석 뒤 낱 CR 은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> <!-- a' + CRLF.slice(0, 1) + '[가](plan.md) -->' + NL),
+  },
+  {
+    // 확실한 문단 줄도 낱 CR 이 들면 믿지 않는다 — GitHub 에서는 CR 뒤가 새 줄의 인용이다
+    id: '150h 문단 줄 안 낱 CR 뒤 인용의 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글' + CRLF.slice(0, 1) + '> <!-- a' + NL),
+  },
+  {
+    id: '150i 같은 인용 안에서 닫힌 여러 줄 주석은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> <!-- a' + NL + '> b -->' + NL + '본문.' + NL),
+  },
+  {
+    id: '150j 맨 위 여러 줄 주석은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<!--' + NL + '여러 줄 주석' + NL + '-->' + NL),
+  },
+  {
+    // 항목 안 빈 줄 너머 들여 쓴 줄은 같은 블록이다 — 1–5 꼴은 빈 줄을 넘는다
+    id: '150k 항목 안 빈 줄 너머에서 닫힌 주석은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '- <!-- a' + NL + NL + '  b -->' + NL + NL + '본문.' + NL),
+  },
+  {
+    // `<textarea>` 는 GitHub 이 글자로 바꾸고, `<!-->` 는 그 자리에서, `--!>` 는 HTML 차례로 닫힌다 — 아무것도 삼키지 않는다
+    id: '150l 삼키지 않는 꼴은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> <textarea>' + NL + '본문.' + NL + NL + '> <!-->' + NL + '본문.' + NL + NL + '> <!-- a --!>' + NL + '본문.' + NL),
+  },
+  {
+    // 문단 안의 닫히지 않은 `<!--` 는 GitHub 이 글자로 그린다
+    id: '150m 문단 글의 닫히지 않은 주석 여는 표지는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <!-- a' + NL + NL + '본문.' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9288,6 +9376,31 @@ const META = [
     id: 'M98 검사 26 의 닻을 끄면 CLAUDE.md 의 열린 Q 현재형이 모두 사라져도 통과한다',
     disable: (s) => s.replace("if (existsSync(join(ROOT, 'CLAUDE.md')) && anchored === 0) {", 'if (false) {'),
     inject: dropBoth,
+  },
+  {
+    id: 'M99 검사 27 을 끄면 인용 안 닫히지 않은 주석 뒤 삼켜진 헤딩으로 조각 링크가 통과한다',
+    disable: (s) => s.replace("for (const n of openComments(readFileSync(join(ROOT, p), 'utf8'))) {", 'for (const n of []) {'),
+    inject: append('docs/spec.md', NL + '> <!-- a' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M100 검사 27 의 블록 바뀜 판정을 끄면 다른 블록에서 닫힌 주석이 통과한다',
+    disable: (s) => s.replace('if (openAt >= 0 && blk !== openBlock) {', 'if (false) {'),
+    inject: append('docs/spec.md', NL + '> <!-- a' + NL + '<div> -->' + NL),
+  },
+  {
+    id: 'M101 검사 27 의 모르는 줄 판정을 끄면 두 겹 인용 주석을 게으른 줄에서 닫은 꼴이 통과한다',
+    disable: (s) => s.replace('if (r.lone || (r.open && !blk)) {', 'if (r.lone) {'),
+    inject: append('docs/spec.md', NL + '> > <!-- a' + NL + '[가](plan.md) -->' + NL),
+  },
+  {
+    id: 'M102 검사 27 의 열린 주석 안 낱 CR 판정을 끄면 낱 CR 너머에서 닫은 주석이 통과한다',
+    disable: (s) => s.replace("s.indexOf('\\r', i)", '-1'),
+    inject: append('docs/spec.md', NL + '> <!-- a' + CRLF.slice(0, 1) + '[가](plan.md) -->' + NL),
+  },
+  {
+    id: 'M103 검사 27 의 낱 CR 줄 판정을 끄면 문단 줄 안 낱 CR 뒤 인용 주석이 통과한다',
+    disable: (s) => s.replace("const lone = l.includes('\\r')", 'const lone = false'),
+    inject: append('docs/spec.md', NL + '글' + CRLF.slice(0, 1) + '> <!-- a' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

@@ -547,6 +547,10 @@ function scanBlocks(lines, start = 0) {
   // 문단도 센다), literal 은 글자 그대로인 줄(펜스·들여 쓴 코드·HTML 블록)이다.
   const paraId = new Array(n).fill(0)
   const literal = new Array(n).fill(false)
+  // hblock — HTML 블록마다 하나의 번호(블록 밖 0). 흉내(ghost) 블록도 센다. 위 판정에는 쓰지 않는다 — 검사 27 이 주석이 그 블록
+  // 안에서 닫히는지 본다
+  const hblock = new Array(n).fill(0)
+  let hid = 0
   // approx — 그 줄을 앞 줄의 문단에 이은 것이 흉내라 GitHub 과 다를 수 있다(아래 ghostQuote). 링크 색인이 그 줄을 건너는
   // 링크로는 § 를 밝히지 않는다 — 끊긴 링크 쪽은 이은 채로 본다.
   const approx = new Array(n).fill(false)
@@ -640,7 +644,8 @@ function scanBlocks(lines, start = 0) {
   let qHtml = null
   const openHtml = (i, hs, c, body) => {
     html[i] = hs.type
-    if (!hs.end || !hs.end.test(body)) h = { ...hs, c }
+    hblock[i] = ++hid
+    if (!hs.end || !hs.end.test(body)) h = { ...hs, c, id: hid }
   }
   // `ghost` — 몸을 모르는 두 겹째 컨테이너의 줄. 열린 문단으로 쳐 뒤의 들여 쓴 줄을 이음으로 읽는다. setext 밑줄은 받지 않는다.
   const startPara = (i, c, ghost = false, plain = false) => {
@@ -1114,6 +1119,7 @@ function scanBlocks(lines, start = 0) {
       } else {
         if (h.ghost) para[i] = literal[i] = true
         else html[i] = h.type
+        hblock[i] = h.id
         const body = bodyIn(h.c, line)
         if (h.end ? h.end.test(body) : isBlank(body)) h = null
         continue
@@ -1560,7 +1566,8 @@ function scanBlocks(lines, start = 0) {
     const dh = lc && htmlStart(lb, false)
     if (dh) {
       literal[i] = true
-      if (!dh.end || !dh.end.test(lb)) h = { ...dh, c: lc, ghost: true }
+      hblock[i] = ++hid
+      if (!dh.end || !dh.end.test(lb)) h = { ...dh, c: lc, ghost: true, id: hid }
     } else if (startsParagraph(lb)) startPara(i, lc)
   }
   // 마지막 줄이 열려 있었을 수 있는 항목을 닫았을 블록 줄이다 — 위 pendAlt (146l258c)
@@ -1613,7 +1620,7 @@ function scanBlocks(lines, start = 0) {
     }
   }
   for (let i = 0; i < n; i++) if ((fence[i] || html[i]) && !tail[i]) literal[i] = true
-  return { fence, html, para, setext, listCtx, paraId, literal, approx, unclosed: f !== null }
+  return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, unclosed: f !== null }
 }
 // 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
 const fencedLines = (lines) => scanBlocks(lines).fence
@@ -2249,6 +2256,79 @@ for (const p of md) {
   if (unclosed) fail(`${p} : 닫히지 않은 코드 펜스 — 이후 본문이 코드로 먹혀 검사에서 빠진다.`)
   for (const d of DEICTIC) {
     if (prose.includes(d)) fail(`${p} : 머지 후 의미를 잃는 지시어 "${d}" — 커밋 해시·날짜·PR 번호로 고정한다.`)
+  }
+}
+
+// 27. HTML 주석은 그 HTML 블록 안에서 닫는다 — 위 닫히지 않은 코드 펜스의 짝이다.
+//     인용·목록 항목이 끝나면 그 안의 HTML 블록도 끝나지만(`> <!-- a` 뒤 `>` 없는 줄) GitHub 은 블록의 날 HTML 을 그대로 내보내고,
+//     닫히지 않은 `<!--` 는 HTML 정화 단계에서 **문서의 나머지**를 다음 날 `-->` 까지 주석으로 삼킨다 — 헤딩 · 링크 · 문장이 다 사라진다.
+//     블록 판정(scanBlocks)은 그 줄들을 새 블록으로 읽으니 조각 · 도달성 · 있어야 하는 문장 검사가 GitHub 에 없는 글로 초록이 된다
+//     (2026-12-16 GitHub 렌더 실측: `> <!-- a` · 빈 줄 · `## 숨은 절` · `[a](#숨은-절)` 이 통과했다. 맨 위 `<div>` 뒤 `<!-- a` 와 빈 줄,
+//     `- <!-- a`, `> > <!-- a` 도 같다). 삼킴을 소비자마다 흉내 내지 않고 그 꼴을 실패시킨다 — 파일 끝까지 열린 주석도 실패다.
+//     - 주석은 HTML 의 차례로 읽는다: `<!--` 가 열고 `-->` · `--!>` 가 닫는다. `<!-->` · `<!--->` 는 그 자리에서 닫힌다.
+//     - 같은 HTML 블록(scanBlocks 의 hblock)의 줄끼리만 열린 주석을 잇는다 — 블록이 바뀌는 줄에서 열려 있으면 실패다. 바로 붙은 다른
+//       블록에서 닫혀도 실패다: 그 사이 GitHub 이 만든 `</blockquote>` 같은 태그가 삼켜진다.
+//     - 확실한 문단 줄(para 이고 literal · approx 가 아님)은 보지 않는다 — 인라인의 닫히지 않은 `<!--` 는 GitHub 이 글자로 그린다.
+//       펜스 · 들여 쓴 코드 줄도 보지 않는다. 그 밖의 줄(헤딩 · 표 · 흉내 문단 · approx 줄)은 그 줄 안에서 닫혀야 한다 — 블록인지
+//       모르는 줄이라 경보 쪽으로 본다(헤딩 · 표 칸의 `<!--` 는 GitHub 이 글자로 그려 헛경보다).
+//     - 낱 CR 은 GitHub 에서 줄 끝이다 — 게이트는 LF 로만 줄을 나누므로 낱 CR 이 든 줄은 위 모든 줄 판정을 믿지 않고 그 줄 안에서
+//       닫혀야 하며, 주석이 열린 채 낱 CR 을 만나면 실패다.
+function openComments(src) {
+  const lines = src.split('\n').map((l) => l.replace(/\r$/, ''))
+  const fm = src.match(FRONT_MATTER)
+  const start = fm ? fm[0].split('\n').length : 0
+  const { fence, para, literal, approx, hblock } = scanBlocks(lines, start)
+  const bad = []
+  // s 를 open(열려 있나)에서 시작해 읽고 끝 상태를 돌려준다. 열린 채 낱 CR 을 만나면 lone 이 참이다
+  const scan = (s, open) => {
+    let i = 0
+    while (i < s.length) {
+      if (!open) {
+        const j = s.indexOf('<!--', i)
+        if (j < 0) break
+        if (s.startsWith('>', j + 4)) i = j + 5
+        else if (s.startsWith('->', j + 4)) i = j + 6
+        else {
+          open = true
+          i = j + 4
+        }
+        continue
+      }
+      const ends = [s.indexOf('-->', i), s.indexOf('--!>', i), s.indexOf('\r', i)].filter((k) => k >= 0)
+      if (!ends.length) break
+      const k = Math.min(...ends)
+      if (s[k] === '\r') return { open, lone: true }
+      open = false
+      i = k + (s.startsWith('-->', k) ? 3 : 4)
+    }
+    return { open, lone: false }
+  }
+  let openAt = -1   // 열린 주석을 연 줄
+  let openBlock = 0   // 그 주석이 든 블록
+  for (let i = start; i < lines.length; i++) {
+    const l = lines[i]
+    const lone = l.includes('\r')
+    const blk = lone || fence[i] ? 0 : hblock[i]
+    if (openAt >= 0 && blk !== openBlock) {
+      bad.push(openAt + 1)
+      openAt = -1
+    }
+    if (!lone && (fence[i] || (para[i] && !literal[i] && !approx[i]))) continue
+    const r = scan(l, openAt >= 0)
+    if (r.lone || (r.open && !blk)) {
+      bad.push((openAt >= 0 ? openAt : i) + 1)
+      openAt = -1
+    } else if (r.open && openAt < 0) {
+      openAt = i
+      openBlock = blk
+    } else if (!r.open) openAt = -1
+  }
+  if (openAt >= 0) bad.push(openAt + 1)
+  return bad
+}
+for (const p of md) {
+  for (const n of openComments(readFileSync(join(ROOT, p), 'utf8'))) {
+    fail(`${p}:${n} : 닫히지 않은 HTML 주석 — GitHub 은 그 HTML 블록이 끝난 뒤의 본문을 다음 \`-->\` 까지 주석으로 삼킨다. 주석은 그 블록 안에서 닫는다.`)
   }
 }
 
@@ -3777,8 +3857,8 @@ else {
 //     - 목록 꼴: `… Q1·Q2 둘이다`(가운뎃점 앞뒤 공백 허용) · `… Q48 하나입니다` — 번호 앞의 글은 쉼표 · 마침표 · `없` · 다른 번호를
 //       품지 않는다(`Q47 과 Q48`·`Q44–Q47` 은 꼴 밖이다). 수와 집합이 맞아야 한다.
 //     읽기 전에 접는다: 낱 CR · HTML 주석 · 링크는 글만 · 강조 표시 · 공백(NBSP 포함) · 방아쇠 안의 줄 나눔(인용 표지 포함).
-//     HTML 주석은 `<!--` 부터 첫 `-->` 까지로 걷는다 — GitHub 의 주석 범위(문단 경계 · 닫히지 않은 줄머리 `<!--`)와는 갈릴 수 있다.
-//     저장소 문서에 `<!--` 가 없는 동안(2026-12-16 실측) 이 차이는 닿지 않는다. 쓰게 되면 블록 판정(scanBlocks)을 빌린다.
+//     HTML 주석은 `<!--` 부터 첫 `-->` 까지로 걷는다 — GitHub 의 주석 범위와는 문단 경계에서 갈릴 수 있다(HTML 블록 안에서
+//     닫히지 않은 주석은 검사 27 이 실패시킨다). 저장소 문서에 `<!--` 가 없는 동안(2026-12-16 실측) 이 차이는 닿지 않는다.
 //     대상은 모든 `.md` 의 코드를 걷은 글이다 — 코드 스팬 안은 인용이라 보지 않는다(폐기 문구와 같다).
 //     **닻:** CLAUDE.md 의 두 문장이 정해진 꼴을 벗어나면 이 검사가 조용히 비게 된다(검사 9 의 `0 === 0` 과 같다).
 //     그래서 CLAUDE.md 에서는 방아쇠에 걸린 문장이 **모두** 정해진 꼴이어야 하고, 그런 문장이 하나도 없어도 실패다.
