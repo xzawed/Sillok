@@ -9132,8 +9132,8 @@ const CASES = [
   },
   // 152 계열 — 검사 28 의 원시 글 원소 · svg CDATA. GitHub 의 tagfilter 는 그 이름들 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만
   // `<` 를 글자로 바꾼다 — `/x` · `\f` · `\v` 는 거르지 않아 원시 글 원소가 열려 뒤 문서를 글로 삼키고, svg · math 안 CDATA 는 `]]>` 까지
-  // 간다 (2026-12-16 GitHub 렌더). fail 케이스는 GitHub 이 뒤를 삼키는 꼴이고, main · 앞 판 head 와의 관계는 152o 부터 케이스마다 적는다.
-  // pass 케이스는 헛경보 대조다
+  // 간다 (2026-12-16 GitHub 렌더). fail 케이스는 152zb(front matter, 경보 쪽 [추론]) 밖에는 GitHub 이 뒤를 삼키는 꼴이고, main · 앞 판
+  // head 와의 관계는 152o 부터 케이스마다 적는다. pass 케이스는 헛경보 대조다
   {
     id: '152 HTML 블록의 tagfilter 를 비껴간 <xmp/x> 는 운다',
     expect: 'fail',
