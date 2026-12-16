@@ -10112,7 +10112,7 @@ const META = [
   },
   {
     id: 'M141 검사 28 의 svg 파일 규칙이 낱 CR 뒤 코드 줄을 빼면 낱 CR 로 이은 들여 쓴 코드 뒤 svg 안 원시 글 꼴이 통과한다',
-    disable: (s) => s.replace('(i >= start && (lost(i) || !(fence[i] && !approx[i])) ?', '(i >= start && !(fence[i] && !approx[i]) ?'),
+    disable: (s) => s.replace('(i < start || lost(i) || !(fence[i]', '(i < start || !(fence[i]'),
     inject: append('docs/spec.md', NL + '    code' + CRLF.slice(0, 1) + '<div><svg><xmp/x><i c="</xmp/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
