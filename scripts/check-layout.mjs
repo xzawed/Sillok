@@ -2304,8 +2304,8 @@ for (const p of md) {
 //   글로 삼키고, 거르지 않은 닫는 태그 `</이름` + `\f` · `/`(뒤가 `>` 아님) 만 닫는다(`</xmp >` · `</xmp>` 는 걸러져 닫지 못한다).
 //   plaintext 는 닫히지 않는다. script 도 닫힌 것으로 보지 않는다 — 안의 `<!--<script/x>` 가 이중 이스케이프로 들어가 첫 닫는 태그를
 //   무르는데(`<script/x><!--<script/x></script/x>-->` 는 뒤를 지운다, #128 Claude 리뷰어 1차 BLOCKER-2) 그 상태를 흉내 내지 않는 경보 쪽이다.
-//   raw 는 열린 상태라 블록 끝에서 태그처럼 운다. 원시 글 원소를 흉내 내지 않던 동안 `<div>` · `<xmp/x>` 가, 이 집합을 `\v` · `\f`
-//   까지 거른다고 보던 동안 `글 <xmp\f> 끝` 이 통과했다(main 부터, GitHub 은 뒤 헤딩을 글로 삼킨다).
+//   raw 는 열린 상태라 블록 끝에서 태그처럼 운다. 원시 글 원소를 흉내 내지 않던 동안 `<div>` · `<xmp/x>` 와 `글 <xmp\f> 끝` 이
+//   통과했다(main 부터, GitHub 은 뒤 헤딩을 글로 삼킨다). 이 집합이 `\v` · `\f` 까지 거른다고 보면 `<div>` · `<xmp\f>` 가 다시 통과한다.
 // - 이 읽기는 HTML 이름공간만 안다 — svg · math 안에서는 CDATA 가 `]]>` 까지 가고 위 이름들이 보통 원소다. 그 갈림은 아래 SVG_TAG 규칙이
 //   파일 단위로 막는다(이름공간을 따라가지 않는다).
 const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\r >]|\/>)/i
