@@ -2308,17 +2308,27 @@ function openComments(text) {
     }
     if (!far && (fence[i] || hblock[i])) continue
     const key = far ? `c${seg}` : paraId[i] ? `p${paraId[i]}` : `l${i}`
+    // 인용 표지는 떼고 잇는다 — 문단 줄머리의 `>` 는 늘 표지다. 남기면 FILTERED_TAG 가 둘째 줄 표지 `>` 를 태그 끝으로 읽어
+    // `> 글 <xmp` · `> a="<!--"> 끝` 이 통과했다 (2026-12-16 #126 Claude 리뷰어 4차 MAJOR-1, GitHub 은 삼킨다)
+    const body = lines[i].replace(/^(?:[ \t]*>)+/, '')
     const g = groups.get(key)
-    if (g) g.text += '\n' + lines[i]
-    else groups.set(key, { first: i, text: lines[i] })
+    if (g) g.text += '\n' + body
+    else groups.set(key, { first: i, text: body })
   }
   // 몸 안의 `<!--` 만 — 닫는 `?>` · `]]>` 뒤의 `<!--` 는 제 짝으로 닫히는 인라인 주석이거나 글자다. CDATA 의 첫 `>` 앞은 GitHub 이 지운다
   const BOGUS_THEN_COMMENT = /<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[^>])*>(?:(?!\]\]>)[\s\S])*?<!--/
   // tagfilter 태그는 GitHub 이 여는 `<` 만 글자로 바꾼다 — 속성값의 `<!--` 가 태그 밖으로 드러나 주석을 연다. 따옴표 안 `>` 를 건너
   // 태그 끝까지 보고, 태그 안 `<!--` 는 닫혀 있어도 운다(경보 쪽). `<span a="<!--">` 는 삼키지 않는다 (2026-12-16 #126 Claude 리뷰어
   // 3차 MAJOR-1, GitHub 렌더)
-  const FILTERED_TAG = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>?/gi
-  const filteredComment = (t) => [...t.matchAll(FILTERED_TAG)].some((m) => m[0].includes('<!--'))
+  // 태그 이름이 나오는 자리마다 따로 읽는다 — 겹치지 않는 매치만 보면 앞 `<xmp x">` 의 따옴표가 뒤 `<script a=">" b="<!--">` 를
+  // 먹고 `>` 에서 멈춰 그 태그를 건너뛴다 (Grok 4차 Q2, GitHub 은 삼킨다)
+  const FILTERED_START = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\s/>])/gi
+  const FILTERED_TAG = /<[A-Za-z]+(?:"[^"]*"|'[^']*'|[^"'>])*>?/y
+  const filteredComment = (t) =>
+    [...t.matchAll(FILTERED_START)].some((m) => {
+      FILTERED_TAG.lastIndex = m.index
+      return FILTERED_TAG.exec(t)[0].includes('<!--')
+    })
   const inline = []
   for (const g of groups.values()) if (BOGUS_THEN_COMMENT.test(g.text) || filteredComment(g.text)) inline.push(g.first + 1)
   // s 를 open(열려 있나)에서 시작해 읽고 끝 상태를 돌려준다. 열린 채 낱 CR 을 만나면 lone 이 참이다

@@ -8903,6 +8903,20 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '글 <span a="<!--"> 끝' + NL + NL + '글 <script> x <!-- y --> 끝' + NL),
   },
   {
+    // 태그 이름이 나오는 자리마다 따로 읽는다 — 앞 태그 꼴의 따옴표가 뒤 태그를 먹던 동안 통과했다 (2026-12-16 #126 Grok 4차 Q2, GitHub 은 삼킨다)
+    id: '150zd 앞 태그 꼴의 따옴표에 먹힌 tagfilter 태그 속성값 안 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글 <xmp x"> <script a=">" b="<!--"> 끝' + NL),
+  },
+  {
+    // 묶음 글은 인용 표지를 떼고 잇는다 — 남기면 둘째 줄 표지 `>` 를 태그 끝으로 읽었다 (2026-12-16 #126 Claude 리뷰어 4차 MAJOR-1, GitHub 은 삼킨다)
+    id: '150ze 인용 안 두 줄에 걸친 tagfilter 태그 속성값 안 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> 글 <xmp' + NL + '> a="<!--"> 끝' + NL),
+  },
+  {
     // 흉내로 이은 줄의 HTML 블록 판정은 믿지 않는다 — 게이트는 넷을 한 블록으로 보지만 GitHub 은 `<!-- d` 부터 `<!-->` 까지
     // 그 사이 만든 태그를 삼켜 뒤 글이 `<div>` 안으로 들어간다 (2026-12-16 #126 3차 퍼지, GitHub 렌더)
     id: '150zc 흉내로 이은 HTML 블록 줄 사이의 주석은 운다',
@@ -9538,13 +9552,18 @@ const META = [
   },
   {
     id: 'M109 검사 27 의 tagfilter 태그 규칙을 끄면 속성값 안 주석이 통과한다',
-    disable: (s) => s.replace("m[0].includes('<!--')", 'false'),
+    disable: (s) => s.replace("FILTERED_TAG.exec(t)[0].includes('<!--')", 'false'),
     inject: append('docs/spec.md', NL + '- 글 <Script' + NL + '  a=">" b="x <!--"> 끝' + NL),
   },
   {
     id: 'M110 검사 27 이 흉내로 이은 줄의 HTML 블록 판정을 믿으면 그 사이의 주석이 통과한다',
     disable: (s) => s.replace('const blk = lone || fence[i] || approx[i] ? 0 : hblock[i]', 'const blk = lone || fence[i] ? 0 : hblock[i]'),
     inject: append('docs/spec.md', NL + '> - ' + NL + '>   <div> <!-- d' + NL + '> > ' + NL + '> 1. <!-->' + NL),
+  },
+  {
+    id: 'M111 검사 27 이 묶음 글에 인용 표지를 남기면 인용 안 두 줄에 걸친 tagfilter 태그 속성값 안 주석이 통과한다',
+    disable: (s) => s.replace("const body = lines[i].replace(/^(?:[ \\t]*>)+/, '')", 'const body = lines[i]'),
+    inject: append('docs/spec.md', NL + '> 글 <xmp' + NL + '> a="<!--"> 끝' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
