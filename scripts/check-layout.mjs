@@ -2293,7 +2293,7 @@ for (const p of md) {
 //     - 줄은 검사 27 과 같은 자리에서 같은 규칙으로 본다(같은 블록끼리만 잇고 · 모르는 줄은 그 줄 안에서 닫고 · 낱 CR 뒤는 줄마다).
 //       다만 컨테이너 밖 맨 위의 헤딩 · 표 줄은 보지 않는다(아래 루프).
 //       인용 표지 `>` 는 태그 안에서 태그를 닫는 글자라 날 글과 줄머리 표지를 뗀 글을 둘 다 이어 읽고 어느 쪽이든 열려 있으면 운다.
-//     - 드러난 몸(인라인 처리 지시 · CDATA · tagfilter 태그 — 위 예외, 그리고 `--!>` 를 품은 인라인 주석)도 그 몸을 HTML 차례로 읽어
+//     - 드러난 몸(인라인 처리 지시 · CDATA · tagfilter 태그 — 위 예외, 그리고 HTML 이 cmark 보다 먼저 닫을 수 있는 인라인 주석)도 그 몸을 HTML 차례로 읽어
 //       태그 안에서 끝나면 운다.
 //     - 주석 안은 이 검사가 보지 않는다 — 검사 27 의 몫이다.
 // HTML 차례(WHATWG 토크나이저)를 태그 · 주석의 경계만큼 흉내 낸다. 상태: data · comment · bogus(`<?` · `<!` · `</` 뒤 글자 아닌 것)
@@ -2441,22 +2441,39 @@ function openComments(text) {
   // 인라인 주석도 드러난 몸이다 — cmark 는 `-->` 까지를 주석 하나로 내보내는데 HTML 은 `--!>` 에서 닫아 그 뒤 `<b c="` 가 살아난다
   // (`글 <!-- a --!> <b c=" --> 끝`, #127 Claude 리뷰어 1차 MAJOR-2, GitHub 은 삼킨다)
   const EXPOSED_OPEN = /<\?|<!\[CDATA\[|<!--/g
-  const EXPOSED_CLOSE = { '<?': '?>', '<![CDATA[': ']]>', '<!--': '-->' }
+  const EXPOSED_CLOSE = { '<?': '?>', '<![CDATA[': ']]>' }   // 주석의 끝은 아래 cmClose
   const inlineTags = []
   for (const g of groups.values()) {
     for (const t of [g.text, g.raw]) {
       const ends = new Map()   // 몸의 끝 → 그 끝을 가진 여는 자리들
       // 닫는 표지 자리는 한 번만 모으고 여는 자리 차례로 짚는다 — 자리마다 indexOf 로 찾던 판은 한 문단의 `<?` 2만 개에 제곱이었다
       const closes = new Map(Object.values(EXPOSED_CLOSE).map((c) => [c, { at: [], j: 0 }]))
-      // cmark 는 앞 글자가 `-` 인 `-->`(`--->` 의 끝)에서 주석을 닫지 않는다 — 몸은 먼 `-->` 까지 날 HTML 로 나가고 HTML 은 `--->` 에서 닫는다
-      // (`글 <!--<!---> <b c=" --> 끝`, 2026-12-16 #127 Claude 리뷰어 3차 MAJOR-1, 로컬 cmark · GitHub 렌더)
-      for (const [c, x] of closes) {
-        for (let k = t.indexOf(c); k >= 0; k = t.indexOf(c, k + 1)) if (c !== '-->' || t[k - 1] !== '-') x.at.push(k)
+      for (const [c, x] of closes) for (let k = t.indexOf(c); k >= 0; k = t.indexOf(c, k + 1)) x.at.push(k)
+      // 인라인 주석의 끝은 cmark 가 정한다 — `<!-->` · `<!--->` 는 그 자리에서 닫고, 그 밖에는 `<!--` 뒤에서 센 대시 줄기의 길이를 3 으로
+      // 나눈 나머지가 2 인 `>` 에서 닫는다(`-->` 는 닫고 `--->` · `---->` 는 지나치고 `----->` 는 닫는다 — 로컬 cmark 로 `{-,>,x}` 위
+      // 아홉 자 이하 전부를 재어 어긋남 없음, GitHub 렌더도 같다). 모르고 `-->` 마다 닫으면 HTML 이 `--->` 에서 닫은 뒤의 태그를 놓쳤다
+      // (`글 <!--<!---> <b c=" --> 끝` · `글 <!-- a --!> <b c=" -----> 끝`, 2026-12-16 #127 Claude 리뷰어 2·3·4차)
+      // cmClose[p * 3 + r] = p 에서 대시 줄기 나머지 r 로 읽기 시작했을 때 닫는 `>` 의 자리(없으면 -1) — 오른쪽부터 한 번에 채운다
+      let cmClose = null
+      if (t.includes('<!--')) {
+        cmClose = new Int32Array((t.length + 1) * 3).fill(-1)
+        for (let p = t.length - 1; p >= 0; p--) {
+          for (let r = 0; r < 3; r++) {
+            const c = t[p]
+            cmClose[p * 3 + r] = c === '-' ? cmClose[(p + 1) * 3 + ((r + 1) % 3)] : c === '>' && r === 2 ? p : cmClose[(p + 1) * 3]
+          }
+        }
       }
       for (const m of t.matchAll(EXPOSED_OPEN)) {
-        // `<!-->` · `<!--->` · `<!---->` 는 cmark 도 HTML 도 그 자리에서 닫는다 — 먼 `-->` 까지 읽으면 뒤 글자 태그로 헛경보였다
-        // (#127 Claude 리뷰어 2차 MINOR-1 · 3차)
-        if (m[0] === '<!--' && /^(?:-?>|-->)/.test(t.slice(m.index + 4, m.index + 7))) continue
+        if (m[0] === '<!--') {
+          // `<!-->` · `<!--->` 는 cmark 도 HTML 도 그 자리에서 닫는다 — 먼 `-->` 까지 읽으면 뒤 글자 태그로 헛경보였다(2차 MINOR-1)
+          if (/^-?>/.test(t.slice(m.index + 4, m.index + 6))) continue
+          const gt = cmClose[(m.index + 4) * 3]
+          if (gt < 0) continue
+          if (!ends.has(gt + 1)) ends.set(gt + 1, [])
+          ends.get(gt + 1).push(m.index)
+          continue
+        }
         const close = EXPOSED_CLOSE[m[0]]
         const x = closes.get(close)
         while (x.j < x.at.length && x.at[x.j] < m.index + m[0].length) x.j++

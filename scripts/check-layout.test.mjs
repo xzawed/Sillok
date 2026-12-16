@@ -9122,6 +9122,14 @@ const CASES = [
     mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
     mutate: append('docs/spec.md', NL + '글 <!--<!---> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
+  {
+    // cmark 는 대시 줄기 나머지 2 의 `>`(`----->`)에서 주석을 닫는다 — HTML 은 앞 `--!>` 에서 닫아 그 사이 `<b c="` 가 산다
+    // (2026-12-16 #127 Claude 리뷰어 4차 MAJOR-1, GitHub 은 끝을 삼킨다)
+    id: '151z4 cmark 가 -----> 에서 닫는 주석 몸 안 --!> 뒤에서 연 태그는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" -----> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9844,9 +9852,14 @@ const META = [
     inject: append('docs/spec.md', NL + '`<? a >` <i j=" 글 <? x > <b c="y ?> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
-    id: 'M129 검사 28 이 앞 글자가 - 인 --> 도 주석 닫힘으로 보면 cmark 가 지나치는 ---> 뒤 태그가 통과한다',
-    disable: (s) => s.replace("if (c !== '-->' || t[k - 1] !== '-') x.at.push(k)", 'x.at.push(k)'),
+    id: 'M129 검사 28 이 대시 줄기 나머지를 세지 않고 --> 마다 주석을 닫으면 cmark 가 지나치는 ---> 뒤 태그가 통과한다',
+    disable: (s) => s.replace("c === '-' ? cmClose[(p + 1) * 3 + ((r + 1) % 3)]", "c === '-' ? cmClose[(p + 1) * 3 + Math.min(r + 1, 2)]"),
     inject: append('docs/spec.md', NL + '글 <!--x---> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
+  },
+  {
+    id: 'M130 검사 28 이 대시 줄기 나머지 2 의 > 를 닫힘으로 보지 않으면 cmark 가 -----> 에서 닫는 몸 안 태그가 통과한다',
+    disable: (s) => s.replace("c === '>' && r === 2 ? p :", "c === '>' && r === 2 && t[p - 3] !== '-' ? p :"),
+    inject: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" -----> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
     id: 'M128 검사 28 이 인라인 주석 몸을 읽지 않으면 --!> 뒤에서 연 태그가 통과한다',
