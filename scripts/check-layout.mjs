@@ -2415,8 +2415,11 @@ const inTag = (st) => st !== 'data' && st !== 'comment'
 // `<div><svg><![CDATA[ > <b c=" ]]></svg><![CDATA[ > <i a=" ]]>` 같은 꼴을 통과시켰다 — #128 Claude 리뷰어 2차, GitHub 은 뒤를 삼킨다)
 // 그 파일에서는 두 이름공간이 갈리는 꼴을 통째로 실패시킨다: 첫 `>` 가 `]]>` 보다 먼저 오는(또는 `]]>` 없이 `>` 가 있는) CDATA, 거르지 않은
 // 원시 글 꼴. `>` 가 없는 CDATA 는 두 읽기의 끝이 같다. 펜스 · 들여 쓴 코드 줄은 보지 않는다(첫 낱 CR 부터는 본다) — 코드 스팬 안 글자는
-// 본다(경보 쪽)
-const SVG_TAG = /<(?:svg|math)(?=[\t\n\f\r />]|$)/im
+// 본다(경보 쪽).
+// select 도 방아쇠다 — select 안에서는 원시 글 시작 태그(textarea · script 밖)가 무시되어 원시 글이 열리지 않는다. 열린 것으로 읽으면
+// `<div><select><xmp/x><i c="</xmp/x></select></div>` 의 열린 따옴표를 놓쳤다(main 이 잡던 것, #128 Claude 리뷰어 4차 BLOCKER-1,
+// GitHub 은 뒤를 삼킨다). 함께 우는 CDATA 꼴은 경보 쪽이다
+const SVG_TAG = /<(?:svg|math|select)(?=[\t\n\f\r />]|$)/im
 const SVG_CDATA = /<!\[CDATA\[(?:(?!\]\]>)[^>])*>/
 const SVG_RAW = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\f|\/(?!>))/i
 function openComments(text) {
@@ -2633,7 +2636,7 @@ function openComments(text) {
 for (const p of md) {
   const { block, inline, tags, inlineTags, mixed } = openComments(readFileSync(join(ROOT, p), 'utf8'))
   if (mixed) {
-    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꿔 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
+    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math · select 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꾸고 select 안에서는 원시 글을 열지 않아 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
   }
   for (const n of tags) {
     fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)

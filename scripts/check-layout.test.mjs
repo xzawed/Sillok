@@ -9132,7 +9132,7 @@ const CASES = [
   },
   // 152 계열 — 검사 28 의 원시 글 원소 · svg CDATA. GitHub 의 tagfilter 는 그 이름들 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만
   // `<` 를 글자로 바꾼다 — `/x` · `\f` · `\v` 는 거르지 않아 원시 글 원소가 열려 뒤 문서를 글로 삼키고, svg · math 안 CDATA 는 `]]>` 까지
-  // 간다 (2026-12-16 GitHub 렌더. 고치기 전에는 fail 케이스가 모두 통과했다 — main 부터)
+  // 간다 (2026-12-16 GitHub 렌더. 고치기 전 main 이 통과시키던 꼴과 리뷰 판마다 head 가 놓친 꼴이다 — 케이스마다 적는다)
   {
     id: '152 HTML 블록의 tagfilter 를 비껴간 <xmp/x> 는 운다',
     expect: 'fail',
@@ -9258,21 +9258,21 @@ const CASES = [
     // (2026-12-16 #128 Claude 리뷰어 2차 BLOCKER, GitHub 은 뒤를 삼킨다. 8f4ad54 가 놓치고 main 은 잡는다)
     id: '152s svg 를 닫은 뒤 CDATA 가 원시 글 꼴의 끝을 가린 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><svg><style/x></svg><![CDATA[ > <i a=" ]]></style/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MAJOR — CDATA 만으로 섞은 꼴 (main 도 통과)
     id: '152t svg 안팎 CDATA 를 섞은 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><svg><![CDATA[ > <b c=" ]]></svg><![CDATA[ > <i a=" ]]>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MAJOR — 원시 글 꼴만으로 섞은 꼴 (main 도 통과)
     id: '152u svg 안팎 원시 글 꼴을 섞은 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><svg><style/x> </svg><xmp/x> </style/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -9286,27 +9286,27 @@ const CASES = [
     // (2026-12-16 #128 Claude 리뷰어 3차 BLOCKER-1, GitHub 은 뒤를 삼킨다. 2e2daed 가 놓치고 main 은 잡는다)
     id: '152w 낱 CR 로 이은 들여 쓴 코드 뒤 svg 안 원시 글 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '    code' + CRLF.slice(0, 1) + '<div><svg><xmp/x><i c="</xmp/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MAJOR-1 — 낱 CR 로 닫은 펜스 뒤 svg 안 닫히지 않은 CDATA (main 도 통과)
     id: '152x 낱 CR 로 닫은 펜스 뒤 svg 안 CDATA 는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '```' + NL + '```' + CRLF.slice(0, 1) + '<div><svg><![CDATA[ a > b' + NL + '```' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MINOR-1 — math 와 대문자 이름도 svg 파일 규칙의 방아쇠다 (main 은 둘 다 통과, GitHub 은 삼킨다)
     id: '152y math 안 닫히지 않은 CDATA 는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><math><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: '152z 대문자 SVG 안 닫히지 않은 CDATA 는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><SVG><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -9320,8 +9320,16 @@ const CASES = [
     // (2026-12-16 #128 Grok 3차 g2 [추론], 경보 쪽)
     id: '152zb front matter 의 svg 도 방아쇠다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
     mutate: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('title: Sillok 명세', 'title: Sillok <svg> 명세') + NL + '<div><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // select 안에서는 원시 글 시작 태그가 무시된다 — 원시 글로 읽으면 그 안 열린 따옴표를 놓친다
+    // (2026-12-16 #128 Claude 리뷰어 4차 BLOCKER-1, GitHub 은 뒤를 삼킨다. c8d2b13 이 놓치고 main 은 잡는다)
+    id: '152zc select 안 원시 글 꼴 속 열린 따옴표는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'svg · math · select 를 쓴 파일'],
+    mutate: append('docs/spec.md', NL + '<div><select><xmp/x><i c="</xmp/x></select></div>' + NL + NL + '## 숨은 절' + NL),
   },
 ]
 
@@ -10117,7 +10125,7 @@ const META = [
   },
   {
     id: 'M142 검사 28 의 svg 파일 규칙이 math 를 모르면 math 안 닫히지 않은 CDATA 가 통과한다',
-    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math)(?=', 'const SVG_TAG = /<(?:svg)(?='),
+    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math|select)(?=', 'const SVG_TAG = /<(?:svg|select)(?='),
     inject: append('docs/spec.md', NL + '<div><math><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -10129,6 +10137,11 @@ const META = [
     id: 'M144 검사 28 의 svg 파일 규칙이 front matter 를 빼면 front matter 의 svg 뒤 CDATA 가 통과한다',
     disable: (s) => s.replace('(i < start || lost(i) ||', '(i >= start && (lost(i) ||').replace('!(fence[i] && !approx[i]) ? l :', '!(fence[i] && !approx[i])) ? l :'),
     inject: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('title: Sillok 명세', 'title: Sillok <svg> 명세') + NL + '<div><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M145 검사 28 의 파일 규칙이 select 를 모르면 select 안 원시 글 꼴 속 열린 따옴표가 통과한다',
+    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math|select)(?=', 'const SVG_TAG = /<(?:svg|math)(?='),
+    inject: append('docs/spec.md', NL + '<div><select><xmp/x><i c="</xmp/x></select></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
