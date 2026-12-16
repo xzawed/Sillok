@@ -8883,6 +8883,33 @@ const CASES = [
     mentions: ['닫히지 않은 HTML 주석'],
     mutate: append('docs/spec.md', NL + '> > <pre>' + NL + '>   <a>' + NL + '> ' + F3 + NL + '  > 글 <!-- c' + NL),
   },
+  {
+    // tagfilter 태그는 GitHub 이 여는 `<` 만 글자로 바꿔 속성값의 `<!--` 가 주석을 연다 (2026-12-16 #126 Claude 리뷰어 3차 MAJOR-1, GitHub 렌더)
+    id: '150z tagfilter 태그 속성값 안 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글 <xmp title="<!--"> 끝' + NL),
+  },
+  {
+    id: '150za 두 줄에 걸친 대문자 tagfilter 태그와 따옴표 안 > 뒤 속성도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '- 글 <Script' + NL + '  a=">" b="x <!--"> 끝' + NL),
+  },
+  {
+    // 다른 태그의 속성값 · tagfilter 태그 뒤 닫힌 주석은 GitHub 이 삼키지 않는다
+    id: '150zb 보통 태그 속성값과 tagfilter 태그 뒤 닫힌 주석은 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <span a="<!--"> 끝' + NL + NL + '글 <script> x <!-- y --> 끝' + NL),
+  },
+  {
+    // 흉내로 이은 줄의 HTML 블록 판정은 믿지 않는다 — 게이트는 넷을 한 블록으로 보지만 GitHub 은 `<!-- d` 부터 `<!-->` 까지
+    // 그 사이 만든 태그를 삼켜 뒤 글이 `<div>` 안으로 들어간다 (2026-12-16 #126 3차 퍼지, GitHub 렌더)
+    id: '150zc 흉내로 이은 HTML 블록 줄 사이의 주석은 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> - ' + NL + '>   <div> <!-- d' + NL + '> > ' + NL + '> 1. <!-->' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9486,7 +9513,7 @@ const META = [
   },
   {
     id: 'M104 검사 27 의 처리 지시 · CDATA 판정을 끄면 문단의 처리 지시 안 주석이 통과한다',
-    disable: (s) => s.replace('if (BOGUS_THEN_COMMENT.test(g.text))', 'if (false)'),
+    disable: (s) => s.replace('BOGUS_THEN_COMMENT.test(g.text) || ', ''),
     inject: append('docs/spec.md', NL + '글 <? a > <!-- b ?> 끝' + NL),
   },
   {
@@ -9508,6 +9535,16 @@ const META = [
     id: 'M108 검사 27 이 흉내로 이은 줄의 펜스 판정을 믿으면 그 뒤 블록 날글의 주석이 통과한다',
     disable: (s) => s.replace('const code = fence[i] && !approx[i]', 'const code = fence[i]'),
     inject: append('docs/spec.md', NL + '> > <pre>' + NL + '>   <a>' + NL + '> ' + F3 + NL + '  > 글 <!-- c' + NL),
+  },
+  {
+    id: 'M109 검사 27 의 tagfilter 태그 규칙을 끄면 속성값 안 주석이 통과한다',
+    disable: (s) => s.replace("m[0].includes('<!--')", 'false'),
+    inject: append('docs/spec.md', NL + '- 글 <Script' + NL + '  a=">" b="x <!--"> 끝' + NL),
+  },
+  {
+    id: 'M110 검사 27 이 흉내로 이은 줄의 HTML 블록 판정을 믿으면 그 사이의 주석이 통과한다',
+    disable: (s) => s.replace('const blk = lone || fence[i] || approx[i] ? 0 : hblock[i]', 'const blk = lone || fence[i] ? 0 : hblock[i]'),
+    inject: append('docs/spec.md', NL + '> - ' + NL + '>   <div> <!-- d' + NL + '> > ' + NL + '> 1. <!-->' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

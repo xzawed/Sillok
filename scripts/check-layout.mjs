@@ -2278,6 +2278,8 @@ for (const p of md) {
 //       가 주석을 연다 — 뒤를 삼킨다(`글 <? a > <!-- b ?> 끝`, 2026-12-16 #126 Claude 리뷰어 1차 MAJOR-1 · 2차 MINOR-1, GitHub 렌더).
 //       그래서 블록이 아닌 줄은 문단(paraId)마다 모아, 처리 지시는 `?>` 전에, CDATA 는 첫 `>` 뒤 `]]>` 전에 `<!--` 가 오면 실패다 —
 //       그 표지들이 코드 스팬 안 글자여도 운다(경보 쪽). 선언 `<!X … >` 는 cmark 도 첫 `>` 에서 닫아 갈리지 않는다.
+//       tagfilter 태그(`<xmp>` · `<script>` 등)의 속성값 안 `<!--` 도 같은 묶음에서 운다 — 아래 FILTERED_TAG.
+//       묶음에는 흉내로 이은 줄(approx)의 펜스 줄도 그대로 빠진다 — 넣어 보아도 퍼지에서 막는 거짓 초록이 없고 헛경보만 늘었다(#126 3차).
 //     - 낱 CR 은 GitHub 에서 줄 끝이다 — 게이트는 LF 로만 줄을 나누므로 **파일의 첫 낱 CR 부터 끝까지** 모든 줄(펜스 · 문단도)의 판정을
 //       믿지 않고 그 줄 안에서 닫혀야 하며, 주석이 열린 채 낱 CR 을 만나면 실패다. 낱 CR 은 그 뒤 줄의 펜스 · 문단 판정까지 바꾼다
 //       (`code` 낱 CR "```" 가 펜스를 닫아 뒤 `<!-- a` 가 맨 위 블록이 된다 — #126 1차 MAJOR-2, GitHub 렌더).
@@ -2291,7 +2293,7 @@ function openComments(text) {
   const bad = []
   const crAt = lines.findIndex((l) => l.includes('\r'))
   const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
-  // 인라인 처리 지시 · CDATA 안 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄은 줄마다) 모은다. 첫 낱 CR 이 든 문단의 머리
+  // 인라인 처리 지시 · CDATA · tagfilter 태그 안 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄은 줄마다) 모은다. 첫 낱 CR 이 든 문단의 머리
   // (앞 빈 줄 다음)부터는 블록 판정을 믿지 않고 빈 줄 사이를 한 묶음으로 본다 — 줄마다 보던 동안 `a` 낱 CR `b` 뒤 `글 <? a >` ·
   // `b <!-- c ?> -->` 가 통과했다(2026-12-16 #126 Claude 리뷰어 2차 MAJOR-1, GitHub 은 삼킨다)
   let farFrom = crAt
@@ -2304,7 +2306,7 @@ function openComments(text) {
       seg++
       continue
     }
-    if (!far && ((fence[i] && !approx[i]) || hblock[i])) continue
+    if (!far && (fence[i] || hblock[i])) continue
     const key = far ? `c${seg}` : paraId[i] ? `p${paraId[i]}` : `l${i}`
     const g = groups.get(key)
     if (g) g.text += '\n' + lines[i]
@@ -2312,8 +2314,13 @@ function openComments(text) {
   }
   // 몸 안의 `<!--` 만 — 닫는 `?>` · `]]>` 뒤의 `<!--` 는 제 짝으로 닫히는 인라인 주석이거나 글자다. CDATA 의 첫 `>` 앞은 GitHub 이 지운다
   const BOGUS_THEN_COMMENT = /<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[^>])*>(?:(?!\]\]>)[\s\S])*?<!--/
+  // tagfilter 태그는 GitHub 이 여는 `<` 만 글자로 바꾼다 — 속성값의 `<!--` 가 태그 밖으로 드러나 주석을 연다. 따옴표 안 `>` 를 건너
+  // 태그 끝까지 보고, 태그 안 `<!--` 는 닫혀 있어도 운다(경보 쪽). `<span a="<!--">` 는 삼키지 않는다 (2026-12-16 #126 Claude 리뷰어
+  // 3차 MAJOR-1, GitHub 렌더)
+  const FILTERED_TAG = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>?/gi
+  const filteredComment = (t) => [...t.matchAll(FILTERED_TAG)].some((m) => m[0].includes('<!--'))
   const inline = []
-  for (const g of groups.values()) if (BOGUS_THEN_COMMENT.test(g.text)) inline.push(g.first + 1)
+  for (const g of groups.values()) if (BOGUS_THEN_COMMENT.test(g.text) || filteredComment(g.text)) inline.push(g.first + 1)
   // s 를 open(열려 있나)에서 시작해 읽고 끝 상태를 돌려준다. 열린 채 낱 CR 을 만나면 lone 이 참이다
   const scan = (s, open) => {
     let i = 0
@@ -2344,7 +2351,9 @@ function openComments(text) {
     const l = lines[i]
     const lone = lost(i)
     const code = fence[i] && !approx[i]   // 흉내로 이은 줄(approx)의 펜스 판정은 믿지 않는다 — 위
-    const blk = lone || fence[i] ? 0 : hblock[i]
+    // 흉내로 이은 줄(approx)의 HTML 블록 판정도 믿지 않는다 — 그 줄 안에서 닫혀야 한다. `> - ` · `>   <div> <!-- d` · `> > ` ·
+    // `> 1. <!-->` 를 한 블록으로 보아 통과했는데 GitHub 은 그 사이 만든 태그를 삼킨다 (#126 3차 퍼지, GitHub 렌더)
+    const blk = lone || fence[i] || approx[i] ? 0 : hblock[i]
     if (openAt >= 0 && blk !== openBlock) {
       bad.push(openAt + 1)
       openAt = -1
@@ -2368,7 +2377,7 @@ for (const p of md) {
     fail(`${p}:${n} : 닫히지 않은 HTML 주석 — GitHub 은 그 HTML 블록이 끝난 뒤의 본문을 다음 \`-->\` 까지 주석으로 삼킨다. 주석은 그 블록 안에서 닫는다.`)
   }
   for (const n of inline) {
-    fail(`${p}:${n} : 닫히지 않은 HTML 주석 — 인라인 처리 지시 \`<?\` · CDATA 안의 \`<!--\` 를 GitHub 은 주석으로 열어 뒤 본문을 다음 \`-->\` 까지 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
+    fail(`${p}:${n} : 닫히지 않은 HTML 주석 — 인라인 처리 지시 \`<?\` 안 · CDATA 의 첫 \`>\` 뒤 · tagfilter 태그(\`<xmp>\` 등) 속성 안의 \`<!--\` 를 GitHub 은 주석으로 열어 뒤 본문을 다음 \`-->\` 까지 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
   }
 }
 
