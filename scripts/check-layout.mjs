@@ -2450,6 +2450,8 @@ function openComments(text) {
       const closes = new Map(Object.values(EXPOSED_CLOSE).map((c) => [c, { at: [], j: 0 }]))
       for (const [c, x] of closes) for (let k = t.indexOf(c); k >= 0; k = t.indexOf(c, k + 1)) x.at.push(k)
       for (const m of t.matchAll(EXPOSED_OPEN)) {
+        // `<!-->` · `<!--->` 는 cmark 도 HTML 도 그 자리에서 닫는다 — 먼 `-->` 까지 읽으면 뒤 글자 태그로 헛경보였다(#127 Claude 리뷰어 2차 MINOR-1)
+        if (m[0] === '<!--' && /^-?>/.test(t.slice(m.index + 4, m.index + 6))) continue
         const close = EXPOSED_CLOSE[m[0]]
         const x = closes.get(close)
         while (x.j < x.at.length && x.at[x.j] < m.index + m[0].length) x.j++

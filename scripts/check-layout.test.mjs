@@ -9108,6 +9108,12 @@ const CASES = [
     mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
     mutate: append('docs/spec.md', NL + '글 <!-- a --!> <b c=" --> 끝' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
+  {
+    // `<!-->` · `<!--->` 는 그 자리에서 닫힌다 — 뒤 `<b c="` 는 GitHub 이 글자로 그린다 (#127 Claude 리뷰어 2차 MINOR-1, GitHub 렌더)
+    id: '151z2 그 자리에서 닫힌 인라인 주석 뒤 글자 태그는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '글 <!--> <b c=" --> 끝' + NL + NL + '글 <!---> <b c=" --> 끝' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
