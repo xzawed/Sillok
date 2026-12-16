@@ -9222,6 +9222,36 @@ const CASES = [
     mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
     mutate: append('docs/spec.md', NL + '<svg> 글 <? a > <![CDATA[ b ?> 끝' + NL + NL + '## 숨은 절' + NL),
   },
+  {
+    // svg · math 안의 `<xmp/x>` 는 보통 원소다 — foreign 읽기가 원시 글로 열면 뒤 열린 따옴표를 `</xmp/x>` 에서 닫힌 것으로 보았다
+    // (2026-12-16 #128 Claude 리뷰어 1차 BLOCKER-1, GitHub 은 뒤를 삼킨다. 2882b18 이 놓치고 main 은 잡는다)
+    id: '152o svg 안 <xmp/x> 뒤 열린 따옴표는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<svg><xmp/x><i c="</xmp/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 같은 원인 — foreign 읽기가 원시 글 안의 CDATA 를 건너뛰었다 (같은 리뷰 MAJOR-1. main 도 통과)
+    id: '152p svg 안 <style/x> 뒤 닫히지 않은 CDATA 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<svg><style/x><![CDATA[ </style/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // script 안에서 주석을 연 뒤의 `<script/x>` 는 이중 이스케이프로 들어가 첫 닫는 태그를 무른다 — 닫힌 것으로 보지 않는다
+    // (같은 리뷰 BLOCKER-2, GitHub 은 뒤를 지운다)
+    id: '152q 닫는 꼴이 따라온 script 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<script/x><!--<script/x></script/x>-->' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // CDATA 안 낱 CR 둘은 GitHub 에서 빈 줄이라 블록이 끝나고 뒤 `]]>` 는 글자다 (같은 리뷰 MAJOR-2. main 도 통과)
+    id: '152r CDATA 안 낱 CR 너머의 ]]> 는 닫지 못한다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', '닫히지 않은 HTML 태그'],
+    mutate: append('docs/spec.md', NL + '<div>' + NL + '<svg><![CDATA[ a > b' + CRLF.slice(0, 1) + CRLF.slice(0, 1) + '## 숨은 절' + CRLF.slice(0, 1) + CRLF.slice(0, 1) + ']]> 끝' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9910,13 +9940,13 @@ const META = [
   },
   {
     id: 'M121 검사 28 의 태그 안 낱 CR 판정을 끄면 낱 CR 너머에서 닫은 따옴표가 통과한다',
-    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment' && st !== 'cdata') cr = true", ''),
+    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment') cr = true", ''),
     inject: append('docs/spec.md', NL + '> <div a="x' + CRLF.slice(0, 1) + '">' + NL + NL + '본문.' + NL),
   },
   {
     // 끄면 그 태그를 보통 태그로 읽게 한다 — 원시 글 원소로 열면 M122 의 주입이 그 경보로 운다(152 계열이 생긴 뒤)
     id: 'M122 검사 28 이 블록 안 tagfilter 태그를 태그로 읽으면 그 속성값에서 연 태그가 통과한다',
-    disable: (s) => s.replace('if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue', '').replace('if (m) pend = m[0].toLowerCase()', "if (m) pend = ''"),
+    disable: (s) => s.replace('if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue', '').replace('if (m && !foreign) pend = m[0].toLowerCase()', "if (false) pend = ''"),
     inject: append('docs/spec.md', NL + '<div>' + NL + "<xmp a=\"<b c='\">" + NL + NL + '본문.' + NL),
   },
   {
@@ -9971,7 +10001,7 @@ const META = [
   },
   {
     id: 'M133 검사 28 이 원시 글 원소의 이름을 적지 않으면 <xmp\\f> 가 통과한다',
-    disable: (s) => s.replace('if (m) pend = m[0].toLowerCase()', "if (m) pend = ''"),
+    disable: (s) => s.replace('if (m && !foreign) pend = m[0].toLowerCase()', "if (false) pend = ''"),
     inject: append('docs/spec.md', NL + '<div>' + NL + '<xmp\f>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -9981,7 +10011,7 @@ const META = [
   },
   {
     id: 'M135 검사 28 이 plaintext 도 닫으면 닫는 꼴이 따라온 plaintext 가 통과한다',
-    disable: (s) => s.replace("if (c !== '<' || s[i + 1] !== '/' || pend === 'plaintext') continue", "if (c !== '<' || s[i + 1] !== '/') continue"),
+    disable: (s) => s.replace("if (c !== '<' || s[i + 1] !== '/' || pend === 'plaintext' || pend === 'script') continue", "if (c !== '<' || s[i + 1] !== '/' || pend === 'script') continue"),
     inject: append('docs/spec.md', NL + '<div>' + NL + '<plaintext/x>a</plaintext/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -9998,6 +10028,21 @@ const META = [
     id: 'M138 검사 28 의 문단 <이름\\f> 판정을 끄면 문단의 <xmp\\f> 가 통과한다',
     disable: (s) => s.replace('|| RAW_INLINE.test(t)) {', ') {'),
     inject: append('docs/spec.md', NL + '글 <xmp\f> 끝' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M139 검사 28 의 foreign 읽기가 원시 글 원소를 열면 svg 안 <style/x> 뒤 닫히지 않은 CDATA 가 통과한다',
+    disable: (s) => s.replace('if (m && !foreign) pend = m[0].toLowerCase()', 'if (m) pend = m[0].toLowerCase()'),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<svg><style/x><![CDATA[ </style/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M140 검사 28 이 script 를 닫는 꼴로 닫으면 이중 이스케이프로 열린 채인 script 가 통과한다',
+    disable: (s) => s.replace("|| pend === 'plaintext' || pend === 'script') continue", "|| pend === 'plaintext') continue"),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<script/x><!--<script/x></script/x>-->' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M141 검사 28 이 CDATA 안 낱 CR 을 세지 않으면 낱 CR 너머의 ]]> 로 닫은 CDATA 가 통과한다',
+    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment') cr = true", "if (c === '\\r' && st !== 'data' && st !== 'comment' && st !== 'cdata') cr = true"),
+    inject: append('docs/spec.md', NL + '<div>' + NL + '<svg><![CDATA[ a > b' + CRLF.slice(0, 1) + CRLF.slice(0, 1) + '## 숨은 절' + CRLF.slice(0, 1) + CRLF.slice(0, 1) + ']]> 끝' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

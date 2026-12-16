@@ -2297,16 +2297,21 @@ for (const p of md) {
 //       태그 안에서 끝나면 운다.
 //     - 주석 안은 이 검사가 보지 않는다 — 검사 27 의 몫이다.
 // HTML 차례(WHATWG 토크나이저)를 태그 · 주석의 경계만큼 흉내 낸다. 상태: data · comment · bogus(`<?` · `<!` · `</` 뒤 글자 아닌 것)
-// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq · cdata · raw. cr 은 태그 · 원시 글 안에서
-// 낱 CR 을 만났는가다.
+// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq · cdata · raw. cr 은 태그 · 원시 글 · CDATA
+// 안에서 낱 CR 을 만났는가다 — 주석의 낱 CR 은 검사 27 이 본다. CDATA 를 빼 두던 동안 `<svg><![CDATA[ a > b` 낱 CR 낱 CR `## h` 낱 CR
+// 낱 CR `]]> 끝` 이 통과했다(GitHub 은 낱 CR 둘을 빈 줄로 읽어 블록을 끝내고 뒤 `]]>` 는 글자다 — #128 Claude 리뷰어 1차 MAJOR-2).
 // - GitHub 의 tagfilter 는 아래 TAGFILTER_AT 의 이름 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만 `<` 를 글자로 바꾼다 — `\f` · `\v` · `/` 뒤 `>` 아닌
 //   것(`<xmp/x>` · `<xmp\f>`)은 거르지 않는다(2026-12-16 GitHub 렌더). 거르지 않은 여는 태그는 원시 글 원소(raw)를 열어 뒤 문서를 통째로
 //   글로 삼키고, 거르지 않은 닫는 태그 `</이름` + `\f` · `/`(뒤가 `>` 아님) 만 닫는다(`</xmp >` · `</xmp>` 는 걸러져 닫지 못한다).
-//   plaintext 는 닫히지 않는다. raw 는 열린 상태라 블록 끝에서 태그처럼 운다. 이 집합을 `\v` · `\f` 까지 거른다고 보던 동안
+//   plaintext 는 닫히지 않는다. script 도 닫힌 것으로 보지 않는다 — 안의 `<!--<script/x>` 가 이중 이스케이프로 들어가 첫 닫는 태그를
+//   무르는데(`<script/x><!--<script/x></script/x>-->` 는 뒤를 지운다, #128 Claude 리뷰어 1차 BLOCKER-2) 그 상태를 흉내 내지 않는 경보 쪽이다.
+//   raw 는 열린 상태라 블록 끝에서 태그처럼 운다. 이 집합을 `\v` · `\f` 까지 거른다고 보던 동안
 //   `<div>` · `<xmp/x>` 와 `글 <xmp\f> 끝` 이 통과했다(main 부터, GitHub 은 뒤 헤딩을 글로 삼킨다).
 // - foreign 은 svg · math 안의 읽기다 — `<![CDATA[` 가 `]]>` 까지 간다(HTML 이름공간에서는 첫 `>` 까지의 가짜 주석). 원소를 따라가지
 //   않고 부르는 쪽이 두 읽기를 다 해 어느 쪽이든 열려 있으면 운다(경보 쪽, Grok 설계 판정). `<svg><![CDATA[ a > b` 가 통과했다
-//   (main 부터, GitHub 은 뒤를 삼킨다)
+//   (main 부터, GitHub 은 뒤를 삼킨다). foreign 읽기는 원시 글 원소를 열지 않는다 — svg · math 안의 `<xmp/x>` · `<style/x>` 는 보통
+//   원소라, 열면 `<svg><xmp/x><i c="</xmp/x>` 의 열린 따옴표와 `<svg><xmp/x><![CDATA[ </xmp/x>` 의 열린 CDATA 를 놓쳤다(앞 꼴은 main 이
+//   잡던 것, #128 Claude 리뷰어 1차 BLOCKER-1 · MAJOR-1, GitHub 은 뒤를 삼킨다)
 const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\r >]|\/>)/i
 const RAW_START = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\t\n\f\r />])/i
 const RAW_NAMES = ['', 'title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext']
@@ -2329,9 +2334,9 @@ function htmlRead(s, state, from = 0, memo = null, foreign = false) {
       seen.push(key)
     }
     const c = s[i]
-    if (c === '\r' && st !== 'data' && st !== 'comment' && st !== 'cdata') cr = true
+    if (c === '\r' && st !== 'data' && st !== 'comment') cr = true
     if (st === 'raw') {
-      if (c !== '<' || s[i + 1] !== '/' || pend === 'plaintext') continue
+      if (c !== '<' || s[i + 1] !== '/' || pend === 'plaintext' || pend === 'script') continue
       if (s.slice(i + 2, i + 2 + pend.length).toLowerCase() !== pend) continue
       const e = s[i + 2 + pend.length]
       if (e === '\f' || (e === '/' && s[i + 3 + pend.length] !== '>')) {
@@ -2371,7 +2376,7 @@ function htmlRead(s, state, from = 0, memo = null, foreign = false) {
       } else if (d !== undefined && /[A-Za-z]/.test(d)) {
         st = 'name'
         const m = RAW_START.exec(s.slice(i + 1, i + 11))
-        if (m) pend = m[0].toLowerCase()
+        if (m && !foreign) pend = m[0].toLowerCase()
       }
     } else if (st === 'comment') {
       if (s.startsWith('-->', i)) {
