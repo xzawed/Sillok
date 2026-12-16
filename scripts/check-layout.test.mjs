@@ -9281,6 +9281,48 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '<div>' + NL + '<xmp/x><i c="</xmp/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
   },
+  {
+    // 게이트는 한 줄로 보는 낱 CR 줄을 GitHub 은 코드 줄과 HTML 블록 줄로 나눈다 — 첫 낱 CR 부터는 코드 줄도 svg 파일 규칙이 본다
+    // (2026-12-16 #128 Claude 리뷰어 3차 BLOCKER-1, GitHub 은 뒤를 삼킨다. 2e2daed 가 놓치고 main 은 잡는다)
+    id: '152w 낱 CR 로 이은 들여 쓴 코드 뒤 svg 안 원시 글 꼴은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mutate: append('docs/spec.md', NL + '    code' + CRLF.slice(0, 1) + '<div><svg><xmp/x><i c="</xmp/x>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 같은 리뷰 MAJOR-1 — 낱 CR 로 닫은 펜스 뒤 svg 안 닫히지 않은 CDATA (main 도 통과)
+    id: '152x 낱 CR 로 닫은 펜스 뒤 svg 안 CDATA 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mutate: append('docs/spec.md', NL + '```' + NL + '```' + CRLF.slice(0, 1) + '<div><svg><![CDATA[ a > b' + NL + '```' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 같은 리뷰 MINOR-1 — math 와 대문자 이름도 svg 파일 규칙의 방아쇠다 (main 은 둘 다 통과, GitHub 은 삼킨다)
+    id: '152y math 안 닫히지 않은 CDATA 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mutate: append('docs/spec.md', NL + '<div><math><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: '152z 대문자 SVG 안 닫히지 않은 CDATA 는 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mutate: append('docs/spec.md', NL + '<div><SVG><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    // 펜스 안의 svg 는 코드다 — 낱 CR 이 없으면 svg 파일 규칙이 보지 않는다
+    id: '152za 펜스 안 svg CDATA 예시는 통과한다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '```html' + NL + '<svg><![CDATA[ a > b ]]></svg>' + NL + '```' + NL),
+  },
+  {
+    // front matter 의 `<svg>` 도 svg 파일 규칙의 방아쇠다 — GitHub API 렌더는 front matter 를 구분선 · setext 헤딩으로 그린다
+    // (2026-12-16 #128 Grok 3차 g2 [추론], 경보 쪽)
+    id: '152zb front matter 의 svg 도 방아쇠다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
+    mutate: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('title: Sillok 명세', 'title: Sillok <svg> 명세') + NL + '<div><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -10067,6 +10109,26 @@ const META = [
     id: 'M140 검사 28 이 script 를 닫는 꼴로 닫으면 이중 이스케이프로 열린 채인 script 가 통과한다',
     disable: (s) => s.replace("|| pend === 'plaintext' || pend === 'script') continue", "|| pend === 'plaintext') continue"),
     inject: append('docs/spec.md', NL + '<div>' + NL + '<script/x><!--<script/x></script/x>-->' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M141 검사 28 의 svg 파일 규칙이 낱 CR 뒤 코드 줄을 빼면 낱 CR 로 이은 들여 쓴 코드 뒤 svg 안 원시 글 꼴이 통과한다',
+    disable: (s) => s.replace('(i >= start && (lost(i) || !(fence[i] && !approx[i])) ?', '(i >= start && !(fence[i] && !approx[i]) ?'),
+    inject: append('docs/spec.md', NL + '    code' + CRLF.slice(0, 1) + '<div><svg><xmp/x><i c="</xmp/x>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M142 검사 28 의 svg 파일 규칙이 math 를 모르면 math 안 닫히지 않은 CDATA 가 통과한다',
+    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math)(?=', 'const SVG_TAG = /<(?:svg)(?='),
+    inject: append('docs/spec.md', NL + '<div><math><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M143 검사 28 의 svg 파일 규칙이 대소문자를 가리면 대문자 SVG 안 닫히지 않은 CDATA 가 통과한다',
+    disable: (s) => s.replace("[\\t\\n\\f\\r />]|$)/im", "[\\t\\n\\f\\r />]|$)/m"),
+    inject: append('docs/spec.md', NL + '<div><SVG><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M144 검사 28 의 svg 파일 규칙이 front matter 를 빼면 front matter 의 svg 뒤 CDATA 가 통과한다',
+    disable: (s) => s.replace('(i < start || lost(i) ||', '(i >= start && (lost(i) ||').replace('!(fence[i] && !approx[i]) ? l :', '!(fence[i] && !approx[i])) ? l :'),
+    inject: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('title: Sillok 명세', 'title: Sillok <svg> 명세') + NL + '<div><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

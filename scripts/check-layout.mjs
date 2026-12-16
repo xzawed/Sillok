@@ -2414,7 +2414,8 @@ const inTag = (st) => st !== 'data' && st !== 'comment'
 // 읽던 판도, foreign 으로 한 번 더 읽어 합치던 판도 `<div><svg><style/x></svg><![CDATA[ > <i a=" ]]></style/x>` ·
 // `<div><svg><![CDATA[ > <b c=" ]]></svg><![CDATA[ > <i a=" ]]>` 같은 꼴을 통과시켰다 — #128 Claude 리뷰어 2차, GitHub 은 뒤를 삼킨다)
 // 그 파일에서는 두 이름공간이 갈리는 꼴을 통째로 실패시킨다: 첫 `>` 가 `]]>` 보다 먼저 오는(또는 `]]>` 없이 `>` 가 있는) CDATA, 거르지 않은
-// 원시 글 꼴. `>` 가 없는 CDATA 는 두 읽기의 끝이 같다. 펜스 · 들여 쓴 코드 줄은 보지 않는다 — 코드 스팬 안 글자는 본다(경보 쪽)
+// 원시 글 꼴. `>` 가 없는 CDATA 는 두 읽기의 끝이 같다. 펜스 · 들여 쓴 코드 줄은 보지 않는다(첫 낱 CR 부터는 본다) — 코드 스팬 안 글자는
+// 본다(경보 쪽)
 const SVG_TAG = /<(?:svg|math)(?=[\t\n\f\r />]|$)/im
 const SVG_CDATA = /<!\[CDATA\[(?:(?!\]\]>)[^>])*>/
 const SVG_RAW = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\f|\/(?!>))/i
@@ -2425,15 +2426,19 @@ function openComments(text) {
   const start = fm ? fm[0].split('\n').length : 0
   const { fence, para, literal, approx, hblock, paraId, listCtx } = scanBlocks(lines, start)
   const bad = []
-  // svg · math 를 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다
-  const live = lines.map((l, i) => (i >= start && !(fence[i] && !approx[i]) ? l : '')).join('\n')
+  const crAt = lines.findIndex((l) => l.includes('\r'))
+  const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
+  // svg · math 를 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다. 첫 낱 CR 부터는 코드 줄도 본다 — 게이트가
+  // 한 줄로 보는 `    code` 낱 CR `<div><svg><xmp/x><i c="</xmp/x>` 를 GitHub 은 코드 줄과 HTML 블록 줄로 나눠 뒤를 삼키는데, 코드 줄로 빼던
+  // 동안 svg 를 못 보아 통과했다(main 이 잡던 것, #128 Claude 리뷰어 3차 BLOCKER-1 · MAJOR-1)
+  // front matter 줄도 본다 — GitHub API 의 렌더는 그것을 구분선과 setext 헤딩으로 그려 그 안 `<svg>` 가 날 HTML 이 된다(Grok 3차 g2 [추론],
+  // 파일 화면의 front matter 표가 어떻게 그리는지는 재지 않았다 — 경보 쪽으로 넣는다)
+  const live = lines.map((l, i) => (i < start || lost(i) || !(fence[i] && !approx[i]) ? l : '')).join('\n')
   let mixed = 0
   if (SVG_TAG.test(live)) {
     const at = [SVG_CDATA, SVG_RAW].map((re) => live.search(re)).filter((k) => k >= 0)
     if (at.length) mixed = live.slice(0, Math.min(...at)).split('\n').length
   }
-  const crAt = lines.findIndex((l) => l.includes('\r'))
-  const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
   // 인라인 처리 지시 · CDATA · tagfilter 태그 안 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄은 줄마다) 모은다. 첫 낱 CR 이 든 문단의 머리
   // (앞 빈 줄 다음)부터는 블록 판정을 믿지 않고 빈 줄 사이를 한 묶음으로 본다 — 줄마다 보던 동안 `a` 낱 CR `b` 뒤 `글 <? a >` ·
   // `b <!-- c ?> -->` 가 통과했다(2026-12-16 #126 Claude 리뷰어 2차 MAJOR-1, GitHub 은 삼킨다)
