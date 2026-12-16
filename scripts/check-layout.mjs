@@ -276,7 +276,7 @@ const HTML_BLOCK = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?:[ \t\v\f\r>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
   [/^ {0,3}<!--/, /-->/],
   [/^ {0,3}<\?/, /\?>/],
-  [/^ {0,3}<![A-Za-z]/, />/],
+  [/^ {0,3}<![A-Z]/, />/],   // 대문자만 — GitHub(cmark-gfm, spec 0.29)은 `<!x` · `<!doctype` 를 문단으로 그린다(2026-12-16 렌더, 하네스 151p)
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TAGS})(?:[ \\t\\v\\f\\r>]|/>|$)`, 'i'), null],
 ]
@@ -2284,6 +2284,89 @@ for (const p of md) {
 //       믿지 않고 그 줄 안에서 닫혀야 하며, 주석이 열린 채 낱 CR 을 만나면 실패다. 낱 CR 은 그 뒤 줄의 펜스 · 문단 판정까지 바꾼다
 //       (`code` 낱 CR "```" 가 펜스를 닫아 뒤 `<!-- a` 가 맨 위 블록이 된다 — #126 1차 MAJOR-2, GitHub 렌더).
 //     - 파일 머리의 BOM 은 떼고 읽는다 — GitHub 은 BOM 뒤 `<!--` 를 블록으로 연다(#126 1차 MINOR).
+// 28. HTML 태그도 그 HTML 블록 안에서 닫는다 — 검사 27 의 짝이다. 블록이 태그 안(`<div` · `<div a=x` · `<?x` · `<!x`)에서 끝나면
+//     GitHub 은 다음 `>` 까지, 속성값 따옴표 안(`<div a="x`)에서 끝나면 다음 같은 따옴표까지 뒤를 태그로 먹는다 — 맨 위 블록이면
+//     다음 헤딩의 `<h2>` 가 먹혀 앵커가 사라지고, 따옴표면 본문이 통째로 사라진다(2026-12-16 GitHub 렌더 · cmark-gfm 원시 출력:
+//     `<div a='x` · 빈 줄 · `## 숨은 절` · `[a](#숨은-절)` 이 통과했다. `> <div a="x` · `- <div a='x` 도 같다). 문단 · 표 · 헤딩의
+//     닫히지 않은 태그는 cmark 가 글자로 내보내 무해하다. 인용 · 항목 끝의 따옴표 없는 꼴은 닫는 태그 하나만 먹어 보이는 차이가 없지만
+//     같이 운다(경보 쪽 — 맨 위와 가르지 않는다).
+//     - 줄은 검사 27 과 같은 자리에서 같은 규칙으로 본다(같은 블록끼리만 잇고 · 모르는 줄은 그 줄 안에서 닫고 · 낱 CR 뒤는 줄마다).
+//       다만 확실한 헤딩 · 표 줄은 보지 않는다(아래 루프).
+//       인용 표지 `>` 는 태그 안에서 태그를 닫는 글자라 날 글과 줄머리 표지를 뗀 글을 둘 다 이어 읽고 어느 쪽이든 열려 있으면 운다.
+//     - 드러난 몸(인라인 처리 지시 · CDATA · tagfilter 태그 — 위 예외)도 그 몸을 HTML 차례로 읽어 태그 안에서 끝나면 운다.
+//     - 주석 안은 이 검사가 보지 않는다 — 검사 27 의 몫이다.
+// HTML 차례(WHATWG 토크나이저)를 태그 · 주석의 경계만큼 흉내 낸다. 상태: data · comment · bogus(`<?` · `<!` · `</` 뒤 글자 아닌 것)
+// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq. cr 은 태그 안에서 낱 CR 을 만났는가다
+const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\v\f\r >]|\/>)/i
+const isTagSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
+function htmlRead(s, st) {
+  let cr = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (c === '\r' && st !== 'data' && st !== 'comment') cr = true
+    if (st === 'data') {
+      if (c !== '<') continue
+      // GitHub 의 tagfilter 는 이 태그들의 여는 `<` 를 글자로 바꾼다 — 블록 안에서도 그 뒤는 글이다
+      if (TAGFILTER_AT.test(s.slice(i + 1, i + 14))) continue
+      const d = s[i + 1]
+      if (s.startsWith('!--', i + 1)) {
+        if (s.startsWith('>', i + 4)) i += 4
+        else if (s.startsWith('->', i + 4)) i += 5
+        else {
+          st = 'comment'
+          i += 3
+        }
+      } else if (d === '!' || d === '?') {
+        st = 'bogus'
+        i += 1
+      } else if (d === '/') {
+        const e = s[i + 2]
+        if (e === undefined) break
+        if (/[A-Za-z]/.test(e)) {
+          st = 'name'
+          i += 2
+        } else if (e === '>') i += 2
+        else {
+          st = 'bogus'
+          i += 1
+        }
+      } else if (d !== undefined && /[A-Za-z]/.test(d)) st = 'name'
+    } else if (st === 'comment') {
+      if (s.startsWith('-->', i)) {
+        st = 'data'
+        i += 2
+      } else if (s.startsWith('--!>', i)) {
+        st = 'data'
+        i += 3
+      }
+    } else if (st === 'bogus') {
+      if (c === '>') st = 'data'
+    } else if (st === 'dq' || st === 'sq') {
+      if (c === (st === 'dq' ? '"' : "'")) st = 'before'
+    } else if (c === '>') st = 'data'   // 따옴표 밖 태그 안의 `>` 는 태그를 닫는다(값 앞이어도)
+    else if (st === 'name') {
+      if (isTagSpace(c) || c === '/') st = 'before'
+    } else if (st === 'before') {
+      if (!isTagSpace(c) && c !== '/') st = 'attr'
+    } else if (st === 'attr') {
+      if (isTagSpace(c)) st = 'after'
+      else if (c === '/') st = 'before'
+      else if (c === '=') st = 'eq'
+    } else if (st === 'after') {
+      if (c === '/') st = 'before'
+      else if (c === '=') st = 'eq'
+      else if (!isTagSpace(c)) st = 'attr'
+    } else if (st === 'eq') {
+      if (c === '"') st = 'dq'
+      else if (c === "'") st = 'sq'
+      else if (!isTagSpace(c)) st = 'unq'
+    } else if (st === 'unq') {
+      if (isTagSpace(c)) st = 'before'
+    }
+  }
+  return { st, cr }
+}
+const inTag = (st) => st !== 'data' && st !== 'comment'
 function openComments(text) {
   const src = text.replace(/^\uFEFF/, '')
   const lines = src.split('\n').map((l) => l.replace(/\r$/, ''))
@@ -2337,6 +2420,23 @@ function openComments(text) {
   for (const g of groups.values()) {
     if ([g.text, g.raw].some((t) => BOGUS_THEN_COMMENT.test(t) || filteredComment(t))) inline.push(g.first + 1)
   }
+  // 검사 28 의 드러난 몸 — 처리 지시 · CDATA 는 통째로(여는 표지는 htmlRead 가 가짜 주석으로 읽는다), tagfilter 태그는 여는 `<` 를 뺀
+  // 글을 HTML 차례로 읽어 태그 안에서 끝나면 운다. `글 <? x > <b c="y ?>` · `<xmp a="<b c='">` 는 GitHub 에서 뒤를 삼킨다(2026-12-16 렌더)
+  const EXPOSED = /<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>/g
+  const inlineTags = []
+  for (const g of groups.values()) {
+    for (const t of [g.text, g.raw]) {
+      const bodies = [...t.matchAll(EXPOSED)].map((m) => m[0])
+      for (const m of t.matchAll(FILTERED_START)) {
+        FILTERED_TAG.lastIndex = m.index
+        bodies.push(FILTERED_TAG.exec(t)[0].slice(1))
+      }
+      if (bodies.some((b) => inTag(htmlRead(b, 'data').st))) {
+        inlineTags.push(g.first + 1)
+        break
+      }
+    }
+  }
   // s 를 open(열려 있나)에서 시작해 읽고 끝 상태를 돌려준다. 열린 채 낱 CR 을 만나면 lone 이 참이다
   const scan = (s, open) => {
     let i = 0
@@ -2363,6 +2463,10 @@ function openComments(text) {
   }
   let openAt = -1   // 열린 주석을 연 줄
   let openBlock = 0   // 그 주석이 든 블록
+  const tags = []   // 검사 28
+  let tagSt = ['data', 'data']   // 날 글 · 줄머리 표지를 뗀 글의 HTML 차례 상태
+  let tagAt = -1   // 그 상태가 data 를 떠난 줄
+  let tagBlock = 0
   for (let i = start; i < lines.length; i++) {
     const l = lines[i]
     const lone = lost(i)
@@ -2374,7 +2478,30 @@ function openComments(text) {
       bad.push(openAt + 1)
       openAt = -1
     }
+    if (tagAt >= 0 && blk !== tagBlock) {
+      if (tagSt.some(inTag)) tags.push(tagAt + 1)
+      tagSt = ['data', 'data']
+      tagAt = -1
+    }
     if (!lone && (code || (para[i] && !literal[i] && !approx[i]))) continue
+    // 검사 28 — 확실한 헤딩 · 표 줄(HTML 블록 밖 · 흉내 아님 · 낱 CR 앞, 줄머리가 ATX 헤딩이거나 `|` 가 든 줄)은 보지 않는다. 그 안의 닫히지
+    // 않은 태그는 cmark 가 글자로 내보낸다(`## a<b` · `| x<y |`, 2026-12-16 렌더 — 검사 27 과 달리 Grok 설계 판정 Q2 로 경보를 줄였다).
+    // 헤딩은 날 줄로 본다 — 표지를 떼고 보던 시안은 인용 안 항목의 HTML 블록 이음 줄 `>   # <span a="x` 를 헤딩으로 보아 통과했다(퍼지,
+    // GitHub 은 삼킨다)
+    if (!lone && !approx[i] && !hblock[i] && (ATX_LINE.test(l) || l.includes('|'))) continue
+    // 줄 끝은 `\n` 이다(`</` 뒤 줄 끝은 가짜 주석을 연다). 표지를 뗀 글은 줄머리의 `>` 만 뗀다 — 낱 CR 뒤는 cr 이 운다
+    const reads = [l, l.replace(/^(?:[ \t]*>)+/, '')].map((t, v) => htmlRead(t + '\n', tagSt[v]))
+    tagSt = reads.map((x) => x.st)
+    const held = tagSt.some((s) => s !== 'data')
+    const crossed = reads.some((x) => x.cr)
+    if (crossed || (held && !blk)) {
+      if (crossed || tagSt.some(inTag)) tags.push((tagAt >= 0 ? tagAt : i) + 1)
+      tagSt = ['data', 'data']
+      tagAt = -1
+    } else if (held && tagAt < 0) {
+      tagAt = i
+      tagBlock = blk
+    } else if (!held) tagAt = -1
     const r = scan(l, openAt >= 0)
     if (r.lone || (r.open && !blk)) {
       bad.push((openAt >= 0 ? openAt : i) + 1)
@@ -2385,10 +2512,17 @@ function openComments(text) {
     } else if (!r.open) openAt = -1
   }
   if (openAt >= 0) bad.push(openAt + 1)
-  return { block: [...new Set(bad)].sort((a, b) => a - b), inline }
+  if (tagAt >= 0 && tagSt.some(inTag)) tags.push(tagAt + 1)
+  return { block: [...new Set(bad)].sort((a, b) => a - b), inline, tags: [...new Set(tags)].sort((a, b) => a - b), inlineTags }
 }
 for (const p of md) {
-  const { block, inline } = openComments(readFileSync(join(ROOT, p), 'utf8'))
+  const { block, inline, tags, inlineTags } = openComments(readFileSync(join(ROOT, p), 'utf8'))
+  for (const n of tags) {
+    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. 태그는 그 블록 안에서 닫는다.`)
+  }
+  for (const n of inlineTags) {
+    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — 인라인 처리 지시 \`<?\` 안 · CDATA · tagfilter 태그(\`<xmp>\` 등) 속성 안에서 연 태그를 GitHub 은 그대로 읽어 뒤 본문을 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
+  }
   for (const n of block) {
     fail(`${p}:${n} : 닫히지 않은 HTML 주석 — GitHub 은 그 HTML 블록이 끝난 뒤의 본문을 다음 \`-->\` 까지 주석으로 삼킨다. 주석은 그 블록 안에서 닫는다.`)
   }
