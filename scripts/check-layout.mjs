@@ -2297,9 +2297,8 @@ for (const p of md) {
 //       태그 안에서 끝나면 운다.
 //     - 주석 안은 이 검사가 보지 않는다 — 검사 27 의 몫이다.
 // HTML 차례(WHATWG 토크나이저)를 태그 · 주석의 경계만큼 흉내 낸다. 상태: data · comment · bogus(`<?` · `<!` · `</` 뒤 글자 아닌 것)
-// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq · cdata · raw. cr 은 태그 · 원시 글 · CDATA
-// 안에서 낱 CR 을 만났는가다 — 주석의 낱 CR 은 검사 27 이 본다. CDATA 를 빼 두던 동안 `<svg><![CDATA[ a > b` 낱 CR 낱 CR `## h` 낱 CR
-// 낱 CR `]]> 끝` 이 통과했다(GitHub 은 낱 CR 둘을 빈 줄로 읽어 블록을 끝내고 뒤 `]]>` 는 글자다 — #128 Claude 리뷰어 1차 MAJOR-2).
+// · name(태그 이름) · before(속성 앞) · attr · after(속성 이름 뒤) · eq(`=` 뒤) · dq · sq · unq · raw. cr 은 태그 · 원시 글 안에서 낱 CR 을
+// 만났는가다.
 // - GitHub 의 tagfilter 는 아래 TAGFILTER_AT 의 이름 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만 `<` 를 글자로 바꾼다 — `\f` · `\v` · `/` 뒤 `>` 아닌
 //   것(`<xmp/x>` · `<xmp\f>`)은 거르지 않는다(2026-12-16 GitHub 렌더). 거르지 않은 여는 태그는 원시 글 원소(raw)를 열어 뒤 문서를 통째로
 //   글로 삼키고, 거르지 않은 닫는 태그 `</이름` + `\f` · `/`(뒤가 `>` 아님) 만 닫는다(`</xmp >` · `</xmp>` 는 걸러져 닫지 못한다).
@@ -2307,26 +2306,23 @@ for (const p of md) {
 //   무르는데(`<script/x><!--<script/x></script/x>-->` 는 뒤를 지운다, #128 Claude 리뷰어 1차 BLOCKER-2) 그 상태를 흉내 내지 않는 경보 쪽이다.
 //   raw 는 열린 상태라 블록 끝에서 태그처럼 운다. 이 집합을 `\v` · `\f` 까지 거른다고 보던 동안
 //   `<div>` · `<xmp/x>` 와 `글 <xmp\f> 끝` 이 통과했다(main 부터, GitHub 은 뒤 헤딩을 글로 삼킨다).
-// - foreign 은 svg · math 안의 읽기다 — `<![CDATA[` 가 `]]>` 까지 간다(HTML 이름공간에서는 첫 `>` 까지의 가짜 주석). 원소를 따라가지
-//   않고 부르는 쪽이 두 읽기를 다 해 어느 쪽이든 열려 있으면 운다(경보 쪽, Grok 설계 판정). `<svg><![CDATA[ a > b` 가 통과했다
-//   (main 부터, GitHub 은 뒤를 삼킨다). foreign 읽기는 원시 글 원소를 열지 않는다 — svg · math 안의 `<xmp/x>` · `<style/x>` 는 보통
-//   원소라, 열면 `<svg><xmp/x><i c="</xmp/x>` 의 열린 따옴표와 `<svg><xmp/x><![CDATA[ </xmp/x>` 의 열린 CDATA 를 놓쳤다(앞 꼴은 main 이
-//   잡던 것, #128 Claude 리뷰어 1차 BLOCKER-1 · MAJOR-1, GitHub 은 뒤를 삼킨다)
+// - 이 읽기는 HTML 이름공간만 안다 — svg · math 안에서는 CDATA 가 `]]>` 까지 가고 위 이름들이 보통 원소다. 그 갈림은 아래 SVG_TAG 규칙이
+//   파일 단위로 막는다(이름공간을 따라가지 않는다).
 const TAGFILTER_AT = /^\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\r >]|\/>)/i
 const RAW_START = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\t\n\f\r />])/i
 const RAW_NAMES = ['', 'title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext']
-const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10, cdata: 11, raw: 12 }
+const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10, raw: 11 }
 const isTagSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
 // 상태 글자는 `바탕|원시 이름` 이다 — 이름은 거르지 않은 여는 태그 안(그 태그가 `>` 로 닫히면 raw 로 간다)과 raw 안에서만 붙는다.
 // from · memo 는 드러난 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 끝 상태를 memo 에 적어 두고, 다른 몸이
 // 같은 자리에 같은 상태로 닿으면 거기서 멈춘다. 차례는 결정적이라 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다
-function htmlRead(s, state, from = 0, memo = null, foreign = false) {
+function htmlRead(s, state, from = 0, memo = null) {
   let [st, pend = ''] = state.split('|')
   let cr = false
   const seen = []
   for (let i = from; i < s.length; i++) {
     if (memo) {
-      const key = (i * 13 + TAG_STATES[st]) * 10 + RAW_NAMES.indexOf(pend)
+      const key = (i * 12 + TAG_STATES[st]) * 10 + RAW_NAMES.indexOf(pend)
       if (memo.has(key)) {
         ;[st, pend = ''] = memo.get(key).split('|')
         break
@@ -2356,9 +2352,6 @@ function htmlRead(s, state, from = 0, memo = null, foreign = false) {
           st = 'comment'
           i += 3
         }
-      } else if (foreign && s.startsWith('![CDATA[', i + 1)) {
-        st = 'cdata'
-        i += 8
       } else if (d === '!' || d === '?') {
         st = 'bogus'
         i += 1
@@ -2376,7 +2369,7 @@ function htmlRead(s, state, from = 0, memo = null, foreign = false) {
       } else if (d !== undefined && /[A-Za-z]/.test(d)) {
         st = 'name'
         const m = RAW_START.exec(s.slice(i + 1, i + 11))
-        if (m && !foreign) pend = m[0].toLowerCase()
+        if (m) pend = m[0].toLowerCase()
       }
     } else if (st === 'comment') {
       if (s.startsWith('-->', i)) {
@@ -2385,11 +2378,6 @@ function htmlRead(s, state, from = 0, memo = null, foreign = false) {
       } else if (s.startsWith('--!>', i)) {
         st = 'data'
         i += 3
-      }
-    } else if (st === 'cdata') {
-      if (s.startsWith(']]>', i)) {
-        st = 'data'
-        i += 2
       }
     } else if (st === 'bogus') {
       if (c === '>') st = 'data'
@@ -2421,9 +2409,15 @@ function htmlRead(s, state, from = 0, memo = null, foreign = false) {
   return { st: out, cr }
 }
 const inTag = (st) => st !== 'data' && st !== 'comment'
-// 두 읽기(HTML · foreign) 중 어느 쪽이든 태그 · 원시 글 · CDATA 안에서 끝나는가
-const readsOpen = (s, from = 0, memos = [null, null]) =>
-  [false, true].some((f, v) => inTag(htmlRead(s, 'data', from, memos[v], f).st))
+// svg · math 를 쓴 파일 — GitHub 은 `<svg>` · `<math>` 안에서 CDATA 를 `]]>` 까지 읽고 원시 글 이름을 보통 원소로 읽다가 `</svg>` ·
+// foreignObject · mi 같은 자리에서 HTML 로 돌아간다. 이름공간을 따라가지 않는 위 읽기는 그 사이 어느 쪽으로 읽어도 틀릴 수 있어(HTML 로만
+// 읽던 판도, foreign 으로 한 번 더 읽어 합치던 판도 `<div><svg><style/x></svg><![CDATA[ > <i a=" ]]></style/x>` ·
+// `<div><svg><![CDATA[ > <b c=" ]]></svg><![CDATA[ > <i a=" ]]>` 같은 꼴을 통과시켰다 — #128 Claude 리뷰어 2차, GitHub 은 뒤를 삼킨다)
+// 그 파일에서는 두 이름공간이 갈리는 꼴을 통째로 실패시킨다: 첫 `>` 가 `]]>` 보다 먼저 오는(또는 `]]>` 없이 `>` 가 있는) CDATA, 거르지 않은
+// 원시 글 꼴. `>` 가 없는 CDATA 는 두 읽기의 끝이 같다. 펜스 · 들여 쓴 코드 줄은 보지 않는다 — 코드 스팬 안 글자는 본다(경보 쪽)
+const SVG_TAG = /<(?:svg|math)(?=[\t\n\f\r />]|$)/im
+const SVG_CDATA = /<!\[CDATA\[(?:(?!\]\]>)[^>])*>/
+const SVG_RAW = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\f|\/(?!>))/i
 function openComments(text) {
   const src = text.replace(/^\uFEFF/, '')
   const lines = src.split('\n').map((l) => l.replace(/\r$/, ''))
@@ -2431,6 +2425,13 @@ function openComments(text) {
   const start = fm ? fm[0].split('\n').length : 0
   const { fence, para, literal, approx, hblock, paraId, listCtx } = scanBlocks(lines, start)
   const bad = []
+  // svg · math 를 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다
+  const live = lines.map((l, i) => (i >= start && !(fence[i] && !approx[i]) ? l : '')).join('\n')
+  let mixed = 0
+  if (SVG_TAG.test(live)) {
+    const at = [SVG_CDATA, SVG_RAW].map((re) => live.search(re)).filter((k) => k >= 0)
+    if (at.length) mixed = live.slice(0, Math.min(...at)).split('\n').length
+  }
   const crAt = lines.findIndex((l) => l.includes('\r'))
   const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
   // 인라인 처리 지시 · CDATA · tagfilter 태그 안 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄은 줄마다) 모은다. 첫 낱 CR 이 든 문단의 머리
@@ -2532,15 +2533,15 @@ function openComments(text) {
       let open = false
       for (const [end, starts] of ends) {
         const body = t.slice(0, end)
-        const memos = [new Map(), new Map()]
-        for (const at of starts) if (readsOpen(body, at, memos)) open = true
+        const memo = new Map()
+        for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
       }
       const bodies = []
       for (const m of t.matchAll(FILTERED_START)) {
         FILTERED_TAG.lastIndex = m.index
         bodies.push(FILTERED_TAG.exec(t)[0].slice(1))
       }
-      if (open || bodies.some((b) => readsOpen(b)) || RAW_INLINE.test(t)) {
+      if (open || bodies.some((b) => inTag(htmlRead(b, 'data').st)) || RAW_INLINE.test(t)) {
         inlineTags.push(g.first + 1)
         break
       }
@@ -2573,8 +2574,7 @@ function openComments(text) {
   let openAt = -1   // 열린 주석을 연 줄
   let openBlock = 0   // 그 주석이 든 블록
   const tags = []   // 검사 28
-  const DATA4 = ['data', 'data', 'data', 'data']
-  let tagSt = DATA4   // 날 글 · 줄머리 표지를 뗀 글의 HTML 차례 상태 — 앞 둘은 HTML 읽기, 뒤 둘은 foreign 읽기(svg · math 안 CDATA)
+  let tagSt = ['data', 'data']   // 날 글 · 줄머리 표지를 뗀 글의 HTML 차례 상태
   let tagAt = -1   // 그 상태가 data 를 떠난 줄
   let tagBlock = 0
   for (let i = start; i < lines.length; i++) {
@@ -2590,7 +2590,7 @@ function openComments(text) {
     }
     if (tagAt >= 0 && blk !== tagBlock) {
       if (tagSt.some(inTag)) tags.push(tagAt + 1)
-      tagSt = DATA4
+      tagSt = ['data', 'data']
       tagAt = -1
     }
     if (!lone && (code || (para[i] && !literal[i] && !approx[i]))) continue
@@ -2600,14 +2600,13 @@ function openComments(text) {
     // 블록 줄 `> > <div a='x | y` 를 표 줄로 보아 통과했다(#127 Claude 리뷰어 1차 MAJOR-1, GitHub 은 삼킨다)
     if (!lone && !approx[i] && !hblock[i] && !listCtx[i] && !/^[ \t]*>/.test(l) && (ATX_LINE.test(l) || l.includes('|'))) continue
     // 줄 끝은 `\n` 이다(`</` 뒤 줄 끝은 가짜 주석을 연다). 표지를 뗀 글은 줄머리의 `>` 만 뗀다 — 낱 CR 뒤는 cr 이 운다
-    const texts = [l, l.replace(/^(?:[ \t]*>)+/, '')]
-    const reads = tagSt.map((st, v) => htmlRead(texts[v % 2] + '\n', st, 0, null, v >= 2))
+    const reads = [l, l.replace(/^(?:[ \t]*>)+/, '')].map((t, v) => htmlRead(t + '\n', tagSt[v]))
     tagSt = reads.map((x) => x.st)
     const held = tagSt.some((s) => s !== 'data')
     const crossed = reads.some((x) => x.cr)
     if (crossed || (held && !blk)) {
       if (crossed || tagSt.some(inTag)) tags.push((tagAt >= 0 ? tagAt : i) + 1)
-      tagSt = DATA4
+      tagSt = ['data', 'data']
       tagAt = -1
     } else if (held && tagAt < 0) {
       tagAt = i
@@ -2624,12 +2623,15 @@ function openComments(text) {
   }
   if (openAt >= 0) bad.push(openAt + 1)
   if (tagAt >= 0 && tagSt.some(inTag)) tags.push(tagAt + 1)
-  return { block: [...new Set(bad)].sort((a, b) => a - b), inline, tags: [...new Set(tags)].sort((a, b) => a - b), inlineTags }
+  return { block: [...new Set(bad)].sort((a, b) => a - b), inline, tags: [...new Set(tags)].sort((a, b) => a - b), inlineTags, mixed }
 }
 for (const p of md) {
-  const { block, inline, tags, inlineTags } = openComments(readFileSync(join(ROOT, p), 'utf8'))
+  const { block, inline, tags, inlineTags, mixed } = openComments(readFileSync(join(ROOT, p), 'utf8'))
+  if (mixed) {
+    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꿔 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
+  }
   for (const n of tags) {
-    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)와 svg · math 안 CDATA(\`]]>\` 까지)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)
+    fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)
   }
   for (const n of inlineTags) {
     fail(`${p}:${n} : 닫히지 않은 HTML 태그 — 인라인 처리 지시 \`<?\` 안 · CDATA · tagfilter 태그(\`<xmp>\` 등) 속성 안에서 연 태그와 tagfilter 가 거르지 않는 \`<xmp\\f>\` 꼴 원시 글 원소를 GitHub 은 그대로 읽어 뒤 본문을 삼킨다(코드 스팬 안 글자여도 운다). 다른 문단에 쓴다.`)
