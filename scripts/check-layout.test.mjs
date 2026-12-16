@@ -8917,6 +8917,20 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '> 글 <xmp' + NL + '> a="<!--"> 끝' + NL),
   },
   {
+    // 들여 쓴 이음 줄의 `>` 는 내용이다 — 표지로 떼기만 하면 CDATA 의 첫 `>` 를 잃었다 (2026-12-16 #126 Claude 리뷰어 5차 MAJOR-1, GitHub 은 삼킨다)
+    id: '150zf 들여 쓴 이음 줄의 > 가 CDATA 의 첫 > 인 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '글 <![CDATA[ a' + NL + '    > <!-- b ]]> 끝' + NL),
+  },
+  {
+    // 낱 CR 뒤 줄머리의 인용 표지도 뗀다 (#126 Claude 리뷰어 5차 MAJOR-2, GitHub 은 삼킨다)
+    id: '150zg 낱 CR 로 이은 인용 줄의 tagfilter 태그 속성값 안 주석도 운다',
+    expect: 'fail',
+    mentions: ['닫히지 않은 HTML 주석'],
+    mutate: append('docs/spec.md', NL + '> 글 <xmp' + CRLF.slice(0, 1) + '> a="<!--"> 끝 -->' + NL),
+  },
+  {
     // 흉내로 이은 줄의 HTML 블록 판정은 믿지 않는다 — 게이트는 넷을 한 블록으로 보지만 GitHub 은 `<!-- d` 부터 `<!-->` 까지
     // 그 사이 만든 태그를 삼켜 뒤 글이 `<div>` 안으로 들어간다 (2026-12-16 #126 3차 퍼지, GitHub 렌더)
     id: '150zc 흉내로 이은 HTML 블록 줄 사이의 주석은 운다',
@@ -9527,7 +9541,7 @@ const META = [
   },
   {
     id: 'M104 검사 27 의 처리 지시 · CDATA 판정을 끄면 문단의 처리 지시 안 주석이 통과한다',
-    disable: (s) => s.replace('BOGUS_THEN_COMMENT.test(g.text) || ', ''),
+    disable: (s) => s.replace('BOGUS_THEN_COMMENT.test(t) || ', ''),
     inject: append('docs/spec.md', NL + '글 <? a > <!-- b ?> 끝' + NL),
   },
   {
@@ -9562,8 +9576,18 @@ const META = [
   },
   {
     id: 'M111 검사 27 이 묶음 글에 인용 표지를 남기면 인용 안 두 줄에 걸친 tagfilter 태그 속성값 안 주석이 통과한다',
-    disable: (s) => s.replace("const body = lines[i].replace(/^(?:[ \\t]*>)+/, '')", 'const body = lines[i]'),
+    disable: (s) => s.replace("const body = lines[i].replace(/(^|\\r)(?:[ \\t]*>)+/g, '$1')", 'const body = lines[i]'),
     inject: append('docs/spec.md', NL + '> 글 <xmp' + NL + '> a="<!--"> 끝' + NL),
+  },
+  {
+    id: 'M112 검사 27 이 표지를 뗀 글만 보면 들여 쓴 이음 줄의 > 가 CDATA 의 첫 > 인 주석이 통과한다',
+    disable: (s) => s.replace('[g.text, g.raw].some(', '[g.text].some('),
+    inject: append('docs/spec.md', NL + '글 <![CDATA[ a' + NL + '    > <!-- b ]]> 끝' + NL),
+  },
+  {
+    id: 'M113 검사 27 이 낱 CR 뒤 표지를 남기면 낱 CR 로 이은 인용 줄의 tagfilter 태그 속성값 안 주석이 통과한다',
+    disable: (s) => s.replace('lines[i].replace(/(^|\\r)(?:', 'lines[i].replace(/(^)(?:'),
+    inject: append('docs/spec.md', NL + '> 글 <xmp' + CRLF.slice(0, 1) + '> a="<!--"> 끝 -->' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

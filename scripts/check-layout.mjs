@@ -2308,12 +2308,16 @@ function openComments(text) {
     }
     if (!far && (fence[i] || hblock[i])) continue
     const key = far ? `c${seg}` : paraId[i] ? `p${paraId[i]}` : `l${i}`
-    // 인용 표지는 떼고 잇는다 — 문단 줄머리의 `>` 는 늘 표지다. 남기면 FILTERED_TAG 가 둘째 줄 표지 `>` 를 태그 끝으로 읽어
-    // `> 글 <xmp` · `> a="<!--"> 끝` 이 통과했다 (2026-12-16 #126 Claude 리뷰어 4차 MAJOR-1, GitHub 은 삼킨다)
-    const body = lines[i].replace(/^(?:[ \t]*>)+/, '')
+    // 줄머리(와 낱 CR 뒤)의 `>` 를 뗀 글과 날 글을 둘 다 모아 어느 쪽이든 걸리면 운다(경보 쪽). 줄머리 `>` 는 대개 인용 표지라
+    // 남기면 FILTERED_TAG 가 둘째 줄 표지를 태그 끝으로 읽어 `> 글 <xmp` · `> a="<!--"> 끝` 이 통과했고(Claude 리뷰어 4차 MAJOR-1,
+    // 낱 CR 뒤는 5차 MAJOR-2), 들여 쓴 이음 · 게으른 이음 줄의 `>` 는 내용이라 떼기만 하면 CDATA 의 첫 `>` 를 잃어
+    // `글 <![CDATA[ a` · `    > <!-- b ]]> 끝` 이 통과했다(5차 MAJOR-1) — 둘 다 2026-12-16 #126, GitHub 은 삼킨다
+    const body = lines[i].replace(/(^|\r)(?:[ \t]*>)+/g, '$1')
     const g = groups.get(key)
-    if (g) g.text += '\n' + body
-    else groups.set(key, { first: i, text: body })
+    if (g) {
+      g.text += '\n' + body
+      g.raw += '\n' + lines[i]
+    } else groups.set(key, { first: i, text: body, raw: lines[i] })
   }
   // 몸 안의 `<!--` 만 — 닫는 `?>` · `]]>` 뒤의 `<!--` 는 제 짝으로 닫히는 인라인 주석이거나 글자다. CDATA 의 첫 `>` 앞은 GitHub 이 지운다
   const BOGUS_THEN_COMMENT = /<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[^>])*>(?:(?!\]\]>)[\s\S])*?<!--/
@@ -2330,7 +2334,9 @@ function openComments(text) {
       return FILTERED_TAG.exec(t)[0].includes('<!--')
     })
   const inline = []
-  for (const g of groups.values()) if (BOGUS_THEN_COMMENT.test(g.text) || filteredComment(g.text)) inline.push(g.first + 1)
+  for (const g of groups.values()) {
+    if ([g.text, g.raw].some((t) => BOGUS_THEN_COMMENT.test(t) || filteredComment(t))) inline.push(g.first + 1)
+  }
   // s 를 open(열려 있나)에서 시작해 읽고 끝 상태를 돌려준다. 열린 채 낱 CR 을 만나면 lone 이 참이다
   const scan = (s, open) => {
     let i = 0
