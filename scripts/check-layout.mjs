@@ -552,6 +552,17 @@ const colAt = (s) => {
   for (const ch of s) col = ch === '\t' ? col + 4 - (col % 4) : col + 1
   return col
 }
+// 표지 글(s, 줄의 lead 칸부터)의 `>` 마다 그 칸 — 표지마다 줄 머리부터 colAt 을 다시 세던 동안 `>` 줄기 한 줄에서 제곱 시간이라
+// 게이트가 멈췄다(#131 이 남긴 S1). 한 번 걸으며 센다. 칸은 UTF-16 단위로 센다 — 표지 글은 `>` · 공백 · 탭뿐이라 colAt 과 같다
+const marksCols = (s, lead) => {
+  const out = []
+  let col = lead
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === '>') out.push(col)
+    col = s[k] === '\t' ? col + 4 - (col % 4) : col + 1
+  }
+  return out
+}
 function scanBlocks(lines, start = 0) {
   const n = lines.length
   const fence = new Array(n).fill(false)
@@ -781,7 +792,7 @@ function scanBlocks(lines, start = 0) {
     // lead — 이 인용의 첫 표지 앞 칸(줄 머리부터). 같은 깊이여도 다르면 표지가 다른 컨테이너(항목 글 칸 안·밖)에 있다 (146l157).
     // 글자 수로 견주던 동안 `>⇥` 와 `> `(네 칸과 두 칸)를 같은 자리로 보았다 (2026-12-12 #120 탭 격자, 146l175b · 146l176)
     const at = { off: c.offset ?? 0, depth: m[0].split('>').length - 1, lead: leadCol }
-    at.mcols = [...m[0].matchAll(/>/g)].map((x) => colAt(raw.slice(0, lead + x.index)))   // 표지마다 그 칸 — 아래 빈 줄 갈래의 same
+    at.mcols = marksCols(m[0], leadCol)   // 표지마다 그 칸 — 아래 빈 줄 갈래의 same
     // 몸은 마지막 표지 뒤부터 afterQuote 처럼 칸으로 편다(표지 몫 한 칸을 빼고). 글자로 떼던 동안 탭이 남거나 표지 몫 탭의 남는
     // 칸을 잃어, `> > > ⇥<div>`·`> > > ⇥# 글`(탭이 두 칸)의 HTML·헤딩 머리를 놓치고(2026-12-12 #120 Grok 10차 리뷰 MAJOR-1,
     // 146l173) `>  >⇥ > [글`(네 칸 들여 쓴 이음 글)의 `>` 를 표지로 읽어 링크를 갈랐다(Claude 10차 리뷰 MAJOR-3, 146l178)
@@ -1102,6 +1113,17 @@ function scanBlocks(lines, start = 0) {
     readGhostQuote(i, c, qb, fresh)
     if (gq && seed !== undefined && gq.seedRel === undefined && !fresh && gq.off === seedOff && live) gq.seedRel = seed
   }
+  // 문단 줄(from 부터 to 앞까지)이 모두 참조 정의인가 — 그런 문단 뒤의 `===` · `---` 는 setext 밑줄이 아니다. 줄마다 문단 머리부터
+  // 복사해 다시 견주던 동안 긴 문단(참조 정의 · `[a` 줄 수만 줄)에서 제곱 시간이라 게이트가 멈췄다(#131 이 남긴 S2 · S4). 줄은
+  // 바뀌지 않으니 머리(from)마다 처음 어긋난 줄(bad)까지만 한 번 견준다 — 같은 머리면 이어서 걷고, 답은 to 가 그 줄을 넘지 않는가다
+  let refMemo = { from: -1, next: -1, bad: Infinity }
+  const refsOnly = (from, to) => {
+    if (refMemo.from !== from) refMemo = { from, next: from, bad: Infinity }
+    for (; refMemo.bad === Infinity && refMemo.next < to; refMemo.next++) {
+      if (!LINK_REF_DEF.test(lines[refMemo.next].replace(/\r$/, '').replace(CONTAINER_MARKS, ''))) refMemo.bad = refMemo.next
+    }
+    return to <= refMemo.bad
+  }
   for (let i = start; i < n; i++) {
     const line = lines[i].replace(/\r$/, '')
     const blank = isBlank(line)
@@ -1328,8 +1350,7 @@ function scanBlocks(lines, start = 0) {
           continue
         }
       }
-      const refsOnly = paraStart >= 0 && lines.slice(paraStart, i).every((l) => LINK_REF_DEF.test(l.replace(/\r$/, '').replace(CONTAINER_MARKS, '')))
-      if (UNDERLINE.test(body) && paraStart >= 0 && !refsOnly) {
+      if (UNDERLINE.test(body) && paraStart >= 0 && !refsOnly(paraStart, i)) {
         setext[i] = paraStart + 1   // setext 밑줄 — 위 문단이 헤딩이 된다 (headingsOf)
         inPara = false
         pc = null
