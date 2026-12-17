@@ -9466,6 +9466,74 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '| x |' + ' '.repeat(300_000) + '끝 |' + NL + '|---|---|' + NL + '| a | b |' + NL + NL + '> > 글' + NL + '> > | x |' + ' '.repeat(300_000) + '끝 |' + NL + '> > |---|---|' + NL + '> > | a | b |' + NL),
   },
+  // --- 154 계열: 긴 줄기의 제곱 시간 ---
+  // 정규식(또는 자리마다 부르는 정규식)이 같은 글자의 긴 줄기에서 자리마다 끝까지 다시 훑어 게이트가 멈췄다 — 같은 글자를 받는 별표 둘이
+  // 이어지거나(`[ \t]*\|?[ \t]*$`), 게으른 글이 한 칸씩 늘 때마다 뒤를 훑거나, 닫는 꼴이 없는 머리마다 끝까지 훑는 꼴이다. 모두 main 부터다
+  // (#130 5차 Claude 리뷰 MINOR 와 그 부류 탐색). 아래 케이스는 main 에서 `run` 의 시한을 넘기고 이 판은 몇 초 안이다(#131 본문의 표)
+  {
+    id: '154a 표 구분 줄 꼴 뒤의 긴 공백이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '| a | b |' + NL + '|---|---' + ' '.repeat(300_000) + 'x' + NL),
+  },
+  {
+    // 헤딩 파서는 다른 문서가 조각으로 가리키는 파일에서만 돈다 — 같은 파일 안 조각 링크로 그 길을 연다
+    id: '154b ATX 헤딩 글 가운데의 긴 공백이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[목표](#목표)' + NL + NL + '## 머리' + ' '.repeat(300_000) + '끝' + NL + NL + '## 꼬리 #' + ' '.repeat(300_000) + '끝' + NL),
+  },
+  {
+    // 백슬래시 줄기가 개체 참조 바로 앞에서 끝나면 옛 `\\*$` 도 첫 자리에서 맞아 선형이다 — 줄기 뒤에 글이 와야 자리마다 다시 훑었다
+    id: '154c 개체 참조 § 보다 앞선 긴 백슬래시 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + BS.repeat(600_000) + 'x [계획](plan.md) &sect;7 을 본다.' + NL),
+  },
+  {
+    // `2)` 는 문단을 끊지 못해 이음 줄이다 — 헤딩 파서의 NESTED_PREFIX 까지 간다
+    id: '154d 목록 표지 꼴 뒤의 긴 공백이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[목표](#목표)' + NL + NL + 'a' + NL + '2)' + ' '.repeat(500_000) + 'x' + NL),
+  },
+  {
+    id: '154e 닫히지 않은 [ 줄기가 검사 26 의 링크 걷기를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[a](plan.md) ' + '['.repeat(600_000) + NL),
+  },
+  {
+    id: '154f 파이썬 소스의 긴 CR 줄기가 mcp 들여오기 찾기를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('src/sillok/__init__.py', NL + String.fromCharCode(13).repeat(600_000) + 'x' + NL),
+  },
+  {
+    // 끝(`>` · `?>` · `]]>`)이 뒤에 없는 날 HTML 머리 — 둘째 · 셋째 읽기가 머리마다 조각 끝까지 다시 훑었다
+    id: '154g 끝 없는 선언 · 처리 지시 · CDATA 머리가 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '<!a'.repeat(200_000) + NL + NL + 'x ' + '<?'.repeat(300_000) + NL + NL + 'x ' + '<![CDATA['.repeat(70_000) + NL),
+  },
+  {
+    // 검사 27 의 처리 지시 · CDATA 몸 안 `<!--` 찾기 — 머리마다 닫는 꼴이나 글 끝까지 다시 훑었다
+    id: '154h 몸 안 주석 없는 처리 지시 · CDATA 머리가 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '<?'.repeat(300_000) + '>' + NL + NL + 'x ' + '<![CDATA[>'.repeat(60_000) + NL),
+  },
+  {
+    // 물결 줄기 뒤 낱 CR — 펜스 여는 줄 꼴의 `.*` 가 넘지 못해 줄기를 한 칸씩 되물렸다
+    id: '154i 낱 CR 앞의 긴 물결 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '~'.repeat(150_000) + String.fromCharCode(13) + 'x' + NL),
+  },
+  {
+    // § 앞의 닫히지 않은 `](` 줄기 — 링크 대상 꼴을 `](` 마다 끝까지 다시 훑었다. 링크가 아니라 맨 § 로 운다
+    id: '154j § 앞의 닫히지 않은 ]( 줄기가 게이트를 멈추지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + 'x ' + ']('.repeat(300_000) + 'x §1' + NL),
+  },
+  {
+    // svg 파일 규칙의 CDATA 찾기 — `>` 없는 머리마다 글 끝까지 다시 훑었다
+    id: '154k svg 를 쓴 파일의 끝 없는 CDATA 머리가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '<svg></svg>' + NL + NL + 'x ' + '<![CDATA['.repeat(200_000) + NL),
+  },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
@@ -9965,7 +10033,7 @@ const META = [
   },
   {
     id: 'M84 둘째 걸음이 날 HTML 을 통째로 건너뛰지 않으면 속성 안 대괄호 뒤의 끊긴 링크가 통과한다',
-    disable: (s) => s.replace('m = GH_HTML.exec(s)', 'm = null'),
+    disable: (s) => s.replace('m = htmlMayClose(i) ? GH_HTML.exec(s) : null', 'm = null'),
     inject: append('docs/spec.md', NL + '[가 <b title="]"> 다](nope.md) 를 본다.' + NL),
   },
   {
@@ -10076,7 +10144,7 @@ const META = [
   },
   {
     id: 'M104 검사 27 의 처리 지시 · CDATA 판정을 끄면 문단의 처리 지시 안 주석이 통과한다',
-    disable: (s) => s.replace('BOGUS_THEN_COMMENT.test(t) || ', ''),
+    disable: (s) => s.replace('bogusThenComment(t) || ', ''),
     inject: append('docs/spec.md', NL + '글 <? a > <!-- b ?> 끝' + NL),
   },
   {
@@ -10237,12 +10305,12 @@ const META = [
   },
   {
     id: 'M136 검사 28 의 svg 파일 규칙이 CDATA 를 보지 않으면 svg 안 닫히지 않은 CDATA 가 통과한다',
-    disable: (s) => s.replace('const at = [SVG_CDATA, SVG_RAW]', 'const at = [SVG_RAW]'),
+    disable: (s) => s.replace('const at = [svgCdataAt(live), live.search(SVG_RAW)]', 'const at = [live.search(SVG_RAW)]'),
     inject: append('docs/spec.md', NL + '<div>' + NL + '<svg><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL + NL + '[a](#숨은-절)' + NL),
   },
   {
     id: 'M137 검사 28 의 svg 파일 규칙이 원시 글 꼴을 보지 않으면 svg 안 <xmp/x> 뒤 열린 따옴표가 통과한다',
-    disable: (s) => s.replace('const at = [SVG_CDATA, SVG_RAW]', 'const at = [SVG_CDATA]'),
+    disable: (s) => s.replace('const at = [svgCdataAt(live), live.search(SVG_RAW)]', 'const at = [svgCdataAt(live)]'),
     inject: append('docs/spec.md', NL + '<div>' + NL + '<svg><xmp/x><i c="</xmp/x>' + NL + '</div>' + NL + NL + '## 숨은 절' + NL),
   },
   {

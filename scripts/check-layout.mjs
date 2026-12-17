@@ -193,7 +193,10 @@ const DEICTIC = [
 function fenceStep(fence, rawLine) {
   const line = rawLine.replace(/\r$/, '')
   if (fence === null) {
-    const m = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line)
+    // 물결 줄기는 앞보기 잡기로 한 번에 먹는다(`(?=(~{3,}))\2`, 되물리지 않음) — `.*` 가 넘지 못하는 낱 CR · U+2028 이 뒤에 오면 줄기를
+    // 한 칸씩 되물려 그때마다 `.*` 로 다시 훑어, 긴 물결 줄기에서 제곱 시간이었다(물결 8만 칸에 게이트 107초, 하네스 154i). 짧은 줄기도
+    // 같은 뒤를 `.*` 로 넘어야 해 답은 같다
+    const m = /^ {0,3}(?:(`{3,})[^`]*|(?=(~{3,}))\2.*)$/.exec(line)
     if (!m) return { fence, mark: false }
     const run = m[1] ?? m[2]
     return { fence: { marker: run[0], len: run.length }, mark: true }
@@ -332,7 +335,15 @@ const FOOTNOTE_HEAD = new RegExp(`^ {0,3}${FOOTNOTE_NAME}[ \\t]*`)   // 머리�
 // 칸 사이 공백은 GFM 의 spacechar 다 — 탭 밖에 `\v`·`\f` 도 든다. 공백·탭만 받던 동안 `[참고 §1` · `다](plan.md)` · `:-:` + 폼피드를
 // 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Grok 27차 회귀 리뷰, 146l271 · 146l271b.
 // 1차 리뷰 판부터 밝히고 main 은 운다)
-const TABLE_DELIM = /^\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?[ \t\v\f]*$/
+// 끝 공백은 부르는 자리(delimRow)가 먼저 뗀다 — 꼴 끝에 `[ \t\v\f]*\|?[ \t\v\f]*$` 를 두던 동안 같은 글자를 받는 별표 둘이 이어져
+// `|---` 뒤 긴 공백과 글자 하나에서 자리마다 다시 시도해 제곱 시간이 들었다(공백 5만 칸에 게이트 22초. #130 5차 Claude 리뷰 MINOR, 하네스 154a)
+const TABLE_DELIM = /^\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?$/
+// 끝의 공백(스페이스 · 탭 · `\v` · `\f`)을 뗀 판 — 정규식 `[ \t\v\f]+$` 는 공백 줄기 가운데의 자리마다 다시 시도해 제곱 시간이다
+const trimEndSpace = (x) => {
+  let k = x.length
+  while (k > 0 && ' \t\v\f'.includes(x[k - 1])) k--
+  return x.slice(0, k)
+}
 // 구분 줄 — `|` 나 `:` 가 든 것만. `---` · `-` 는 setext 밑줄이 먼저다. 한 칸 표는 `|` 없이 `:-:` · `-:` 로도 연다 — `|` 가 든 것만
 // 보던 동안 `글 [참고 §1` · `다](plan.md) 를 본다.` · `:-:` 를 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다
 // (2026-12-13 #120 26차 표 격자, 146l268b · 146l268c. 1차 리뷰 판부터 밝히고 main 은 운다). 들여쓰기는 떼고 꼴만 본다 — 몸 칸을 모르는
@@ -341,7 +352,7 @@ const TABLE_DELIM = /^\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f
 // 밝혔다 (2026-12-13 #120 28차 각주 격자, 146l272j · 146l272k. 앞 꼴은 f86c8af 가, 뒤 꼴은 1차 리뷰 판부터 밝혔고 main 은 운다)
 const delimRow = (x) => {
   const t = x.replace(/^[ \t]+/, '')
-  return /[|:]/.test(t) && TABLE_DELIM.test(t)
+  return /[|:]/.test(t) && TABLE_DELIM.test(trimEndSpace(t))
 }
 const indentOf = (l) => /^[ \t]*/.exec(l)[0].replace(/\t/g, '    ').length
 // 줄 머리 공백이 끝나는 칸 — 탭은 다음 4 의 배수 칸까지다. `indentOf` 는 탭을 늘 네 칸으로 세어 `  \t` 를 6 칸으로 본다.
@@ -1923,6 +1934,17 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
           k = next
         }
       }
+      // GH_HTML 의 처리 지시 · 선언 · CDATA 꼴은 끝(`?>` · `>` · `]]>`)이 뒤에 없으면 조각 끝까지 훑고서야 실패한다 — 그 자리마다 다시
+      // 훑던 동안 닫히지 않은 `<?` · `<!a` · `<![CDATA[` 가 많은 문단에서 이차 시간이 들었다(하네스 154g). 끝의 마지막 자리를 한 번 재 두고
+      // 그 앞에서만 부른다. GH_HTML 의 꼴은 머리(`<글자` · `</` · `<?` · `<!글자` · `<![CDATA[`)가 서로 겹치지 않아 맞는 꼴이 달라지지 않는다
+      let lastEnd = null
+      const htmlMayClose = (i) => {
+        if (s[i + 1] !== '?' && s[i + 1] !== '!') return true
+        lastEnd ??= { pi: s.lastIndexOf('?>'), gt: s.lastIndexOf('>'), cdata: s.lastIndexOf(']]>') }
+        if (s[i + 1] === '?') return lastEnd.pi >= i + 2
+        if (s.startsWith('<![CDATA[', i)) return lastEnd.cdata >= i + 9
+        return lastEnd.gt >= i + 3
+      }
       const stack = []
       let dead = 0 // stack[0..dead) 의 링크 여는 것은 죽었다 — 링크가 맺히면 그 아래가 모두 죽는다(이미지 여는 것은 살아 있다)
       let breaks = 0 // 지금까지 지난, 앵커를 일찍 닫는 낱말(자동 링크 · 앵커와 블록 태그 · 각주 참조)의 수
@@ -1968,7 +1990,7 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
             continue
           } else {
             GH_HTML.lastIndex = i
-            m = GH_HTML.exec(s)
+            m = htmlMayClose(i) ? GH_HTML.exec(s) : null
             if (m && ANCHOR_BREAK.test(m[1] || m[2] || '')) breaks++
           }
           i += m ? m[0].length : 1
@@ -2352,8 +2374,67 @@ const CONTAINED_HEADING = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)+#{1,6}
 const RAW_HEADING_TAG = /<h[1-6](?:[\s>/]|$)/i
 // scanBlocks 가 보지 않는 자리 — 두 겹 이상의 컨테이너 표지 뒤, 또는 목록 맥락에서 깊이(4칸 이상) 들여 쓴 줄.
 // 거기서 HTML 블록이 열리면 GitHub 은 그 컨테이너 안의 `##` 를 숨긴다. 모르는 꼴로 센다 (하네스 129p).
-const NESTED_PREFIX = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+/
+// 표지 뒤 공백은 앞보기 잡기로 한 번에 먹는다(`(?=([ \t]+))\1`, 되물리지 않음) — 다음 표지 앞 `[ \t]*` 와 같은 글자를 받아, 되물리던 동안
+// `- ` 뒤 긴 공백과 글자 하나에서 자리마다 다시 시도해 제곱 시간이었다. 다음 표지는 공백이 아니라 나누는 자리가 달라도 끝이 같다 (하네스 154d)
+const NESTED_PREFIX = /^[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?=([ \t]+))\1)(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?=([ \t]+))\2))+/
 const opensHtmlBlock = (rest) => Boolean(htmlStart(rest, false))
+
+// 글이 `](대상)` 과 끝 공백(스페이스 · 탭)으로 끝나면 그 `]` 의 자리(`index`)와 대상(`[1]`) — 정규식 `/\]\(([^)\s]+)\)[ \t]*$/.exec(left)`
+// 와 같은 답(가장 왼쪽 `](`)을 걸음으로 낸다. 그 정규식은 `](` 마다 대상 꼴 줄기를 끝까지 다시 훑어, 닫히지 않은 `](` 가 많은 줄의
+// § 에서 제곱 시간이었다(하네스 154j). 맞는 `](` 는 마지막 `)` 앞의 `[^)\s]` 줄기 안에 있어야 하고, 그중 가장 왼쪽이다
+function linkBefore(left) {
+  let t = left.length
+  while (t > 0 && (left[t - 1] === ' ' || left[t - 1] === '\t')) t--
+  const close = t - 1
+  if (left[close] !== ')') return null
+  let r = close
+  while (r > 0 && !/[)\s]/.test(left[r - 1])) r--
+  const q = left.indexOf('](', r)
+  if (q < 0 || q + 2 >= close) return null
+  const m = [left.slice(q), left.slice(q + 2, close)]
+  m.index = q
+  return m
+}
+
+// 한 줄 인라인 링크 `[글](대상)` · `![글](대상)` 을 글로 바꾼다 — `s.replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')` 과 같은 답을 걸음으로
+// 낸다. 그 정규식은 `[` 마다 줄 끝(또는 첫 `]`)까지 다시 훑어, 닫히지 않은 `[` 줄기에서 제곱 시간이었다(하네스 154e). 자리마다 다음 `]`
+// · `)` · 줄바꿈을 미리 재 둔다. 같은 답인지는 옛 정규식과의 차등 대조로 쟀다(#131 본문)
+function stripInlineLinks(s) {
+  const n = s.length
+  const nextClose = new Int32Array(n + 1)   // k 이후 첫 `]` 또는 줄바꿈의 자리 (없으면 n)
+  const nextParen = new Int32Array(n + 1)   // k 이후 첫 `)` 또는 줄바꿈의 자리 (없으면 n)
+  nextClose[n] = nextParen[n] = n
+  for (let k = n - 1; k >= 0; k--) {
+    nextClose[k] = s[k] === ']' || s[k] === '\n' ? k : nextClose[k + 1]
+    nextParen[k] = s[k] === ')' || s[k] === '\n' ? k : nextParen[k + 1]
+  }
+  let out = ''
+  let from = 0
+  for (let i = 0; i < n; i++) {
+    const open = s[i] === '!' && s[i + 1] === '[' ? i + 1 : s[i] === '[' ? i : -1
+    if (open < 0) continue
+    const close = nextClose[open + 1]
+    if (s[close] !== ']' || s[close + 1] !== '(') continue
+    const paren = nextParen[close + 2]
+    if (s[paren] !== ')') continue
+    out += s.slice(from, i) + s.slice(open + 1, close)
+    from = paren + 1
+    i = paren
+  }
+  return out + s.slice(from)
+}
+
+// 소스가 줄 머리(공백 뒤)에서 mcp 를 들여오나 — `/^\s*(?:from|import)\s+mcp\b/m.test(s)` 와 같은 답을 걸음으로 낸다. 그 정규식은
+// 줄 머리마다 `\s*` 로 뒤 공백을 다시 훑어, 줄 끝 글자(`\r` 등) 줄기에서 제곱 시간이었다(하네스 154f). `from`·`import` 앞 공백 줄기를
+// 거슬러 올라 문서 머리에 닿거나 그 줄기에 줄 끝 글자가 들면 줄 머리다 — 줄기는 들여오기마다 따로라 다 합쳐도 한 번 훑는다
+function importsMcp(s) {
+  for (const { index } of s.matchAll(/(?:from|import)\s+mcp\b/g)) {
+    let k = index
+    while (k > 0 && /\s/.test(s[k - 1])) k--
+    if (k === 0 || /[\n\r\u2028\u2029]/.test(s.slice(k, index))) return true
+  }
+  return false
+}
 
 // 펜스 밖 줄만 남기고 코드 스팬을 지운 산문. 스팬은 codeSpans 로 가른다 — 백틱 하나짜리 정규식은 이스케이프한
 // 백틱 사이와 백틱 여럿으로 연 스팬 사이의 산문까지 지웠다 (2026-12-09 재리뷰, 하네스 01b·23h).
@@ -2544,7 +2625,18 @@ const SVG_TAG = /<(?:svg|math)(?=[\t\n\f\r />]|$)/im
 //   `<div><template><col><xmp/x><i c="</xmp/x>` 의 열린 따옴표를 놓친다(#128 Claude 리뷰어 5차 BLOCKER-1). col 로 좁히면 `<table><col>` 이 헛경보다.
 // NUL · `\v` · 문자 참조로 쓴 이름은 select 를 열지 않았다. 문단 줄 끝의 `<select` 는 cmark 가 글자로 내보내 무해하지만 같이 운다(경보 쪽)
 const HIDDEN_TAG = /<(?:select|template)(?=[\t\n\f\r />]|$)/im
-const SVG_CDATA = /<!\[CDATA\[(?:(?!\]\]>)[^>])*>/
+// `text.search(/<!\[CDATA\[(?:(?!\]\]>)[^>])*>/)` 와 같은 답을 걸음으로 낸다 — 그 정규식은 `<![CDATA[` 마다 첫 `>` 까지 다시 훑어, `>`
+// 없는 머리가 많은 글에서 제곱 시간이었다(하네스 154k). 머리 뒤 첫 `>` 가 `]]>` 의 끝이 아니면 걸린다. 첫 `>` 는 머리가 뒤로 갈수록
+// 같거나 뒤라 한 번 잰 자리를 다음 머리에 쓴다
+function svgCdataAt(text) {
+  let r = -1
+  for (let p = text.indexOf('<![CDATA['); p >= 0; p = text.indexOf('<![CDATA[', p + 1)) {
+    if (r < p + 9) r = text.indexOf('>', p + 9)
+    if (r < 0) return -1
+    if (!(r - 2 >= p + 9 && text[r - 1] === ']' && text[r - 2] === ']')) return p
+  }
+  return -1
+}
 const SVG_RAW = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\f|\/(?!>))/i
 function openComments(text) {
   const src = text.replace(/^\uFEFF/, '')
@@ -2563,7 +2655,7 @@ function openComments(text) {
   const live = lines.map((l, i) => (i < start || lost(i) || !(fence[i] && !approx[i]) ? l : '')).join('\n')
   let mixed = 0
   if (SVG_TAG.test(live)) {
-    const at = [SVG_CDATA, SVG_RAW].map((re) => live.search(re)).filter((k) => k >= 0)
+    const at = [svgCdataAt(live), live.search(SVG_RAW)].filter((k) => k >= 0)
     if (at.length) mixed = live.slice(0, Math.min(...at)).split('\n').length
   }
   const hidAt = live.search(HIDDEN_TAG)
@@ -2595,7 +2687,39 @@ function openComments(text) {
     } else groups.set(key, { first: i, text: body, raw: lines[i] })
   }
   // 몸 안의 `<!--` 만 — 닫는 `?>` · `]]>` 뒤의 `<!--` 는 제 짝으로 닫히는 인라인 주석이거나 글자다. CDATA 의 첫 `>` 앞은 GitHub 이 지운다
-  const BOGUS_THEN_COMMENT = /<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[^>])*>(?:(?!\]\]>)[\s\S])*?<!--/
+  // 정규식 `/<\?(?:(?!\?>)[\s\S])*?<!--|<!\[CDATA\[(?:(?!\]\]>)[^>])*>(?:(?!\]\]>)[\s\S])*?<!--/.test(t)` 와 같은 답을 걸음으로 낸다 —
+  // 그 정규식은 `<?` · `<![CDATA[` 마다 닫는 꼴이나 글 끝까지 다시 훑어, 닫히지 않은 머리가 많은 글에서 이차 시간이었다(하네스 154h).
+  // 처리 지시는 몸(`<?` 뒤)에서 첫 `<!--` 가 첫 `?>` 보다 앞이면 걸린다. CDATA 는 머리 뒤 첫 `>` 가 `]]>` 의 끝이 아니어야 하고, 그 뒤에서
+  // 첫 `<!--` 가 첫 `]]>` 보다 앞이면 걸린다. 같은 답인지는 옛 정규식과의 차등 대조로 쟀다(#131 본문)
+  const bogusThenComment = (t) => {
+    const occ = (pat) => {
+      const a = []
+      for (let k = t.indexOf(pat); k >= 0; k = t.indexOf(pat, k + 1)) a.push(k)
+      return a
+    }
+    const next = (a, x) => {
+      let lo = 0
+      let hi = a.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (a[mid] < x) lo = mid + 1
+        else hi = mid
+      }
+      return lo < a.length ? a[lo] : Infinity
+    }
+    const comment = occ('<!--')
+    if (!comment.length) return false
+    const pi = occ('?>')
+    for (const p of occ('<?')) if (next(comment, p + 2) < next(pi, p + 2)) return true
+    const gt = occ('>')
+    const cdataEnd = occ(']]>')
+    for (const p of occ('<![CDATA[')) {
+      const r = next(gt, p + 9)
+      if (r === Infinity || (r - 2 >= p + 9 && t[r - 1] === ']' && t[r - 2] === ']')) continue
+      if (next(comment, r + 1) < next(cdataEnd, r + 1)) return true
+    }
+    return false
+  }
   // tagfilter 태그는 GitHub 이 여는 `<` 만 글자로 바꾼다 — 속성값의 `<!--` 가 태그 밖으로 드러나 주석을 연다. 따옴표 안 `>` 를 건너
   // 태그 끝까지 보고, 태그 안 `<!--` 는 닫혀 있어도 운다(경보 쪽). `<span a="<!--">` 는 삼키지 않는다 (2026-12-16 #126 Claude 리뷰어
   // 3차 MAJOR-1, GitHub 렌더)
@@ -2610,7 +2734,7 @@ function openComments(text) {
     })
   const inline = []
   for (const g of groups.values()) {
-    if ([g.text, g.raw].some((t) => BOGUS_THEN_COMMENT.test(t) || filteredComment(t))) inline.push(g.first + 1)
+    if ([g.text, g.raw].some((t) => bogusThenComment(t) || filteredComment(t))) inline.push(g.first + 1)
   }
   // 검사 28 의 드러난 몸 — 처리 지시 · CDATA · 주석은 통째로(여는 표지는 htmlRead 가 가짜 주석 · 주석으로 읽는다), tagfilter 태그는 여는 `<` 를 뺀
   // 글을 HTML 차례로 읽어 태그 안에서 끝나면 운다. `글 <? x > <b c="y ?>` · `<xmp a="<b c='">` 는 GitHub 에서 뒤를 삼킨다(2026-12-16 렌더)
@@ -2947,7 +3071,7 @@ if (existsSync(join(ROOT, planPath)) && existsSync(join(ROOT, oqPath))) {
       const step = CLI_STEP[m[1]]
       if (step) found.push({ step, what: `CLI ${m[1]}`, file: p })
     }
-    if (/^\s*(?:from|import)\s+mcp\b/m.test(s)) {
+    if (importsMcp(s)) {
       found.push({ step: 8, what: 'MCP SDK import', file: p })
     }
     if (LEDGER_WRITE.test(s)) {
@@ -3957,6 +4081,39 @@ function headingText(raw) {
 // (모르는 꼴은 그 파일을 가리키는 조각을 울릴 뿐, 통과시키지 않는다).
 const UNMODELED = /\]\(|\]\[|<[A-Za-z/!]|&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);|:[a-z0-9_+-]+:|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/iu
 const headingCache = new Map()
+// ATX 헤딩 한 줄 — `[1]` 은 `#` 줄기, `[2]` 는 글(없으면 undefined). 정규식 `^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$` 과
+// 같은 답을 걸음으로 낸다 — 그 정규식은 게으른 글이 한 칸씩 늘 때마다 뒤 공백 줄기를 다시 훑어, 글 가운데 긴 공백에서 제곱 시간이었다
+// (공백 4만 칸에 3.5초. #130 5차 Claude 리뷰 MINOR, 하네스 154b). 같은 답인지는 옛 정규식과의 차등 대조로 쟀다(#131 본문).
+// 글은 `#` 줄기 뒤 공백 줄기 다음부터, 끝 공백 · 닫는 `#` 줄기(글 안에서 앞이 공백일 때만 — 글 머리에서 시작하는 줄기는 글이다,
+// `# ##` 의 글은 `##`)와 그 앞 공백 줄기를 뺀 곳까지다.
+// 글에 줄 끝 글자(`\r` · U+2028 · U+2029)가 들면 그 정규식의 `.` 이 넘지 못해 헤딩이 아니다
+const atxHeading = (line) => {
+  const n = line.length
+  const sp = (c) => c === ' ' || c === '\t'
+  let k = 0
+  while (k < n && line[k] === ' ') k++
+  if (k > 3) return null
+  let e = k
+  while (e < n && line[e] === '#') e++
+  if (e === k || e - k > 6) return null
+  const level = line.slice(k, e)
+  if (e === n) return [line, level, undefined]
+  let b = e
+  while (b < n && sp(line[b])) b++
+  if (b === e) return null
+  let t = n
+  while (t > b && sp(line[t - 1])) t--
+  let end = t
+  let c = t
+  while (c > b && line[c - 1] === '#') c--
+  if (c < t && c > b && sp(line[c - 1])) {
+    end = c
+    while (end > b && sp(line[end - 1])) end--
+  }
+  const text = line.slice(b, end)
+  return /[\n\r\u2028\u2029]/.test(text) ? null : [line, level, text]
+}
+
 // 파일의 헤딩 목록·앵커·모르는 꼴. 검사 23(조각)과 24(§ 참조)가 같은 파서를 쓴다.
 // front matter 는 건너뛴다 — 닫는 `---` 가 setext 밑줄로 읽히면 안 된다.
 function headingsOf(p) {
@@ -3984,7 +4141,7 @@ function headingsOf(p) {
       unknown.push(line.trim())
       continue
     }
-    const h = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line)
+    const h = atxHeading(line)
     if (h) {
       const raw = (h[2] ?? '').trim()
       if (UNMODELED.test(outsideSpans(raw))) unknown.push(raw)
@@ -4099,7 +4256,12 @@ for (const p of md) {
     let prev = null
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
       // 개체 참조는 앞 백슬래시가 홀수 개일 때만 글자 그대로다 — `\\&sect;` 는 백슬래시 하나와 § 로 그려진다 (GitHub 렌더)
-      if (mark !== '§' && /\\*$/.exec(line.slice(0, at))[0].length % 2 === 1) continue
+      // 백슬래시는 뒤에서 센다 — 정규식 `\\*$` 는 줄기의 자리마다 끝까지 다시 훑어 긴 백슬래시 줄기에서 제곱 시간이었다(하네스 154c)
+      if (mark !== '§') {
+        let bs = at
+        while (bs > 0 && line[bs - 1] === '\\') bs--
+        if ((at - bs) % 2 === 1) continue
+      }
       // 코드 스팬 안의 § 는 참조가 아니다 — 링크 색인과 같은 스팬(줄을 건너는 것도)을 쓴다 (146u)
       const pos = starts[i] + at
       if (idx.holes.some(([a, b]) => pos > a && pos < b)) continue
@@ -4128,7 +4290,7 @@ for (const p of md) {
       // 그 `]` 가 링크 색인의 확실한(sure) 닫는 자리일 때만 링크다 — 검사 4 의 판정에서 approx 줄을 건너는 링크를 뺀 것.
       // 아니면 아래 갈래를 지나 맨 § 로 운다 (146l82). 확실하지 않은 링크의 닫는 자리 바로 뒤면 그 링크를 품은 바깥 링크로도 밝히지
       // 않는다 — 가장 안쪽 링크와 같은 까닭이다(바깥으로 넘어가면 sure 를 낮춘 링크 뒤의 § 를 바깥 대상으로 밝힌다, 2026-12-14 #122 8차 Grok)
-      if ((m = /\]\(([^)\s]+)\)[ \t]*$/.exec(left)) && idx.closers.has(starts[i] + m.index)) {
+      if ((m = linkBefore(left)) && idx.closers.has(starts[i] + m.index)) {
         if (idx.sureClosers.has(starts[i] + m.index)) qual = linkQual(m[1])
       } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
         const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
@@ -4336,10 +4498,11 @@ else {
   const LIST = /^((?:(?![,.;]|없|Q\d).)*?)(Q\d+(?: ?[·ㆍ] ?Q\d+)*) ([가-힣]+?)(?:이)?(?:다|입니다)$/
   let anchored = 0
   for (const p of md) {
-    const prose = stripCode(readFileSync(join(ROOT, p), 'utf8'))
-      .prose.replace(/\r/g, '')
-      .replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '))
-      .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    const prose = stripInlineLinks(
+      stripCode(readFileSync(join(ROOT, p), 'utf8'))
+        .prose.replace(/\r/g, '')
+        .replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' ')),
+    )
       .replace(/[*_]/g, '')
       .replace(/[ \t\u00a0]+/g, ' ')
     for (const m of prose.matchAll(TRIGGER)) {
