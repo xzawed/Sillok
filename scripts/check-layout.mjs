@@ -389,7 +389,12 @@ const afterQuote = (s, base = 0) => {
 // 머리를 놓쳐 § 를 밝히고, `a|b|NBSP` 를 칸 둘로 보아 표로 끊어 끊긴 링크를 놓쳤다 (2026-12-14 #120 Claude 리뷰어 31차 부류 탐색 MAJOR-3,
 // 146l278–146l278e)
 const cellCount = (l) => {
-  let t = l.replace(/^[ \t]+/, '').replace(/[ \t\r]+$/, '').replace(/(?<!\\)\|[ \t\v\f]+$/, '|')
+  // 끝 공백은 뒤에서 센다 — `/[ \t\r]+$/` 는 긴 공백 뒤에 글자가 오면 자리마다 다시 시도해 제곱 시간이라, 칸 사이에 긴 공백을 둔 표 머리에서
+  // 게이트가 멈췄다(4차 Claude 리뷰 MINOR-C — main 도 맨 위 표에서 멈춘다)
+  let t = l.replace(/^[ \t]+/, '')
+  let e = t.length
+  while (e > 0 && (t[e - 1] === ' ' || t[e - 1] === '\t' || t[e - 1] === '\r')) e--
+  t = t.slice(0, e).replace(/(?<!\\)\|[ \t\v\f]+$/, '|')
   if (t.startsWith('|')) t = t.slice(1)
   if (t === '') return 0   // `|` 하나는 칸이 없다 — 표 머리가 아니다. `| |`·`||` 는 빈 칸 하나다 (GitHub 렌더, 143 계열)
   if (t.endsWith('|')) t = t.slice(0, -1)   // 끝이 이스케이프한 `\|` 여도 떼어 낸 몫은 칸을 가르지 않는다
@@ -550,6 +555,10 @@ function scanBlocks(lines, start = 0) {
   // hblock — HTML 블록마다 하나의 번호(블록 밖 0). 흉내(ghost) 블록도 센다. 위 판정에는 쓰지 않는다 — 검사 27 이 주석이 그 블록
   // 안에서 닫히는지 본다
   const hblock = new Array(n).fill(0)
+  // rowOf(돌려줄 때 row) — 표의 머리 · 구분 줄 · 행이면 그 표 머리의 칸 수(밖 0). 흉내 표의 줄도 센다. 위 판정에는 쓰지 않는다 — 링크 색인의 셋째
+  // 읽기(G)가 칸마다 따로 읽고 머리보다 많은 칸을 버린다(linkIndex 의 읽기 G)
+  const rowOf = new Array(n).fill(0)
+  let rowCols = 0
   let hid = 0
   // approx — 그 줄을 앞 줄의 문단에 이은 것이 흉내라 GitHub 과 다를 수 있다(아래 ghostQuote). 링크 색인이 그 줄을 건너는
   // 링크로는 § 를 밝히지 않는다 — 끊긴 링크 쪽은 이은 채로 본다.
@@ -1056,7 +1065,9 @@ function scanBlocks(lines, start = 0) {
     // `|` 앞 공백을 세 칸까지만 받던 TABLE_DELIM 은 흉내 항목의 `>     |-|` 를 몰랐다 (27차 고침 시안의 격자 · 흉내 항목 탐침,
     // 146l269e · 146l269f · 146l269h · 146l269i. 1차 리뷰 판부터 밝혔고 main 은 운다). 항목 꼴 줄은 어느 칸에서도 표 구분 줄이 아니다 —
     // 세 칸까지면 항목, 넘으면 이음이다(146l269j)
-    return delimRow(next) && (loose || colsOf(next) < 4) && !LIST_ITEM.test(next.replace(/^[ \t]+/, '')) && cellCount(head) === cellCount(next)
+    if (!(delimRow(next) && (loose || colsOf(next) < 4) && !LIST_ITEM.test(next.replace(/^[ \t]+/, '')) && cellCount(head) === cellCount(next))) return false
+    rowOf[i] = rowCols = cellCount(head)   // 부르는 자리 다섯이 모두 이 줄에서 표를 연다
+    return true
   }
   const itemC = () => (items.length ? { kind: 'list', offset: items.at(-1) } : null)
   // 씨 기억(seedRel)은 그 칸보다 왼쪽에서 시작하는 인용 줄에는 쓰지 않는다 — 그 줄은 가운데 항목 밖이라 GitHub 이 항목을 닫고
@@ -1412,6 +1423,7 @@ function scanBlocks(lines, start = 0) {
       // (2026-12-13 #120 Claude 리뷰어 23차 부류 탐색 C, 146l249. main 은 운다)
       if (!isBlockStart(row)) {
         if (gq && (paraId[i - 1] === gq.pid || gq.kept === i - 1)) gq.kept = i
+        rowOf[i] = rowCols
         continue   // 표의 행
       }
     }
@@ -1620,7 +1632,45 @@ function scanBlocks(lines, start = 0) {
     }
   }
   for (let i = 0; i < n; i++) if ((fence[i] || html[i]) && !tail[i]) literal[i] = true
-  return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, unclosed: f !== null }
+  // 컨테이너 표지를 다 뗀 꼴의 표 — 위 판정은 두 겹 컨테이너(`> >` · `- >` · `> -`) 안의 표를 몰라 흉내 문단으로 잇고 rowOf 를 적지 않는다.
+  // 표지(CONTAINER_MARKS)를 다 뗀 줄이 머리와 구분 줄이면 그 줄부터 표지를 뗀 몸이 빈 줄 전까지를 행으로 적는다. 읽기 G 만 쓰고 G 는 경보 쪽으로만
+  // 합치니, 표가 아닌 줄을 적어도 헛경보만 는다. 적지 않던 동안 `> > | x | y |` · `> > |---|---|` · `> > | [가 §1 | 나](plan.md) |` 의 § 를 그
+  // 링크로 밝히고 칸을 건너는 링크를 길로 셌다 (2026-12-17 이 PR 1차 Claude 리뷰 MAJOR-1 — main 부터, GitHub 렌더)
+  // 각주 머리(`> [^a]: | x |`)도 뗀다 — 떼지 않던 동안 인용 안 각주 첫 줄의 표를 놓쳤다(2차 Claude 리뷰 MAJOR — main 부터). 행은 머리와 인용
+  // 깊이(떼어 낸 표지의 `>` 수)가 같은 줄만 잇는다 — GitHub 의 표는 게으른 줄 · 바깥 인용의 줄을 잇지 않는다. 깊이를 보지 않던 동안 그런 줄을
+  // 적어 헛경보를 냈고, 다음 표의 행에 앞 표의 칸 수를 적어 버릴 칸의 링크를 길로 셌다(2차 MINOR-1 · 2)
+  // 깊이는 컨테이너 표지 안의 `>` 만 센다 — 각주 이름(`[^>]:`)의 `>` 를 세던 동안 그 각주의 표를 놓쳤다(3차 Claude 리뷰 MAJOR-2 — main 부터).
+  // 표 안의 머리 · 구분 줄 꼴은 새 표가 아니라 그 표의 행이다(GitHub 은 표 안에서 표를 열지 않는다) — 그 자리에서 끊으면 바깥 걸음이 그 줄을 새
+  // 머리로 잡아 더 많은 칸을 물려주어 GitHub 이 버리는 칸의 링크를 길로 셌다(3차 MAJOR-1 — 7f9def6 이 낳았다). 그래서 끊지 않고 칸 수를 작은
+  // 쪽으로 줄인다 — 같은 깊이에서 컨테이너가 바뀌어 정말 새 표가 열린 자리(`> - > | a | b | c |` 뒤 `> > | x |`)도 칸을 더 버리는 쪽이라 경보 쪽이다
+  const strip = (k) => {
+    let b = lines[k].replace(/\r$/, '')
+    let d = 0
+    for (;;) {
+      const m = CONTAINER_MARKS.exec(b)[0]
+      d += m.split('>').length - 1
+      b = b.slice(m.length)
+      const h = FOOTNOTE_LEAD.exec(b)
+      if (!h) return { b, d }
+      b = b.slice(h[0].length)
+    }
+  }
+  const bare = (k) => strip(k).b
+  // 위 판정이 흉내로 이은 줄(approx)에서만 찾는다 — 위 판정이 확실히 가른 줄(항목 몸 칸에 못 미친 게으른 `-|-` 등)까지 표로 적던 동안 146l272d ·
+  // 146l272g 가 헛경보로 울었다. 싼 조건(approx · 구분 줄 꼴)을 먼저 본다 — 줄마다 cellCount 를 부르던 동안 front matter 의 60만 칸 공백
+  // 줄에서 끝 공백 떼기가 제곱 시간이 들어 게이트가 멈췄다(하네스 75)
+  const pairAt = (k) => k + 1 < n && (approx[k] || approx[k + 1]) && !literal[k] && !literal[k + 1] && delimRow(bare(k + 1)) && cellCount(bare(k)) > 0 && cellCount(bare(k + 1)) === cellCount(bare(k))
+  for (let i = 0; i + 1 < n; i++) {
+    if (rowOf[i] || !pairAt(i)) continue
+    let cols = cellCount(bare(i))
+    const d = strip(i).d
+    rowOf[i] = rowOf[i + 1] = cols
+    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && strip(j).d === d; j++) {
+      if (pairAt(j)) cols = Math.min(cols, cellCount(bare(j)))
+      rowOf[j] = cols
+    }
+  }
+  return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, row: rowOf, unclosed: f !== null }
 }
 // 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
 const fencedLines = (lines) => scanBlocks(lines).fence
@@ -1724,14 +1774,38 @@ const noteName = (t) => {
   }
   return all
 }
-// 영역마다 컨테이너 표지를 뗀 글 s 와 그 글자의 원문 자리 at 를 만들어 왼쪽부터 읽는다. 문단 머리의 정의 줄(lead)은 넣지 않는다
-function ghRead(raw, starts, regions, lead, labels, notes, lineAt) {
+// GFM 확장 자동 링크가 s 의 i 에서 시작하면 그 끝, 아니면 i — GitHub 렌더로 잰 꼴이다 (2026-12-17):
+// · `www.`(소문자만 — `WWW.` · `Www.` 는 아니다)는 글 머리 · 공백 · `*` · `_` · `~` · `(` 뒤에서만 연다(글자 · 숫자 · 한글 · 다른 구두점 뒤는 아니다)
+// · `http://` · `https://` 는 바로 앞이 ASCII 글자가 아니면 연다. 대소문자를 가리지 않는다 — `HTTPS` 는 열고 `Https` 는 열지 않지만 넓게 잡는다.
+//   `://` 바로 뒤가 `[` · `-` · `_` · `.` 이면 열지 않는다(잰 것만 뺀다 — 나머지는 넓게 연다). `ftp://` 는 열지 않는다
+// · 끝은 스페이스 · 탭 · LF · CR · `<` 앞이다 — `\v` · `\f` · NBSP · 백틱 · `\` · `[` · `)` 는 먹는다. 끝 구두점을 되돌리는 규칙은 `[` 를
+//   되돌리지 않아 보지 않는다
+// · 전자우편 · `mailto:` · `xmpp:` 자동 링크는 뒤 `[` 를 먹지 않는다 — 보지 않는다
+// 넓게 잡는 쪽은 읽기 G 의 링크를 줄일 뿐이라 헛경보로만 틀린다(linkIndex 의 읽기 G)
+const extAutolink = (s, i) => {
+  const p = s[i - 1] ?? ''
+  const open = s.startsWith('www.', i) ? p === '' || /[ \t\n\r\v\f*_~(]/.test(p) : /^https?:\/\/(?![[\-_.])/i.test(s.slice(i, i + 9)) && !/[A-Za-z]/.test(p)
+  if (!open) return i
+  let e = i
+  while (e < s.length && !/[ \t\n\r<]/.test(s[e])) e++
+  return e
+}
+// 영역마다 컨테이너 표지를 뗀 글 s 와 그 글자의 원문 자리 at 를 만들어 왼쪽부터 읽는다. 문단 머리의 정의 줄(lead)은 넣지 않는다.
+// rows 를 주면 읽기 G 다(linkIndex 의 읽기 G) — 표 줄을 칸마다 따로 읽고, 확장 자동 링크를 통째로 글자로 건너뛴다
+function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) {
   const links = []
   const holes = []
   for (const r of regions) {
     if (r.code) continue
+    // 조각 — 따로 읽는 글. 읽기 B 는 영역 하나가 한 조각이고, 읽기 G 는 표 줄의 `|` 에서 끊는다
+    const pieces = []
     let s = ''
-    const at = []
+    let at = []
+    const cut = () => {
+      if (at.length) pieces.push([s, at])
+      s = ''
+      at = []
+    }
     const first = lineAt(r.from)
     for (let k = first, e = lineAt(r.to); k <= e; k++) {
       if (lead[k]) continue
@@ -1746,182 +1820,211 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt) {
         s += '\n'
         at.push(starts[k] - 1)
       }
+      // 표 줄의 칸 — GitHub(cmark-gfm)은 `\` 가 바로 앞에 없는 `|` 마다 칸을 가르고(`\|` · `\\|` 는 가르지 않는다, 코드 스팬 · 태그
+      // 속성 안의 `|` 도 가른다) 칸마다 따로 인라인을 읽는다. 첫 `|` 앞이 공백뿐이면 칸이 아니고(머리 `|`), 머리보다 많은 칸은 그리지
+      // 않는다(그 안의 링크도 없다). 모두 GitHub 렌더로 쟀다 (2026-12-17). 칸을 모르던 동안 `| [가 §1 | 나](plan.md) |` 의 § 를 그
+      // 링크로 밝혀 초록이었다 (#123 의 둔 발견 4 — main 부터)
+      // 버린 칸의 글은 GitHub 에 보이지 않는데 그 안의 § 는 맨 § 로 운다 — 칸을 버려 링크가 없어진 탓이다. 경보 쪽이라 둔다(1차 Claude 리뷰 MINOR-1)
+      const cols = rows ? rows[k] : 0
+      const bars = []
+      if (cols) for (let c = pre; c < l.length; c++) if (l[c] === '|' && l[c - 1] !== '\\') bars.push(c)
+      const skip = bars.length && !/[^ \t\v\f]/.test(l.slice(pre, bars[0])) ? 1 : 0
+      let seg = 0
       for (let c = pre; c < l.length; c++) {
+        if (seg < bars.length && c === bars[seg]) {
+          seg++
+          cut()
+          continue
+        }
+        if (cols && seg - skip >= cols) continue
         s += l[c]
         at.push(starts[k] + c)
       }
     }
-    // 공백 — cmark 의 scan_spacechars 처럼 스페이스 · 탭 · 줄바꿈 · `\v` · `\f` · `\r` (영역 안에는 빈 줄이 없다)
-    const ws = (k) => {
-      while (s[k] === ' ' || s[k] === '\t' || s[k] === '\n' || s[k] === '\v' || s[k] === '\f' || s[k] === '\r') k++
-      return k
-    }
-    // `(` 뒤의 대상과 제목 — 꺾쇠 대상, 괄호 짝을 맞춘 대상(빈 것도), 공백 뒤의 제목 `"…"` · `'…'` · `(…)`, 그리고 `)`
-    const tail = (k) => {
-      k = ws(k)
-      let p = k
-      let dest
-      if (s[k] === '<') {
-        p++
-        while (p < s.length && s[p] !== '>' && s[p] !== '<' && s[p] !== '\n') p += s[p] === '\\' ? 2 : 1
-        if (s[p] !== '>') return null
-        dest = s.slice(k + 1, p++)
-      } else {
-        // 공백류(스페이스 · 탭 · 줄바꿈 · `\v` · `\f` · `\r`)에서만 끊는다 — cmark 처럼 제어 글자는 대상의 글자다(147zzo, GitHub 렌더)
-        let depth = 0
-        while (p < s.length) {
-          const c = s[p]
-          if (c === '\\' && ASCII_PUNCT.test(s[p + 1] || '')) {
-            p += 2
-            continue
-          }
-          if (c === '(') depth++
-          else if (c === ')') {
-            if (!depth) break
-            depth--
-          } else if (c === ' ' || c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r') break
+    cut()
+    for (const [s, at] of pieces) {
+      // 공백 — cmark 의 scan_spacechars 처럼 스페이스 · 탭 · 줄바꿈 · `\v` · `\f` · `\r` (영역 안에는 빈 줄이 없다)
+      const ws = (k) => {
+        while (s[k] === ' ' || s[k] === '\t' || s[k] === '\n' || s[k] === '\v' || s[k] === '\f' || s[k] === '\r') k++
+        return k
+      }
+      // `(` 뒤의 대상과 제목 — 꺾쇠 대상, 괄호 짝을 맞춘 대상(빈 것도), 공백 뒤의 제목 `"…"` · `'…'` · `(…)`, 그리고 `)`
+      const tail = (k) => {
+        k = ws(k)
+        let p = k
+        let dest
+        if (s[k] === '<') {
           p++
+          while (p < s.length && s[p] !== '>' && s[p] !== '<' && s[p] !== '\n') p += s[p] === '\\' ? 2 : 1
+          if (s[p] !== '>') return null
+          dest = s.slice(k + 1, p++)
+        } else {
+          // 공백류(스페이스 · 탭 · 줄바꿈 · `\v` · `\f` · `\r`)에서만 끊는다 — cmark 처럼 제어 글자는 대상의 글자다(147zzo, GitHub 렌더)
+          let depth = 0
+          while (p < s.length) {
+            const c = s[p]
+            if (c === '\\' && ASCII_PUNCT.test(s[p + 1] || '')) {
+              p += 2
+              continue
+            }
+            if (c === '(') depth++
+            else if (c === ')') {
+              if (!depth) break
+              depth--
+            } else if (c === ' ' || c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r') break
+            p++
+          }
+          if (depth) return null
+          dest = s.slice(k, p)
         }
-        if (depth) return null
-        dest = s.slice(k, p)
-      }
-      let q = ws(p)
-      if (q > p && (s[q] === '"' || s[q] === "'" || s[q] === '(')) {
-        const close = s[q] === '(' ? ')' : s[q]
-        let t = q + 1
-        while (t < s.length && s[t] !== close) {
-          if (close === ')' && s[t] === '(') return null
-          t += s[t] === '\\' ? 2 : 1
+        let q = ws(p)
+        if (q > p && (s[q] === '"' || s[q] === "'" || s[q] === '(')) {
+          const close = s[q] === '(' ? ')' : s[q]
+          let t = q + 1
+          while (t < s.length && s[t] !== close) {
+            if (close === ')' && s[t] === '(') return null
+            t += s[t] === '\\' ? 2 : 1
+          }
+          if (t >= s.length) return null
+          q = ws(t + 1)
         }
-        if (t >= s.length) return null
-        q = ws(t + 1)
+        return s[q] === ')' ? { dest, end: q + 1 } : null
       }
-      return s[q] === ')' ? { dest, end: q + 1 } : null
-    }
-    // `]` 바로 뒤의 `[이름]` — 대괄호를 품지 않고 999 글자 안
-    const label = (k) => {
-      let p = k + 1
-      while (p < s.length && s[p] !== ']') {
-        if (s[p] === '[' || p - k > 1000) return null
-        p += s[p] === '\\' ? 2 : 1
-      }
-      return p < s.length ? { text: s.slice(k + 1, p), end: p + 1 } : null
-    }
-    // `<!--` 에서 시작하는 주석의 끝(없으면 -1) — GitHub(cmark-gfm)의 꼴: `<!-->` · `<!--->`, 또는 몸을 `[^-]` · `-[^-]` · `--[^>]` 덩이로
-    // 읽다가 덩이 경계에서 `-->` 를 만나면 닫힌다(`--` 뒤가 `>` 가 아니면 글자다). 안에 `--` 를 금하는 옛 꼴로 보던 동안
-    // `<!-- a -- [가](x) -->` 를 주석으로 보지 않아 그 안의 링크로 고아를 숨겼다 (2026-12-15 #123 1차 리뷰 발견 2 — main 부터. 꼴은 GitHub
-    // 렌더 대조로 정했다: 주석 몸을 전수 · 무작위로 만들어 어긋남이 없는 꼴). 대시 아닌 글자는 늘 덩이를 끝내므로 대시 줄은 덩이 경계에서
-    // 시작한다 — 그 길이를 3 으로 나눈 나머지가 2 이고 `>` 가 이으면 닫힌다. 그 경계는 어디서 읽기 시작해도 같아, 닫히지 않은 주석의 첫
-    // 경계(shut) 뒤로는 어느 주석도 닫히지 않는다 — 적어 두고 다시 훑지 않는다(닫히지 않은 `<!--` 가 많은 문단에서 이차 시간이 든다)
-    let shut = Infinity
-    const commentEnd = (i) => {
-      if (s[i + 4] === '>') return i + 5
-      if (s[i + 4] === '-' && s[i + 5] === '>') return i + 6
-      let first = -1
-      for (let k = i + 4; ; ) {
-        let d = 0
-        while (s[k + d] === '-') d++
-        if (d % 3 === 2 && s[k + d] === '>') return k + d + 1
-        const next = k + d + 1
-        if (first < 0) first = next
-        if (next > s.length || next >= shut) {
-          shut = Math.min(shut, first)
-          return -1
+      // `]` 바로 뒤의 `[이름]` — 대괄호를 품지 않고 999 글자 안
+      const label = (k) => {
+        let p = k + 1
+        while (p < s.length && s[p] !== ']') {
+          if (s[p] === '[' || p - k > 1000) return null
+          p += s[p] === '\\' ? 2 : 1
         }
-        k = next
+        return p < s.length ? { text: s.slice(k + 1, p), end: p + 1 } : null
       }
-    }
-    const stack = []
-    let dead = 0 // stack[0..dead) 의 링크 여는 것은 죽었다 — 링크가 맺히면 그 아래가 모두 죽는다(이미지 여는 것은 살아 있다)
-    let breaks = 0 // 지금까지 지난, 앵커를 일찍 닫는 낱말(자동 링크 · 앵커와 블록 태그 · 각주 참조)의 수
-    for (let i = 0; i < s.length; ) {
-      const c = s[i]
-      if (c === '\\') {
-        i += ASCII_PUNCT.test(s[i + 1] || '') ? 2 : 1
-        continue
+      // `<!--` 에서 시작하는 주석의 끝(없으면 -1) — GitHub(cmark-gfm)의 꼴: `<!-->` · `<!--->`, 또는 몸을 `[^-]` · `-[^-]` · `--[^>]` 덩이로
+      // 읽다가 덩이 경계에서 `-->` 를 만나면 닫힌다(`--` 뒤가 `>` 가 아니면 글자다). 안에 `--` 를 금하는 옛 꼴로 보던 동안
+      // `<!-- a -- [가](x) -->` 를 주석으로 보지 않아 그 안의 링크로 고아를 숨겼다 (2026-12-15 #123 1차 리뷰 발견 2 — main 부터. 꼴은 GitHub
+      // 렌더 대조로 정했다: 주석 몸을 전수 · 무작위로 만들어 어긋남이 없는 꼴). 대시 아닌 글자는 늘 덩이를 끝내므로 대시 줄은 덩이 경계에서
+      // 시작한다 — 그 길이를 3 으로 나눈 나머지가 2 이고 `>` 가 이으면 닫힌다. 그 경계는 어디서 읽기 시작해도 같아, 닫히지 않은 주석의 첫
+      // 경계(shut) 뒤로는 어느 주석도 닫히지 않는다 — 적어 두고 다시 훑지 않는다(닫히지 않은 `<!--` 가 많은 문단에서 이차 시간이 든다)
+      let shut = Infinity
+      const commentEnd = (i) => {
+        if (s[i + 4] === '>') return i + 5
+        if (s[i + 4] === '-' && s[i + 5] === '>') return i + 6
+        let first = -1
+        for (let k = i + 4; ; ) {
+          let d = 0
+          while (s[k + d] === '-') d++
+          if (d % 3 === 2 && s[k + d] === '>') return k + d + 1
+          const next = k + d + 1
+          if (first < 0) first = next
+          if (next > s.length || next >= shut) {
+            shut = Math.min(shut, first)
+            return -1
+          }
+          k = next
+        }
       }
-      if (c === '`') {
-        let n = 0
-        while (s[i + n] === '`') n++
-        let close = -1
-        for (let j = i + n; j < s.length; ) {
-          if (s[j] !== '`') {
-            j++
+      const stack = []
+      let dead = 0 // stack[0..dead) 의 링크 여는 것은 죽었다 — 링크가 맺히면 그 아래가 모두 죽는다(이미지 여는 것은 살아 있다)
+      let breaks = 0 // 지금까지 지난, 앵커를 일찍 닫는 낱말(자동 링크 · 앵커와 블록 태그 · 각주 참조)의 수
+      for (let i = 0; i < s.length; ) {
+        const c = s[i]
+        if (c === '\\') {
+          i += ASCII_PUNCT.test(s[i + 1] || '') ? 2 : 1
+          continue
+        }
+        if (c === '`') {
+          let n = 0
+          while (s[i + n] === '`') n++
+          let close = -1
+          for (let j = i + n; j < s.length; ) {
+            if (s[j] !== '`') {
+              j++
+              continue
+            }
+            let m = 0
+            while (s[j + m] === '`') m++
+            if (m === n) {
+              close = j
+              break
+            }
+            j += m
+          }
+          if (close < 0) {
+            i += n
             continue
           }
-          let m = 0
-          while (s[j + m] === '`') m++
-          if (m === n) {
-            close = j
-            break
+          holes.push([at[i], at[close + n - 1] + 1])
+          i = close + n
+          continue
+        }
+        if (c === '<') {
+          GH_AUTOLINK.lastIndex = i
+          let m = GH_AUTOLINK.exec(s)
+          if (m) breaks++
+          else if (s.startsWith('<!--', i)) {
+            // 자동 링크가 먼저다 — `<!--x@e.com>` 은 전자우편 자동 링크다 (GitHub 렌더)
+            const e = commentEnd(i)
+            i = e < 0 ? i + 1 : e
+            continue
+          } else {
+            GH_HTML.lastIndex = i
+            m = GH_HTML.exec(s)
+            if (m && ANCHOR_BREAK.test(m[1] || m[2] || '')) breaks++
           }
-          j += m
-        }
-        if (close < 0) {
-          i += n
+          i += m ? m[0].length : 1
           continue
         }
-        holes.push([at[i], at[close + n - 1] + 1])
-        i = close + n
-        continue
-      }
-      if (c === '<') {
-        GH_AUTOLINK.lastIndex = i
-        let m = GH_AUTOLINK.exec(s)
-        if (m) breaks++
-        else if (s.startsWith('<!--', i)) {
-          // 자동 링크가 먼저다 — `<!--x@e.com>` 은 전자우편 자동 링크다 (GitHub 렌더)
-          const e = commentEnd(i)
-          i = e < 0 ? i + 1 : e
+        // 읽기 G — GFM 확장 자동 링크(`www.` · `http://` · `https://`). 여는 대괄호가 하나도 쌓여 있지 않을 때만(죽은 것도 쌓인 것이다)
+        // 생기고, 공백 · 탭 · 줄바꿈 · CR · `<` 앞까지를 통째로 먹는다 — 그 안의 `[` · 백틱 · `\` 는 글자다. 먹던 동안 `https://e.com/a[가 §1
+        // 나](plan.md)` 의 § 를 그 링크로 밝혀 초록이었다 (#123 의 둔 발견 3 — main 부터). 꼴은 extAutolink
+        if (rows && !stack.length) {
+          const e = extAutolink(s, i)
+          if (e > i) {
+            i = e
+            continue
+          }
+        }
+        if (c === '[' || (c === '!' && s[i + 1] === '[')) {
+          const image = c === '!'
+          stack.push({ at: image ? i + 1 : i, image, breaks, mark: links.length })
+          i += image ? 2 : 1
           continue
-        } else {
-          GH_HTML.lastIndex = i
-          m = GH_HTML.exec(s)
-          if (m && ANCHOR_BREAK.test(m[1] || m[2] || '')) breaks++
         }
-        i += m ? m[0].length : 1
-        continue
-      }
-      if (c === '[' || (c === '!' && s[i + 1] === '[')) {
-        const image = c === '!'
-        stack.push({ at: image ? i + 1 : i, image, breaks, mark: links.length })
-        i += image ? 2 : 1
-        continue
-      }
-      if (c !== ']' || !stack.length) {
-        i++
-        continue
-      }
-      const o = stack.pop()
-      const alive = o.image || stack.length >= dead
-      if (dead > stack.length) dead = stack.length
-      if (!alive) {
-        i++
-        continue
-      }
-      const link = s[i + 1] === '(' ? tail(i + 2) : null
-      let end = i + 1
-      let ref = false
-      if (!link) {
-        const L = s[i + 1] === '[' ? label(i + 1) : null
-        const name = L && L.text.trim() ? L.text : s.slice(o.at + 1, i)
-        if (labels.has(refKey(name))) {
-          ref = true
-          if (L) end = L.end
-        } else if (!o.image && notes.size) {
-          const f = noteName(s.slice(o.at + 1, i))
-          if (f[0] === '^' && notes.has(refKey(f.slice(1)))) breaks++
+        if (c !== ']' || !stack.length) {
+          i++
+          continue
         }
+        const o = stack.pop()
+        const alive = o.image || stack.length >= dead
+        if (dead > stack.length) dead = stack.length
+        if (!alive) {
+          i++
+          continue
+        }
+        const link = s[i + 1] === '(' ? tail(i + 2) : null
+        let end = i + 1
+        let ref = false
+        if (!link) {
+          const L = s[i + 1] === '[' ? label(i + 1) : null
+          const name = L && L.text.trim() ? L.text : s.slice(o.at + 1, i)
+          if (labels.has(refKey(name))) {
+            ref = true
+            if (L) end = L.end
+          } else if (!o.image && notes.size) {
+            const f = noteName(s.slice(o.at + 1, i))
+            if (f[0] === '^' && notes.has(refKey(f.slice(1)))) breaks++
+          }
+        }
+        if (!link && !ref) {
+          i++
+          continue
+        }
+        // 이미지의 글은 alt 라는 글자다 — 그 안에서 맺힌 링크 · 이미지는 GitHub 에 링크로 나오지 않는다(이미지 alt 꼴, GitHub 렌더)
+        if (o.image) links.length = o.mark
+        if (link) links.push({ opener: at[o.at], closer: at[i], dest: link.dest, image: o.image, sure: breaks === o.breaks })
+        if (!o.image) dead = stack.length
+        i = link ? link.end : end
       }
-      if (!link && !ref) {
-        i++
-        continue
-      }
-      // 이미지의 글은 alt 라는 글자다 — 그 안에서 맺힌 링크 · 이미지는 GitHub 에 링크로 나오지 않는다(이미지 alt 꼴, GitHub 렌더)
-      if (o.image) links.length = o.mark
-      if (link) links.push({ opener: at[o.at], closer: at[i], dest: link.dest, image: o.image, sure: breaks === o.breaks })
-      if (!o.image) dead = stack.length
-      i = link ? link.end : end
     }
   }
   return { links, holes }
@@ -2147,6 +2250,7 @@ function linkIndex(text) {
   // 두 읽기는 소비자마다 **경보가 느는 쪽으로만** 합친다 — 읽기 B 가 틀려도 main 이 울던 것을 침묵시키지 못하고 헛경보만 는다.
   //   검사 4 · 23(대상 확인) = A ∪ B 의 대상, 검사 5(도달) = A 와 B 가 같이 맺은 링크의 대상,
   //   검사 24 = A 의 링크 그대로 · sure 는 B 도 같은 링크를 확실히 맺을 때만 · 숨기는 스팬은 A ∩ B · 펜스는 A ∩ (정의 줄을 뗀 판)
+  //   셋째 걸음 G(아래)도 B 와 같은 자리에서 같은 쪽으로 합친다 — 대상은 A ∪ B ∪ G, 도달 · sure · 숨기는 스팬은 G 도 함께일 때만
   // 코드 영역과 코드 스팬 안에서 맺힌 링크(main 이 예전처럼 확인하는 꼴)는 B 가 A 를 그대로 따른다.
   // 문단 머리의 정의 줄 — 앞 줄도 떼어 낸 정의거나 문단이 바뀐 자리(첫 줄 · 빈 줄 뒤도 paraId 가 바뀐다). 문단 중간의 정의 꼴 줄은 글이다
   const lead = []
@@ -2155,7 +2259,14 @@ function linkIndex(text) {
   })
   // 읽기 B 의 참조 이름은 떼어 낸 정의(lead)의 것뿐이다 — 문단 중간의 `[r1]: …` 는 GitHub 에서 글이라 `[r1]` 도 글자다. 모든 정의 꼴 줄의
   // 이름을 쓰던 동안 그 `[r1]` 을 참조식 링크로 보아 바깥 `[` 를 죽여 끊긴 링크를 놓쳤다(#122 8차의 여러 줄 코드 스팬 꼴)
-  const B = ghRead(raw, starts, regions, lead, new Set(defName.filter((x, k) => x && lead[k])), notes, lineAt)
+  const labelsB = new Set(defName.filter((x, k) => x && lead[k]))
+  const B = ghRead(raw, starts, regions, lead, labelsB, notes, lineAt)
+  // ---- 읽기 G — 읽기 B 에 GFM 확장 둘을 더한 셋째 걸음 (2026-12-17, #123 의 둔 발견 3 · 4) ----
+  // 표 줄은 `|` 마다 칸으로 끊어 따로 읽고 머리보다 많은 칸은 버린다(scanBlocks 의 row, 흉내 표의 줄도), 여는 대괄호가 쌓여 있지 않은
+  // 자리의 확장 자동 링크(extAutolink)는 통째로 글자다. B 를 고치지 않고 따로 두어 B 와 똑같이 경보가 느는 쪽으로만 합친다 — sure 와 도달은
+  // G 도 같은 링크를 맺을 때만, 숨기는 스팬은 G 도 볼 때만, 대상 확인은 G 에만 있는 링크도 더한다. 그래서 G 가 틀려도(넓게 잡은 꼴,
+  // 표가 아닌 흉내 표) 헛경보만 늘고 A · B 가 울던 것을 침묵시키지 못한다. B 를 그 자리에서 고치면 B 에만 있던 대상 확인을 잃을 수 있다
+  const G = ghRead(raw, starts, regions, lead, labelsB, notes, lineAt, blocks.row)
   const regionOf = (pos) => {
     let lo = 0
     let hi = regions.length - 1
@@ -2170,19 +2281,24 @@ function linkIndex(text) {
     const r = regionOf(pos)
     return r.code || r.spans.some(([a, b]) => a <= pos && pos < b)
   }
-  const bLinks = new Map(B.links.map((l) => [`${l.opener}|${l.closer}|${l.image ? 1 : 0}|${l.dest}`, l]))
+  const keyOf = (l) => `${l.opener}|${l.closer}|${l.image ? 1 : 0}|${l.dest}`
+  const bLinks = new Map(B.links.map((l) => [keyOf(l), l]))
+  const gLinks = new Map(G.links.map((l) => [keyOf(l), l]))
   for (const l of links) {
     if (inCode(l.opener)) {
       l.edge = true
       continue
     }
-    const b = bLinks.get(`${l.opener}|${l.closer}|${l.image ? 1 : 0}|${l.dest.trim()}`)
-    l.edge = Boolean(b)
-    if (!b || !b.sure) l.sure = false
+    const key = keyOf({ ...l, dest: l.dest.trim() })
+    const b = bLinks.get(key)
+    const g = gLinks.get(key)
+    l.edge = Boolean(b && g)
+    if (!b || !b.sure || !g || !g.sure) l.sure = false
   }
   const aDests = new Set(links.map((l) => `${l.closer}|${l.dest.trim()}`))
-  const extra = B.links.filter((l) => !aDests.has(`${l.closer}|${l.dest}`)).map((l) => l.dest)
-  const bHoles = new Set(B.holes.map(([a, b]) => `${a}|${b}`))
+  const extra = [...B.links, ...G.links].filter((l) => !aDests.has(`${l.closer}|${l.dest}`)).map((l) => l.dest)
+  const gHoles = new Set(G.holes.map(([a, b]) => `${a}|${b}`))
+  const bHoles = new Set(B.holes.map(([a, b]) => `${a}|${b}`).filter((k) => gHoles.has(k)))
   links.sort((a, b) => a.closer - b.closer)
   const index = { links, holes: holes.filter(([a, b]) => bHoles.has(`${a}|${b}`)), defs, bad, extra, lead, edges: links.filter((l) => l.edge).map((l) => l.dest), closers: new Set(links.map((l) => l.closer)), sureClosers: new Set(links.filter((l) => l.sure).map((l) => l.closer)) }
   linkIndexCache.set(text, index)
