@@ -9542,6 +9542,12 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '>'.repeat(200_000) + NL),
   },
   {
+    // 154l 의 짝 — 인용 안 목록 뒤 네 칸 넘게 들여 쓴 `>` 줄은 deepGhost 로 가고, 그 자리도 표지마다 칸을 다시 셌다(1차 Claude 리뷰 MAJOR-1)
+    id: '154o 인용 안 목록 뒤 들여 쓴 긴 > 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - a' + NL + '>     ' + '>'.repeat(200_000) + NL),
+  },
+  {
     // 문단 줄마다 문단 머리부터 줄을 복사해 참조 정의인지 다시 견줬다 — 끝의 `===` 는 그 답을 쓰는 setext 갈래까지 간다
     id: '154m 참조 정의 줄이 많은 문단이 게이트를 멈추지 않는다',
     expect: 'pass',

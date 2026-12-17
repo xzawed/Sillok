@@ -553,7 +553,7 @@ const colAt = (s) => {
   return col
 }
 // 표지 글(s, 줄의 lead 칸부터)의 `>` 마다 그 칸 — 표지마다 줄 머리부터 colAt 을 다시 세던 동안 `>` 줄기 한 줄에서 제곱 시간이라
-// 게이트가 멈췄다(#131 이 남긴 S1). 한 번 걸으며 센다. 칸은 UTF-16 단위로 센다 — 표지 글은 `>` · 공백 · 탭뿐이라 colAt 과 같다
+// 게이트가 멈췄다(#131 이 남긴 S1 · 같은 꼴의 deepGhost). 한 번 걸으며 센다. 칸은 UTF-16 단위로 센다 — 표지 글은 `>` · 공백 · 탭뿐이라 colAt 과 같다
 const marksCols = (s, lead) => {
   const out = []
   let col = lead
@@ -1067,7 +1067,7 @@ function scanBlocks(lines, start = 0) {
     const lead = raw.length - qb.length
     const leadCol = colAt(raw.slice(0, lead))
     const m = quoteMarks(qb, leadCol)
-    const mcols = [...m.matchAll(/>/g)].map((x) => colAt(raw.slice(0, lead + x.index)))
+    const mcols = marksCols(m, leadCol)   // 위 readGhostQuote 의 at.mcols 와 같다 — 표지마다 다시 세면 제곱 시간이다
     // 맨 문단(c 가 null)에서도 온다 — 흉내 표 뒤 게으른 줄이 연 맨 문단 뒤의 들여 쓴 `>` 줄. c 를 읽다 게이트가 죽었다
     // (2026-12-13 #120 Claude 리뷰어 25차 부류 탐색 발견 2, 146l261 · 146l261b. e02c015 가 낳았다)
     gq = { off: c?.offset ?? 0, depth: m.split('>').length - 1, lead: leadCol, mcols, pid: paraId[i], list: false, col: 0, base: 0, state: 'wrap' }
