@@ -9399,6 +9399,42 @@ const CASES = [
     mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<template>가</template> 글' + NL),
   },
+  {
+    // GFM 확장 자동 링크는 여는 대괄호가 쌓여 있지 않은 자리에서 공백 · `<` 앞까지 먹는다 — 뒤 `[` 가 글자라 링크가 없다
+    // (#123 의 둔 발견 3 — main 부터. GitHub 렌더로 잼, 2026-12-17)
+    id: '153a 확장 자동 링크가 먹은 대괄호의 링크로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4'],
+    mutate: append('docs/spec.md', NL + 'https://e.com/a[가 §1 나](plan.md) 와 www.e.com[다 §2 라](plan.md) 와 www.e.com/x[마](plan.md) §3 을 본다.' + NL + NL + '[바](plan.md) (HTTPS://e.com' + BS + '[사 §4 아](plan.md) 를 본다.' + NL),
+  },
+  {
+    // 표는 `\` 가 앞에 없는 `|` 마다 칸을 가르고 칸마다 따로 읽는다 — 머리 · 행의 칸을 건너는 링크도, 칸을 건너는 코드 스팬도 없다.
+    // 머리보다 많은 칸은 그리지 않는다 (#123 의 둔 발견 4 — main 부터. GitHub 렌더로 잼, 2026-12-17)
+    id: '153b 표 칸을 건너는 링크와 스팬, 넘치는 칸의 링크로 § 를 밝히거나 숨기지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4', '무엇의 절인지 밝히지 않은 §5'],
+    mutate: append('docs/spec.md', NL + '| [가 §1 | 나](plan.md) |' + NL + '|-|-|' + NL + '| [다 §2 | 라](plan.md) |' + NL + '| `x | §3` | y |' + NL + '| a | b | [마](plan.md) §4 |' + NL + NL + '| 가 |' + NL + '|-|' + NL + 'www.e.com | [바](plan.md) §5' + NL),
+  },
+  {
+    // 도달도 같다 — GitHub 이 그리지 않는 링크를 길로 세면 고아 문서가 숨는다
+    id: '153c 확장 자동 링크 · 표 칸 · 넘치는 칸의 링크로 고아 문서에 닿았다고 치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/orphan1.md : 진입점 README.md 에서 도달 불가', 'docs/orphan2.md : 진입점 README.md 에서 도달 불가', 'docs/orphan3.md : 진입점 README.md 에서 도달 불가'],
+    mutate: (dir) => {
+      for (const k of [1, 2, 3]) write(`docs/orphan${k}.md`, FM + '# 고아')(dir)
+      append('docs/spec.md', NL + 'www.e.com[고](orphan1.md) 를 본다.' + NL + NL + '| 가 | 나 |' + NL + '|-|-|' + NL + '| [고 | 아](orphan2.md) |' + NL + '| 다 | 라 | [고](orphan3.md) |' + NL)(dir)
+    },
+  },
+  {
+    // 링크가 남는 꼴 — 대괄호 안(죽은 것도 쌓여 있다) · 공백 뒤 · 전자우편 · 글자 뒤 · `Www.` 는 자동 링크가 먹지 않고, `\|` 는 칸을
+    // 가르지 않으며, 머리 `|` 는 칸이 아니고, 칸 안의 링크와 칸 머리의 자동 링크 뒤 링크는 링크다 (GitHub 렌더로 잼, 2026-12-17)
+    id: '153d 확장 자동 링크와 표 칸이 끊지 않는 링크는 § 를 그대로 밝히고 길로 센다',
+    expect: 'pass',
+    mutate: (dir) => {
+      write('docs/orphan1.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '[가 www.e.com §1 나](plan.md) 와 [x](plan.md) www.e.com [가 §2 나](plan.md) 와 a@e.com[가 §3 나](plan.md) 를 본다.' + NL + NL + 'xwww.e.com[가 §4 나](plan.md) 와 xhttps://e.com[다 §5](plan.md) 와 Www.e.com[라 §6](plan.md) 와 [x [a](plan.md) www.e.com[가 §7 나](plan.md) 를 본다.' + NL + NL + '| a | b |' + NL + '|-|-|' + NL + '| [가 §8 ' + BS + '| 나](plan.md) | x |' + NL + '| y | [가 §9](plan.md) |' + NL + '| z |www.e.com [가](orphan1.md) |' + NL)(dir)
+    },
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -9699,7 +9735,7 @@ const META = [
   },
   {
     id: 'M52 링크가 바깥 [ 를 죽이지 않으면 링크를 품은 대괄호 안의 § 가 통과한다',
-    disable: (s) => s.replace('        if (!o.image) for (const e of stack) if (!e.image) e.alive = false\n', '').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace('        if (!o.image) for (const e of stack) if (!e.image) e.alive = false\n', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[a [b](plan.md) 그리고 §1](plan.md) 를 본다.' + NL),
   },
   {
@@ -9723,7 +9759,7 @@ const META = [
   {
     // 정의된 이름을 품은 바깥 링크도 § 를 밝히면 그 뒤의 맨 § 가 통과한다 (147o)
     id: 'M56 참조식 링크에 밀린 인라인 링크로 § 를 밝히면 맨 § 가 통과한다',
-    disable: (s) => s.replace(' && !refLike(o.at, i) })', ' })').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace(' && !refLike(o.at, i) })', ' })').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나][r1] 다](plan.md) §1 을 본다.' + NL + NL + '[r1]: plan.md' + NL),
   },
   {
@@ -9741,7 +9777,7 @@ const META = [
   {
     // 정의 영역으로 들어오는 링크도 § 를 밝히면 정의 제목의 `[` 와 다음 줄로 맺은 링크 뒤 맨 § 가 통과한다 (147zm)
     id: 'M59 정의 영역을 건너는 링크로 § 를 밝히면 맨 § 가 통과한다',
-    disable: (s) => s.replace('if (s < e && defZone[e]) return false', 'if (false) return false').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace('if (s < e && defZone[e]) return false', 'if (false) return false').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[r1]: plan.md "[x"' + NL + 'z](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -9753,7 +9789,7 @@ const META = [
   {
     // 이름의 `>` 를 지우지 않으면 인용 이음 줄을 건너는 이름이 정의와 어긋난다 (147r)
     id: 'M61 이름의 인용 표지를 지우지 않으면 인용 이음 줄을 건너는 이름 뒤 맨 § 가 통과한다',
-    disable: (s) => s.replace("const refKey = (s) => s.replace(/>/g, ' ').replace(", 'const refKey = (s) => s.replace(').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace("const refKey = (s) => s.replace(/>/g, ' ').replace(", 'const refKey = (s) => s.replace(').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '> [가 [b' + NL + '> c] 다](plan.md) §1 을 본다.' + NL + NL + '[b c]: plan.md' + NL),
   },
   {
@@ -9783,19 +9819,19 @@ const META = [
   {
     // 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 그 안쪽 링크를 품은 바깥 링크로 맨 § 를 밝힌다 (147zzh)
     id: 'M66 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 바깥 링크로 맨 § 가 통과한다',
-    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m[1])', '').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m[1])', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
   },
   {
     // 어림 못 하는 안쪽 대상이 품은 링크를 표시하지 않으면 제목 붙은 안쪽 링크를 품은 바깥으로 맨 § 를 밝힌다 (147zzk)
     id: 'M67 어림 못 하는 안쪽 대상이 바깥을 표시하지 않으면 맨 § 가 통과한다',
-    disable: (s) => s.replace('if (odd) for (const e of stack) e.maybe = true', '').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace('if (odd) for (const e of stack) e.maybe = true', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://e.com "t") 다](plan.md) §1 을 본다.' + NL),
   },
   {
     // 어림 못 하는 안쪽을 품은 바깥을 § 에 쓰면 제목 붙은 안쪽 링크 뒤의 맨 § 가 통과한다 (147zzk)
     id: 'M68 어림 못 하는 안쪽을 품은 바깥을 § 에 쓰면 맨 § 가 통과한다',
-    disable: (s) => s.replace('sure: !gap && !odd && !o.maybe && (code', 'sure: !gap && !odd && (code').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace('sure: !gap && !odd && !o.maybe && (code', 'sure: !gap && !odd && (code').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://e.com "t") 다](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -9825,7 +9861,7 @@ const META = [
   {
     // 확실하지 않은 안쪽 링크에서 바깥 링크로 넘어가면 그 바깥으로 § 를 밝힌다 (147zzs)
     id: 'M73 안쪽 링크가 확실하지 않을 때 바깥으로 넘어가면 맨 § 가 통과한다',
-    disable: (s) => s.replace('const inLinkText = innermost && innermost.sure ? innermost : null', 'const inLinkText = idx.links.reduce((w, l) => (l.sure && l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)').replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace('const inLinkText = innermost && innermost.sure ? innermost : null', 'const inLinkText = idx.links.reduce((w, l) => (l.sure && l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 </a> [바 §1 사](https://e.com x) 다](plan.md) 를 본다.' + NL),
   },
   {
@@ -9864,7 +9900,7 @@ const META = [
   },
   {
     id: 'M79 둘째 걸음의 sure 를 합치지 않으면 링크 글 안 </a> 뒤의 맨 § 가 통과한다',
-    disable: (s) => s.replace('if (!b || !b.sure) l.sure = false', ''),
+    disable: (s) => s.replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 </a> 다](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -10235,6 +10271,49 @@ const META = [
     id: 'M150 검사 28 의 금지 규칙이 template 을 모르면 template 안 col 뒤 헤딩을 가리키는 조각이 통과한다',
     disable: (s) => s.replace('const HIDDEN_TAG = /<(?:select|template)(?=', 'const HIDDEN_TAG = /<(?:select)(?='),
     inject: append('docs/spec.md', NL + '<div><template><col></div>' + NL + NL + '## 숨은 절' + NL + NL + '[가기](#숨은-절)' + NL),
+  },
+  {
+    id: 'M151 읽기 G 가 확장 자동 링크를 모르면 그것이 먹은 대괄호의 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('if (rows && !stack.length) {', 'if (false) {'),
+    inject: append('docs/spec.md', NL + 'www.e.com[다 §2 라](plan.md) 를 본다.' + NL),
+  },
+  {
+    id: 'M152 읽기 G 가 표 칸을 모르면 칸을 건너는 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('const cols = rows ? rows[k] : 0', 'const cols = 0'),
+    inject: append('docs/spec.md', NL + '| a | b |' + NL + '|-|-|' + NL + '| [다 §2 | 라](plan.md) |' + NL),
+  },
+  {
+    id: 'M153 읽기 G 가 넘치는 칸을 버리지 않으면 그 칸의 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('if (cols && seg - skip >= cols) continue', 'if (false) continue'),
+    inject: append('docs/spec.md', NL + '| a | b |' + NL + '|-|-|' + NL + '| a | b | [마](plan.md) §4 |' + NL),
+  },
+  {
+    id: 'M154 scanBlocks 가 표의 행을 적지 않으면 행의 칸을 건너는 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('        rowOf[i] = rowCols' + NL, NL),
+    inject: append('docs/spec.md', NL + '| a | b |' + NL + '|-|-|' + NL + '| [다 §2 | 라](plan.md) |' + NL),
+  },
+  {
+    id: 'M155 scanBlocks 가 표 머리를 적지 않으면 머리의 칸을 건너는 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('rowOf[i] = rowCols = cellCount(head)', 'rowCols = cellCount(head)'),
+    inject: append('docs/spec.md', NL + '| [가 §1 | 나](plan.md) |' + NL + '|-|-|' + NL),
+  },
+  {
+    id: 'M156 확실한 링크가 읽기 G 를 묻지 않으면 확장 자동 링크가 먹은 대괄호의 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', 'if (!b || !b.sure) l.sure = false'),
+    inject: append('docs/spec.md', NL + 'www.e.com[다 §2 라](plan.md) 를 본다.' + NL),
+  },
+  {
+    id: 'M157 도달이 읽기 G 를 묻지 않으면 확장 자동 링크가 먹은 대괄호의 링크로 고아 문서에 닿는다',
+    disable: (s) => s.replace('l.edge = Boolean(b && g)', 'l.edge = Boolean(b)'),
+    inject: (dir) => {
+      write('docs/orphan1.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + 'www.e.com[고](orphan1.md) 를 본다.' + NL)(dir)
+    },
+  },
+  {
+    id: 'M158 숨기는 스팬이 읽기 G 를 묻지 않으면 표 칸을 건너는 코드 스팬이 § 를 숨긴다',
+    disable: (s) => s.replace('.filter((k) => gHoles.has(k)))', ')'),
+    inject: append('docs/spec.md', NL + '| a | b |' + NL + '|-|-|' + NL + '| `x | §3` | y |' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
