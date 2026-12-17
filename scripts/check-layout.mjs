@@ -2409,24 +2409,25 @@ function htmlRead(s, state, from = 0, memo = null) {
   return { st: out, cr }
 }
 const inTag = (st) => st !== 'data' && st !== 'comment'
-// svg · math · template 을 쓴 파일 — GitHub 은 `<svg>` · `<math>` 안에서 CDATA 를 `]]>` 까지 읽고 원시 글 이름을 보통 원소로 읽다가 `</svg>` ·
+// svg · math 를 쓴 파일 — GitHub 은 `<svg>` · `<math>` 안에서 CDATA 를 `]]>` 까지 읽고 원시 글 이름을 보통 원소로 읽다가 `</svg>` ·
 // foreignObject · mi 같은 자리에서 HTML 로 돌아간다. 이름공간을 따라가지 않는 위 읽기는 그 사이 어느 쪽으로 읽어도 틀릴 수 있어(HTML 로만
 // 읽던 판도, foreign 으로 한 번 더 읽어 합치던 판도 `<div><svg><style/x></svg><![CDATA[ > <i a=" ]]></style/x>` ·
 // `<div><svg><![CDATA[ > <b c=" ]]></svg><![CDATA[ > <i a=" ]]>` 같은 꼴을 통과시켰다 — #128 Claude 리뷰어 2차, GitHub 은 뒤를 삼킨다)
 // 그 파일에서는 두 이름공간이 갈리는 꼴을 통째로 실패시킨다: 첫 `>` 가 `]]>` 보다 먼저 오는(또는 `]]>` 없이 `>` 가 있는) CDATA, 거르지 않은
 // 원시 글 꼴. `>` 가 없는 CDATA 는 두 읽기의 끝이 같다. 펜스 · 들여 쓴 코드 줄은 보지 않는다(첫 낱 CR 부터는 본다) — 코드 스팬 안 글자는
 // 본다(경보 쪽).
-// template 도 방아쇠다 — template 안 col 뒤(column group 모드)에서는 원시 글 시작 태그가 무시된다. `<div><template><col><xmp/x><i c="</xmp/x>`
-// 의 열린 따옴표를 놓쳤다(main 이 잡던 것, #128 Claude 리뷰어 5차 BLOCKER-1, GitHub 은 뒤를 삼킨다). col 로 좁히면 `<table><col>` 이 헛경보다
-const SVG_TAG = /<(?:svg|math|template)(?=[\t\n\f\r />]|$)/im
-// select 는 어디에 쓰든 실패시킨다(같은 live — 코드 스팬 안 글자도 본다, 경보 쪽). GitHub 은 닫히지 않은 select 뒤의 태그를 `</select>` ·
-// `<select>` · `<input>` · `<keygen>` · 표 칸 끝 같은 자리까지 모두 버리고 글만 남겨 뒤 헤딩 · 링크 · 목록 · 표가 납작해진다 — 그 헤딩을
-// 가리키는 `#조각` 을 검사 23 이 통과시켰다(main 부터, 2026-12-17 GitHub 렌더). 원소 이름(현행 · 폐기 · svg · math)을 같은 꼴로 전수로 잰 가운데 뒤 구조를 버리는 것은
-// select 뿐이었다. 닫혀 있어도 정화기가 select · option 을 지워 보이는 쓸모가 없으므로 닫는 자리를 흉내 내지 않는다. select 안에서는 원시 글
-// 시작 태그(textarea · script 밖)도 무시되어 `<div><select><xmp/x><i c="</xmp/x></select></div>` 의 열린 따옴표를 위 읽기가 놓친다
-// (#128 Claude 리뷰어 4차 BLOCKER-1) — 그 꼴도 이 규칙이 막는다. NUL · `\v` · 문자 참조로 쓴 이름은 select 를 열지 않았다.
-// 문단 줄 끝의 `<select` 는 cmark 가 글자로 내보내 무해하지만 같이 운다(경보 쪽)
-const SELECT_TAG = /<select(?=[\t\n\f\r />]|$)/im
+const SVG_TAG = /<(?:svg|math)(?=[\t\n\f\r />]|$)/im
+// select · template 은 어디에 쓰든 실패시킨다(같은 live — 코드 스팬 안 글자도 본다, 경보 쪽). 닫혀 있어도 GitHub 정화기가 둘을 지워 보이는
+// 쓸모가 없으므로 닫는 자리를 흉내 내지 않는다(2026-12-17 GitHub 렌더).
+// - 닫히지 않은 select 는 `</select>` · `<select>` · `<input>` · `<keygen>` · 표 칸 끝 같은 자리까지 뒤 태그를 모두 버리고 글만 남겨 헤딩 · 링크 ·
+//   목록 · 표가 납작해진다 — 그 헤딩을 가리키는 `#조각` 을 검사 23 이 통과시켰다(main 부터). 원소 이름(현행 · 폐기 · svg · math) 하나씩을
+//   같은 꼴로 전수로 잰 가운데 뒤 구조를 버린 것은 select 뿐이었다. select 안에서는 원시 글 시작 태그(textarea · script 밖)도 무시되어
+//   `<div><select><xmp/x><i c="</xmp/x></select></div>` 의 열린 따옴표를 위 읽기가 놓친다(#128 Claude 리뷰어 4차 BLOCKER-1).
+// - template 안 첫 시작 태그가 col 이면(column group 모드) `</template>` 까지 col 밖의 태그와 글을 모두 버린다 — `<div><template><col></div>` 뒤
+//   헤딩이 글자째 사라지는데 main 은 통과시켰다(#129 Claude 리뷰어 1차 MAJOR-1). 그 안 원시 글 시작 태그도 무시되어
+//   `<div><template><col><xmp/x><i c="</xmp/x>` 의 열린 따옴표를 놓친다(#128 Claude 리뷰어 5차 BLOCKER-1). col 로 좁히면 `<table><col>` 이 헛경보다.
+// NUL · `\v` · 문자 참조로 쓴 이름은 select 를 열지 않았다. 문단 줄 끝의 `<select` 는 cmark 가 글자로 내보내 무해하지만 같이 운다(경보 쪽)
+const HIDDEN_TAG = /<(?:select|template)(?=[\t\n\f\r />]|$)/im
 const SVG_CDATA = /<!\[CDATA\[(?:(?!\]\]>)[^>])*>/
 const SVG_RAW = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\f|\/(?!>))/i
 function openComments(text) {
@@ -2438,7 +2439,7 @@ function openComments(text) {
   const bad = []
   const crAt = lines.findIndex((l) => l.includes('\r'))
   const lost = (i) => crAt >= 0 && i >= crAt   // 첫 낱 CR 부터는 줄 판정을 믿지 않는다 — 위
-  // svg · math · template 을 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다. 첫 낱 CR 부터는 코드 줄도 본다 — 게이트가
+  // svg · math 를 쓴 파일의 갈리는 꼴 — 위 SVG_TAG 의 설명. 처음 걸린 자리의 줄을 돌려준다. 첫 낱 CR 부터는 코드 줄도 본다 — 게이트가
   // 한 줄로 보는 `    code` 낱 CR `<div><svg><xmp/x><i c="</xmp/x>` 를 GitHub 은 코드 줄과 HTML 블록 줄로 나눠 뒤를 삼키는데, 코드 줄로 빼던
   // 동안 svg 를 못 보아 통과했다(main 이 잡던 것, #128 Claude 리뷰어 3차 BLOCKER-1 · MAJOR-1)
   // front matter 줄도 본다 — GitHub API 의 렌더는 그것을 구분선과 setext 헤딩으로 그려 그 안 `<svg>` 가 날 HTML 이 된다(Grok 3차 g2 [추론],
@@ -2449,8 +2450,8 @@ function openComments(text) {
     const at = [SVG_CDATA, SVG_RAW].map((re) => live.search(re)).filter((k) => k >= 0)
     if (at.length) mixed = live.slice(0, Math.min(...at)).split('\n').length
   }
-  const selAt = live.search(SELECT_TAG)
-  const select = selAt >= 0 ? live.slice(0, selAt).split('\n').length : 0
+  const hidAt = live.search(HIDDEN_TAG)
+  const hidden = hidAt >= 0 ? live.slice(0, hidAt).split('\n').length : 0
   // 인라인 처리 지시 · CDATA · tagfilter 태그 안 `<!--` — 위 예외. 블록이 아닌 줄을 문단마다(문단 밖 줄은 줄마다) 모은다. 첫 낱 CR 이 든 문단의 머리
   // (앞 빈 줄 다음)부터는 블록 판정을 믿지 않고 빈 줄 사이를 한 묶음으로 본다 — 줄마다 보던 동안 `a` 낱 CR `b` 뒤 `글 <? a >` ·
   // `b <!-- c ?> -->` 가 통과했다(2026-12-16 #126 Claude 리뷰어 2차 MAJOR-1, GitHub 은 삼킨다)
@@ -2640,15 +2641,15 @@ function openComments(text) {
   }
   if (openAt >= 0) bad.push(openAt + 1)
   if (tagAt >= 0 && tagSt.some(inTag)) tags.push(tagAt + 1)
-  return { block: [...new Set(bad)].sort((a, b) => a - b), inline, tags: [...new Set(tags)].sort((a, b) => a - b), inlineTags, mixed, select }
+  return { block: [...new Set(bad)].sort((a, b) => a - b), inline, tags: [...new Set(tags)].sort((a, b) => a - b), inlineTags, mixed, hidden }
 }
 for (const p of md) {
-  const { block, inline, tags, inlineTags, mixed, select } = openComments(readFileSync(join(ROOT, p), 'utf8'))
+  const { block, inline, tags, inlineTags, mixed, hidden } = openComments(readFileSync(join(ROOT, p), 'utf8'))
   if (mixed) {
-    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math · template 을 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꾸고 template 안 col 뒤에서는 원시 글을 열지 않아 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
+    fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꾸어 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
   }
-  if (select) {
-    fail(`${p}:${select} : select 태그 — GitHub 은 select 를 닫혀 있어도 지워 보이지 않게 하고, 닫히지 않은 select 뒤의 헤딩 · 링크 · 목록 · 표를 글로 납작하게 해 그 헤딩을 가리키는 \`#조각\` 이 끊긴다(코드 스팬 안 글자여도 운다). 쓰지 않는다.`)
+  if (hidden) {
+    fail(`${p}:${hidden} : select · template 태그 — GitHub 정화기는 둘을 닫혀 있어도 지워 보이지 않게 한다. 닫히지 않은 select 와 template 안 첫 시작 태그로 온 col 은 닫는 태그가 올 때까지 뒤 헤딩 · 링크 · 목록 · 표를 버려(template 은 글까지) 그 헤딩을 가리키는 \`#조각\` 이 끊긴다. 코드 스팬 안 글자도 운다(경보 쪽). 쓰지 않는다.`)
   }
   for (const n of tags) {
     fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)

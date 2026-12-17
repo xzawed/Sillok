@@ -9132,7 +9132,7 @@ const CASES = [
   },
   // 152 계열 — 검사 28 의 원시 글 원소 · svg CDATA. GitHub 의 tagfilter 는 그 이름들 뒤가 탭 · LF · CR · 스페이스 · `>` · `/>` 일 때만
   // `<` 를 글자로 바꾼다 — `/x` · `\f` · `\v` 는 거르지 않아 원시 글 원소가 열려 뒤 문서를 글로 삼키고, svg · math 안 CDATA 는 `]]>` 까지
-  // 간다 (2026-12-16 GitHub 렌더). fail 케이스는 152zb(front matter, 경보 쪽 [추론]) · 152zh(닫힌 select, 경보 쪽) 밖에는 GitHub 이 뒤를 삼키거나 납작하게 하는 꼴이고, main · 앞 판
+  // 간다 (2026-12-16 GitHub 렌더). fail 케이스는 152zb(front matter, 경보 쪽 [추론]) · 152zh · 152zm(닫힌 select · template, 경보 쪽) 밖에는 GitHub 이 뒤를 삼키거나 납작하게 하는 꼴이고, main · 앞 판
   // head 와의 관계는 152o 부터 케이스마다 적는다. pass 케이스는 헛경보 대조다
   {
     id: '152 HTML 블록의 tagfilter 를 비껴간 <xmp/x> 는 운다',
@@ -9259,21 +9259,21 @@ const CASES = [
     // (2026-12-16 #128 Claude 리뷰어 2차 BLOCKER, GitHub 은 뒤를 삼킨다. 8f4ad54 가 놓치고 main 은 잡는다)
     id: '152s svg 를 닫은 뒤 CDATA 가 원시 글 꼴의 끝을 가린 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><svg><style/x></svg><![CDATA[ > <i a=" ]]></style/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MAJOR — CDATA 만으로 섞은 꼴 (main 도 통과)
     id: '152t svg 안팎 CDATA 를 섞은 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><svg><![CDATA[ > <b c=" ]]></svg><![CDATA[ > <i a=" ]]>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MAJOR — 원시 글 꼴만으로 섞은 꼴 (main 도 통과)
     id: '152u svg 안팎 원시 글 꼴을 섞은 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><svg><style/x> </svg><xmp/x> </style/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -9287,27 +9287,27 @@ const CASES = [
     // (2026-12-16 #128 Claude 리뷰어 3차 BLOCKER-1, GitHub 은 뒤를 삼킨다. 2e2daed 가 놓치고 main 은 잡는다)
     id: '152w 낱 CR 로 이은 들여 쓴 코드 뒤 svg 안 원시 글 꼴은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '    code' + CRLF.slice(0, 1) + '<div><svg><xmp/x><i c="</xmp/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MAJOR-1 — 낱 CR 로 닫은 펜스 뒤 svg 안 닫히지 않은 CDATA (main 도 통과)
     id: '152x 낱 CR 로 닫은 펜스 뒤 svg 안 CDATA 는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '```' + NL + '```' + CRLF.slice(0, 1) + '<div><svg><![CDATA[ a > b' + NL + '```' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 같은 리뷰 MINOR-1 — math 와 대문자 이름도 svg 파일 규칙의 방아쇠다 (main 은 둘 다 통과, GitHub 은 삼킨다)
     id: '152y math 안 닫히지 않은 CDATA 는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><math><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: '152z 대문자 SVG 안 닫히지 않은 CDATA 는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: append('docs/spec.md', NL + '<div><SVG><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -9321,68 +9321,83 @@ const CASES = [
     // (2026-12-16 #128 Grok 3차 g2 [추론], 경보 쪽)
     id: '152zb front matter 의 svg 도 방아쇠다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'svg · math 를 쓴 파일'],
     mutate: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('title: Sillok 명세', 'title: Sillok <svg> 명세') + NL + '<div><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // select 안에서는 원시 글 시작 태그가 무시된다 — 원시 글로 읽으면 그 안 열린 따옴표를 놓친다
-    // (2026-12-16 #128 Claude 리뷰어 4차 BLOCKER-1, GitHub 은 뒤를 삼킨다. c8d2b13 이 놓치고 main 은 잡는다). 2026-12-17 부터 select 규칙이 문다
+    // (2026-12-16 #128 Claude 리뷰어 4차 BLOCKER-1, GitHub 은 뒤를 삼킨다. c8d2b13 이 놓치고 main 은 잡는다). 2026-12-17 부터 select · template 금지 규칙이 문다
     id: '152zc select 안 원시 글 꼴 속 열린 따옴표는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'select 태그 —'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<div><select><xmp/x><i c="</xmp/x></select></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // template 안 col 뒤(column group 모드)에서는 원시 글 시작 태그가 무시된다
-    // (2026-12-17 #128 Claude 리뷰어 5차 BLOCKER-1, GitHub 은 뒤를 삼킨다. d59f2b8 이 놓치고 main 은 잡는다)
+    // (2026-12-17 #128 Claude 리뷰어 5차 BLOCKER-1, GitHub 은 뒤를 삼킨다. d59f2b8 이 놓치고 main 은 잡는다). 2026-12-17 부터 select · template 금지 규칙이 문다
     id: '152zd template 안 col 뒤 원시 글 꼴 속 열린 따옴표는 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'svg · math · template 을 쓴 파일'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<div><template><col><xmp/x><i c="</xmp/x></template></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
-    // 152ze 부터 select 규칙 — GitHub 은 닫히지 않은 select 뒤의 태그를 닫는 자리까지 버려 헤딩이 글이 되고 그 `#조각` 이 끊긴다
+    // 152ze 부터 select · template 금지 규칙 — GitHub 은 닫히지 않은 select 뒤의 태그를 닫는 자리까지 버려 헤딩이 글이 되고 그 `#조각` 이 끊긴다
     // (2026-12-17 GitHub 렌더, main 은 검사 23 까지 통과)
     id: '152ze HTML 블록의 닫히지 않은 select 뒤 헤딩을 가리키는 조각은 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'select 태그 —'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<div><select></div>' + NL + NL + '## 숨은 절' + NL + NL + '[가기](#숨은-절)' + NL),
   },
   {
     id: '152zf 줄 하나의 select 도 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'select 태그 —'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<select>' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: '152zg 문단 안 select 도 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'select 태그 —'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '글 <select> 끝' + NL + NL + '## 숨은 절' + NL),
   },
   {
     // 닫혀 있어도 GitHub 정화기가 select · option 을 지운다 — 보이는 쓸모가 없어 경보 쪽으로 운다
     id: '152zh 닫힌 select 도 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'select 태그 —'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<div><select><option>가</option></select></div>' + NL),
   },
   {
     id: '152zi 대문자 SELECT 와 폼 피드 꼴도 운다',
     expect: 'fail',
-    mentions: ['docs/spec.md:', 'select 태그 —'],
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
     mutate: append('docs/spec.md', NL + '<div><SELECT' + String.fromCharCode(12) + '></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
-    id: '152zj 펜스 안 select 예시는 통과한다',
+    id: '152zj 펜스 안 select · template 예시는 통과한다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + '```html' + NL + '<select><option>가</option></select>' + NL + '```' + NL),
+    mutate: append('docs/spec.md', NL + '```html' + NL + '<select><option>가</option></select><template><col></template>' + NL + '```' + NL),
   },
   {
     // 문자 참조 · `\v` 로 쓴 이름은 select 를 열지 않는다 (2026-12-17 GitHub 렌더)
     id: '152zk 문자 참조와 수직 탭으로 쓴 select 는 통과한다',
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '글 &lt;select&gt; · <sel&#101;ct> 끝' + NL + NL + '<div><select' + String.fromCharCode(11) + '></div>' + NL),
+  },
+  {
+    // template 안 첫 시작 태그가 col 이면 `</template>` 까지 태그와 글을 모두 버린다 (2026-12-17 #129 Claude 리뷰어 1차 MAJOR-1,
+    // GitHub 렌더, main 은 검사 23 까지 통과)
+    id: '152zl template 안 col 뒤 헤딩을 가리키는 조각은 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
+    mutate: append('docs/spec.md', NL + '<div><template><col></div>' + NL + NL + '## 숨은 절' + NL + NL + '[가기](#숨은-절)' + NL),
+  },
+  {
+    // 닫혀 있어도 GitHub 정화기가 template 을 지운다 — 경보 쪽
+    id: '152zm 닫힌 template 도 운다',
+    expect: 'fail',
+    mentions: ['docs/spec.md:', 'select · template 태그 —'],
+    mutate: append('docs/spec.md', NL + '<template>가</template> 글' + NL),
   },
 ]
 
@@ -10178,12 +10193,12 @@ const META = [
   },
   {
     id: 'M142 검사 28 의 svg 파일 규칙이 math 를 모르면 math 안 닫히지 않은 CDATA 가 통과한다',
-    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math|template)(?=', 'const SVG_TAG = /<(?:svg|template)(?='),
+    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math)(?=', 'const SVG_TAG = /<(?:svg)(?='),
     inject: append('docs/spec.md', NL + '<div><math><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
     id: 'M143 검사 28 의 svg 파일 규칙이 대소문자를 가리면 대문자 SVG 안 닫히지 않은 CDATA 가 통과한다',
-    disable: (s) => s.replace("template)(?=[\\t\\n\\f\\r />]|$)/im", "template)(?=[\\t\\n\\f\\r />]|$)/m"),
+    disable: (s) => s.replace("math)(?=[\\t\\n\\f\\r />]|$)/im", "math)(?=[\\t\\n\\f\\r />]|$)/m"),
     inject: append('docs/spec.md', NL + '<div><SVG><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -10192,29 +10207,34 @@ const META = [
     inject: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace('title: Sillok 명세', 'title: Sillok <svg> 명세') + NL + '<div><![CDATA[ a > b' + NL + NL + '## 숨은 절' + NL),
   },
   {
-    id: 'M145 검사 28 의 select 규칙을 끄면 select 안 원시 글 꼴 속 열린 따옴표가 통과한다',
-    disable: (s) => s.replace('const select = selAt >= 0 ?', 'const select = false ?'),
+    id: 'M145 검사 28 의 select · template 금지 규칙을 끄면 select 안 원시 글 꼴 속 열린 따옴표가 통과한다',
+    disable: (s) => s.replace('const hidden = hidAt >= 0 ?', 'const hidden = false ?'),
     inject: append('docs/spec.md', NL + '<div><select><xmp/x><i c="</xmp/x></select></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
-    id: 'M146 검사 28 의 파일 규칙이 template 을 모르면 template 안 col 뒤 원시 글 꼴 속 열린 따옴표가 통과한다',
-    disable: (s) => s.replace('const SVG_TAG = /<(?:svg|math|template)(?=', 'const SVG_TAG = /<(?:svg|math)(?='),
+    id: 'M146 검사 28 의 금지 규칙이 template 을 모르면 template 안 col 뒤 원시 글 꼴 속 열린 따옴표가 통과한다',
+    disable: (s) => s.replace('const HIDDEN_TAG = /<(?:select|template)(?=', 'const HIDDEN_TAG = /<(?:select)(?='),
     inject: append('docs/spec.md', NL + '<div><template><col><xmp/x><i c="</xmp/x></template></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
-    id: 'M147 검사 28 의 select 규칙을 끄면 닫히지 않은 select 뒤 헤딩을 가리키는 조각이 통과한다',
-    disable: (s) => s.replace('const select = selAt >= 0 ?', 'const select = false ?'),
+    id: 'M147 검사 28 의 select · template 금지 규칙을 끄면 닫히지 않은 select 뒤 헤딩을 가리키는 조각이 통과한다',
+    disable: (s) => s.replace('const hidden = hidAt >= 0 ?', 'const hidden = false ?'),
     inject: append('docs/spec.md', NL + '<div><select></div>' + NL + NL + '## 숨은 절' + NL + NL + '[가기](#숨은-절)' + NL),
   },
   {
-    id: 'M148 검사 28 의 select 규칙이 대소문자를 가리면 대문자 SELECT 가 통과한다',
-    disable: (s) => s.replace("const SELECT_TAG = /<select(?=[\\t\\n\\f\\r />]|$)/im", "const SELECT_TAG = /<select(?=[\\t\\n\\f\\r />]|$)/m"),
+    id: 'M148 검사 28 의 금지 규칙이 대소문자를 가리면 대문자 SELECT 가 통과한다',
+    disable: (s) => s.replace("const HIDDEN_TAG = /<(?:select|template)(?=[\\t\\n\\f\\r />]|$)/im", "const HIDDEN_TAG = /<(?:select|template)(?=[\\t\\n\\f\\r />]|$)/m"),
     inject: append('docs/spec.md', NL + '<div><SELECT></div>' + NL + NL + '## 숨은 절' + NL),
   },
   {
-    id: 'M149 검사 28 의 select 규칙이 폼 피드를 모르면 폼 피드 꼴 select 가 통과한다',
-    disable: (s) => s.replace("const SELECT_TAG = /<select(?=[\\t\\n\\f\\r />]|$)/im", "const SELECT_TAG = /<select(?=[\\t\\n\\r />]|$)/im"),
+    id: 'M149 검사 28 의 금지 규칙이 폼 피드를 모르면 폼 피드 꼴 select 가 통과한다',
+    disable: (s) => s.replace("const HIDDEN_TAG = /<(?:select|template)(?=[\\t\\n\\f\\r />]|$)/im", "const HIDDEN_TAG = /<(?:select|template)(?=[\\t\\n\\r />]|$)/im"),
     inject: append('docs/spec.md', NL + '<div><select' + String.fromCharCode(12) + '></div>' + NL + NL + '## 숨은 절' + NL),
+  },
+  {
+    id: 'M150 검사 28 의 금지 규칙이 template 을 모르면 template 안 col 뒤 헤딩을 가리키는 조각이 통과한다',
+    disable: (s) => s.replace('const HIDDEN_TAG = /<(?:select|template)(?=', 'const HIDDEN_TAG = /<(?:select)(?='),
+    inject: append('docs/spec.md', NL + '<div><template><col></div>' + NL + NL + '## 숨은 절' + NL + NL + '[가기](#숨은-절)' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
