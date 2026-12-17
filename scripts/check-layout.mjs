@@ -1631,13 +1631,25 @@ function scanBlocks(lines, start = 0) {
   // 표지(CONTAINER_MARKS)를 다 뗀 줄이 머리와 구분 줄이면 그 줄부터 표지를 뗀 몸이 빈 줄 전까지를 행으로 적는다. 읽기 G 만 쓰고 G 는 경보 쪽으로만
   // 합치니, 표가 아닌 줄을 적어도 헛경보만 는다. 적지 않던 동안 `> > | x | y |` · `> > |---|---|` · `> > | [가 §1 | 나](plan.md) |` 의 § 를 그
   // 링크로 밝히고 칸을 건너는 링크를 길로 셌다 (2026-12-17 이 PR 1차 Claude 리뷰 MAJOR-1 — main 부터, GitHub 렌더)
-  const bare = (k) => lines[k].replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+  // 각주 머리(`> [^a]: | x |`)도 뗀다 — 떼지 않던 동안 인용 안 각주 첫 줄의 표를 놓쳤다(2차 Claude 리뷰 MAJOR — main 부터). 행은 머리와 인용
+  // 깊이(떼어 낸 표지의 `>` 수)가 같은 줄만 잇고 새 머리 · 구분 줄 쌍에서 끊는다 — GitHub 의 표는 게으른 줄 · 바깥 인용의 줄을 잇지 않는다. 깊이를
+  // 보지 않던 동안 그런 줄을 적어 헛경보를 냈고, 쌍에서 끊지 않던 동안 다음 표의 행에 앞 표의 칸 수를 적어 버릴 칸의 링크를 길로 셌다(2차 MINOR-1 · 2)
+  const bare = (k) => {
+    let b = lines[k].replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+    for (let h; (h = FOOTNOTE_LEAD.exec(b)) !== null; ) b = b.slice(h[0].length).replace(CONTAINER_MARKS, '')
+    return b
+  }
+  const depthOf = (k) => {
+    const l = lines[k].replace(/\r$/, '')
+    return l.slice(0, l.length - bare(k).length).split('>').length - 1
+  }
+  const pairAt = (k) => k + 1 < n && !literal[k] && !literal[k + 1] && cellCount(bare(k)) > 0 && delimRow(bare(k + 1)) && cellCount(bare(k + 1)) === cellCount(bare(k))
   for (let i = 0; i + 1 < n; i++) {
-    if (rowOf[i] || literal[i] || literal[i + 1]) continue
+    if (rowOf[i] || !pairAt(i)) continue
     const cols = cellCount(bare(i))
-    if (!cols || !delimRow(bare(i + 1)) || cellCount(bare(i + 1)) !== cols) continue
-    rowOf[i] = cols
-    for (let j = i + 1; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)); j++) rowOf[j] = cols
+    const d = depthOf(i)
+    rowOf[i] = rowOf[i + 1] = cols
+    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && depthOf(j) === d && !pairAt(j); j++) rowOf[j] = cols
   }
   return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, row: rowOf, unclosed: f !== null }
 }

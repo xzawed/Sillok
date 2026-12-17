@@ -9440,16 +9440,19 @@ const CASES = [
     // GitHub 렌더로 잼, 2026-12-17)
     id: '153e 두 겹 컨테이너 안 표의 칸을 건너는 링크로 § 를 밝히거나 고아 문서에 닿지 않는다',
     expect: 'fail',
-    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4', 'docs/orphan1.md : 진입점 README.md 에서 도달 불가'],
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4', '무엇의 절인지 밝히지 않은 §5', 'docs/orphan1.md : 진입점 README.md 에서 도달 불가', 'docs/orphan2.md : 진입점 README.md 에서 도달 불가'],
     mutate: (dir) => {
-      write('docs/orphan1.md', FM + '# 고아')(dir)
+      for (const k of [1, 2]) write(`docs/orphan${k}.md`, FM + '# 고아')(dir)
+      // 인용 안 각주 첫 줄의 표(2차 리뷰 MAJOR), 앞 표의 칸 수를 물려받지 않는 다음 표의 버릴 칸(2차 MINOR-1)
+      append('docs/spec.md', NL + '본문[^zq].' + NL + NL + '> [^zq]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §5 | 나](plan.md) |' + NL + NL + '- > | a | b | c |' + NL + '  > |---|---|---|' + NL + '  > | 1 | 2 | 3 |' + NL + '  | x |' + NL + '  |---|' + NL + '  | y | [고아](orphan2.md) |' + NL)(dir)
       append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL + '> > | [고 | 아](orphan1.md) |' + NL + NL + '- > | x | y |' + NL + '  > |---|---|' + NL + '  > | [가 §2 | 나](plan.md) |' + NL + NL + '> - | x | y |' + NL + '>   |---|---|' + NL + '>   | [가 §3 | 나](plan.md) |' + NL + NL + '> - > | x | y |' + NL + '>   > |---|---|' + NL + '>   > | [가 §4 | 나](plan.md) |' + NL)(dir)
     },
   },
   {
-    id: '153f 두 겹 컨테이너 안 표의 칸 안 링크는 § 를 그대로 밝힌다',
+    // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
+    id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1](plan.md) | 나 |' + NL),
+    mutate: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1](plan.md) | 나 |' + NL + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '| [가 §2 | 나](plan.md) |' + NL + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> 글 [가 §3 | 나](plan.md)' + NL),
   },
 ]
 
@@ -10333,7 +10336,7 @@ const META = [
   },
   {
     id: 'M159 컨테이너 표지를 다 뗀 꼴로 표를 찾지 않으면 두 겹 컨테이너 안 표의 칸을 건너는 링크로 § 를 밝힌다',
-    disable: (s) => s.replace('if (rowOf[i] || literal[i] || literal[i + 1]) continue', 'if (true) continue'),
+    disable: (s) => s.replace('if (rowOf[i] || !pairAt(i)) continue', 'if (true) continue'),
     inject: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL),
   },
   {
