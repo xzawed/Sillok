@@ -389,7 +389,12 @@ const afterQuote = (s, base = 0) => {
 // 머리를 놓쳐 § 를 밝히고, `a|b|NBSP` 를 칸 둘로 보아 표로 끊어 끊긴 링크를 놓쳤다 (2026-12-14 #120 Claude 리뷰어 31차 부류 탐색 MAJOR-3,
 // 146l278–146l278e)
 const cellCount = (l) => {
-  let t = l.replace(/^[ \t]+/, '').replace(/[ \t\r]+$/, '').replace(/(?<!\\)\|[ \t\v\f]+$/, '|')
+  // 끝 공백은 뒤에서 센다 — `/[ \t\r]+$/` 는 긴 공백 뒤에 글자가 오면 자리마다 다시 시도해 제곱 시간이라, 칸 사이에 긴 공백을 둔 표 머리에서
+  // 게이트가 멈췄다(4차 Claude 리뷰 MINOR-C — main 도 맨 위 표에서 멈춘다)
+  let t = l.replace(/^[ \t]+/, '')
+  let e = t.length
+  while (e > 0 && (t[e - 1] === ' ' || t[e - 1] === '\t' || t[e - 1] === '\r')) e--
+  t = t.slice(0, e).replace(/(?<!\\)\|[ \t\v\f]+$/, '|')
   if (t.startsWith('|')) t = t.slice(1)
   if (t === '') return 0   // `|` 하나는 칸이 없다 — 표 머리가 아니다. `| |`·`||` 는 빈 칸 하나다 (GitHub 렌더, 143 계열)
   if (t.endsWith('|')) t = t.slice(0, -1)   // 끝이 이스케이프한 `\|` 여도 떼어 낸 몫은 칸을 가르지 않는다

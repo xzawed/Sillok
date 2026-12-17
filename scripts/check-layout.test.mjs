@@ -9460,6 +9460,13 @@ const CASES = [
     },
   },
   {
+    // 표 머리의 칸 사이 긴 공백 — 끝 공백 떼기가 정규식이던 동안 자리마다 다시 시도해 제곱 시간이라 게이트가 멈췄다(4차 Claude 리뷰 MINOR-C.
+    // 맨 위 표는 main 도 멈추고, 두 겹 컨테이너 표는 이 PR 의 표지 뗀 표 찾기가 노출을 넓혔다)
+    id: '153h 표 머리 칸 사이의 긴 공백이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '| x |' + ' '.repeat(300_000) + '끝 |' + NL + '|---|---|' + NL + '| a | b |' + NL + NL + '> > 글' + NL + '> > | x |' + ' '.repeat(300_000) + '끝 |' + NL + '> > |---|---|' + NL + '> > | a | b |' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
@@ -10325,8 +10332,7 @@ const META = [
   },
   {
     id: 'M155 scanBlocks 가 표 머리를 적지 않으면 머리의 칸을 건너는 링크로 § 를 밝힌다',
-    // 표지를 뗀 표 찾기도 끈다 — 그것이 같은 머리를 대신 적는다
-    disable: (s) => s.replace('rowOf[i] = rowCols = cellCount(head)', 'rowCols = cellCount(head)').replace('if (rowOf[i] || !pairAt(i)) continue', 'if (true) continue'),
+    disable: (s) => s.replace('rowOf[i] = rowCols = cellCount(head)', 'rowCols = cellCount(head)'),
     inject: append('docs/spec.md', NL + '| [가 §1 | 나](plan.md) |' + NL + '|-|-|' + NL),
   },
   {
