@@ -9449,6 +9449,17 @@ const CASES = [
     },
   },
   {
+    // 표 안의 머리 · 구분 줄 꼴은 그 표의 행이라 앞 머리의 칸 수로 자르고, 같은 깊이에서 정말 새 표가 열리면 그 표의 칸 수로 자른다. 이름에
+    // `>` 가 든 각주의 표도 칸을 가른다 (3차 Claude 리뷰 MAJOR-1 · 2, GitHub 렌더로 잼, 2026-12-17)
+    id: '153g 표 안 머리 꼴 · 같은 깊이의 새 표 · 이름에 > 든 각주의 표에서 버릴 칸과 칸을 건너는 링크를 쓰지 않는다',
+    expect: 'fail',
+    mentions: ['docs/orphan1.md : 진입점 README.md 에서 도달 불가', 'docs/orphan2.md : 진입점 README.md 에서 도달 불가', '무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2'],
+    mutate: (dir) => {
+      for (const k of [1, 2]) write(`docs/orphan${k}.md`, FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | a | b | c |' + NL + '> > |---|---|---|' + NL + '> > | p | q | [고아](orphan1.md) |' + NL + NL + '> - > | a | b | c |' + NL + '>   > |---|---|---|' + NL + '>   > | 1 | 2 | 3 |' + NL + '> > | x |' + NL + '> > |---|' + NL + '> > | y | [고아](orphan2.md) |' + NL + NL + '본문[^>].' + NL + NL + '> [^>]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL + NL + '본문[^c|d].' + NL + NL + '> [^c|d]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §2 | 나](plan.md) |' + NL)(dir)
+    },
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
@@ -9962,7 +9973,8 @@ const META = [
   },
   {
     id: 'M87 둘째 걸음이 대상의 괄호 짝을 읽지 않으면 대상 안 [ 뒤의 맨 § 가 통과한다',
-    disable: (s) => s.replace("if (c === '(') depth++", "if (c === '(') break"),
+    // 읽기 G 의 확장 자동 링크도 끈다 — 괄호 짝을 못 읽으면 `(https://…[c)` 가 G 에서 자동 링크가 되어 G 가 대신 운다
+    disable: (s) => s.replace("if (c === '(') depth++", "if (c === '(') break").replace('if (rows && !stack.length) {', 'if (false) {'),
     inject: append('docs/spec.md', NL + '[나](https://e.com/a(b)[c) x](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -10313,7 +10325,8 @@ const META = [
   },
   {
     id: 'M155 scanBlocks 가 표 머리를 적지 않으면 머리의 칸을 건너는 링크로 § 를 밝힌다',
-    disable: (s) => s.replace('rowOf[i] = rowCols = cellCount(head)', 'rowCols = cellCount(head)'),
+    // 표지를 뗀 표 찾기도 끈다 — 그것이 같은 머리를 대신 적는다
+    disable: (s) => s.replace('rowOf[i] = rowCols = cellCount(head)', 'rowCols = cellCount(head)').replace('if (rowOf[i] || !pairAt(i)) continue', 'if (true) continue'),
     inject: append('docs/spec.md', NL + '| [가 §1 | 나](plan.md) |' + NL + '|-|-|' + NL),
   },
   {
@@ -10338,6 +10351,19 @@ const META = [
     id: 'M159 컨테이너 표지를 다 뗀 꼴로 표를 찾지 않으면 두 겹 컨테이너 안 표의 칸을 건너는 링크로 § 를 밝힌다',
     disable: (s) => s.replace('if (rowOf[i] || !pairAt(i)) continue', 'if (true) continue'),
     inject: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    id: 'M160 같은 깊이의 새 표에서 칸 수를 줄이지 않으면 그 표가 버리는 칸의 링크로 고아 문서에 닿는다',
+    disable: (s) => s.replace('if (pairAt(j)) cols = Math.min(cols, cellCount(bare(j)))', 'if (false) cols = 0'),
+    inject: (dir) => {
+      write('docs/orphan2.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '> - > | a | b | c |' + NL + '>   > |---|---|---|' + NL + '>   > | 1 | 2 | 3 |' + NL + '> > | x |' + NL + '> > |---|' + NL + '> > | y | [고아](orphan2.md) |' + NL)(dir)
+    },
+  },
+  {
+    id: 'M161 깊이가 각주 이름의 > 를 세면 그 각주 표의 칸을 건너는 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('      if (!h) return { b, d }' + NL + '      b = b.slice(h[0].length)', '      if (!h) return { b, d }' + NL + "      d += h[0].split('>').length - 1" + NL + '      b = b.slice(h[0].length)'),
+    inject: append('docs/spec.md', NL + '본문[^>].' + NL + NL + '> [^>]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

@@ -1632,24 +1632,38 @@ function scanBlocks(lines, start = 0) {
   // 합치니, 표가 아닌 줄을 적어도 헛경보만 는다. 적지 않던 동안 `> > | x | y |` · `> > |---|---|` · `> > | [가 §1 | 나](plan.md) |` 의 § 를 그
   // 링크로 밝히고 칸을 건너는 링크를 길로 셌다 (2026-12-17 이 PR 1차 Claude 리뷰 MAJOR-1 — main 부터, GitHub 렌더)
   // 각주 머리(`> [^a]: | x |`)도 뗀다 — 떼지 않던 동안 인용 안 각주 첫 줄의 표를 놓쳤다(2차 Claude 리뷰 MAJOR — main 부터). 행은 머리와 인용
-  // 깊이(떼어 낸 표지의 `>` 수)가 같은 줄만 잇고 새 머리 · 구분 줄 쌍에서 끊는다 — GitHub 의 표는 게으른 줄 · 바깥 인용의 줄을 잇지 않는다. 깊이를
-  // 보지 않던 동안 그런 줄을 적어 헛경보를 냈고, 쌍에서 끊지 않던 동안 다음 표의 행에 앞 표의 칸 수를 적어 버릴 칸의 링크를 길로 셌다(2차 MINOR-1 · 2)
-  const bare = (k) => {
-    let b = lines[k].replace(/\r$/, '').replace(CONTAINER_MARKS, '')
-    for (let h; (h = FOOTNOTE_LEAD.exec(b)) !== null; ) b = b.slice(h[0].length).replace(CONTAINER_MARKS, '')
-    return b
+  // 깊이(떼어 낸 표지의 `>` 수)가 같은 줄만 잇는다 — GitHub 의 표는 게으른 줄 · 바깥 인용의 줄을 잇지 않는다. 깊이를 보지 않던 동안 그런 줄을
+  // 적어 헛경보를 냈고, 다음 표의 행에 앞 표의 칸 수를 적어 버릴 칸의 링크를 길로 셌다(2차 MINOR-1 · 2)
+  // 깊이는 컨테이너 표지 안의 `>` 만 센다 — 각주 이름(`[^>]:`)의 `>` 를 세던 동안 그 각주의 표를 놓쳤다(3차 Claude 리뷰 MAJOR-2 — main 부터).
+  // 표 안의 머리 · 구분 줄 꼴은 새 표가 아니라 그 표의 행이다(GitHub 은 표 안에서 표를 열지 않는다) — 그 자리에서 끊으면 바깥 걸음이 그 줄을 새
+  // 머리로 잡아 더 많은 칸을 물려주어 GitHub 이 버리는 칸의 링크를 길로 셌다(3차 MAJOR-1 — 7f9def6 이 낳았다). 그래서 끊지 않고 칸 수를 작은
+  // 쪽으로 줄인다 — 같은 깊이에서 컨테이너가 바뀌어 정말 새 표가 열린 자리(`> - > | a | b | c |` 뒤 `> > | x |`)도 칸을 더 버리는 쪽이라 경보 쪽이다
+  const strip = (k) => {
+    let b = lines[k].replace(/\r$/, '')
+    let d = 0
+    for (;;) {
+      const m = CONTAINER_MARKS.exec(b)[0]
+      d += m.split('>').length - 1
+      b = b.slice(m.length)
+      const h = FOOTNOTE_LEAD.exec(b)
+      if (!h) return { b, d }
+      b = b.slice(h[0].length)
+    }
   }
-  const depthOf = (k) => {
-    const l = lines[k].replace(/\r$/, '')
-    return l.slice(0, l.length - bare(k).length).split('>').length - 1
-  }
-  const pairAt = (k) => k + 1 < n && !literal[k] && !literal[k + 1] && cellCount(bare(k)) > 0 && delimRow(bare(k + 1)) && cellCount(bare(k + 1)) === cellCount(bare(k))
+  const bare = (k) => strip(k).b
+  // 위 판정이 흉내로 이은 줄(approx)에서만 찾는다 — 위 판정이 확실히 가른 줄(항목 몸 칸에 못 미친 게으른 `-|-` 등)까지 표로 적던 동안 146l272d ·
+  // 146l272g 가 헛경보로 울었다. 싼 조건(approx · 구분 줄 꼴)을 먼저 본다 — 줄마다 cellCount 를 부르던 동안 front matter 의 60만 칸 공백
+  // 줄에서 끝 공백 떼기가 제곱 시간이 들어 게이트가 멈췄다(하네스 75)
+  const pairAt = (k) => k + 1 < n && (approx[k] || approx[k + 1]) && !literal[k] && !literal[k + 1] && delimRow(bare(k + 1)) && cellCount(bare(k)) > 0 && cellCount(bare(k + 1)) === cellCount(bare(k))
   for (let i = 0; i + 1 < n; i++) {
     if (rowOf[i] || !pairAt(i)) continue
-    const cols = cellCount(bare(i))
-    const d = depthOf(i)
+    let cols = cellCount(bare(i))
+    const d = strip(i).d
     rowOf[i] = rowOf[i + 1] = cols
-    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && depthOf(j) === d && !pairAt(j); j++) rowOf[j] = cols
+    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && strip(j).d === d; j++) {
+      if (pairAt(j)) cols = Math.min(cols, cellCount(bare(j)))
+      rowOf[j] = cols
+    }
   }
   return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, row: rowOf, unclosed: f !== null }
 }
