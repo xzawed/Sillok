@@ -9534,6 +9534,30 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '<svg></svg>' + NL + NL + 'x ' + '<![CDATA['.repeat(200_000) + NL),
   },
+  // 아래 셋은 정규식이 아니라 코드가 줄 · 표지마다 앞을 다시 센 자리다(#131 이 남긴 S1 · S2 · S4). main 에서 `run` 의 시한을 넘긴다
+  {
+    // 흉내 인용(readGhostQuote)이 표지마다 줄 머리부터 칸을 다시 셌다
+    id: '154l 긴 > 줄기 한 줄이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '>'.repeat(200_000) + NL),
+  },
+  {
+    // 154l 의 짝 — 인용 안 목록 뒤 네 칸 넘게 들여 쓴 `>` 줄은 deepGhost 로 가고, 그 자리도 표지마다 칸을 다시 셌다(1차 Claude 리뷰 MAJOR-1)
+    id: '154o 인용 안 목록 뒤 들여 쓴 긴 > 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - a' + NL + '>     ' + '>'.repeat(200_000) + NL),
+  },
+  {
+    // 문단 줄마다 문단 머리부터 줄을 복사해 참조 정의인지 다시 견줬다 — 끝의 `===` 는 그 답을 쓰는 setext 갈래까지 간다
+    id: '154m 참조 정의 줄이 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + Array.from({ length: 40_000 }, (_, k) => `[r${k}]: plan.md`).join(NL) + NL + '===' + NL),
+  },
+  {
+    id: '154n 줄이 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + ('[a' + NL).repeat(200_000)),
+  },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
