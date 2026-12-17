@@ -2417,8 +2417,8 @@ const inTag = (st) => st !== 'data' && st !== 'comment'
 // 원시 글 꼴. `>` 가 없는 CDATA 는 두 읽기의 끝이 같다. 펜스 · 들여 쓴 코드 줄은 보지 않는다(첫 낱 CR 부터는 본다) — 코드 스팬 안 글자는
 // 본다(경보 쪽).
 const SVG_TAG = /<(?:svg|math)(?=[\t\n\f\r />]|$)/im
-// select · template 은 어디에 쓰든 실패시킨다(같은 live — 코드 스팬 안 글자도 본다, 경보 쪽). 닫혀 있어도 GitHub 정화기가 두 태그를 지우고
-// 안 글만 남겨 태그로 보이는 쓸모가 없으므로 닫는 자리를 흉내 내지 않는다(2026-12-17 GitHub 렌더).
+// select · template 은 어디에 쓰든 실패시킨다(같은 live — 코드 스팬 안 글자도 본다, 경보 쪽). 닫혀 있어도 GitHub 이 두 태그를 지워(template 은
+// 안 내용을 남기고 select 는 안 태그까지 버려 글만 남긴다) 태그로 보이는 쓸모가 없으므로 닫는 자리를 흉내 내지 않는다(2026-12-17 GitHub 렌더).
 // - 닫히지 않은 select 는 `</select>` · `<select>` · `<input>` · `<keygen>` · 표 칸 끝 같은 자리까지 뒤 태그를 모두 버리고 글만 남겨 헤딩 · 링크 ·
 //   목록 · 표가 납작해진다 — 그 헤딩을 가리키는 `#조각` 을 검사 23 이 통과시켰다(main 부터). 원소 이름(현행 · 폐기 · svg · math) 하나씩을
 //   같은 꼴로 전수로 잰 가운데 뒤 구조를 버린 것은 select 뿐이었다. select 안에서는 원시 글 시작 태그(textarea · script 밖)도 무시되어
@@ -2649,7 +2649,7 @@ for (const p of md) {
     fail(`${p}:${mixed} : 닫히지 않은 HTML 태그 — svg · math 를 쓴 파일에 \`>\` 를 품은 CDATA 나 tagfilter 가 거르지 않은 원시 글 원소 꼴(\`<xmp/x>\` · \`<xmp\\f>\`)이 있다. GitHub 은 \`</svg>\` · foreignObject · mi 에서 이름공간을 바꾸어 그 끝을 게이트가 정할 수 없다 — 섞지 않는다.`)
   }
   if (hidden) {
-    fail(`${p}:${hidden} : select · template 태그 — GitHub 정화기는 닫혀 있어도 두 태그를 지우고 안 글만 남긴다. 닫히지 않은 select 와 template 안 첫 시작 태그로 온 col 은 닫히는 자리까지 뒤 헤딩 · 링크 · 목록 · 표를 버려(template 은 글까지) 그 헤딩을 가리키는 \`#조각\` 이 끊긴다. 코드 스팬 안 글자도 운다(경보 쪽). 쓰지 않는다.`)
+    fail(`${p}:${hidden} : select · template 태그 — GitHub 은 닫혀 있어도 두 태그를 지운다(template 은 안 내용을 남기고 select 는 안 태그까지 버려 글만 남긴다). 닫히지 않은 select 와 template 안 첫 시작 태그로 온 col 은 닫히는 자리까지 뒤 헤딩 · 링크 · 목록 · 표를 버려(template 은 글까지) 그 헤딩을 가리키는 \`#조각\` 이 끊긴다. 코드 스팬 안 글자도 운다(경보 쪽). 쓰지 않는다.`)
   }
   for (const n of tags) {
     fail(`${p}:${n} : 닫히지 않은 HTML 태그 — HTML 블록이 태그나 속성값 따옴표 안에서 끝나 GitHub 은 뒤 본문을 다음 \`>\`(따옴표면 다음 같은 따옴표)까지 태그로 먹는다. tagfilter 가 거르지 않은 원시 글 원소(\`<xmp/x>\` · \`<xmp\\f>\` 꼴)도 뒤를 글로 삼킨다. 태그는 그 블록 안에서 닫는다.`)
