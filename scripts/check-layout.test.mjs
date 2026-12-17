@@ -9435,6 +9435,22 @@ const CASES = [
       append('docs/spec.md', NL + '[가 www.e.com §1 나](plan.md) 와 [x](plan.md) www.e.com [가 §2 나](plan.md) 와 a@e.com[가 §3 나](plan.md) 를 본다.' + NL + NL + 'xwww.e.com[가 §4 나](plan.md) 와 xhttps://e.com[다 §5](plan.md) 와 Www.e.com[라 §6](plan.md) 와 [x [a](plan.md) www.e.com[가 §7 나](plan.md) 를 본다.' + NL + NL + '| a | b |' + NL + '|-|-|' + NL + '| [가 §8 ' + BS + '| 나](plan.md) | x |' + NL + '| y | [가 §9](plan.md) |' + NL + '| z |www.e.com [가](orphan1.md) |' + NL)(dir)
     },
   },
+  {
+    // 두 겹 컨테이너 안의 표도 칸을 가른다 — 위 판정은 그 표를 모르고 흉내 문단으로 잇는다 (이 PR 1차 Claude 리뷰 MAJOR-1 — main 부터,
+    // GitHub 렌더로 잼, 2026-12-17)
+    id: '153e 두 겹 컨테이너 안 표의 칸을 건너는 링크로 § 를 밝히거나 고아 문서에 닿지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4', 'docs/orphan1.md : 진입점 README.md 에서 도달 불가'],
+    mutate: (dir) => {
+      write('docs/orphan1.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL + '> > | [고 | 아](orphan1.md) |' + NL + NL + '- > | x | y |' + NL + '  > |---|---|' + NL + '  > | [가 §2 | 나](plan.md) |' + NL + NL + '> - | x | y |' + NL + '>   |---|---|' + NL + '>   | [가 §3 | 나](plan.md) |' + NL + NL + '> - > | x | y |' + NL + '>   > |---|---|' + NL + '>   > | [가 §4 | 나](plan.md) |' + NL)(dir)
+    },
+  },
+  {
+    id: '153f 두 겹 컨테이너 안 표의 칸 안 링크는 § 를 그대로 밝힌다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1](plan.md) | 나 |' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -10314,6 +10330,11 @@ const META = [
     id: 'M158 숨기는 스팬이 읽기 G 를 묻지 않으면 표 칸을 건너는 코드 스팬이 § 를 숨긴다',
     disable: (s) => s.replace('.filter((k) => gHoles.has(k)))', ')'),
     inject: append('docs/spec.md', NL + '| a | b |' + NL + '|-|-|' + NL + '| `x | §3` | y |' + NL),
+  },
+  {
+    id: 'M159 컨테이너 표지를 다 뗀 꼴로 표를 찾지 않으면 두 겹 컨테이너 안 표의 칸을 건너는 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('if (rowOf[i] || literal[i] || literal[i + 1]) continue', 'if (true) continue'),
+    inject: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

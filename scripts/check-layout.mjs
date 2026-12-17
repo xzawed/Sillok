@@ -1627,6 +1627,18 @@ function scanBlocks(lines, start = 0) {
     }
   }
   for (let i = 0; i < n; i++) if ((fence[i] || html[i]) && !tail[i]) literal[i] = true
+  // 컨테이너 표지를 다 뗀 꼴의 표 — 위 판정은 두 겹 컨테이너(`> >` · `- >` · `> -`) 안의 표를 몰라 흉내 문단으로 잇고 rowOf 를 적지 않는다.
+  // 표지(CONTAINER_MARKS)를 다 뗀 줄이 머리와 구분 줄이면 그 줄부터 표지를 뗀 몸이 빈 줄 전까지를 행으로 적는다. 읽기 G 만 쓰고 G 는 경보 쪽으로만
+  // 합치니, 표가 아닌 줄을 적어도 헛경보만 는다. 적지 않던 동안 `> > | x | y |` · `> > |---|---|` · `> > | [가 §1 | 나](plan.md) |` 의 § 를 그
+  // 링크로 밝히고 칸을 건너는 링크를 길로 셌다 (2026-12-17 이 PR 1차 Claude 리뷰 MAJOR-1 — main 부터, GitHub 렌더)
+  const bare = (k) => lines[k].replace(/\r$/, '').replace(CONTAINER_MARKS, '')
+  for (let i = 0; i + 1 < n; i++) {
+    if (rowOf[i] || literal[i] || literal[i + 1]) continue
+    const cols = cellCount(bare(i))
+    if (!cols || !delimRow(bare(i + 1)) || cellCount(bare(i + 1)) !== cols) continue
+    rowOf[i] = cols
+    for (let j = i + 1; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)); j++) rowOf[j] = cols
+  }
   return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, row: rowOf, unclosed: f !== null }
 }
 // 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
@@ -1781,6 +1793,7 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
       // 속성 안의 `|` 도 가른다) 칸마다 따로 인라인을 읽는다. 첫 `|` 앞이 공백뿐이면 칸이 아니고(머리 `|`), 머리보다 많은 칸은 그리지
       // 않는다(그 안의 링크도 없다). 모두 GitHub 렌더로 쟀다 (2026-12-17). 칸을 모르던 동안 `| [가 §1 | 나](plan.md) |` 의 § 를 그
       // 링크로 밝혀 초록이었다 (#123 의 둔 발견 4 — main 부터)
+      // 버린 칸의 글은 GitHub 에 보이지 않는데 그 안의 § 는 맨 § 로 운다 — 칸을 버려 링크가 없어진 탓이다. 경보 쪽이라 둔다(1차 Claude 리뷰 MINOR-1)
       const cols = rows ? rows[k] : 0
       const bars = []
       if (cols) for (let c = pre; c < l.length; c++) if (l[c] === '|' && l[c - 1] !== '\\') bars.push(c)
