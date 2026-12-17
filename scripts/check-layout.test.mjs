@@ -9482,10 +9482,10 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[목표](#목표)' + NL + NL + '## 머리' + ' '.repeat(300_000) + '끝' + NL + NL + '## 꼬리 #' + ' '.repeat(300_000) + '끝' + NL),
   },
   {
-    // 홀수 개 백슬래시 뒤 개체 참조는 글자다 — § 가 아니다(GitHub 렌더, 146 계열)
-    id: '154c 개체 참조 § 앞의 긴 백슬래시 줄기가 게이트를 멈추지 않는다',
+    // 백슬래시 줄기가 개체 참조 바로 앞에서 끝나면 옛 `\\*$` 도 첫 자리에서 맞아 선형이다 — 줄기 뒤에 글이 와야 자리마다 다시 훑었다
+    id: '154c 개체 참조 § 보다 앞선 긴 백슬래시 줄기가 게이트를 멈추지 않는다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + BS.repeat(600_001) + '&sect;1 을 본다.' + NL),
+    mutate: append('docs/spec.md', NL + BS.repeat(600_000) + 'x [계획](plan.md) &sect;7 을 본다.' + NL),
   },
   {
     // `2)` 는 문단을 끊지 못해 이음 줄이다 — 헤딩 파서의 NESTED_PREFIX 까지 간다
