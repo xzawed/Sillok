@@ -9385,7 +9385,7 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '글 &lt;select&gt; · <sel&#101;ct> 끝' + NL + NL + '<div><select' + String.fromCharCode(11) + '></div>' + NL),
   },
   {
-    // template 안 첫 시작 태그가 col 이면 `</template>` 까지 태그와 글을 모두 버린다 (2026-12-17 #129 Claude 리뷰어 1차 MAJOR-1,
+    // template 안 첫 시작 태그가 col 이면 `</template>` 이나 겹쳐 연 `<template>` 까지 태그와 글을 모두 버린다 (2026-12-17 #129 Claude 리뷰어 1차 MAJOR-1,
     // GitHub 렌더, main 은 검사 23 까지 통과)
     id: '152zl template 안 col 뒤 헤딩을 가리키는 조각은 운다',
     expect: 'fail',
