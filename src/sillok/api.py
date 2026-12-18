@@ -426,8 +426,9 @@ class HostGate(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-# 처리되지 않은 예외를 우리 핸들러가 이미 남겼다는 표식. 내장 예외는 weakref 를 받지 않아 속성으로 단다.
-_LOGGED = "_sillok_logged"
+# 처리되지 않은 예외를 우리 핸들러가 이미 남겼다는 표식은 예외의 속성 `_sillok_logged` 다 — 내장 예외는 weakref 를
+# 받지 않는다. 이름은 두 자리에 **문자열 그대로** 쓴다: `getattr`·`setattr` 의 이름이 상수가 아니면 D46 유도 걸음의
+# 정적 검사(`test_nothing_finds_a_function_by_string`)가 거절한다 (#145 CI 실측).
 # uvicorn 이 ASGI 앱에서 올라온 예외를 남기는 로거와 문구 (uvicorn h11_impl · httptools_impl 의 `run_asgi`).
 _SERVER_LOGGER = "uvicorn.error"
 _SERVER_MESSAGE = "Exception in ASGI application"
@@ -444,7 +445,7 @@ class _DropLoggedServerTraceback(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         exc = record.exc_info[1] if record.exc_info else None
-        if exc is None or not getattr(exc, _LOGGED, False):
+        if exc is None or not getattr(exc, "_sillok_logged", False):
             return True
         return not record.getMessage().startswith(_SERVER_MESSAGE)
 
@@ -522,7 +523,7 @@ def create_app(cfg: Config) -> FastAPI:
         # 이 관문이 보지 않는다 — `sillok serve` 의 로그 설정(cli 의 basicConfig)에는 그런 것이 없다.
         if log.isEnabledFor(logging.ERROR):
             try:
-                setattr(exc, _LOGGED, True)
+                setattr(exc, "_sillok_logged", True)
             except Exception:  # noqa: BLE001 - 표식이 없으면 서버 줄이 남을 뿐이다. 응답은 그대로 나가야 한다
                 # 속성 설정을 거절하는 예외가 있다 — mcp 의 frozen dataclass 예외(`AttributeError` 하위의
                 # `FrozenInstanceError`, #145 리뷰 실측). `__setattr__` 을 덮어 다른 예외를 내는 것까지 여기서 삼킨다.
