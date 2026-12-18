@@ -311,6 +311,8 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 - **`by_module`은 12개까지다** — `count` 내림 → 키 오름 (D58). 잘라 낸 키 수는 `by_module_omitted`로 나간다.
   그 숫자가 없으면 위 부등식이 *module 없는 행*과 *천장에 잘린 키* 두 가지를 한꺼번에 뜻하게 된다
 - `avg_resolution_seconds`는 정수 초 또는 `null`. `resolved_at`이 없는 행은 평균에서 빠지고, 전부 미해결이면 `0`이 아니라 `null`이다
+- **한 응답의 수는 모두 한 스냅숏에서 센다.** 동시 `save_event` 가 있어도 `sum(by_kind)`·`sum(by_result)` 는 `total` 과 같다 —
+  문장마다 스냅숏이 다르면 그 틈에 커밋된 행이 일부 칸에만 들어간다
 
 ### 상태
 
