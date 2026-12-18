@@ -9558,6 +9558,39 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + ('[a' + NL).repeat(200_000)),
   },
+  // 아래 다섯은 링크 색인이 `](` · `]` 마다 뒤나 쌓인 대괄호를 다시 훑은 자리다(#132 가 남긴 S3 과 같은 부류의 읽기 A). 다섯 모두 main 에서
+  // `run` 의 시한을 넘기고, 고침 하나만 옛 비용으로 되돌린 게이트에서도 그 고침의 케이스가 시한을 넘긴다(2026-12-18 실측, PR #133 본문)
+  {
+    // 둘째 · 셋째 읽기(ghRead)의 괄호 짝 대상 걸음이 `](` 마다 닫히지 않는 괄호를 글 끝까지 걸었다 — 첫 `)` 가 가까워 읽기 A 는 짧다.
+    // 대상이 외부 주소라 읽기 A 의 링크는 확인하지 않는다. 셋째 읽기는 첫 주소부터 줄 끝까지를 확장 자동 링크로 먹어 둘째 읽기만 걷는다
+    id: '154p 닫히지 않는 괄호 대상 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '[a](https://e.com/((x)'.repeat(200_000) + NL),
+  },
+  {
+    // 읽기 A 의 대상 꼴(옛 LINK_DEST)이 `](` 마다 뒤 첫 `)` 를 글 끝까지 찾았다 — 꺾쇠 대상이라 ghRead 의 걸음은 다음 `<` 에서 멈춘다
+    id: '154q 닫는 괄호 없는 대상 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '[a](<b'.repeat(200_000) + NL),
+  },
+  {
+    // 읽기 A 가 링크마다 쌓인 대괄호를 모두 죽였다
+    id: '154r 대괄호 줄기 뒤 링크가 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '[a](https://e.com)'.repeat(300_000) + NL),
+  },
+  {
+    // 읽기 A 가 어림 못 하는 대상(여기서는 괄호 든 대상)마다 쌓인 대괄호를 모두 표시했다 — 이미지라 바깥을 죽이지 않는다
+    id: '154s 대괄호 줄기 뒤 괄호 든 대상이 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '![a](https://e.com/(x))'.repeat(300_000) + NL),
+  },
+  {
+    // 154s 의 짝 — 빈 대상 `]()` 마다 쌓인 대괄호를 모두 표시했다
+    id: '154t 대괄호 줄기 뒤 빈 대상이 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '[a]()'.repeat(300_000) + NL),
+  },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
@@ -9864,19 +9897,19 @@ const META = [
   },
   {
     id: 'M52 링크가 바깥 [ 를 죽이지 않으면 링크를 품은 대괄호 안의 § 가 통과한다',
-    disable: (s) => s.replace('        if (!o.image) for (const e of stack) if (!e.image) e.alive = false\n', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
+    disable: (s) => s.replace('        if (!o.image) deadBelow = stack.length\n', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[a [b](plan.md) 그리고 §1](plan.md) 를 본다.' + NL),
   },
   {
     // 이미지도 바깥 [ 를 죽이면 배지의 바깥 대상이 사라진다 — 145b 의 배지가 통과한다.
     id: 'M53 이미지도 바깥 [ 를 죽이면 배지의 끊긴 바깥 대상이 통과한다',
-    disable: (s) => s.replace('if (!o.image) for (const e of stack) if (!e.image) e.alive = false', 'for (const e of stack) if (!e.image) e.alive = false').replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {'),
+    disable: (s) => s.replace('if (!o.image) deadBelow = stack.length', 'deadBelow = stack.length').replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {'),
     inject: append('docs/spec.md', NL + '[![x](https://example.invalid/a.svg)](nope.md)' + NL),
   },
   {
     // 링크가 바깥 이미지(`![`)까지 죽이면 이미지가 품은 링크 뒤의 이미지 대상이 사라진다.
     id: 'M54 링크가 바깥 이미지까지 죽이면 이미지의 끊긴 대상이 통과한다',
-    disable: (s) => s.replace('for (const e of stack) if (!e.image) e.alive = false', 'for (const e of stack) e.alive = false').replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {'),
+    disable: (s) => s.replace('if (stack.length < deadBelow && !o.image) o.alive = false', 'if (stack.length < deadBelow) o.alive = false').replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {'),
     inject: append('docs/spec.md', NL + '![a [b](plan.md) c](nope.md)' + NL),
   },
   {
@@ -9948,13 +9981,13 @@ const META = [
   {
     // 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 그 안쪽 링크를 품은 바깥 링크로 맨 § 를 밝힌다 (147zzh)
     id: 'M66 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 바깥 링크로 맨 § 가 통과한다',
-    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m[1])', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
+    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m.dest)', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
   },
   {
     // 어림 못 하는 안쪽 대상이 품은 링크를 표시하지 않으면 제목 붙은 안쪽 링크를 품은 바깥으로 맨 § 를 밝힌다 (147zzk)
     id: 'M67 어림 못 하는 안쪽 대상이 바깥을 표시하지 않으면 맨 § 가 통과한다',
-    disable: (s) => s.replace('if (odd) for (const e of stack) e.maybe = true', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
+    disable: (s) => s.replace('if (odd) maybeBelow = stack.length', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://e.com "t") 다](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -9978,7 +10011,7 @@ const META = [
   {
     // 빈 안쪽 대상을 보지 않으면 바깥 링크로 맨 § 를 밝힌다 (147zzm)
     id: 'M71 빈 안쪽 대상을 보지 않으면 맨 § 가 통과한다',
-    disable: (s) => s.replace("if (!m && !o.image && text[i + 1] === '(' && text[i + 2] === ')') for (const e of stack) e.maybe = true", '').replace("return s[q] === ')' ? { dest, end: q + 1 } : null", "return s[q] === ')' && dest ? { dest, end: q + 1 } : null"),
+    disable: (s) => s.replace("if (!m && !o.image && text[i + 1] === '(' && text[i + 2] === ')') maybeBelow = stack.length", '').replace("return s[q] === ')' ? { dest, end: q + 1 } : null", "return s[q] === ')' && dest ? { dest, end: q + 1 } : null"),
     inject: append('docs/spec.md', NL + '[가 [나]() 다](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -10072,8 +10105,9 @@ const META = [
   },
   {
     id: 'M87 둘째 걸음이 대상의 괄호 짝을 읽지 않으면 대상 안 [ 뒤의 맨 § 가 통과한다',
-    // 읽기 G 의 확장 자동 링크도 끈다 — 괄호 짝을 못 읽으면 `(https://…[c)` 가 G 에서 자동 링크가 되어 G 가 대신 운다
-    disable: (s) => s.replace("if (c === '(') depth++", "if (c === '(') break").replace('if (rows && !stack.length) {', 'if (false) {'),
+    // 읽기 G 의 확장 자동 링크도 끈다 — 괄호 짝을 못 읽으면 `(https://…[c)` 가 G 에서 자동 링크가 되어 G 가 대신 운다.
+    // `(` 를 깊이를 올리지 않는 `)` 낱말로 바꾸면 대상 걸음은 첫 `(` · `)` · 공백류에서 멈춘다 — 옛 걸음의 `(` 에서 멈추기와 같다
+    disable: (s) => s.replace("if (c === '(') d++", "if (c === '(') close[p] = 1").replace('if (rows && !stack.length) {', 'if (false) {'),
     inject: append('docs/spec.md', NL + '[나](https://e.com/a(b)[c) x](plan.md) §1 을 본다.' + NL),
   },
   {
