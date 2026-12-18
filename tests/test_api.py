@@ -198,6 +198,84 @@ def test_unhandled_exception_leaks_nothing():
         assert secret not in raw
 
 
+def _serve_once(app, path: str) -> int:
+    """**진짜 uvicorn** 에 앱을 싣고 요청 하나를 보낸 뒤 내린다. 상태 코드를 돌려준다.
+
+    TestClient 는 uvicorn 의 `run_asgi` 를 지나지 않는다 — 서버가 남기는 줄은 서버를 띄워야 보인다.
+    `log_config=None` 이라 uvicorn 의 기록이 루트로 올라가 caplog 에 닿는다. 포트는 운영체제가 고른다.
+    """
+    import http.client
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, log_level="info", lifespan="off"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started:
+            assert time.monotonic() < deadline, "uvicorn 이 뜨지 않았다"
+            time.sleep(0.02)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+        status = conn.getresponse().status
+        conn.close()
+        return status
+    finally:
+        server.should_exit = True
+        thread.join(10)
+        sock.close()
+
+
+def _tracebacks(caplog) -> list[str]:
+    return [f"{r.name}: {r.getMessage()}" for r in caplog.records if r.exc_info]
+
+
+def test_an_unhandled_exception_leaves_one_traceback_under_a_real_server(caplog, monkeypatch):
+    """2026-12-18 실측 — INTERNAL 500 하나에 트레이스백이 둘이었다: 우리 줄과 uvicorn 의 `Exception in ASGI application`.
+
+    Starlette 의 ServerErrorMiddleware 가 핸들러 뒤에도 예외를 다시 던지기 때문이다. 운영 문서가 찾게 하는 우리 줄 하나만 남는다.
+    """
+    def boom(*_a, **_k):
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(service, "kb_status", boom)
+    app = api.create_app(_config())
+    with caplog.at_level(logging.INFO):
+        status = _serve_once(app, "/v1/status?project=t_sillok")
+    assert status == 500
+    assert _tracebacks(caplog) == ["sillok.api: 처리되지 않은 예외: GET /v1/status"]
+
+
+def test_the_server_still_logs_an_exception_our_handler_never_saw(caplog):
+    """대조군 — 우리 핸들러를 지나지 않은 예외는 서버 줄이 그대로 남는다. 필터가 서버 로그를 통째로 삼키면 여기가 붉다."""
+    app = api.create_app(_config())
+
+    async def raw(scope, receive, send):
+        if scope["type"] == "http":
+            raise RuntimeError("never handled")
+        await app(scope, receive, send)
+
+    with caplog.at_level(logging.INFO):
+        status = _serve_once(raw, "/anything")
+    assert status == 500
+    assert [t for t in _tracebacks(caplog) if t.startswith("uvicorn.error: Exception in ASGI application")], caplog.text
+
+
+def test_the_server_log_filter_is_installed_once():
+    """create_app 은 검사마다 불린다 — 필터가 쌓이지 않는다."""
+    for _ in range(3):
+        api.create_app(_config())
+    server = logging.getLogger("uvicorn.error")
+    assert sum(isinstance(f, api._DropLoggedServerTraceback) for f in server.filters) == 1
+
+
 # --- D7 게이트 -------------------------------------------------------------
 
 

@@ -426,8 +426,41 @@ class HostGate(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+# 처리되지 않은 예외를 우리 핸들러가 이미 남겼다는 표식. 예외 객체는 weakref 를 받지 않아 속성으로 단다.
+_LOGGED = "_sillok_logged"
+# uvicorn 이 ASGI 앱에서 올라온 예외를 남기는 로거와 문구 (uvicorn h11_impl · httptools_impl 의 `run_asgi`).
+_SERVER_LOGGER = "uvicorn.error"
+_SERVER_MESSAGE = "Exception in ASGI application"
+
+
+class _DropLoggedServerTraceback(logging.Filter):
+    """우리가 이미 남긴 **바로 그 예외 객체**에 대한 서버의 두 번째 트레이스백만 떨어뜨린다.
+
+    Starlette 의 `ServerErrorMiddleware` 는 핸들러가 응답한 뒤에도 늘 예외를 다시 던지고(서버가 남기라고),
+    uvicorn 은 그것을 `Exception in ASGI application` 으로 또 남겼다 — 500 하나에 트레이스백 둘 (2026-12-18 실측).
+    운영 문서가 찾게 하는 것은 우리 줄이다(`처리되지 않은 예외: …`, 감사 F002) — 그쪽을 남긴다.
+    우리 핸들러를 지나지 않은 예외(표식이 없다)와 표식 단 예외를 품은 예외 묶음은 걸러내지 않는다 — 같은 객체만 본다.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if exc is None or not getattr(exc, _LOGGED, False):
+            return True
+        return not record.getMessage().startswith(_SERVER_MESSAGE)
+
+
+def _install_server_log_filter() -> None:
+    # 멱등이다 — 검사는 create_app 을 여러 번 부른다. 로거 하나에 필터가 쌓이지 않게 한다.
+    server = logging.getLogger(_SERVER_LOGGER)
+    if not any(isinstance(f, _DropLoggedServerTraceback) for f in server.filters):
+        server.addFilter(_DropLoggedServerTraceback())
+
+
 def create_app(cfg: Config) -> FastAPI:
     # 설정은 언제나 호출자가 준다(`sillok serve`·검사). 빈 기본값은 호출자가 없는 길이었다 (감사 F025).
+
+    # `sillok serve` 든 create_app 을 싣는 다른 서버든 같은 자리에서 건다 (2026-12-18 Grok 판정).
+    _install_server_log_filter()
 
     # **여기서 부른다.** mcp_server 가 이 파일의 봉투와 매핑을 쓰므로 (D46) 모듈 층에서
     # 서로를 import 하면 순환이 된다. cli.py 가 uvicorn 을 늦게 부르는 것과 같은 이유다.
@@ -483,6 +516,12 @@ def create_app(cfg: Config) -> FastAPI:
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
         # 서버 로그에는 전부 남기고 클라이언트에는 고정 문구만 준다.
         log.exception("처리되지 않은 예외: %s %s", request.method, request.url.path)
+        try:
+            # 이 예외는 이 뒤 ServerErrorMiddleware 가 다시 던진다 — 서버가 같은 것을 또 남기지 않게 표식을 단다.
+            setattr(exc, _LOGGED, True)
+        except (AttributeError, TypeError):
+            # `__dict__` 없는 확장 예외. 표식이 없으면 서버 줄이 남을 뿐이다 — 응답은 그대로 나간다.
+            pass
         response = error(ErrorCode.INTERNAL, INTERNAL_MESSAGE)
         # 이 응답은 SecurityHeaders 보다 바깥(ServerErrorMiddleware)에서 나간다 — 헤더를 여기서 단다 (D77).
         response.headers.update(dict(SECURITY_HEADERS))
