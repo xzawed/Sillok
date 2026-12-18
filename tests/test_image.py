@@ -44,7 +44,10 @@ FETCHING = re.compile(
     r"\bpip[0-9.]*\b|\bpipx\b|\bcurl\b|\bwget\b|<<|\buvx\b|\buv\s+(?:tool|pip|python)\s+install\b"
     r"|--python-preference\b|\bapt(?:-get)?\b[^&;|]*\binstall\b|\bapk\b[^&;|]*\badd\b"
 )
-_UV = re.compile(r"(?:^|/)uvx?$")  # `uv`·`uvx`·`/bin/uv`·`/bin/uvx` — 이미지는 둘 다 복사해 온다
+_UV = re.compile(r"(?:^|/)uvx?$")  # `uv`·`uvx`·`/bin/uv`·`/bin/uvx` — test 스테이지는 둘 다 복사해 온다
+# 대조군의 앵커. runtime 의 의존성 설치는 uv 를 마운트로 빌려 쓰는 두 줄이다
+UV_IMAGE = "ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6"
+SYNC_RUN = f"RUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/bin/uv \\\n    uv sync --frozen --no-dev"
 
 
 def _shell(words: list[str]) -> str:
@@ -105,6 +108,7 @@ def dockerfile_problems(text: str) -> list[str]:
     stage = ""
     env: dict[str, dict[str, str]] = {}
     execs: dict[str, list[list[str]]] = {}
+    carries_uv: dict[str, bool] = {}
     compiled_src = False
     for c in commands:
         op = c[0].upper()
@@ -117,6 +121,7 @@ def dockerfile_problems(text: str) -> list[str]:
             # 앞 스테이지에서 이어받는 것을 따라간다 — default 는 runtime 의 ENV 를 물려받는다
             env[stage] = dict(env.get(base, {}))
             execs[stage] = list(execs.get(base, []))
+            carries_uv[stage] = carries_uv.get(base, False)
             defined.add(stage)
             if stage == "runtime":
                 compiled_src = False  # 다시 정의된 runtime 은 앞의 컴파일을 물려받지 않는다
@@ -126,6 +131,9 @@ def dockerfile_problems(text: str) -> list[str]:
                     problems.append(f"digest 없는 복사 원천: {w}")
             if op == "ADD" and any(re.match(r"https?://|git@", w) for w in c[1:]):
                 problems.append(f"ADD 가 원격을 받는다: {' '.join(c)}")
+            # 마지막 낱말은 목적지다 — 원천 중에 uv · uvx 가 있으면 그 스테이지가 uv 를 싣는다
+            if any(_UV.search(w) for w in c[1:-1] if not w.startswith("--")):
+                carries_uv[stage] = True
         elif op == "RUN":
             words = c[1:]
             flags = []
@@ -174,6 +182,9 @@ def dockerfile_problems(text: str) -> list[str]:
         for c in execs[name]:
             if any(_UV.search(w) for w in _exec_words(c)):
                 problems.append(f"{name} 이 uv 를 거쳐 뜬다: {' '.join(c)}")
+        # 제품 이미지는 uv 를 싣지 않는다 — 굽는 때 마운트로 빌려 쓰고, test 가 복사해 온다 (2026-12-18 감사 P3)
+        if carries_uv.get(name):
+            problems.append(f"{name} 이 uv 를 싣는다 — 굽는 때 마운트로만 쓴다")
     return problems
 
 
@@ -204,23 +215,26 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         ("FROM runtime AS default", "FROM runtime AS default\nCMD uv run sillok serve"),
         ("FROM runtime AS default", ""),
         ("# Sillok api", "# syntax=docker/dockerfile:1\n# Sillok api"),
-        ("RUN uv sync --frozen --no-dev", "RUN --mount=from=ghcr.io/astral-sh/uv:latest,source=/uv,target=/bin/uv uv sync --frozen --no-dev"),
-        ("RUN uv sync --frozen --no-dev", "RUN uv sync --no-dev"),
+        (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,from=ghcr.io/astral-sh/uv:latest,"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --no-dev\n"),
         ("RUN python -m compileall -q src", ""),
         ("WORKDIR /app", "WORKDIR /app\nRUN apt-get update && apt-get install -y gcc"),
         ("WORKDIR /app", "WORKDIR /app\nRUN uvx ruff --version"),
         ("WORKDIR /app", "WORKDIR /app\nRUN uv tool install ruff"),
-        ("RUN uv sync --frozen --no-dev", "RUN uv sync --frozen --no-dev --python-preference only-managed"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev --python-preference only-managed\n"),
         ('CMD ["sillok", "serve"]', 'ENV UV_NO_CACHE=0 X="a b"\nCMD ["sillok", "serve"]'),
         ("WORKDIR /app", "WORKDIR /app\nRUN apt-get -y install gcc"),
         ("WORKDIR /app", "WORKDIR /app\nRUN apk --no-cache add gcc"),
-        ("RUN uv sync --frozen --no-dev", "RUN uv sync --no-dev # --frozen"),
-        ("RUN uv sync --frozen --no-dev", 'RUN ["uv", "sync", "--no-dev"]'),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --no-dev # --frozen\n"),
+        (SYNC_RUN, 'RUN ["uv", "sync", "--no-dev"]'),
         ("RUN python -m compileall -q src", "RUN echo compileall src"),
         ("RUN python -m compileall -q src", "RUN python -m compileall -q /tmp/src"),
-        ("RUN uv sync --frozen --no-dev", "RUN --mount=type=image,source=ghcr.io/astral-sh/uv:latest,target=/uv uv sync --frozen --no-dev"),
+        (SYNC_RUN, "RUN --mount=type=image,source=ghcr.io/astral-sh/uv:latest,target=/uv uv sync --frozen --no-dev"),
         ('CMD ["sillok", "serve"]', 'CMD ["/bin/uvx", "sillok"]'),
         ("RUN python -m compileall -q src", "RUN python -m compileall -q src/sillok"),
+        # 제품 이미지가 uv 를 다시 싣는 되돌림 (P3) — runtime 에 복사, default 에 test 의 uv 를 복사
+        ("WORKDIR /app", f"WORKDIR /app\nCOPY --from={UV_IMAGE} /uv /uvx /bin/"),
+        ("FROM runtime AS default", "FROM runtime AS default\nCOPY --from=test /bin/uv /bin/uv"),
     ],
 )
 def test_the_dockerfile_check_bites(old, new):
@@ -269,7 +283,7 @@ def test_the_dockerfile_check_leaves_ordinary_lines_alone(addition):
         ("RUN python -m compileall -q src", "RUN python -m compileall -j 4 src"),
         ("RUN python -m compileall -q src", "RUN python -m compileall -q src/"),
         (
-            "RUN uv sync --frozen --no-dev",
+            SYNC_RUN,
             "RUN --mount=type=image,source=ghcr.io/astral-sh/uv:0.12.13@sha256:" + "0" * 64
             + ",target=/uv uv sync --frozen --no-dev",
         ),

@@ -11,7 +11,7 @@ FROM python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4d
 
 # PYTHONUTF8: cli 가 stdout 을 UTF-8 로 고정하지만 그 전에 죽는 경우까지 덮는다.
 # PATH: plan.md §9 의 판정 명령이 `compose exec api sillok ingest` 다. 이것이 없으면
-# 그 줄이 `executable file not found` 로 죽는다 (2026-09-02 실측). uv run 은 그대로 돈다.
+# 그 줄이 `executable file not found` 로 죽는다 (2026-09-02 실측). runtime 에는 uv 가 없다 — `uv run` 은 test 스테이지에서만 돈다.
 # UV_NO_CACHE: 캐시가 runtime 이미지에 66 MB 로 구워지고 있었다. 읽기 전용 루트에서 `uv run` 을 불러도 캐시를 만들지 않는다.
 # UV_COMPILE_BYTECODE: compose 의 api 는 읽기 전용 루트라 .pyc 를 쓰지 못한다 — 굽는 때 미리 만든다 (D18).
 ENV PYTHONUNBUFFERED=1 \
@@ -23,12 +23,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6 /uv /uvx /bin/
-
 # 의존성 레이어를 소스와 분리한다. src 는 패키지 빌드에 필요해서 함께 온다.
 COPY pyproject.toml uv.lock ./
 COPY src ./src
-RUN uv sync --frozen --no-dev
+# uv 는 굽는 때만 마운트로 빌려 쓴다 — 제품 이미지에 남기지 않는다. 복사해 두던 동안 runtime 이 아무도 부르지 않는 uv · uvx 를
+# 실었다(2026-12-18 감사 P3). test 스테이지는 아래에서 같은 digest 를 복사해 온다 (D18).
+RUN --mount=type=bind,from=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6,source=/uv,target=/bin/uv \
+    uv sync --frozen --no-dev
 # 앱 자신은 편집 설치라 UV_COMPILE_BYTECODE 가 닿지 않는다 — /app/src 의 .pyc 도 여기서 굽는다 (D18).
 RUN python -m compileall -q src
 
@@ -45,6 +46,8 @@ CMD ["sillok", "serve"]
 # 내부 네트워크로 db:5432 에 붙으므로 5432 를 호스트에 게시할 필요가 없다.
 FROM runtime AS test
 
+# runtime 에는 uv 가 없다 — 테스트가 쓰는 uv 는 여기서 같은 digest 로 복사해 온다 (D18).
+COPY --from=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6 /uv /uvx /bin/
 COPY tests ./tests
 RUN uv sync --frozen
 
