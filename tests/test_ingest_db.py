@@ -439,6 +439,38 @@ def test_each_file_is_committed_on_its_own(db, clean, workspace, monkeypatch):
     assert seen == [1, 2, 3]
 
 
+def test_a_document_sends_its_chunks_in_one_batch(db, clean, workspace, write, monkeypatch):
+    """2026-12-18 감사 — 청크마다 INSERT 하면 문서 한 편이 청크 수만큼 왕복한다(540청크에 149ms → 한 번에 57ms).
+
+    문서마다 `executemany` 한 번이고, 청크 INSERT 를 `execute` 로 보내는 길은 없다. 행은 그대로 다 들어간다.
+    """
+    write("docs/many.md", FM + "".join(f"## 절 {i}\n\n본문 {i}\n\n" for i in range(7)))
+    batches: list[int] = []
+    single: list[str] = []
+    real_execute, real_many = psycopg.Cursor.execute, psycopg.Cursor.executemany
+
+    def execute(self, query, *args, **kwargs):
+        if "INSERT INTO kb_chunks" in str(query):
+            single.append(str(query))
+        return real_execute(self, query, *args, **kwargs)
+
+    def executemany(self, query, params_seq, *args, **kwargs):
+        rows = list(params_seq)
+        if "INSERT INTO kb_chunks" in str(query):
+            batches.append(len(rows))
+        return real_many(self, query, rows, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Cursor, "execute", execute)
+    monkeypatch.setattr(psycopg.Cursor, "executemany", executemany)
+    got = run(workspace)
+    monkeypatch.undo()
+
+    assert single == []
+    assert len(batches) == got["files_changed"] == 4
+    assert sum(batches) == got["chunks_upserted"] == len(chunks(db))
+    assert max(batches) == 7
+
+
 # --- 백필 (D31) -------------------------------------------------------------
 
 
