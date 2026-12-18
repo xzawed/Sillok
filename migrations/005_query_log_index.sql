@@ -6,10 +6,17 @@
 -- 9단계가 이 표에 쓰기 시작하므로 그 집계가 처음으로 자란다 — 그런데 이 표에는 PK 말고 인덱스가 없었다.
 --
 -- 002 를 고치지 않는 이유는 003·004 와 같다: D17 러너는 적용 이력을 두지 않고 매 기동마다
--- 모든 .sql 을 다시 실행한다. 멱등의 유일한 출처가 IF NOT EXISTS 다.
+-- 모든 .sql 을 다시 실행한다. 결과의 멱등은 IF NOT EXISTS 가, 이미 있을 때 락을 청하지 않는 것은
+-- 카탈로그를 보는 DO 블록이 지킨다 (D81).
 --
 -- `created_at DESC` 를 함께 넣는 것은 보존 규칙이 생기는 날(D51 이 닫지 않은 자리)
 -- 기간으로 지우는 질의가 같은 인덱스를 타게 하려는 것이다. 오늘의 집계는 project 만으로 충분하다.
 
-CREATE INDEX IF NOT EXISTS kb_query_logs_project_time
-  ON kb_query_logs (project, created_at DESC);
+DO $$
+BEGIN
+  IF to_regclass('public.kb_query_logs_project_time') IS NULL THEN
+    CREATE INDEX IF NOT EXISTS kb_query_logs_project_time
+      ON kb_query_logs (project, created_at DESC);
+  END IF;
+END
+$$;

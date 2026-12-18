@@ -8,5 +8,13 @@
 --
 -- **UPDATE 를 두지 않는다.** D17 러너는 적용 이력 없이 매 기동 모든 .sql 을 다시 돌린다 —
 -- 판을 되돌리는 문장이 있으면 `serve` 마다 전량 재색인이 된다. tests/test_migrations.py 가 이 한 문장을 잠근다.
+-- 문장은 카탈로그를 보는 DO 블록 안에 있다 — 이미 있을 때 표 락을 청하지 않게 (D81, 003 의 머리 주석).
 
-ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS rules_version int NOT NULL DEFAULT 0;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.kb_documents'::regclass
+                 AND attname = 'rules_version' AND NOT attisdropped) THEN
+    ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS rules_version int NOT NULL DEFAULT 0;
+  END IF;
+END
+$$;
