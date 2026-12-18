@@ -76,6 +76,8 @@ def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
 RULES_VERSION = 2
 
 # CommonMark 6형 HTML 블록을 여는 태그 (D29 — 빈 줄에서 끝난다). 제목 찾기만 쓴다; 청크는 보지 않는다 (D30 §5).
+# 목록은 GitHub(cmark-gfm)을 따른다 — 게이트의 HTML_BLOCK_TAGS 와 같고, CommonMark 최신판과 달리 `search` 가 없다
+# (2026-12-18 `gh api markdown`: `<search> hi` 뒤의 `# 제목` 을 GitHub 은 제목으로 그린다). 7형(태그 하나뿐인 줄)은 보지 않는다 (D29).
 _HTML_BLOCK_TAGS = frozenset(
     "address article aside base basefont blockquote body caption center col colgroup dd details dialog"
     " dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header"
