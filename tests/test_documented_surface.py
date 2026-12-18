@@ -481,3 +481,26 @@ def test_only_config_reads_the_environment_in_src():
     }
     assert uses.get("config.py"), "config.py 가 환경을 읽는 자리도 못 찾았다 — 이 검사가 공허하다"
     assert {name: lines for name, lines in uses.items() if lines and name != "config.py"} == {}
+
+
+# --- 상태 응답 예시의 창 ↔ ZERO_HIT_WINDOW_DAYS (D83) -----------------------------
+
+STATUS_EXAMPLES = ("README.md", "README.ko.md", "docs/service-and-mcp.md")
+
+
+@needs_repo_docs
+@pytest.mark.parametrize("name", STATUS_EXAMPLES)
+def test_status_examples_carry_the_window_the_code_returns(name):
+    """응답 예시는 수를 베낀 사본이다 — 상수가 바뀌면 예시가 거짓이 된다 (D83).
+
+    `zero_hit_queries` 를 싣는 JSON 예시마다 `zero_hit_window_days` 가 있고, 그 값이 상수와 같아야 한다.
+    예시가 하나도 없으면 실패한다 — 예시를 지우거나 키를 바꾸면 이 검사가 조용히 비는 길을 막는다.
+    """
+    from sillok import service
+
+    text = (REPO / name).read_text(encoding="utf-8")
+    counts = len(re.findall(r'"zero_hit_queries"\s*:', text))
+    windows = [int(v) for v in re.findall(r'"zero_hit_window_days"\s*:\s*(\d+)', text)]
+    assert counts >= 1, f"{name} 에 상태 응답 예시가 없다"
+    assert len(windows) == counts, f"{name}: zero_hit_queries 예시 {counts} 곳 중 창을 싣는 곳 {len(windows)}"
+    assert set(windows) == {service.ZERO_HIT_WINDOW_DAYS}, f"{name}: 예시의 창 {windows}"

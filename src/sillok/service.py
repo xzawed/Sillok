@@ -140,6 +140,9 @@ REPEAT_LIMIT = 12
 # `ingest` 의 `skipped[]` 에 천장이 없는 것은 그것이 도구가 아니기 때문이고, 그것도 결정이다.
 BY_MODULE_LIMIT = 12
 PAYLOAD_MAX = 2000
+# D83. `zero_hit_queries` 가 세는 최근 창(일). 행은 지우지 않는다(D51) — 세는 범위만 좁힌다. 응답의 `zero_hit_window_days` 가
+# 이 값을 그대로 싣고, 문서의 응답 예시가 이 값과 같은지는 검사가 본다. 원장이 자라도 집계는 창 안의 행만 걷는다.
+ZERO_HIT_WINDOW_DAYS = 30
 
 
 class ValidationFailed(Exception):
@@ -633,13 +636,16 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
               (SELECT max(finished_at) FROM kb_ingest_runs
                  WHERE project = %(p)s AND status = ANY(%(counted)s)) AS last_ingest_at,
               -- D48–D52. 검색 둘이 여기에 쓴다. 이 질의 자신은 쓰지 않는다 (D48).
+              -- D83. 최근 창만 센다 — 시계는 `created_at` 을 찍은 DB 의 now() 하나다. 창은 D51 의 (project, created_at DESC)
+              -- 인덱스가 범위로 걷는다. 창 밖의 행은 남아 있지만 세지 않는다.
               (SELECT count(*) FROM kb_query_logs
-                 WHERE project = %(p)s AND hit_count = 0) AS zero_hit_queries,
+                 WHERE project = %(p)s AND hit_count = 0
+                   AND created_at >= now() - make_interval(days => %(window)s)) AS zero_hit_queries,
               -- D31. 키 없이 색인한 상태가 오류가 아니라 정상이므로 현황에 드러낸다.
               (SELECT count(*) FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
                  WHERE d.project = %(p)s AND c.embedding IS NULL) AS chunks_without_embedding
             """,
-            {"p": project, "counted": sorted(INGEST_COUNTED_STATUSES)},
+            {"p": project, "counted": sorted(INGEST_COUNTED_STATUSES), "window": ZERO_HIT_WINDOW_DAYS},
         )
         row = cur.fetchone()
 
@@ -650,6 +656,7 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
         "events": row["events"],
         "last_ingest_at": last.isoformat() if last is not None else None,
         "zero_hit_queries": row["zero_hit_queries"],
+        "zero_hit_window_days": ZERO_HIT_WINDOW_DAYS,
         "chunks_without_embedding": row["chunks_without_embedding"],
     }
 

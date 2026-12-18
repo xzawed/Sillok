@@ -323,7 +323,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 `GET /v1/status?project=`
 
-문서 수, 청크 수, 이벤트 수, 마지막 ingest, hit_count=0 질의 수, 벡터가 빈 청크 수.
+문서 수, 청크 수, 이벤트 수, 마지막 ingest, 최근 창의 hit_count=0 질의 수와 그 창의 길이(일), 벡터가 빈 청크 수.
 
 ```json
 {
@@ -332,6 +332,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
   "events": 0,
   "last_ingest_at": null,
   "zero_hit_queries": 0,
+  "zero_hit_window_days": 30,
   "chunks_without_embedding": 0
 }
 ```
@@ -339,7 +340,9 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 `last_ingest_at`은 `status`가 `ok`나 `partial`인 run 의 마지막 `finished_at`이다 (D32).
 실패한 run 은 세지 않는다 — 세면 실패가 마지막 색인으로 보고된다.
 성공한 run 이 한 번도 없는 project 는 `null`이다.
-`zero_hit_queries`는 `kb_query_logs`의 `hit_count = 0` 건수다.
+`zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
+창의 정본은 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 이고 응답이 그 값을 싣는다. 창 밖의 행은 지우지 않고 세지만 않는다 (D51).
+그래서 이 수는 줄 수 있다 — 0건 질의가 창 밖으로 나가거나 검색이 뜸해도 준다. 줄었다고 문서가 나아진 것은 아니다.
 그 행을 쓰는 것은 검색 둘뿐이다 — **`kb_status` 자신은 쓰지 않는다** (D48).
 **문서 벡터가 있으면 이 수의 뜻이 좁아진다** (D65): 벡터 팔에 거리 임계값이 없어
 `search_docs`는 필터가 집합을 비울 때만 0건이다. 벡터가 없을 때만 `찾지 못한 질의`에 가깝다 —

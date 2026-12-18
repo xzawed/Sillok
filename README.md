@@ -138,7 +138,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
 ```
 
 Only `8080` is published.
@@ -377,7 +377,8 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
   It never writes to Git. With `base_hash`, a document that changed underneath gets `CONFLICT`.
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
-  `zero_hit_queries` counts the searches that returned no rows.
+  `zero_hit_queries` counts the searches that returned no rows in the last `zero_hit_window_days` days.
+  Older rows stay in the ledger but are not counted, so the number can go down.
 
 ## How it works
 
@@ -597,7 +598,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.
