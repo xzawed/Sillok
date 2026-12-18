@@ -17,9 +17,9 @@ import {
   writeFileSync, rmSync,
 } from 'node:fs'
 import { join, dirname, resolve, basename } from 'node:path'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SKIP = new Set(['.git', '.venv', 'venv', 'node_modules', '__pycache__', '.pytest_cache'])
@@ -67,8 +67,28 @@ function gitCandidates() {
   }
 }
 const GIT_LIST = gitCandidates()
-function copyRepo() {
-  const dest = mkdtempSync(join(tmpdir(), 'sillok-layout-'))
+// 하네스가 만든 임시 폴더. 정상 종료든 Ctrl-C · SIGTERM(CI 취소)이든 나갈 때 남은 것을 지운다 —
+// 케이스마다 finally 로 지우던 동안 끊긴 실행이 사본을 남겨 OS 임시 폴더에 40개가 쌓였다 (2026-12-18 감사).
+// SIGKILL 은 어쩔 수 없다.
+const LIVE = new Set()
+const tempDir = () => {
+  const d = mkdtempSync(join(tmpdir(), 'sillok-layout-'))
+  LIVE.add(d)
+  return d
+}
+const dropDir = (d) => {
+  rmSync(d, { recursive: true, force: true })
+  LIVE.delete(d)
+}
+process.on('exit', () => {
+  for (const d of LIVE) rmSync(d, { recursive: true, force: true })
+})
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130))
+
+// 저장소를 **한 번만** 걸어 기준본을 만들고, 케이스마다 그 폴더를 통째로 복사한다 — 케이스마다 추적 파일을
+// 하나씩 복사하던 것보다 두 배 남짓 빠르다(2026-12-18 실측 152 → 66ms). 기준본은 고치지 않는다.
+function buildBase() {
+  const dest = tempDir()
   if (GIT_LIST) {
     for (const rel of GIT_LIST) {
       const from = join(ROOT, rel)
@@ -84,6 +104,12 @@ function copyRepo() {
       !SKIP.has(basename(src)) && !RUNBOOK_ARTIFACT(basename(src)) && !LOCAL_SECRET(basename(src)) &&
       !LOCAL_CLUTTER(basename(src)),
   })
+  return dest
+}
+const BASE = buildBase()
+function copyRepo() {
+  const dest = tempDir()
+  cpSync(BASE, dest, { recursive: true })
   return dest
 }
 // 사본에서 git 을 새로 연다 — 검사 17 의 git 원천을 사본에서 재기 위해서다 (케이스 81·82).
@@ -110,23 +136,49 @@ const FAKE_CLOCK =
       'globalThis.Date=class extends R{constructor(...a){a.length?super(...a):super(F)}static now(){return F}};',
   )
 
+// 게이트는 자식 프로세스로 돌리고 기다리는 동안 다른 케이스를 준비한다 — 케이스 시간의 대부분이 게이트 실행이다
+// (2026-12-18 실측: 복사 66ms · 게이트 920ms). 자식의 stderr 는 잡기만 하고 흘리지 않는다 — 주입한 고장이
+// 화면에 쏟아져 정작 OK/BAD 줄이 묻힌다. 시한이 없으면 멈춘 게이트에 하네스가 대신 멈춰 아무것도 보고하지 못한다 (케이스 73).
 function run(dir, now) {
-  try {
-    const args = now ? ['--import', FAKE_CLOCK] : []
-    const out = execFileSync('node', [...args, join(dir, 'scripts', 'check-layout.mjs')], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: now ? { ...process.env, SILLOK_HARNESS_NOW: now } : process.env,
-      // stderr 를 명시하지 않으면 execFileSync 는 자식의 stderr 를 **부모에게도 흘린다.**
-      // 주입한 고장이 전부 화면에 쏟아져 정작 OK/BAD 줄이 묻힌다. 잡기만 하고 흘리지 않는다.
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // 멈춘 게이트는 실패다. 시한이 없으면 하네스가 대신 멈춰 아무것도 보고하지 못한다 (케이스 73).
-      timeout: 120_000,
-    })
-    return { code: 0, out }
-  } catch (e) {
-    return { code: e.status ?? 1, out: (e.stdout || '') + (e.stderr || '') }
+  const args = now ? ['--import', FAKE_CLOCK] : []
+  return new Promise((done) => {
+    execFile(
+      'node',
+      [...args, join(dir, 'scripts', 'check-layout.mjs')],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+        env: now ? { ...process.env, SILLOK_HARNESS_NOW: now } : process.env,
+        timeout: 120_000,
+        maxBuffer: 1 << 20,
+      },
+      (e, stdout, stderr) => {
+        if (!e) done({ code: 0, out: stdout })
+        // 시한 · 버퍼 초과로 죽으면 종료 코드가 없다 — 실패로 센다.
+        else done({ code: typeof e.code === 'number' ? e.code : 1, out: (stdout || '') + (stderr || '') })
+      },
+    )
+  })
+}
+
+// 한 번에 도는 게이트 수. 기본은 CPU 수다. 하나로 두면 예전처럼 차례로 돈다 — 출력 순서는 어느 쪽이든 케이스 순서다.
+const JOBS = Math.max(1, Number(process.env.SILLOK_HARNESS_JOBS) || availableParallelism())
+// 일을 JOBS 개씩 돌리되, 끝난 것의 줄은 앞 케이스가 다 찍힌 뒤에 케이스 순서대로 찍는다.
+async function inOrder(items, work) {
+  const lines = new Array(items.length)
+  let next = 0
+  let printed = 0
+  const flush = () => {
+    while (printed < items.length && lines[printed] !== undefined) console.log(lines[printed++].join('\n'))
   }
+  const worker = async () => {
+    while (next < items.length) {
+      const k = next++
+      lines[k] = await work(items[k])
+      flush()
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(JOBS, items.length) }, worker))
 }
 
 // 치환이 빗나가면 파일이 그대로다. 그러면 "고장을 주입했다" 는 전제가 거짓인데
@@ -10619,18 +10671,19 @@ let failures = 0
   }
 }
 
-let controlBroken = false
 // 건너뛴 케이스는 **통과가 아니다** — 아무것도 재지 않았다. 따로 세어 요약에 싣는다 (감사 F113).
 // 예전에는 SKIP 셋이 있어도 요약이 `고장 주입 N종 … 전부 기대와 일치` 였고, evidence.mjs 는 그 마지막 줄만 옮겨
 // PR 본문에서 SKIP 이 통째로 사라졌다 — Windows 호스트에서 51·73·74 가 늘 그렇게 빠졌다.
 const skipped = []
-for (const c of CASES) {
+// 케이스 하나를 돌리고 찍을 줄을 돌려준다. `control` 이면 대조군이 깨졌는지도 알린다.
+async function runCase(c) {
+  const lines = []
   const dir = copyRepo()
   // 사본에 로컬 비밀이 들어오면 그 자체가 F120 의 회귀다 — 게이트 결과와 따로 센다.
   const leaked = secretsIn(dir)
   if (leaked.length) {
     failures++
-    console.log(`BAD  ${c.id}  사본에 로컬 비밀이 들어왔다 (D56): ${leaked.join(', ')}`)
+    lines.push(`BAD  ${c.id}  사본에 로컬 비밀이 들어왔다 (D56): ${leaked.join(', ')}`)
   }
   try {
     try {
@@ -10640,23 +10693,22 @@ for (const c of CASES) {
       // 없는 권한을 BAD 로 적으면 다른 머신에서 늘 붉은불이고, 진짜 실패가 묻힌다 —
       // `tests/test_ingest.py` 가 같은 이유로 skip 한다 (Grok 재검토).
       if (c.optional) {
-        console.log(`SKIP ${c.id}  이 머신에서는 주입할 수 없다: ${e.code ?? e.message}`)
+        lines.push(`SKIP ${c.id}  이 머신에서는 주입할 수 없다: ${e.code ?? e.message}`)
         skipped.push(c.id.split(' ')[0])
-        continue
+        return lines
       }
       // 주입이 실패하면 그 케이스만 BAD 로 두고 나머지는 계속 돌린다.
       failures++
-      console.log(`BAD  ${c.id}  주입 실패: ${e.message}`)
-      continue
+      lines.push(`BAD  ${c.id}  주입 실패: ${e.message}`)
+      return lines
     }
-    const { code, out } = run(dir, c.now)
+    const { code, out } = await run(dir, c.now)
     // 대조군이 깨지면 아래 "fail" 단언은 이미 실패하는 복사본에 얹히는 것이라
-    // 아무것도 증명하지 못한다. 즉시 멈춘다.
+    // 아무것도 증명하지 못한다. 대조군은 다른 케이스보다 먼저 혼자 돌고, 깨지면 거기서 멈춘다.
     if (c.id.startsWith('00') && code !== 0) {
-      console.log('BAD  00 무손상 복사본이 이미 실패한다. 이후 케이스는 의미가 없다.')
-      console.log(out)
-      controlBroken = true
-      break
+      lines.push('BAD  00 무손상 복사본이 이미 실패한다. 이후 케이스는 의미가 없다.', out)
+      lines.controlBroken = true
+      return lines
     }
     const got = code === 0 ? 'pass' : 'fail'
     let ok = got === c.expect
@@ -10682,60 +10734,81 @@ for (const c of CASES) {
     const present = (c.absent || []).filter((m) => out.includes(m))
     if (present.length) ok = false
     if (!ok) failures++
-    console.log(`${ok ? 'OK  ' : 'BAD '} ${c.id}  기대=${c.expect} 실제=${got}`)
+    lines.push(`${ok ? 'OK  ' : 'BAD '} ${c.id}  기대=${c.expect} 실제=${got}`)
     if (!ok) {
-      if (missing.length) console.log(`       메시지에 없음: ${missing.join(', ')}`)
-      if (present.length) console.log(`       메시지에 있으면 안 되는데 있음: ${present.join(', ')}`)
+      if (missing.length) lines.push(`       메시지에 없음: ${missing.join(', ')}`)
+      if (present.length) lines.push(`       메시지에 있으면 안 되는데 있음: ${present.join(', ')}`)
       for (const line of out.split('\n').filter((l) => l.trim().startsWith('-')).slice(0, 4)) {
-        console.log('       ' + line.trim())
+        lines.push('       ' + line.trim())
       }
     }
+    return lines
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    dropDir(dir)
   }
 }
 
-if (controlBroken) process.exit(1)
-for (const m of META) {
+async function runMeta(m) {
+  const lines = []
   // **먼저 검사를 켠 채로 같은 주입이 실패하는지 본다** (감사 F114). 켜도 통과하면 `끄면 통과한다` 는 아무것도
   // 증명하지 못한다 — M1 이 그랬다. Q 가 다 닫힌 뒤로 그 주입(라우트 하나)은 검사 9 가 켜져 있어도 초록이었다.
   const on = copyRepo()
   try {
     m.inject(on)
-    if (run(on).code === 0) {
+    if ((await run(on)).code === 0) {
       failures++
-      console.log(`BAD  ${m.id}  검사를 켠 채로도 주입이 통과한다 — 이 메타는 공허하다`)
-      continue
+      lines.push(`BAD  ${m.id}  검사를 켠 채로도 주입이 통과한다 — 이 메타는 공허하다`)
+      return lines
     }
   } catch (e) {
     failures++
-    console.log(`BAD  ${m.id}  주입 실패: ${e.message}`)
-    continue
+    lines.push(`BAD  ${m.id}  주입 실패: ${e.message}`)
+    return lines
   } finally {
-    rmSync(on, { recursive: true, force: true })
+    dropDir(on)
   }
   const dir = copyRepo()
   try {
     // 검사를 끄는 것 자체가 실패하면(문구가 바뀌었으면) 조용히 넘어가면 안 된다.
     edit(dir, CHECKER, m.disable)
     m.inject(dir)
-    const { code, out } = run(dir)
+    const { code, out } = await run(dir)
     const ok = code === 0
     if (!ok) failures++
-    console.log(`${ok ? 'OK  ' : 'BAD '} ${m.id}`)
+    lines.push(`${ok ? 'OK  ' : 'BAD '} ${m.id}`)
     if (!ok) {
-      console.log('       검사를 껐는데도 실패한다 — 그 케이스는 다른 검사에 걸리고 있었다.')
+      lines.push('       검사를 껐는데도 실패한다 — 그 케이스는 다른 검사에 걸리고 있었다.')
       for (const line of out.split('\n').filter((l) => l.trim().startsWith('-')).slice(0, 3)) {
-        console.log('       ' + line.trim())
+        lines.push('       ' + line.trim())
       }
     }
   } catch (e) {
     failures++
-    console.log(`BAD  ${m.id}  검사를 끄지 못했다: ${e.message}`)
+    lines.push(`BAD  ${m.id}  검사를 끄지 못했다: ${e.message}`)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    dropDir(dir)
+  }
+  return lines
+}
+
+// 대조군(`00`)이 먼저 혼자 돈다 — 깨졌으면 나머지는 돌리지 않는다.
+const controls = CASES.filter((c) => c.id.startsWith('00'))
+let controlBroken = false
+for (const c of controls) {
+  const lines = await runCase(c)
+  console.log(lines.join('\n'))
+  if (lines.controlBroken) {
+    controlBroken = true
+    break
   }
 }
+if (controlBroken) process.exit(1)
+await inOrder(CASES.filter((c) => !c.id.startsWith('00')), runCase)
+await inOrder(META, runMeta)
+dropDir(BASE)
+// 건너뛴 케이스는 끝난 차례로 모였다 — 요약 줄은 케이스 순서로 적는다.
+const caseOrder = new Map(CASES.map((c, k) => [c.id.split(' ')[0], k]))
+skipped.sort((a, b) => caseOrder.get(a) - caseOrder.get(b))
 
 // `전부` 는 건너뛴 것이 없을 때만 쓴다. 건너뛴 것이 있으면 몇 종이 돌았는지와 무엇이 안 돌았는지를 같은 줄에 적는다 —
 // evidence.mjs 가 옮기는 것은 이 한 줄이다.
