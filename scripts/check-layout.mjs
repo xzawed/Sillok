@@ -1762,7 +1762,7 @@ function scanBlocks(lines, start = 0) {
     // 더 얕은 데서 열렸으면 구분 줄이 새 인용을 연다 — 둘 다 표가 아니다. 머리 줄에서 재던 동안 게으른 · 얕은 머리 뒤 행을 잇지 않아 칸이
     // 갈린 링크 글의 § 가 초록이었고, 깊은 머리 뒤 얕은 구분 줄을 표로 적어 헛경보를 냈다 (#130 4차 Claude 리뷰 MAJOR-B — main 부터, GitHub 렌더)
     const d = strip(i + 1).d
-    if (strip(i).d > d || homeOf(i) !== d) continue
+    if (homeOf(i) !== d) continue   // 머리가 더 깊으면 그 문단 깊이도 머리 깊이 이상이라 여기서 걸린다
     // 주 판정이 머리에만 칸 수를 적은 표(구분 줄부터는 들여 쓴 코드로 읽었다 — 인용 안 각주의 네 칸 이음)도 여기서 잇는다. 머리를 건너던
     // 동안 그 표의 행을 적지 않았다 (#130 4차 Claude 리뷰 MAJOR-A — main 부터). 이미 적힌 칸 수보다 넓히지 않는다
     let cols = cellCount(bare(i))

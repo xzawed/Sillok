@@ -10635,7 +10635,7 @@ const META = [
   },
   {
     id: 'M161 깊이가 각주 이름의 > 를 세면 그 각주 표의 칸을 건너는 링크로 § 를 밝힌다',
-    disable: (s) => s.replace('      if (!h) return { b, d }' + NL + '      b = b.slice(h[0].length)', '      if (!h) return { b, d }' + NL + "      d += h[0].split('>').length - 1" + NL + '      b = b.slice(h[0].length)'),
+    disable: (s) => s.replace('      if (!h) return { b, d, o }' + NL + '      b = b.slice(h[0].length)', '      if (!h) return { b, d, o }' + NL + "      d += h[0].split('>').length - 1" + NL + '      b = b.slice(h[0].length)'),
     inject: append('docs/spec.md', NL + '본문[^>].' + NL + NL + '> [^>]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL),
   },
   {
