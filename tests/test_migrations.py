@@ -259,6 +259,8 @@ def test_the_service_connection_scrubs_password_pieces_from_the_driver_text(monk
         raise psycopg.OperationalError(AT_TEXT)
 
     monkeypatch.setattr(psycopg, "connect", refuse)
+    # Service 는 자리를 놓는 연결 클래스로 붙는다 (D82) — 그 생성자도 가짜로 바꿔야 실제 이름 풀이에 닿지 않는다
+    monkeypatch.setattr(service._Counted, "connect", staticmethod(refuse))
     with pytest.raises(psycopg.OperationalError) as caught:
         service.connect(AT_DSN)
     assert "SeCrEt" not in "".join(traceback.format_exception(caught.value))

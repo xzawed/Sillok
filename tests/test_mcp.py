@@ -350,6 +350,7 @@ def test_both_faces_fold_failures_with_the_same_mapping(client):
         (service.NotFound(service.NOT_FOUND_EVENT), ("NOT_FOUND", service.NOT_FOUND_EVENT)),
         (service.BaseHashMismatch("무시된다"), ("CONFLICT", service.BASE_HASH_MESSAGE)),
         (service.IngestLocked("무시된다"), ("CONFLICT", service.LOCKED_MESSAGE)),
+        (service.Busy("자리 32 개가 다 찼다"), ("BUSY", service.BUSY_MESSAGE)),  # D82
         (RuntimeError("postgresql://u:hunter2@h/db"), ("INTERNAL", "internal error")),
     ):
         code, message = api.classify(exc)

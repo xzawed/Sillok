@@ -511,6 +511,7 @@ Any other path is an honest 404 — there are no stubs.
 | `NOT_FOUND` | 404 | A lookup of one thing found nothing. A query over a set returns an empty result instead |
 | `CONFLICT` | 409 | The same project is already being indexed, or `save_doc`'s `base_hash` no longer matches |
 | `INTERNAL` | 500 | A server fault. The message is always the fixed string `internal error` |
+| `BUSY` | 503 | Every request DB slot is taken. The request is refused at once, without waiting. The message is the fixed string `server busy` |
 
 An empty search result is not an error — it is `{ "results": [] }`, with no sentence for the
 model to fill in.

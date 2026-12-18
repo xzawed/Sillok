@@ -254,6 +254,7 @@ def test_mapping_matches_d21():
         "NOT_FOUND": 404,
         "CONFLICT": 409,
         "INTERNAL": 500,
+        "BUSY": 503,  # D82
     }
 
 
@@ -261,6 +262,17 @@ def test_unknown_code_degrades_to_internal():
     r = api.error("TEAPOT", "postgresql://u:pw@h/db 와 hunter2")
     assert r.status_code == 500
     assert r.body == b'{"ok":false,"error":{"code":"INTERNAL","message":"internal error"}}'
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["postgresql://sillok:hunter2@db:5432/sillok", "Traceback (most recent call last)"],
+)
+def test_busy_message_is_pinned_regardless_of_caller(message):
+    """D82. BUSY 도 호출자를 믿지 않는다 — 자리 수나 막힌 표를 싣는 문구가 들어와도 고정 문구로 나간다."""
+    r = api.error(api.ErrorCode.BUSY, message)
+    assert r.status_code == 503
+    assert r.body == b'{"ok":false,"error":{"code":"BUSY","message":"server busy"}}'
 
 
 @pytest.mark.parametrize(
@@ -435,6 +447,8 @@ def test_every_connect_passes_the_one_timeout(monkeypatch, site):
         raise RuntimeError("연결하지 않는다")
 
     monkeypatch.setattr(service.psycopg, "connect", _fake_connect)
+    # Service 는 자리를 놓는 연결 클래스로 붙는다 (D82) — 그 클래스의 생성자도 같은 가짜로 바꾼다
+    monkeypatch.setattr(service._Counted, "connect", staticmethod(_fake_connect))
     # 상수를 다른 수로 바꿔 둔다 — 그대로 두면 두 자리 중 하나가 `10` 을 글자로 박아도 초록이다(리뷰 실측).
     monkeypatch.setattr(migrations, "CONNECT_TIMEOUT_SECONDS", 7)
     dsn = "postgresql://x/y?connect_timeout=2"

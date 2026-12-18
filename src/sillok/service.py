@@ -21,6 +21,7 @@ import logging
 import ntpath
 import os
 import re
+import threading
 import time
 import unicodedata
 from collections.abc import Iterable
@@ -166,7 +167,63 @@ class Event:
     created_by: str | None = None
 
 
-def connect(dsn: str, *, autocommit: bool = False) -> psycopg.Connection:
+# D82. 요청이 동시에 쥘 수 있는 DB 연결의 수 — 프로세스 하나에 하나의 문이다. 두 얼굴(HTTP 라우트·MCP 도구)의 동기 함수는
+# anyio 의 기본 스레드 풀(토큰 40)에서 돈다. 락 뒤에 선 요청이 그 풀을 다 쥐자 무관한 `search_docs` 가 스레드를 기다려
+# 11.25초 걸렸다(2026-12-18 감사 실측, 막힌 요청 45). 풀보다 작게 두어야 거절할 스레드가 남는다 — 검사가 그 대소를 잰다.
+DB_SLOTS = 32
+_SLOTS = threading.BoundedSemaphore(DB_SLOTS)
+BUSY_MESSAGE = "server busy"
+# D82 ④. 질의 원장 기록(자리를 세지 않는다)이 표 락을 기다리는 최대 시간.
+LOG_LOCK_TIMEOUT_MS = 200
+
+
+class Busy(Exception):
+    """요청 연결의 자리가 다 찼다 (D82). api 가 BUSY 503 으로 접는다 — 기다리지 않고 바로 거절한다."""
+
+
+class _Counted(psycopg.Connection):
+    """닫힐 때 쥔 자리를 놓는 연결. `with connect(...)` 가 닫으므로 호출자가 따로 놓지 않는다."""
+
+    _slot: threading.BoundedSemaphore | None = None
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        # psycopg 의 `__exit__` 는 연결이 이미 닫혔으면(끊긴 연결은 늘 `closed` 다) 바로 돌아오고, `commit()` 이
+        # 실패해도 `close()` 에 닿지 않는다 — 어느 쪽이든 자리가 영영 돌아오지 않는다. 락 뒤에 선 요청들의 백엔드를
+        # 운영자가 끊으면 자리가 한꺼번에 새어 재기동 전까지 모든 요청이 BUSY 다(리뷰 지적, psycopg 3.3.4 소스).
+        try:
+            super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            slot, self._slot = self._slot, None
+            if slot is not None:
+                slot.release()
+
+
+def connect(dsn: str, *, autocommit: bool = False, counted: bool = True) -> psycopg.Connection:
+    """요청의 연결. 자리(D82)가 없으면 붙지 않고 `Busy` 를 올린다.
+
+    `counted=False` 는 질의 원장 기록(D50)만 쓴다. 기록은 요청의 연결이 닫혀 자리를 놓은 **뒤에** 붙는다 — 세면 그 틈에
+    다른 요청이 자리를 채워 원장이 `Busy` 로 빠지고 D50 이 그 실패를 경고 한 줄로 삼킨다. 0건 질의가 붐빌 때 사라진다 (D82 ③).
+    """
+    slot = _SLOTS if counted else None
+    if slot is not None and not slot.acquire(blocking=False):
+        raise Busy(BUSY_MESSAGE)
+    try:
+        conn = _open(dsn, autocommit)
+    except BaseException:
+        if slot is not None:
+            slot.release()
+        raise
+    conn._slot = slot
+    return conn
+
+
+def _open(dsn: str, autocommit: bool) -> _Counted:
     """psycopg 예외를 그대로 올린다. 감싸는 것은 호출자의 몫이다.
 
     **타임아웃을 반드시 준다.** 없으면 DB 가 닿지 않을 때 요청이 무한히 매달린다 —
@@ -179,7 +236,7 @@ def connect(dsn: str, *, autocommit: bool = False) -> psycopg.Connection:
     run 전체가 한 트랜잭션이 되는데 **실패가 아니라 통과로 나온다.**
     """
     try:
-        return psycopg.connect(
+        return _Counted.connect(
             dsn,
             row_factory=dict_row,
             connect_timeout=migrations.CONNECT_TIMEOUT_SECONDS,
@@ -1205,7 +1262,11 @@ def _log_query(
             "hit_count": len(results),
             "latency_ms": latency_ms,
         }
-        with connect(dsn, autocommit=True) as conn, conn.cursor() as cur:
+        with connect(dsn, autocommit=True, counted=False) as conn, conn.cursor() as cur:
+            # D82 ④. 자리를 세지 않는 이 연결이 표 락 뒤에 서면 요청의 스레드를 쥔 채 기다린다 — `kb_query_logs` 를
+            # ACCESS EXCLUSIVE 로 쥐자 검색 45 개가 풀을 다 쥐어 무관한 `event_stats` 가 11.1초였다(2026-12-18 실측).
+            # 시한을 넘으면 기록 하나가 빠지고 D50 대로 경고 한 줄이다.
+            cur.execute(f"SET lock_timeout = {int(LOG_LOCK_TIMEOUT_MS)}")
             cur.execute(
                 """
                 INSERT INTO kb_query_logs
