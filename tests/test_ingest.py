@@ -443,6 +443,8 @@ _H1_CASES = [
     ("```x``` intro\n\n# 진짜\n", "진짜"),
     # 물결 정보 문자열에는 백틱이 있어도 된다.
     ("~~~ a`b\nx\n~~~\n# 물결\n", "물결"),
+    # U+2028 도 정보 문자열의 글자다 (GitHub 렌더 — 게이트의 JS 정규식만 다르다).
+    ("~~~ a\u2028b\n# 안\n~~~\n# 뒤\n", "뒤"),
     # 닫는 줄 뒤에 글이 오면 닫지 않는다. 예전에는 닫아 펜스 안의 `# 여전히` 를 제목으로 잡을 수 있었다.
     ("```\n# 가짜\n``` x\n# 여전히\n```\n\n# 밖\n", "밖"),
     # `search` 는 GitHub(cmark-gfm)의 6형 태그가 아니다 — 게이트의 HTML_BLOCK_TAGS 와 같다.
@@ -528,7 +530,7 @@ _DERIVATION_SAMPLE = {
 _DERIVATION_DIGEST = {
     1: "ad854c4d6c26f0df6fa2f4e6ee5784268d537f4ed4f13efcaaf0b86699444359",
     # 2: 펜스 판정을 게이트의 fenceStep 과 맞추고 6형 태그에서 `search` 를 뺐다 (2026-12-18 감사).
-    2: "ff8d3c71c9cee106a77fd9e2c549cba6f5b5ae05091ebaa473392d1721d77db2",
+    2: "c2a705783ff9850f2cd4c72e527df08496bd45b7c44bd6e4398213d7e10aef7b",
 }
 
 
