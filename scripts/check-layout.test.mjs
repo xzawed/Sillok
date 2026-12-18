@@ -69,8 +69,10 @@ function gitCandidates() {
 const GIT_LIST = gitCandidates()
 // 하네스가 만든 임시 폴더. 정상 종료든 Ctrl-C · SIGTERM(CI 취소)이든 나갈 때 남은 것을 지운다 —
 // 케이스마다 finally 로 지우던 동안 끊긴 실행이 사본을 남겨 OS 임시 폴더에 40개가 쌓였다 (2026-12-18 감사).
-// SIGKILL 은 어쩔 수 없다.
+// SIGKILL 은 어쩔 수 없다. 나갈 때는 먼저 아직 도는 게이트 자식을 죽인다 — 하네스만 SIGTERM 을 받으면 자식 JOBS 개가
+// 시한을 걸던 부모 없이 고아로 남아 돌고(#140 리뷰), Windows 에서는 자식이 쥔 cwd 를 지우지 못한다.
 const LIVE = new Set()
+const CHILDREN = new Set()
 const tempDir = () => {
   const d = mkdtempSync(join(tmpdir(), 'sillok-layout-'))
   LIVE.add(d)
@@ -81,9 +83,16 @@ const dropDir = (d) => {
   LIVE.delete(d)
 }
 process.on('exit', () => {
-  for (const d of LIVE) rmSync(d, { recursive: true, force: true })
+  for (const child of CHILDREN) child.kill()
+  // 하나가 못 지워져도(죽어 가는 자식이 아직 쥔 폴더) 나머지는 지운다.
+  for (const d of LIVE) {
+    try {
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    } catch {}
+  }
 })
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130))
+// 관례대로 128 + 신호 번호로 끝낸다. process.exit 이라야 위 exit 정리를 탄다.
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => process.exit(code))
 
 // 저장소를 **한 번만** 걸어 기준본을 만들고, 케이스마다 그 폴더를 통째로 복사한다 — 케이스마다 추적 파일을
 // 하나씩 복사하던 것보다 두 배 남짓 빠르다(2026-12-18 실측 152 → 66ms). 기준본은 고치지 않는다.
@@ -142,7 +151,7 @@ const FAKE_CLOCK =
 function run(dir, now) {
   const args = now ? ['--import', FAKE_CLOCK] : []
   return new Promise((done) => {
-    execFile(
+    const child = execFile(
       'node',
       [...args, join(dir, 'scripts', 'check-layout.mjs')],
       {
@@ -153,11 +162,15 @@ function run(dir, now) {
         maxBuffer: 1 << 20,
       },
       (e, stdout, stderr) => {
+        CHILDREN.delete(child)
         if (!e) done({ code: 0, out: stdout })
         // 시한 · 버퍼 초과로 죽으면 종료 코드가 없다 — 실패로 센다.
         else done({ code: typeof e.code === 'number' ? e.code : 1, out: (stdout || '') + (stderr || '') })
       },
     )
+    CHILDREN.add(child)
+    // 예전 execFileSync 처럼 표준입력을 닫는다 — 게이트가 언젠가 읽으면 시한까지 멈추는 대신 EOF 를 받는다.
+    child.stdin.end()
   })
 }
 
@@ -174,7 +187,14 @@ async function inOrder(items, work) {
   const worker = async () => {
     while (next < items.length) {
       const k = next++
-      lines[k] = await work(items[k])
+      // 주입 바깥(사본 만들기·비밀 검사)에서 터진 예외도 그 케이스의 BAD 줄로 적고 계속 돈다 — 놓아두면
+      // Promise.all 이 거부되어 요약 없이 죽고, 뒤에 끝난 케이스의 줄도 찍히지 않는다 (#140 Grok 리뷰).
+      try {
+        lines[k] = await work(items[k])
+      } catch (e) {
+        failures++
+        lines[k] = [`BAD  ${items[k].id}  하네스 예외: ${e.message}`]
+      }
       flush()
     }
   }

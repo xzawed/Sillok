@@ -63,7 +63,8 @@ node scripts/evidence.mjs
 **증거 장치(워크플로·`scripts/evidence*.mjs`·`.gitattributes`)를 고친 PR 의 CI 초록은 그 변경의 증거가 아니다** —
 고친 장치가 낸 것이라, 그 변경은 리뷰가 본다.
 
-- `check-layout.mjs` — 문서 게이트. 무는지까지 보려면 `check-layout.test.mjs`
+- `check-layout.mjs` — 문서 게이트. 무는지까지 보려면 `check-layout.test.mjs`.
+  하네스는 게이트를 나란히 돌린다 — 한 번에 몇 개인지는 `SILLOK_HARNESS_JOBS` 로 정하고, 기본은 코드가 정한다
 - `pytest -q` — 통과 개수와 **skip 개수를 함께**. 호스트에서는 DB 검사가 skip된다.
   **`skip 0`은 `5432`를 게시했다는 신호이지 더 나은 결과가 아니다**
 - `docker compose --profile test run --rm test` — DB 검사까지 (D22)
