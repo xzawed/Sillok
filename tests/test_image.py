@@ -112,8 +112,23 @@ def _copy_paths(command: list[str]) -> list[str]:
     return [w.strip("\"'") for w in paths]  # JSON 배열이 아니다(`COPY 5` 같은 낱 값도 — #150 3차 Claude)
 
 
-# uv 를 마운트한 RUN 안에서 파일을 옮기는 명령 — 명령 자리에서만 본다(`--no-install-project` 의 install 은 아니다)
-_MOVES = re.compile(r"(?:^|[;&|(])\s*(?:\w+=\S*\s+)*(?:cp|mv|install|ln|tar|rsync|dd|cat|cpio)\b")
+# uv 를 마운트한 RUN 이 할 수 있는 단계 — 허용 목록이다. 옮기는 명령을 금지 목록으로 잡던 동안 `/bin/cp` · `if …; then cp` ·
+# `sh -c 'cp …'` 가 지나갔다 (#150 4차 Claude). 앞의 `NAME=값` 은 떼고 본다. 셸 구문(`if` · `{` · `$(` · 백틱)과 리다이렉션
+# (`tee /usr/local/bin/uv < /bin/uv` — 4차 Grok)은 단계가 아니다
+_UV_RUN_STEP = re.compile(
+    r"(?:\w+=\S*\s+)*(?:uv(?:\s+-\S+)*\s+sync(?:\s+\S+)*|cd\s+\S+|set\s+[-+]\w+|python\s+-m\s+compileall(?:\s+\S+)*|tee(?:\s+\S+)*|true)"
+)
+_SHELL_SYNTAX = re.compile(r"[{}()`<>]|\$\(|(?:^|\s)(?:if|then|for|while|do|done|fi|case|esac|function|eval|exec)(?:\s|$)")
+
+
+def _mount_parts(option: str) -> dict[str, str]:
+    """`--mount=…` 의 키 · 값. 키는 소문자로, 별칭(`src` · `dst` · `destination`)은 정식 이름으로 (#150 4차 Claude)."""
+    alias = {"src": "source", "dst": "target", "destination": "target"}
+    parts = {}
+    for p in option.removeprefix("--mount=").split(","):
+        key, _, value = p.partition("=")
+        parts[alias.get(key.strip().lower(), key.strip().lower())] = value
+    return parts
 
 
 def dockerfile_problems(text: str) -> list[str]:
@@ -133,6 +148,7 @@ def dockerfile_problems(text: str) -> list[str]:
     # 스테이지마다 앞 스테이지(내부 베이스) · 바깥 베이스 · 명령 — 제품 이미지의 uv 판정은 루프 뒤에서 한다 (P3).
     # 스테이지 이름은 Docker 처럼 대소문자를 가리지 않는다 (#150 2차 리뷰)
     parent: dict[str, str | None] = {}
+    order: list[str] = []
     external: dict[str, str] = {}
     body: dict[str, list[list[str]]] = {}
     compiled_src = False
@@ -143,7 +159,10 @@ def dockerfile_problems(text: str) -> list[str]:
             base = args[0]
             if base.lower() not in defined and ("$" in base or not PINNED.fullmatch(base)):
                 problems.append(f"digest 없는 베이스: {base}")
-            stage = (args[2] if len(args) >= 3 and args[1].upper() == "AS" else base).lower()
+            # 이름 없는 스테이지는 자리 번호로 부른다 — 베이스 이름을 키로 쓰던 동안 `FROM runtime` 이 runtime 의 기록을 덮었다
+            # (#150 4차 Claude, main 부터 — 바이트코드 거짓 양성도 여기서 났다)
+            stage = (args[2] if len(args) >= 3 and args[1].upper() == "AS" else f"#{len(order)}").lower()
+            order.append(stage)
             inner = base.lower() if base.lower() in defined else None
             # 앞 스테이지에서 이어받는 것을 따라간다 — default 는 runtime 의 ENV 를 물려받는다
             env[stage] = dict(env.get(inner, {})) if inner else {}
@@ -170,7 +189,7 @@ def dockerfile_problems(text: str) -> list[str]:
                 flags.append(words.pop(0))
             # `--mount=type=bind,from=…` 도 이미지를 받아 온다 — uv 문서가 보여 주는 모양이다
             for option in (f for f in flags if f.startswith("--mount=")):
-                parts = dict(p.partition("=")[::2] for p in option.removeprefix("--mount=").split(","))
+                parts = _mount_parts(option)
                 source = parts.get("from") or (parts.get("source") if parts.get("type") == "image" else None)
                 if source is not None and not _pinned_or_stage(source.lower(), defined):
                     problems.append(f"digest 없는 마운트 원천: {option}")
@@ -204,7 +223,7 @@ def dockerfile_problems(text: str) -> list[str]:
     if last_args[0].lower() != "runtime" or (len(last_args) >= 3 and last_args[2].lower() == "test"):
         problems.append(f"마지막 스테이지가 runtime 을 잇지 않는다: {' '.join(last)}")
     # 제품 이미지는 runtime 과 **마지막 스테이지**다 — 이름 `default` 로만 보던 동안 `AS final` 로 바꾸면 빠졌다 (#150 2차 Claude)
-    final = (last_args[2] if len(last_args) >= 3 and last_args[1].upper() == "AS" else last_args[0]).lower()
+    final = order[-1]
     for name in dict.fromkeys(("runtime", final)):
         if name not in env:
             continue
@@ -218,8 +237,8 @@ def dockerfile_problems(text: str) -> list[str]:
     # 찾았다(#150 1–3차). 그래서 닫힌 규칙으로 본다: 제품 이미지(runtime 과 마지막 스테이지, 그리고 그 둘의 조상 스테이지)는
     #   - uv 이미지를 베이스로 두지 않고,
     #   - 다른 이미지 · 스테이지에서 파일을 가져오지 않으며(COPY · ADD 의 --from, RUN 의 from 마운트),
-    #   - 예외는 uv 이미지(의 `/uv`)를 마운트해 `uv sync` 하는 RUN 이다 — 그 RUN 은 파일을 옮기지 않는다(cp · mv · install …),
-    #   - 빌드 맥락에서도 이름이 uv · uvx(글롭 포함)인 파일을 들이지 않는다.
+    #   - 예외는 uv 이미지(의 `/uv`)를 마운트해 `uv sync` 하는 RUN 이다 — 그 RUN 의 단계는 허용 목록(_UV_RUN_STEP)뿐이다,
+    #   - 빌드 맥락에서도 이름이 uv · uvx(글롭 포함)인 파일을 들이거나 그 이름으로 두지 않는다.
     # 다른 원천이 필요해지면(빌더 패턴 등) 이 규칙과 ADR D18 을 함께 고친다.
     product: list[str] = []
     for name in ("runtime", final):
@@ -234,7 +253,7 @@ def dockerfile_problems(text: str) -> list[str]:
             if op in {"COPY", "ADD"}:
                 if any(w.startswith("--from=") for w in c[1:]):
                     problems.append(f"{name} 이 다른 이미지 · 스테이지에서 파일을 가져온다 — 제품 이미지는 빌드 맥락만 쓴다: {' '.join(c)}")
-                elif any(_UV.search(p) or _UV_GLOB.search(p) for p in _copy_paths(c)[:-1]):
+                elif any(_UV.search(p) or _UV_GLOB.search(p) for p in _copy_paths(c)):  # 목적지 이름도 (#150 4차 Claude)
                     problems.append(f"{name} 이 uv 를 싣는다 — 빌드 맥락의 uv: {' '.join(c)}")
             elif op == "RUN":
                 words = c[1:]
@@ -242,18 +261,24 @@ def dockerfile_problems(text: str) -> list[str]:
                 while words and words[0].startswith("--"):
                     flags.append(words.pop(0))
                 shell = _shell(words)
+                uv_mounted = False
                 for option in (f for f in flags if f.startswith("--mount=")):
-                    parts = dict(p.partition("=")[::2] for p in option.removeprefix("--mount=").split(","))
+                    parts = _mount_parts(option)
                     origin = parts.get("from") or (parts.get("source") if parts.get("type") == "image" else None)
                     if origin is None:
                         continue  # 빌드 맥락 · 캐시 · 비밀 마운트
-                    # uv 이미지의 `/uv` 를 bind 로, 또는 uv 이미지를 통째로 image 마운트로 — 둘 다 uv 를 빌려 쓰는 모양이다
+                    # uv 이미지의 `/uv` 를 bind 로, 또는 uv 이미지를 통째로 image 마운트로 — 둘 다 uv 를 빌려 쓰는 모양이다.
+                    # uv 이미지에 이름만 붙인 스테이지(`FROM <uv> AS uvimg`)도 그 이미지다
                     whole = parts.get("type") == "image"
-                    if not (_uv_image(origin) and (whole or _UV.search(parts.get("source", "")))):
+                    o = origin.lower()
+                    plain = o in external and _uv_image(external[o]) and not body.get(o)
+                    if not ((_uv_image(origin) or plain) and (whole or _UV.search(parts.get("source", "")))):
                         problems.append(f"{name} 이 다른 이미지 · 스테이지에서 파일을 가져온다 — 마운트: {option}")
                         continue
-                    if _MOVES.search(shell.replace('"', "").replace("'", "")):
-                        problems.append(f"{name} 이 uv 를 싣는다 — uv 를 마운트한 RUN 이 파일을 옮긴다: {shell}")
+                    uv_mounted = True
+                steps = [t.strip() for t in re.split(r"&&|\|\||;|\|", shell) if t.strip()]
+                if uv_mounted and (_SHELL_SYNTAX.search(shell) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)):
+                    problems.append(f"{name} 이 uv 를 마운트한 RUN 에서 uv sync 밖의 일을 한다 — uv 가 이미지에 남을 수 있다: {shell}")
     return problems
 
 
@@ -323,6 +348,16 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         ("FROM runtime AS default", "FROM runtime AS final\nCOPY --from=test /bin/uv /bin/uv"),
         ("FROM runtime AS default", "FROM runtime AS DEFAULT\nCOPY --from=Test /bin/uv /bin/uv"),
         ("FROM python:3.12-slim@", "FROM astral/uv:python3.12-bookworm-slim@"),
+        # 4차 Claude — uv 를 마운트한 RUN 의 허용 목록 밖 단계, 전역 플래그가 낀 잠금 이탈, 목적지 이름이 uv
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && /bin/cp /bin/uv /usr/local/bin/uv\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && sh -c 'cp /bin/uv /usr/local/bin/'\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && if true; then cp /bin/uv /usr/local/bin/; fi\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && find /bin -name uv -exec cp {} /usr/local/bin/ \\;\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv --quiet sync --no-dev\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev $(cp /bin/uv /usr/local/bin/)\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && tee /usr/local/bin/uv < /bin/uv\n"),
+        (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,FROM=ghcr.io/astral-sh/uv:latest,"),
+        ("WORKDIR /app", "WORKDIR /app\nCOPY vendor/uv-0.12.13-linux /usr/local/bin/uv"),
         (SYNC_RUN, SYNC_RUN + f"\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/mnt/uv cp /mnt/uv /bin/uv"),
     ],
 )
@@ -402,6 +437,10 @@ def test_the_dockerfile_check_accepts_equivalent_forms(old, new):
         ("WORKDIR /app", "WORKDIR /app\nRUN install -d /root/.cache/uv"),
         ("WORKDIR /app", "WORKDIR /app\nRUN ln -s /app/.venv/bin/uvicorn /usr/local/bin/uvicorn"),
         ("WORKDIR /app", "WORKDIR /app\nCOPY docs/uv.md uv.lock* ./"),
+        # 4차 Claude — 로그를 남기는 파이프, 마운트 옵션의 별칭
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | tee /tmp/sync.log\n"),
+        ("source=/uv,target=/bin/uv", "src=/uv,dst=/bin/uv"),
+        ("RUN python -m compileall -q src", "RUN python -m compileall -q src\nCOPY 5"),
     ],
 )
 def test_the_uv_rule_leaves_honest_lines_alone(old, new):
@@ -409,6 +448,26 @@ def test_the_uv_rule_leaves_honest_lines_alone(old, new):
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert old in text
     assert dockerfile_problems(text.replace(old, new, 1)) == []
+
+
+@needs_dockerfile
+def test_an_unnamed_last_stage_does_not_overwrite_runtime():
+    """이름 없는 마지막 스테이지는 자리 번호로 불린다 (#150 4차 Claude). 베이스 이름 `runtime` 을 키로 쓰던 동안 runtime 의 기록을
+    덮어, 그냥 `FROM runtime` 이면 바이트코드 거짓 양성이 났고(main 부터), runtime 이 uv 를 실어도 초록이었다."""
+    text = DOCKERFILE.read_text(encoding="utf-8").replace("FROM runtime AS default", "FROM runtime", 1)
+    assert dockerfile_problems(text) == []
+    carrying = text.replace("WORKDIR /app", f"WORKDIR /app\nCOPY --from={UV_IMAGE} /uv /uvx /bin/", 1)
+    carrying = carrying.replace("\nFROM runtime\n", "\nFROM runtime\nRUN python -m compileall -q src\n")
+    assert any(p.startswith("runtime 이 다른 이미지 · 스테이지에서 파일을 가져온다") for p in dockerfile_problems(carrying))
+
+
+@needs_dockerfile
+def test_a_stage_that_only_names_the_uv_image_may_be_mounted():
+    """uv 이미지에 이름만 붙인 스테이지(`FROM <uv> AS uvimg`)를 마운트하는 것은 그 이미지를 마운트하는 것이다 (#150 4차 Claude)."""
+    text = f"FROM {UV_IMAGE} AS uvimg\n" + DOCKERFILE.read_text(encoding="utf-8").replace(
+        f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,from=uvimg,", 1
+    )
+    assert dockerfile_problems(text) == []
 
 
 @needs_dockerfile
