@@ -44,17 +44,44 @@ STATUSES = frozenset({"current", "draft", "superseded", "stale"})
 # front matter 에서 읽는 키는 넷뿐이다 (D30 §7). 나머지는 무시한다.
 _META_KEYS = ("title", "doc_type", "status", "module")
 
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# 코드 펜스는 게이트(scripts/check-layout.mjs)의 fenceStep 과 같은 규칙으로 판정한다 (CommonMark 4.5).
+# 백틱으로 여는 줄의 정보 문자열에는 백틱이 없다 — "```x``` 는 인라인 코드" 같은 줄은 펜스가 아니다.
+# 닫는 줄은 여는 표지와 같은 글자가 여는 길이 이상이고 그 뒤에 공백만 온다.
+# 예전에는 줄 머리만 봐서 그런 줄이 펜스를 열었고, 그 뒤 제목이 전부 펜스 안으로 사라졌다 (2026-12-18 감사).
+# 하나 다르다 — 물결 정보 문자열의 U+2028·U+2029 는 GitHub 처럼 글자로 받는다. 게이트의 JS `.` 는 그 글자를 넘지 못해
+# 그 줄을 펜스로 보지 않는다(2026-12-18 `gh api markdown` 으로 확인: GitHub 은 펜스를 연다).
+# 줄기는 소유 수량자로 잡는다 — 되물리며 다시 훑지 않게.
+_FENCE_OPEN = re.compile(r" {0,3}(?:(`{3,}+)[^`]*+|(~{3,}+).*)")
+_FENCE_CLOSE = re.compile(r" {0,3}(`{3,}+|~{3,}+)[ \t]*+")
+
+_Fence = tuple[str, int] | None
+
+
+def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
+    """줄 하나를 지난 뒤의 펜스 상태와, 그 줄이 펜스를 열거나 닫는 줄인지."""
+    if fence is None:
+        m = _FENCE_OPEN.fullmatch(line)
+        if m is None:
+            return None, False
+        run = m.group(1) or m.group(2)
+        return (run[0], len(run)), True
+    m = _FENCE_CLOSE.fullmatch(line)
+    if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+        return None, True
+    return fence, False
+
 
 # 유도 규칙(청크·`heading_path`·메타)의 판 (D71). 규칙이 바뀌면 올린다 — 본문이 같은 문서도 한 번 다시 만든다.
 # 올리지 않고 바꾸면 tests/test_ingest.py 의 digest 검사가 운다.
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 # CommonMark 6형 HTML 블록을 여는 태그 (D29 — 빈 줄에서 끝난다). 제목 찾기만 쓴다; 청크는 보지 않는다 (D30 §5).
+# 목록은 GitHub(cmark-gfm)을 따른다 — 게이트의 HTML_BLOCK_TAGS 와 같고, CommonMark 최신판과 달리 `search` 가 없다
+# (2026-12-18 `gh api markdown`: `<search> hi` 뒤의 `# 제목` 을 GitHub 은 제목으로 그린다). 7형(태그 하나뿐인 줄)은 보지 않는다 (D29).
 _HTML_BLOCK_TAGS = frozenset(
     "address article aside base basefont blockquote body caption center col colgroup dd details dialog"
     " dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header"
-    " hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search"
+    " hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param"
     " section source summary table tbody td tfoot th thead title tr track ul".split()
 )
 _HTML_BLOCK_START = re.compile(r" {0,3}</?([A-Za-z][A-Za-z0-9]*)(?:[ \t>]|/>|$)")
@@ -595,15 +622,10 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
 
 def _outside_fences(text: str):
     """코드 펜스 안을 건너뛰며 줄을 돌려준다. 게이트의 stripCode 와 같은 규칙이다."""
-    fence: tuple[str, int] | None = None
+    fence: _Fence = None
     for line in text.split("\n"):
-        m = _FENCE.match(line)
-        if m:
-            marker, length = m.group(1)[0], len(m.group(1))
-            if fence is None:
-                fence = (marker, length)
-            elif marker == fence[0] and length >= fence[1]:
-                fence = None
+        fence, mark = _fence_step(fence, line)
+        if mark:
             continue
         if fence is None:
             yield line
@@ -627,15 +649,10 @@ def chunk(body: str) -> list[Chunk]:
             chunks.append(Chunk(len(chunks), heading_path, text))
         section = []
 
-    fence: tuple[str, int] | None = None
+    fence: _Fence = None
     for line in body.split("\n"):
-        m = _FENCE.match(line)
-        if m:
-            marker, length = m.group(1)[0], len(m.group(1))
-            if fence is None:
-                fence = (marker, length)
-            elif marker == fence[0] and length >= fence[1]:
-                fence = None
+        fence, mark = _fence_step(fence, line)
+        if mark:
             section.append(line)
             continue
         head = None if fence is not None else _atx(line)
@@ -659,15 +676,10 @@ def _blocks(lines: list[str]) -> list[str]:
     """빈 줄로 구분되는 연속 줄 뭉치. 코드 펜스는 안에 빈 줄이 있어도 한 블록이다."""
     out: list[str] = []
     buf: list[str] = []
-    fence: tuple[str, int] | None = None
+    fence: _Fence = None
     for line in lines:
-        m = _FENCE.match(line)
-        if m:
-            marker, length = m.group(1)[0], len(m.group(1))
-            if fence is None:
-                fence = (marker, length)
-            elif marker == fence[0] and length >= fence[1]:
-                fence = None
+        fence, mark = _fence_step(fence, line)
+        if mark:
             buf.append(line)
             continue
         if fence is None and not line.strip():
