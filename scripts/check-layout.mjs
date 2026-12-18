@@ -2583,20 +2583,30 @@ const RAW_NAMES = ['', 'title', 'textarea', 'style', 'xmp', 'iframe', 'noembed',
 const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10, raw: 11 }
 const isTagSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
 // 상태 글자는 `바탕|원시 이름` 이다 — 이름은 거르지 않은 여는 태그 안(그 태그가 `>` 로 닫히면 raw 로 간다)과 raw 안에서만 붙는다.
-// from · memo 는 드러난 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 끝 상태를 memo 에 적어 두고, 다른 몸이
-// 같은 자리에 같은 상태로 닿으면 거기서 멈춘다. 차례는 결정적이라 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다
+// from · memo 는 드러난 몸 · tagfilter 태그 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 그 자리를 처음 지난
+// 읽기의 번호를 memo 에 적어 두고, 다른 몸이 같은 자리에 같은 상태로 닿으면 거기서 멈춰 그 읽기의 끝 상태를 받는다. 차례는 결정적이라
+// 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다. 한 읽기는 자리가 앞으로만 가 제 표시를 다시 밟지 않고, 앞선 읽기는 다 끝나
+// 끝 상태가 적혀 있다. 표는 상태마다 몸의 첫 자리부터 끝까지의 Int32Array 다 — (자리, 상태) 를 Map 키로 쌓던 판은 수백만 자 문단 하나에서
+// V8 Map 의 항목 한계(2^24)를 넘어 게이트가 예외로 죽었다(#134 Claude 리뷰어 1차 MINOR-1 — 드러난 몸 길은 main 부터, 함수 수준 실측)
+const htmlMemo = (starts) => {
+  let base = Infinity
+  for (const at of starts) if (at < base) base = at
+  return { base, by: [], out: [] }
+}
 function htmlRead(s, state, from = 0, memo = null) {
   let [st, pend = ''] = state.split('|')
   let cr = false
-  const seen = []
+  const id = memo ? memo.out.push('') : 0   // 이 읽기의 번호(1 부터)
   for (let i = from; i < s.length; i++) {
     if (memo) {
-      const key = (i * 12 + TAG_STATES[st]) * 10 + RAW_NAMES.indexOf(pend)
-      if (memo.has(key)) {
-        ;[st, pend = ''] = memo.get(key).split('|')
+      const code = TAG_STATES[st] * 10 + RAW_NAMES.indexOf(pend)
+      const by = (memo.by[code] ??= new Int32Array(s.length - memo.base))
+      const k = by[i - memo.base]
+      if (k) {
+        ;[st, pend = ''] = memo.out[k - 1].split('|')
         break
       }
-      seen.push(key)
+      by[i - memo.base] = id
     }
     const c = s[i]
     if (c === '\r' && st !== 'data' && st !== 'comment') cr = true
@@ -2674,7 +2684,7 @@ function htmlRead(s, state, from = 0, memo = null) {
     }
   }
   const out = pend ? `${st}|${pend}` : st
-  for (const k of seen) memo.set(k, out)
+  if (memo) memo.out[id - 1] = out
   return { st: out, cr }
 }
 const inTag = (st) => st !== 'data' && st !== 'comment'
@@ -2891,10 +2901,10 @@ function openComments(text) {
       let open = false
       for (const [end, starts] of ends) {
         const body = t.slice(0, end)
-        const memo = new Map()
+        const memo = htmlMemo(starts)
         for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
       }
-      // tagfilter 태그의 몸(여는 `<` 뒤부터 태그 끝까지)도 드러난 몸처럼 같은 끝끼리 메모를 나눠 읽는다 — 태그마다 몸을 잘라 따로 읽던 판은
+      // 드러난 몸 가운데 tagfilter 태그의 몸(여는 `<` 뒤부터 태그 끝까지)도 같은 끝끼리 메모를 나눠 읽는다 — 태그마다 몸을 잘라 따로 읽던 판은
       // 끝 `>` 없는 태그가 많은 글에서 제곱 시간이었다(하네스 154u)
       const tagEnds = new Map()   // 태그 끝 → 그 끝을 가진 몸의 첫 자리들
       for (const { at, end } of filteredTags(t)) {
@@ -2903,7 +2913,7 @@ function openComments(text) {
       }
       for (const [end, starts] of tagEnds) {
         const body = t.slice(0, end)
-        const memo = new Map()
+        const memo = htmlMemo(starts)
         for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
       }
       if (open || RAW_INLINE.test(t)) {
