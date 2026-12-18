@@ -45,6 +45,7 @@ class ErrorCode:
     NOT_FOUND = "NOT_FOUND"
     CONFLICT = "CONFLICT"
     INTERNAL = "INTERNAL"
+    BUSY = "BUSY"
 
 
 STATUS_FOR_CODE = {
@@ -53,6 +54,7 @@ STATUS_FOR_CODE = {
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.CONFLICT: 409,
     ErrorCode.INTERNAL: 500,
+    ErrorCode.BUSY: 503,
 }
 
 # 역방향. 프레임워크가 상태코드만 들고 올 때 쓴다.
@@ -95,6 +97,9 @@ def envelope_error(code: str, message: str) -> tuple[dict[str, Any], int]:
         if message != INTERNAL_MESSAGE:
             log.error("INTERNAL 메시지를 버렸다: %r", message)
         message = INTERNAL_MESSAGE
+    elif code == ErrorCode.BUSY:
+        # 같은 이유로 BUSY 의 본문도 여기서 고정한다 (D82). 자리의 수나 막힌 표를 싣지 않는다.
+        message = service.BUSY_MESSAGE
 
     return {"ok": False, "error": {"code": code, "message": message}}, status
 
@@ -124,6 +129,9 @@ def classify(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, service.IngestLocked):
         # D32 가 만든 첫 발신자. 이 분기가 없으면 락 거절이 409 가 아니라 500 이 된다.
         return ErrorCode.CONFLICT, service.LOCKED_MESSAGE
+    if isinstance(exc, service.Busy):
+        # D82. 포괄 예외 핸들러에 걸리면 붐빔이 서버 결함(500)으로 보고된다.
+        return ErrorCode.BUSY, service.BUSY_MESSAGE
     return ErrorCode.INTERNAL, INTERNAL_MESSAGE
 
 
@@ -489,6 +497,7 @@ def create_app(cfg: Config) -> FastAPI:
         service.NotFound,
         service.BaseHashMismatch,
         service.IngestLocked,
+        service.Busy,
     ):
         app.add_exception_handler(failure, _service_failure)
 

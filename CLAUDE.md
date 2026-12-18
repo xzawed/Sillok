@@ -30,7 +30,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
-- ADR의 결정은 D1–D81 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
+- ADR의 결정은 D1–D82 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
@@ -39,7 +39,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 [docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 U절의 Q48 하나다**(D63 해시 범위) —
 단계를 막지 않는다. 그 앞은 T절의 Q47까지 D80이 닫았다.
-새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D82 이후로 적는다.
+새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D83 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
@@ -123,7 +123,7 @@ MCP에 노출하지 않는 HTTP: `POST /v1/ingest` 하나다 (D64).
 도구 이름과 입출력 JSON 전문은 [docs/service-and-mcp.md](docs/service-and-mcp.md). MCP 도구 설명문은 짧게 — 길면 모델이 도구를 안 고른다.
 
 공통 응답: `{ "ok": true, "data": {} }` / `{ "ok": false, "error": { "code": "...", "message": "..." } }`
-에러 코드 → HTTP (D21): `VALIDATION` 422 · `UNAUTHORIZED` 401 · `NOT_FOUND` 404 · `CONFLICT` 409(D32 동시 ingest · D38 `base_hash` 불일치) · `INTERNAL` 500
+에러 코드 → HTTP (D21): `VALIDATION` 422 · `UNAUTHORIZED` 401 · `NOT_FOUND` 404 · `CONFLICT` 409(D32 동시 ingest · D38 `base_hash` 불일치) · `INTERNAL` 500 · `BUSY` 503(D82 요청 DB 자리 없음)
 `INTERNAL`의 `message`는 고정 문자열 `internal error`. 예외 문구를 싣지 않는다 — DSN·토큰·키가 새는 길이다.
 
 ## 구현 순서 (이 순서를 어기지 말 것)

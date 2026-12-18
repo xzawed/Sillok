@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import ast
 import json
+import threading
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -273,15 +274,16 @@ def test_the_indexed_hash_is_what_save_doc_compares(client, ws):
 # - `NOT_FOUND` — **하나를 지목한 조회**만 낸다 (D35). `get_event`·`get_file`, 그리고 `get_file` 과
 #   같은 판정을 받는 `save_doc` (D36·D38). 집합 질의는 404 가 아니라 빈 결과다
 # - `CONFLICT` — `save_doc` 의 `base_hash` 뿐이다 (D38). ingest 의 `CONFLICT`(D32) 는 MCP 에 없다 (D64)
+# - `BUSY` — 여덟 다 낸다. DB 를 만지는 자리(`service.connect`)가 자리를 잡는다 (D82)
 EMITS = {
-    "search_docs": {"VALIDATION", "INTERNAL"},
-    "search_events": {"VALIDATION", "INTERNAL"},
-    "get_event": {"VALIDATION", "NOT_FOUND", "INTERNAL"},
-    "get_file": {"VALIDATION", "NOT_FOUND", "INTERNAL"},
-    "save_event": {"VALIDATION", "INTERNAL"},
-    "save_doc": {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL"},
-    "event_stats": {"VALIDATION", "INTERNAL"},
-    "kb_status": {"VALIDATION", "INTERNAL"},
+    "search_docs": {"VALIDATION", "INTERNAL", "BUSY"},
+    "search_events": {"VALIDATION", "INTERNAL", "BUSY"},
+    "get_event": {"VALIDATION", "NOT_FOUND", "INTERNAL", "BUSY"},
+    "get_file": {"VALIDATION", "NOT_FOUND", "INTERNAL", "BUSY"},
+    "save_event": {"VALIDATION", "INTERNAL", "BUSY"},
+    "save_doc": {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL", "BUSY"},
+    "event_stats": {"VALIDATION", "INTERNAL", "BUSY"},
+    "kb_status": {"VALIDATION", "INTERNAL", "BUSY"},
 }
 
 # `INTERNAL` 은 죽은 DSN 으로 낸다. 두 얼굴이 **같은 Service 호출**에서 같은 고장을 만나야
@@ -444,6 +446,8 @@ CASES = (
         service.kb_status, lambda dsn, c: (dsn, PROJECT),
     ),
 )
+# --- BUSY --- (D82) INTERNAL 행과 같은 인자다 — 검증을 지나 DB 에 닿아야 자리를 청한다
+CASES += tuple(replace(c, code="BUSY") for c in CASES if c.code == "INTERNAL")
 
 
 @contextmanager
@@ -463,10 +467,16 @@ def _dead_twin(era: str, ws):
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.code}" + (f"-{c.message}" if c.message else ""))
-def test_each_error_matches(case, client, event, ws):
+def test_each_error_matches(case, client, event, ws, monkeypatch):
     """두 얼굴이 같은 봉투를 내고, **그 봉투의 코드가 표의 코드다** (D46)."""
     ctx = {"event": event, "ws": str(ws)}
-    if case.code == "INTERNAL":
+    if case.code == "BUSY":
+        # 자리가 하나도 없는 문으로 바꾼다 — 두 얼굴이 같은 프로세스의 같은 문을 지난다 (D82)
+        monkeypatch.setattr(service, "_SLOTS", threading.BoundedSemaphore(1))
+        service._SLOTS.acquire()
+        body = compare(client, case.tool, case.arguments(ctx), case.fn, *case.args(DSN, ctx))
+        assert body["error"] == {"code": "BUSY", "message": service.BUSY_MESSAGE}, body
+    elif case.code == "INTERNAL":
         with _dead_twin(client.mcp_era, ws) as dead:
             body = compare(dead, case.tool, case.arguments(ctx), case.fn, *case.args(DEAD_DSN, ctx))
         assert body["error"] == {"code": "INTERNAL", "message": "internal error"}, body
@@ -638,8 +648,8 @@ def raisable_codes(tool: str) -> set[str]:
 def test_raisable_codes_reads_the_code():
     """유도기가 공허하지 않음을 먼저 본다 — 아무것도 못 읽으면 아래 대조가 `{} == {}` 가 될 수 있다."""
     assert set(_tool_functions()) == set(EMITS)
-    assert set(_modules()["service"].contract) >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked"}
-    assert raisable_codes("save_doc") == {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL"}
+    assert set(_modules()["service"].contract) >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked", "Busy"}
+    assert raisable_codes("save_doc") == {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL", "BUSY"}
 
 
 def test_emits_is_what_the_tools_can_raise():

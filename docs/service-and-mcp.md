@@ -48,7 +48,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 { "ok": false, "error": { "code": "VALIDATION", "message": "query required" } }
 ```
 
-에러 코드: `VALIDATION` | `UNAUTHORIZED` | `NOT_FOUND` | `CONFLICT` | `INTERNAL`
+에러 코드: `VALIDATION` | `UNAUTHORIZED` | `NOT_FOUND` | `CONFLICT` | `INTERNAL` | `BUSY`
 
 **성공이든 실패든 본문은 언제나 위 봉투다.** 상태 매핑의 정본은 [adr/0001](../adr/0001-v1-stack-decisions.md) §D21.
 
@@ -59,6 +59,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 | `NOT_FOUND` | 404 | **하나를 지목한 조회**에 답이 없을 때. 집합 질의는 404가 아니라 빈 결과다 (D35) |
 | `CONFLICT` | 409 | 발신자가 **둘**이다. ① 같은 project 의 ingest 가 이미 돌고 있다 (D32) — `message`는 고정 문구 `ingest already running for this project`. ② `save_doc` 의 `base_hash` 가 현재 내용과 다르다 (D38). **①의 고정 문구를 ②에 쓰지 않는다** |
 | `INTERNAL` | 500 | 서버 결함. `message`는 고정 문자열 `internal error` |
+| `BUSY` | 503 | 요청의 DB 연결 자리가 다 찼다 — 기다리지 않고 바로 거절한다. `message`는 고정 문자열 `server busy`. 자리 수의 정본은 `src/sillok/service.py` 의 `DB_SLOTS` (D82) |
 
 `INTERNAL`에 예외 문구·트레이스백·경로를 싣지 않는다. DSN·`SILLOK_BEARER_TOKEN`·`OPENAI_API_KEY`가 새는 길이다.
 `에러 메시지를 그대로 돌려준다`는 규칙은 `VALIDATION`에만 해당한다.
