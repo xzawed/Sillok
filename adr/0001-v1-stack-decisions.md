@@ -113,6 +113,13 @@ Docker 클라이언트 설정(`~/.docker/config.json` 의 `proxies`)도 `environ
 Compose의 `db`는 앱 변수가 아니라 이미지 계약인 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`를 쓴다.
 `api`는 `DATABASE_URL`을 `@db:5432`로, `SILLOK_HOST`를 `0.0.0.0`으로 덮는다 — 그래야 호스트의 `127.0.0.1:8080`에 닿는다.
 → **2026-12-10** (D80): `DATABASE_URL` 의 역할도 덮는다 — `sillok_api`. 러너의 DSN 은 `POSTGRES_USER` 로 채운다.
+→ **2026-12-18** (전체 감사): **`POSTGRES_PASSWORD` 는 compose 가 DSN 셋(`DATABASE_URL`·`SILLOK_MIGRATION_DATABASE_URL`·
+`test` 의 `DATABASE_URL`)의 URL 안에 날것으로 끼워 넣는다.** compose 보간은 퍼센트 인코딩을 못 한다.
+그래서 영문·숫자와 `-` `.` `_` `~` 밖의 글자는 보장하지 않는다 (실측, libpq URI 해석과 `docker compose config`):
+`@` 는 나머지를 host 로(`failed to resolve host 'ss@db'`), `/` 는 dbname 으로 읽히고, 맨 `%` 와 공백은 형식 오류,
+`%41` 은 조용히 `A` 로 풀려 암호가 달라진다. `$` 는 `.env` 에서 변수로 치환된다.
+`:` `?` `#` `[` `]` `!` `&` `=` 와 따옴표는 그 실측에서 깨지지 않았지만 목록에 넣지 않는다 — 보장할 근거가 그 한 번뿐이다.
+DSN 을 부품으로 받거나 러너가 `sillok_api` 의 암호를 DSN 밖에서 얻으면 풀리지만 D16 의 변수 목록과 D80 을 바꾸는 결정이다.
 
 **`5432`를 호스트에 게시하지 않는다.** 다만 이것은 Compose 위생이지 D19가 강제하는 것이 아니다 —
 D19가 금지하는 것은 CLI가 자기 SQL 계층을 갖는 것이고, 게시된 포트가 여는 것은 사람이 `psql`로 들어오는 길이다.
