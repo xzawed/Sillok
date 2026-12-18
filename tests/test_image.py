@@ -133,8 +133,18 @@ def _sync_flags_ok(step: str) -> bool:
     return "--no-dev" in flags and all(f in _UV_SYNC_FLAGS for f in flags)
 
 
-# uv 가 sync 할 프로젝트를 옮기는 환경변수 — `cd tools && uv sync` 와 같은 일을 한다 (#150 8차 Claude). 제품 스테이지는 `/app` 만 sync 한다
-_UV_ELSEWHERE = re.compile(r"(?:^|\s)UV_(?:PROJECT|WORKING_DIR|DIRECTORY)=")
+# 제품 스테이지가 둘 수 있는 uv 설정 — 허용 목록이다. `UV_PROJECT` · `UV_WORKING_DIR` 은 `cd tools && uv sync` 와 같은 일을 하고
+# (8차 Claude), 금지 목록으로 쫓던 동안 별칭 `UV_WORKING_DIRECTORY` · 옛 꼴 `ENV K V` · `ARG` 가 지나갔다 (9차 Claude)
+_UV_SETTINGS = {"UV_LINK_MODE", "UV_NO_CACHE", "UV_COMPILE_BYTECODE", "UV_PYTHON_DOWNLOADS", "UV_FROZEN", "UV_LOCKED", "UV_NO_PROGRESS"}
+_UV_NAME = re.compile(r"(?<![\w$])(UV_\w+)=")
+
+
+def _env_keys(words: list[str]) -> list[str]:
+    """`ENV` · `ARG` 의 키. `ENV K=V …` 와 옛 꼴 `ENV K V` 를 둘 다 받는다."""
+    words = shlex.split(" ".join(words))
+    if not words:
+        return []
+    return [w.split("=", 1)[0] for w in words] if "=" in words[0] else [words[0]]
 
 
 _SHELL_SYNTAX = re.compile(r"[{}()`<>]|(?<!&)&(?!&)|\$\(|(?:^|\s)(?:if|then|for|while|do|done|fi|case|esac|function|eval|exec)(?:\s|$)")
@@ -275,8 +285,10 @@ def dockerfile_problems(text: str) -> list[str]:
             op = c[0].upper()
             if op == "WORKDIR" and c[1:] and c[1].rstrip("/") != "/app":
                 problems.append(f"{name} 이 /app 밖에서 일한다 — 제품 스테이지의 WORKDIR 은 /app 이다: {' '.join(c)}")
-            if op == "ENV" and _UV_ELSEWHERE.search(" " + " ".join(c[1:])):
-                problems.append(f"{name} 이 uv 가 sync 할 프로젝트를 옮긴다: {' '.join(c)}")
+            if op == "SHELL":  # RUN 을 감싸는 셸은 단계 허용 목록 밖에서 돈다 (#150 9차 Grok)
+                problems.append(f"{name} 이 SHELL 을 바꾼다 — 제품 스테이지의 RUN 은 기본 셸로 돈다: {' '.join(c)}")
+            if op in {"ENV", "ARG"} and any(k.startswith("UV_") and k not in _UV_SETTINGS for k in _env_keys(c[1:])):
+                problems.append(f"{name} 이 허용 목록(_UV_SETTINGS) 밖의 uv 설정을 둔다: {' '.join(c)}")
             if op in {"COPY", "ADD"}:
                 if any(w.startswith("--from=") for w in c[1:]):
                     problems.append(f"{name} 이 다른 이미지 · 스테이지에서 파일을 가져온다 — 제품 이미지는 빌드 맥락만 쓴다: {' '.join(c)}")
@@ -288,6 +300,10 @@ def dockerfile_problems(text: str) -> list[str]:
                 while words and words[0].startswith("--"):
                     flags.append(words.pop(0))
                 shell = _shell(words)
+                # RUN 앞의 `NAME=` 와 비밀 마운트의 `env=` 도 uv 설정이다 (9차 Claude)
+                names = _UV_NAME.findall(shell) + [_mount_parts(f).get("env", "") for f in flags if f.startswith("--mount=")]
+                if any(n.startswith("UV_") and n not in _UV_SETTINGS for n in names):
+                    problems.append(f"{name} 의 RUN 이 허용 목록(_UV_SETTINGS) 밖의 uv 설정을 둔다: {' '.join(c)}")
                 uv_mounted = False
                 for option in (f for f in flags if f.startswith("--mount=")):
                     parts = _mount_parts(option)
@@ -307,7 +323,7 @@ def dockerfile_problems(text: str) -> list[str]:
                 plain_shell = shell.replace("2>&1", " ")
                 steps = [t.strip() for t in re.split(r"&&|\|\||;|\||\n", plain_shell) if t.strip()]
                 if uv_mounted and (
-                    _SHELL_SYNTAX.search(plain_shell) or _UV_ELSEWHERE.search(plain_shell) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)
+                    _SHELL_SYNTAX.search(plain_shell) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)
                 ):
                     problems.append(f"{name} 이 uv 를 마운트한 RUN 에서 uv sync 밖의 일을 한다 — uv 가 이미지에 남을 수 있다: {shell}")
                 elif uv_mounted and not all(_sync_flags_ok(t) for t in steps):
@@ -403,6 +419,12 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         ("    uv sync --frozen --no-dev\n", "    UV_PROJECT=tools uv sync --frozen --no-dev\n"),
         (SYNC_RUN, "ENV UV_WORKING_DIR=/app/tools\n" + SYNC_RUN),
         (SYNC_RUN, "WORKDIR /app/tools\n" + SYNC_RUN),
+        # 9차 Claude — 금지 목록이 놓친 철자
+        ("    uv sync --frozen --no-dev\n", "    UV_WORKING_DIRECTORY=tools uv sync --frozen --no-dev\n"),
+        (SYNC_RUN, "ENV UV_PROJECT /app/tools\n" + SYNC_RUN),
+        (SYNC_RUN, "ARG UV_PROJECT=/app/tools\n" + SYNC_RUN),
+        (SYNC_RUN, SYNC_RUN.replace("RUN ", "RUN --mount=type=secret,id=p,env=UV_PROJECT ", 1)),
+        (SYNC_RUN, 'SHELL ["/bin/sh", "-c", "cp /bin/uv /usr/local/bin/uv && eval \\"$1\\"", "x"]\n' + SYNC_RUN),  # 9차 Grok
         ("FROM runtime AS default", "FROM 1 AS y\nFROM runtime AS default"),  # FROM 의 숫자는 이미지 이름이다 — digest 가 없다
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | sh -c 'cp /bin/uv /usr/local/bin/'\n"),
         (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,FROM=ghcr.io/astral-sh/uv:latest,"),
