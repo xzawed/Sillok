@@ -6,6 +6,7 @@ DB 없이 도는 검사가 먼저다(자리를 잡는 순서·놓는 자리·두
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -148,10 +149,15 @@ def test_a_connection_the_server_dropped_still_gives_its_slot_back(monkeypatch):
     운영자가 락 뒤에 선 요청들의 백엔드를 끊는 것이 D82 가 다루는 바로 그 장면이다.
     """
     slots = _slots(monkeypatch, 1)
+    seen = {}
     with pytest.raises(psycopg.OperationalError):
         with service.connect(DSN) as conn:
-            conn.execute("SELECT pg_terminate_backend(pg_backend_pid())")
-    assert conn.closed
+            try:
+                conn.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+            finally:
+                # 전제를 `__exit__` 에 들어가기 **전에** 잰다 — psycopg 의 `__exit__` 가 닫기 전에 돌아오는 그 경로인지
+                seen["closed"] = conn.closed
+    assert seen["closed"]
     assert _free(slots) == 1
 
 
@@ -186,7 +192,7 @@ def test_a_full_house_turns_the_next_request_away_and_a_freed_slot_serves_it(mon
 
 
 @needs_db
-def test_the_query_log_gives_up_quickly_behind_a_table_lock():
+def test_the_query_log_gives_up_quickly_behind_a_table_lock(caplog):
     """D82 ④. 기록 연결은 자리를 세지 않으니 표 락 뒤에서 오래 서면 요청의 스레드를 쥔다 — 시한 안에 포기한다.
 
     잡는 쪽은 5초 뒤 놓는다. 시한이 없으면 기록은 그 5초를 다 기다리고, 있으면 그 전에 경고 한 줄로 끝난다.
@@ -198,14 +204,17 @@ def test_the_query_log_gives_up_quickly_behind_a_table_lock():
         release.start()
         try:
             started = time.perf_counter()
-            service._log_query(
-                DSN, client="http", tool="search_events", project="t_slots", query=marker,
-                params={}, results=[], with_paths=False, started=time.perf_counter(),
-            )
+            with caplog.at_level(logging.WARNING, logger=service.log.name):
+                service._log_query(
+                    DSN, client="http", tool="search_events", project="t_slots", query=marker,
+                    params={}, results=[], with_paths=False, started=time.perf_counter(),
+                )
             waited = time.perf_counter() - started
         finally:
             release.join()
     assert waited < 2, f"기록이 표 락 뒤에서 {waited:.1f}초 섰다"
+    # 다른 까닭(INSERT 오류·연결 실패)으로 빨리 빠져도 위 둘은 참이다 — 빠진 까닭이 락 시한인지 본다
+    assert "lock timeout" in caplog.text, caplog.text
     with psycopg.connect(DSN) as conn:
         assert conn.execute("SELECT count(*) FROM kb_query_logs WHERE query = %s", (marker,)).fetchone() == (0,)
 
