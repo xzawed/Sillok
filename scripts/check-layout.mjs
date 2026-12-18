@@ -193,10 +193,11 @@ const DEICTIC = [
 function fenceStep(fence, rawLine) {
   const line = rawLine.replace(/\r$/, '')
   if (fence === null) {
-    // 물결 줄기는 앞보기 잡기로 한 번에 먹는다(`(?=(~{3,}))\2`, 되물리지 않음) — `.*` 가 넘지 못하는 낱 CR · U+2028 이 뒤에 오면 줄기를
-    // 한 칸씩 되물려 그때마다 `.*` 로 다시 훑어, 긴 물결 줄기에서 제곱 시간이었다(물결 8만 칸에 게이트 107초, 하네스 154i). 짧은 줄기도
-    // 같은 뒤를 `.*` 로 넘어야 해 답은 같다
-    const m = /^ {0,3}(?:(`{3,})[^`]*|(?=(~{3,}))\2.*)$/.exec(line)
+    // 물결 줄기는 앞보기 잡기로 한 번에 먹는다(`(?=(~{3,}))\2`, 되물리지 않음) — 뒤 글이 넘지 못하는 낱 CR 이 뒤에 오면 줄기를 한 칸씩
+    // 되물려 그때마다 다시 훑어, 긴 물결 줄기에서 제곱 시간이었다(물결 8만 칸에 게이트 107초, 하네스 154i). 짧은 줄기도 같은 뒤를 넘어야
+    // 해 답은 같다. 뒤 글은 `.` 가 아니라 `[^\n\r]` 다 — U+2028 · U+2029 는 GitHub 에서 줄 끝이 아닌 글자인데 `.` 가 넘지 못해, 정보
+    // 문자열에 그것이 든 펜스를 펜스로 보지 않고 그 닫는 줄을 여는 줄로 읽어 뒤 글을 숨겼다(P11, 하네스 154zd)
+    const m = /^ {0,3}(?:(`{3,})[^`]*|(?=(~{3,}))\2[^\n\r]*)$/.exec(line)
     if (!m) return { fence, mark: false }
     const run = m[1] ?? m[2]
     return { fence: { marker: run[0], len: run.length }, mark: true }
@@ -324,13 +325,14 @@ const startsParagraph = (l) =>
   !isBlank(l) && !/^( {4}|\t)/.test(l) && !ATX_LINE.test(l) && !/^ {0,3}>/.test(l) &&
   !LIST_ITEM.test(l) && !THEMATIC.test(l)
 // 목록 항목 머리 — 들여쓰기 · 표지 · 표지 뒤 공백(1–4) · 내용. 내용이 시작하는 칸이 그 항목의 들여쓰기 폭이다.
-const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
-// LIST_HEAD 를 `s.slice(o)` 에 돌린 것과 같은 답을 자르지 않고 낸다 — 앞 공백 수 · 표지 길이 · 표지 끝 자리. 옛 꼴의 `(.*)$` 는 표지 뒤가
-// 글 끝이거나 공백 · 탭이고, 그 뒤 어디에도 `.` 가 넘지 못하는 줄 끝 글자(\n · \r · U+2028 · U+2029)가 없다는 뜻이다 — 그 글자의 마지막
-// 자리(lastEnd, lastLineEnd 가 한 번 잰다)와 견준다. scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
+const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})([^\n\r]*))?$/
+// LIST_HEAD 를 `s.slice(o)` 에 돌린 것과 같은 답을 자르지 않고 낸다 — 앞 공백 수 · 표지 길이 · 표지 끝 자리. 그 꼴의 `([^\n\r]*)$` 는
+// 표지 뒤가 글 끝이거나 공백 · 탭이고, 그 뒤 어디에도 줄 끝 글자(\n · \r)가 없다는 뜻이다 — 그 글자의 마지막 자리(lastEnd, lastLineEnd 가
+// 한 번 잰다)와 견준다. U+2028 · U+2029 는 GitHub 에서 글자다 — `.` 로 쓰던 동안 그것이 든 항목을 항목으로 보지 않아 항목 안 네 칸
+// 들여 쓴 문단을 코드로 숨겼다(P11, 하네스 154ze). scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
 // 제곱 시간이었다 (하네스 154w)
 const LIST_MARK_AT = /( {0,3})([-*+]|\d{1,9}[.)])/y
-const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf('\u2028'), s.lastIndexOf('\u2029'))
+const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'))
 function listHeadAt(s, o, lastEnd) {
   LIST_MARK_AT.lastIndex = o
   const m = LIST_MARK_AT.exec(s)
@@ -3343,12 +3345,13 @@ if (existsSync(join(ROOT, planPath)) && existsSync(join(ROOT, oqPath))) {
   // gates 의 최대값(8)을 쓰면 안 된다. Q 가 걸린 적 없는 9·10단계가 영원히 빠진다.
   // 제목은 **줄머리에 고정**한다. indexOf 로 찾으면 산문 속의 "## 7." 이나
   // "### 7." 에도 걸려, 실패하지 않은 채 엉뚱한 구간을 잘라 온다.
-  const h7 = plan.search(/^## 7\./m)
-  const h8 = plan.search(/^## 8\./m)
+  // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞는데 GitHub 은 그것을 줄 끝으로 보지 않는다(P11)
+  const h7 = plan.search(/(?<![^\n\r])## 7\./)
+  const h8 = plan.search(/(?<![^\n\r])## 8\./)
   // 펜스·코드 스팬은 뺀다 (검사 8·10·11·14 와 같은 규칙). 예시로 적은 "11. …" 한 줄이
   // 조용히 N 을 올리면, 아직 열지 않은 단계를 게이트가 요구하게 된다.
   const section7 = h7 >= 0 && h8 > h7 ? stripCode(plan.slice(h7, h8)).prose : ''
-  const stepNos = [...section7.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]))
+  const stepNos = [...section7.matchAll(/(?<![^\n\r])(\d+)\. /g)].map((m) => Number(m[1]))
   const lastStep = stepNos.length ? Math.max(...stepNos) : 0
   // **1,2,…,last 와 정확히 같아야 한다.** 최대값과 개수만 보면 마지막 항목이
   // 하나 내려간 경우(10 → 9 가 둘)가 빠져나가고 N 이 조용히 하나 작아진다.
@@ -4316,9 +4319,11 @@ if (existsSync(join(ROOT, skillPath))) {
 //     사본은 셋이고(ADR 자신·open-questions·CLAUDE.md) 정본은 ADR 의 마지막 `## Dnn` 이다.
 if (existsSync(join(ROOT, adrPath))) {
   const adrText = readFileSync(join(ROOT, adrPath), 'utf8')
-  const nums = [...adrText.matchAll(/^## D(\d+)/gm)].map((m) => Number(m[1]))
+  // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞아 GitHub 이 글로 그리는 `## D85` 를 마지막 결정으로 셌다
+  // (P11, 하네스 154zf)
+  const nums = [...adrText.matchAll(/(?<![^\n\r])## D(\d+)/g)].map((m) => Number(m[1]))
   // 묶음 제목(`## D58–D64`)은 **끝 번호**가 마지막이다.
-  for (const m of adrText.matchAll(/^## D\d+[\u2013\u2014-]D(\d+)/gm)) nums.push(Number(m[1]))
+  for (const m of adrText.matchAll(/(?<![^\n\r])## D\d+[\u2013\u2014-]D(\d+)/g)) nums.push(Number(m[1]))
   if (nums.length) {
     const next = Math.max(...nums) + 1
     for (const p of [adrPath, oqPath, 'CLAUDE.md']) {
@@ -4366,7 +4371,7 @@ if (existsSync(join(ROOT, adrPath))) {
 //     모르는 꼴에서 멈춘다 — 원본에서 질문을 못 찾거나, 질문(`N. `)도 들여 쓴 분기도 아닌 줄이 있으면 실패다.
 if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(ROOT, p)))) {
   const skillText = readFileSync(join(ROOT, skillPath), 'utf8').replace(/\r\n/g, '\n')
-  const tree = /^## 결정 트리[ \t]*\n+```text\n([\s\S]*?)\n```/m.exec(skillText)
+  const tree = /(?<![^\n\r])## 결정 트리[ \t]*\n+```text\n([\s\S]*?)\n```/.exec(skillText)
   const asked = new Map()
   for (const line of (tree ? tree[1] : '').split('\n')) {
     const m = /^(\d+)\. (.+)$/.exec(line)
@@ -4382,7 +4387,7 @@ if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(RO
   const byNumber = (keys) => [...keys].sort((a, b) => a - b).join(',')
   for (const [p, literal] of [['README.ko.md', true], ['README.md', false]]) {
     const text = readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n')
-    const figures = [...text.matchAll(/^```mermaid\n([\s\S]*?)\n```/gm)]
+    const figures = [...text.matchAll(/(?<![^\n\r])```mermaid\n([\s\S]*?)\n```/g)]
       .map((m) => m[1])
       .filter((f) => f.includes('q1{{"1 · '))
     if (figures.length !== 1) {
