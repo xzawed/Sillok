@@ -4450,12 +4450,21 @@ function decisionBefore(left) {
   if (d === t || d === 0 || left[d - 1] !== 'D') return null
   return d - 1 === 0 || !/\w/.test(left[d - 2]) ? left.slice(d, t) : null
 }
-// 이름으로 가리킨 절의 글 — 옛 `rest.split(/[\s—·,.()|]/)[0]` 과 같은 답이다. split 은 § 마다 줄 끝까지 조각을 만들었다 (하네스 154x).
-// search 는 첫 끊는 글자에서 멈춘다 — 끊는 글자가 없는 줄에서는 § 마다 줄 끝까지 가지만, 그때는 이름 글 자체가 줄 끝까지라 그 이름을 적는
-// 실패 문구도 그만큼 길다(main 부터, PR #146 남긴 것)
-const nameEnd = (rest) => {
-  const k = rest.search(/[\s—·,.()|]/)
-  return k < 0 ? rest.length : k
+// 이름으로 가리킨 절의 글 끝 — 옛 `rest.split(/[\s—·,.()|]/)[0]` 과 같은 답이다(rest 는 from 부터의 줄). split 은 § 마다 줄 끝까지 조각을
+// 만들었고, 첫 끊는 글자를 찾는 걸음도 끊는 글자가 없는 줄에서는 § 마다 줄 끝까지 간다 — 이름이 맞는 절로 풀리면 문구 없이 통과하는 채로
+// 제곱 시간이었다(PR #146 2차 Claude 리뷰). 묻는 자리는 줄 안에서 뒤로만 가므로 찾은 자리를 다음 물음에도 쓴다: 앞 물음의 자리와 그 끊는
+// 글자 사이에는 끊는 글자가 없다 (하네스 154x)
+const NAME_BREAK = /[\s—·,.()|]/g
+function nameEnds(line) {
+  let brk = -1
+  return (from) => {
+    if (brk < from) {
+      NAME_BREAK.lastIndex = from
+      const m = NAME_BREAK.exec(line)
+      brk = m ? m.index : line.length
+    }
+    return brk
+  }
 }
 const belowBefore = (left) => {
   const t = endOf(left)
@@ -4510,6 +4519,7 @@ for (const p of md) {
   lines.forEach((line, i) => {
     if ((fenced[i] && fencedB[i]) || !line.match(SECTION_MARK)) return
     let prev = null
+    const nameEnd = nameEnds(line)
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
       // 개체 참조는 앞 백슬래시가 홀수 개일 때만 글자 그대로다 — `\\&sect;` 는 백슬래시 하나와 § 로 그려진다 (GitHub 렌더)
       // 백슬래시는 뒤에서 센다 — 정규식 `\\*$` 는 줄기의 자리마다 끝까지 다시 훑어 긴 백슬래시 줄기에서 제곱 시간이었다(하네스 154c)
@@ -4534,7 +4544,7 @@ for (const p of md) {
       const num = /^(D?)(\d+)/.exec(rest)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
-        : { kind: 'name', rest, text: rest.slice(0, nameEnd(rest)) || rest.slice(0, 12), end: null }
+        : { kind: 'name', rest, text: rest.slice(0, nameEnd(at + mark.length) - (at + mark.length)) || rest.slice(0, 12), end: null }
       let m
       let qual = null
       const linkQual = (target) => {
