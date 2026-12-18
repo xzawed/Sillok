@@ -198,6 +198,116 @@ def test_unhandled_exception_leaks_nothing():
         assert secret not in raw
 
 
+def _serve_once(app, path: str) -> int:
+    """**진짜 uvicorn** 에 앱을 싣고 요청 하나를 보낸 뒤 내린다. 상태 코드를 돌려준다.
+
+    TestClient 는 uvicorn 의 `run_asgi` 를 지나지 않는다 — 서버가 남기는 줄은 서버를 띄워야 보인다.
+    `log_config=None` 이라 uvicorn 의 기록이 루트로 올라가 caplog 에 닿는다 — 같은 프로세스에서 먼저
+    uvicorn 의 `LOGGING_CONFIG` 를 적용한 것이 없을 때다(그것은 `uvicorn` 의 `propagate` 를 끈다). 그때는
+    아래 대조군이 붉어진다. 포트는 운영체제가 고른다.
+
+    `Connection: close` 로 서버가 먼저 닫게 하고 본문을 끝까지 읽는다 — 클라이언트가 먼저 끊으면 Windows 의
+    Proactor 루프가 `ConnectionResetError` 를 남기고 연결이 남아 서버가 내리지 못했다(2026-12-18 #145 리뷰 실측).
+    """
+    import http.client
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, log_level="info", lifespan="off"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started:
+            assert time.monotonic() < deadline, "uvicorn 이 뜨지 않았다"
+            time.sleep(0.02)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}", "Connection": "close"})
+        response = conn.getresponse()
+        response.read()
+        conn.close()
+        return response.status
+    finally:
+        server.should_exit = True
+        thread.join(10)
+        sock.close()
+        assert not thread.is_alive(), "uvicorn 이 10초 안에 내리지 못했다"
+
+
+def _tracebacks(caplog) -> list[str]:
+    # 이벤트 루프의 연결 정리 기록(asyncio 의 `ConnectionResetError`, Windows Proactor)만 뺀다 — 이 검사가 묻는 것이 아니다.
+    # 로거 이름으로 넓게 거르면 같은 예외를 다른 로거가 한 번 더 남기는 회귀를 못 본다 (#145 2차 리뷰).
+    return [
+        f"{r.name}: {r.getMessage()}"
+        for r in caplog.records
+        if r.exc_info and not (r.name == "asyncio" and isinstance(r.exc_info[1], ConnectionResetError))
+    ]
+
+
+def test_an_unhandled_exception_leaves_one_traceback_under_a_real_server(caplog, monkeypatch):
+    """2026-12-18 실측 — INTERNAL 500 하나에 트레이스백이 둘이었다: 우리 줄과 uvicorn 의 `Exception in ASGI application`.
+
+    Starlette 의 ServerErrorMiddleware 가 핸들러 뒤에도 예외를 다시 던지기 때문이다. 운영 문서가 찾게 하는 우리 줄 하나만 남는다.
+    """
+    def boom(*_a, **_k):
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(service, "kb_status", boom)
+    app = api.create_app(_config())
+    with caplog.at_level(logging.INFO):
+        status = _serve_once(app, "/v1/status?project=t_sillok")
+    assert status == 500
+    assert _tracebacks(caplog) == ["sillok.api: 처리되지 않은 예외: GET /v1/status"]
+
+
+def test_the_server_still_logs_an_exception_our_handler_never_saw(caplog):
+    """대조군 — 우리 핸들러를 지나지 않은 예외는 서버 줄이 그대로 남는다. 필터가 서버 로그를 통째로 삼키면 여기가 붉다."""
+    app = api.create_app(_config())
+
+    async def raw(scope, receive, send):
+        if scope["type"] == "http":
+            raise RuntimeError("never handled")
+        await app(scope, receive, send)
+
+    with caplog.at_level(logging.INFO):
+        status = _serve_once(raw, "/anything")
+    assert status == 500
+    assert [t for t in _tracebacks(caplog) if t.startswith("uvicorn.error: Exception in ASGI application")], caplog.text
+
+
+def test_the_server_keeps_its_line_when_our_logger_is_silenced(caplog, monkeypatch):
+    """우리 줄이 나가지 않는 설정에서는 서버 줄이 그 실패의 유일한 기록이다 — 지우지 않는다 (#145 Grok 리뷰)."""
+    def boom(*_a, **_k):
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(service, "kb_status", boom)
+    app = api.create_app(_config())
+    previous = api.log.level
+    api.log.setLevel(logging.CRITICAL)
+    try:
+        with caplog.at_level(logging.INFO):
+            status = _serve_once(app, "/v1/status?project=t_sillok")
+    finally:
+        api.log.setLevel(previous)
+    assert status == 500
+    got = _tracebacks(caplog)
+    assert len(got) == 1 and got[0].startswith("uvicorn.error: Exception in ASGI application"), got
+
+
+def test_the_server_log_filter_is_installed_once():
+    """create_app 은 검사마다 불린다 — 필터가 쌓이지 않는다."""
+    for _ in range(3):
+        api.create_app(_config())
+    server = logging.getLogger("uvicorn.error")
+    assert sum(isinstance(f, api._DropLoggedServerTraceback) for f in server.filters) == 1
+
+
 # --- D7 게이트 -------------------------------------------------------------
 
 
