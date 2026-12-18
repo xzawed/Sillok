@@ -499,12 +499,39 @@ def test_status_examples_carry_the_window_the_code_returns(name):
     from sillok import service
 
     text = (REPO / name).read_text(encoding="utf-8")
-    # 예시는 JSON 펜스 안에 있다. 펜스마다 짝을 맞춘다 — 파일 전체로 세면 한 예시의 창 둘이 다른 예시의 빈자리를 가린다.
-    fences = [f for f in re.findall(r"```json\n(.*?)```", text, flags=re.S) if '"zero_hit_queries"' in f]
+    # 예시는 ```json 펜스 안의 JSON 값이다. 펜스의 값을 하나씩 실제로 읽어 객체마다 짝을 본다 — 개수로 맞추면
+    # 한 예시의 창이 다른 예시의 빈자리를 가리고, 줄로 자르면 여러 줄 객체를 잘못 읽는다(리뷰 지적).
+    fences = [f for f in re.findall(r"^```json\n(.*?)^```", text, flags=re.S | re.M) if '"zero_hit_queries"' in f]
     assert fences, f"{name} 에 상태 응답 예시가 없다"
-    for fence in fences:
-        for line_or_block in ([fence] if fence.lstrip().startswith("{\n") else fence.splitlines()):
-            counts = len(re.findall(r'"zero_hit_queries"\s*:', line_or_block))
-            windows = [int(v) for v in re.findall(r'"zero_hit_window_days"\s*:\s*(\d+)', line_or_block)]
-            assert len(windows) == counts, f"{name}: 창이 빠진 예시 — {line_or_block[:120]!r}"
-            assert set(windows) <= {service.ZERO_HIT_WINDOW_DAYS}, f"{name}: 예시의 창 {windows}"
+    statuses = [obj for fence in fences for value in _json_values(fence) for obj in _objects_with(value, "zero_hit_queries")]
+    for obj in statuses:
+        assert obj.get("zero_hit_window_days") == service.ZERO_HIT_WINDOW_DAYS, f"{name}: 창이 틀리거나 빠진 예시 {obj}"
+    # 위 펜스 밖(```JSON·~~~·인라인 코드)으로 옮긴 예시는 짝 맞추기를 비켜 간다 — 파일 전체의 수와 맞춰 그 길을 닫는다
+    everywhere = len(re.findall(r'"zero_hit_queries"\s*:', text))
+    assert len(statuses) == everywhere, f"{name}: 응답 예시 {everywhere} 곳 중 ```json 펜스 안에서 읽은 것 {len(statuses)}"
+
+
+def _json_values(fence: str) -> list:
+    """펜스 안의 JSON 값을 차례로 읽는다. 한 줄에 하나든 여러 줄에 걸친 하나든 같다. JSON 이 아니면 실패한다."""
+    decoder, values, i = json.JSONDecoder(), [], 0
+    while True:
+        while i < len(fence) and fence[i].isspace():
+            i += 1
+        if i == len(fence):
+            return values
+        value, i = decoder.raw_decode(fence, i)
+        values.append(value)
+
+
+def _objects_with(value, key: str) -> list[dict]:
+    """값 안에서 `key` 를 가진 객체를 모두 찾는다 — 봉투(`data`) 안에 든 것까지."""
+    found = []
+    if isinstance(value, dict):
+        if key in value:
+            found.append(value)
+        for inner in value.values():
+            found.extend(_objects_with(inner, key))
+    elif isinstance(value, list):
+        for inner in value:
+            found.extend(_objects_with(inner, key))
+    return found
