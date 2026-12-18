@@ -9702,6 +9702,22 @@ const CASES = [
     mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x ' + '<!-- '.repeat(150_000) + NL),
   },
   {
+    // 읽기 A 는 공백 든 대상을 건너뛰지 않는다 — 대상이 다음 링크의 `](` 를 품으면 `]` 마다 글 끝까지의 대상을 읽고(다듬기 · 공백 찾기) 내어
+    // 검사 4 · 23 이 그 대상을 다시 훑었다(이차 시간). 대상이 모두 https 라 문구 없이 통과한다 — 옛 걸음은 시한을 넘긴다 (P7)
+    id: '154za 겹친 공백 대상 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '[a](https://e.com/b'.repeat(200_000) + ' c)' + NL),
+  },
+  {
+    // cmark-gfm 은 대상 안 괄호가 33 겹이면 대상을 버린다(32 겹은 링크 — GitHub 렌더로 잼). 읽기 A 는 첫 `)` 에서 끊어 두 줄 다 울고,
+    // 읽기 B · G 는 32 겹 줄의 대상만 맺어야 한다 — 33 겹 줄의 대상까지 맺어 GitHub 에 없는 링크의 대상을 검사 4 · 23 에 더했다 (P8)
+    id: '154zb 괄호가 33 겹인 대상은 링크로 읽지 않는다',
+    expect: 'fail',
+    mentions: ['끊긴 조각 #a' + '('.repeat(32) + ')'],
+    absent: ['끊긴 조각 #a' + '('.repeat(33) + ')'],
+    mutate: append('docs/spec.md', NL + '[나](plan.md#a' + '('.repeat(32) + ')'.repeat(32) + ') 와 [다](plan.md#a' + '('.repeat(33) + ')'.repeat(33) + ') 를 본다.' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
