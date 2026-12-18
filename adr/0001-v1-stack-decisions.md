@@ -184,8 +184,9 @@ digest 는 `Dockerfile`·`docker-compose.yml`, 빌드 백엔드와 그 의존성
   마운트로 빌려 쓰고, `uv run` 이 필요한 `test` 스테이지가 복사해 온다. 복사해 두던 동안 아무도 부르지 않는 uv · uvx 가
   runtime 에 실려 있었다(크기 차이는 #150 의 실측이 갖는다). **제품 이미지(runtime · 마지막 스테이지와 그 조상)는 빌드 맥락만
   쓴다** — 다른 이미지 · 스테이지에서 파일을 가져오지 않고(COPY · ADD 의 `--from`, RUN 의 `from` 마운트), 예외는 uv 이미지를
-  마운트해 `uv sync` 하는 RUN 하나이며 그 RUN 은 파일을 옮기지 않는다. uv 가 흘러드는 길을 경로로 따라가던 판정은 리뷰마다
-  새 길이 나와 닫힌 규칙으로 바꿨다. 빌더 패턴 같은 다른 원천이 필요해지면 이 문장과 `tests/test_image.py` 를 함께 고친다.
+  마운트해 `uv sync` 하는 RUN 이며 그 RUN 의 단계는 허용 목록(`uv … sync` · `cd` · `set` · `python -m compileall` · `tee`)뿐이다.
+  빌드 맥락에서도 이름이 uv · uvx 인 파일을 들이거나 그 이름으로 두지 않는다. uv 가 흘러드는 길을 경로로 따라가던 판정은
+  리뷰마다 새 길이 나와 닫힌 규칙으로 바꿨다. 빌더 패턴 같은 다른 원천이 필요해지면 이 문장과 `tests/test_image.py` 를 함께 고친다.
 - **빌드 백엔드 `hatchling` 과 그것이 빌드 때 끌어오는 것은 `==` 로 고정한다.** `uv.lock` 밖이라 빌드마다
   PyPI 의 그 시점 최신이 들어왔다. 끌어오는 것은 `build-constraint-dependencies` 이고, `uv lock` 이 그것을
   `uv.lock` 에 옮겨 적는다 — `uv sync --frozen` 은 그 사본을 쓰므로 pyproject 만 고치면 옛 판이 조용히 쓰인다(실측).

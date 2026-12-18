@@ -114,11 +114,12 @@ def _copy_paths(command: list[str]) -> list[str]:
 
 # uv 를 마운트한 RUN 이 할 수 있는 단계 — 허용 목록이다. 옮기는 명령을 금지 목록으로 잡던 동안 `/bin/cp` · `if …; then cp` ·
 # `sh -c 'cp …'` 가 지나갔다 (#150 4차 Claude). 앞의 `NAME=값` 은 떼고 본다. 셸 구문(`if` · `{` · `$(` · 백틱)과 리다이렉션
-# (`tee /usr/local/bin/uv < /bin/uv` — 4차 Grok)은 단계가 아니다
+# (`tee /usr/local/bin/uv < /bin/uv` — 4차 Grok) · 홑 `&`(뒤 명령이 앞 단계의 인자로 먹힌다 — 5차 Claude)는 단계가 아니다.
+# 로그를 남기는 `2>&1 | tee …` 의 `2>&1` 만은 떼고 본다
 _UV_RUN_STEP = re.compile(
-    r"(?:\w+=\S*\s+)*(?:uv(?:\s+-\S+)*\s+sync(?:\s+\S+)*|cd\s+\S+|set\s+[-+]\w+|python\s+-m\s+compileall(?:\s+\S+)*|tee(?:\s+\S+)*|true)"
+    r"(?:\w+=\S*\s+)*(?:uv(?:\s+-\S+)*\s+sync(?:\s+\S+)*|cd\s+\S+|set\s+[-+]\w+|python\s+-m\s+compileall(?:\s+\S+)*|tee(?:\s+\S+)*)"
 )
-_SHELL_SYNTAX = re.compile(r"[{}()`<>]|\$\(|(?:^|\s)(?:if|then|for|while|do|done|fi|case|esac|function|eval|exec)(?:\s|$)")
+_SHELL_SYNTAX = re.compile(r"[{}()`<>]|(?<!&)&(?!&)|\$\(|(?:^|\s)(?:if|then|for|while|do|done|fi|case|esac|function|eval|exec)(?:\s|$)")
 
 
 def _mount_parts(option: str) -> dict[str, str]:
@@ -149,6 +150,7 @@ def dockerfile_problems(text: str) -> list[str]:
     # 스테이지 이름은 Docker 처럼 대소문자를 가리지 않는다 (#150 2차 리뷰)
     parent: dict[str, str | None] = {}
     order: list[str] = []
+    numbered: dict[str, str] = {}  # `--from=0` 처럼 자리 번호로 부르는 스테이지 (#150 5차 Claude, main 부터)
     external: dict[str, str] = {}
     body: dict[str, list[list[str]]] = {}
     compiled_src = False
@@ -163,6 +165,8 @@ def dockerfile_problems(text: str) -> list[str]:
             # (#150 4차 Claude, main 부터 — 바이트코드 거짓 양성도 여기서 났다)
             stage = (args[2] if len(args) >= 3 and args[1].upper() == "AS" else f"#{len(order)}").lower()
             order.append(stage)
+            numbered[str(len(order) - 1)] = stage
+            defined.add(str(len(order) - 1))
             inner = base.lower() if base.lower() in defined else None
             # 앞 스테이지에서 이어받는 것을 따라간다 — default 는 runtime 의 ENV 를 물려받는다
             env[stage] = dict(env.get(inner, {})) if inner else {}
@@ -270,14 +274,15 @@ def dockerfile_problems(text: str) -> list[str]:
                     # uv 이미지의 `/uv` 를 bind 로, 또는 uv 이미지를 통째로 image 마운트로 — 둘 다 uv 를 빌려 쓰는 모양이다.
                     # uv 이미지에 이름만 붙인 스테이지(`FROM <uv> AS uvimg`)도 그 이미지다
                     whole = parts.get("type") == "image"
-                    o = origin.lower()
+                    o = numbered.get(origin.lower(), origin.lower())
                     plain = o in external and _uv_image(external[o]) and not body.get(o)
                     if not ((_uv_image(origin) or plain) and (whole or _UV.search(parts.get("source", "")))):
                         problems.append(f"{name} 이 다른 이미지 · 스테이지에서 파일을 가져온다 — 마운트: {option}")
                         continue
                     uv_mounted = True
-                steps = [t.strip() for t in re.split(r"&&|\|\||;|\|", shell) if t.strip()]
-                if uv_mounted and (_SHELL_SYNTAX.search(shell) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)):
+                # 줄바꿈도 단계를 가른다 — exec 꼴의 문자열 안 `\n` 이 `tee` 의 인자로 먹히던 꼴 (#150 5차 Grok)
+                steps = [t.strip() for t in re.split(r"&&|\|\||;|\||\n", shell) if t.strip()]
+                if uv_mounted and (_SHELL_SYNTAX.search(shell.replace("2>&1", "")) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)):
                     problems.append(f"{name} 이 uv 를 마운트한 RUN 에서 uv sync 밖의 일을 한다 — uv 가 이미지에 남을 수 있다: {shell}")
     return problems
 
@@ -356,6 +361,10 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         ("    uv sync --frozen --no-dev\n", "    uv --quiet sync --no-dev\n"),
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev $(cp /bin/uv /usr/local/bin/)\n"),
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && tee /usr/local/bin/uv < /bin/uv\n"),
+        (SYNC_RUN, SYNC_RUN + f'\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/bin/uv ["tee /dev/null\\ncp /bin/uv /usr/local/bin/uv"]'),
+        # 5차 Claude — 홑 `&`, 파이프 뒤 명령
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev & cp /bin/uv /usr/local/bin/uv\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | sh -c 'cp /bin/uv /usr/local/bin/'\n"),
         (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,FROM=ghcr.io/astral-sh/uv:latest,"),
         ("WORKDIR /app", "WORKDIR /app\nCOPY vendor/uv-0.12.13-linux /usr/local/bin/uv"),
         (SYNC_RUN, SYNC_RUN + f"\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/mnt/uv cp /mnt/uv /bin/uv"),
@@ -439,6 +448,8 @@ def test_the_dockerfile_check_accepts_equivalent_forms(old, new):
         ("WORKDIR /app", "WORKDIR /app\nCOPY docs/uv.md uv.lock* ./"),
         # 4차 Claude — 로그를 남기는 파이프, 마운트 옵션의 별칭
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | tee /tmp/sync.log\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev 2>&1 | tee /tmp/sync.log\n"),
+        ("COPY tests ./tests", "COPY --from=0 /app/pyproject.toml /tmp/\nCOPY tests ./tests"),
         ("source=/uv,target=/bin/uv", "src=/uv,dst=/bin/uv"),
         ("RUN python -m compileall -q src", "RUN python -m compileall -q src\nCOPY 5"),
     ],
@@ -468,6 +479,15 @@ def test_a_stage_that_only_names_the_uv_image_may_be_mounted():
         f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,from=uvimg,", 1
     )
     assert dockerfile_problems(text) == []
+
+
+@needs_dockerfile
+def test_a_uv_named_stage_with_its_own_files_is_not_the_uv_image():
+    """이름만 붙인 것이 아니라 파일을 더한 스테이지는 uv 이미지가 아니다 — 그 마운트는 다른 스테이지에서 가져오는 것이다 (#150 5차)."""
+    text = f"FROM {UV_IMAGE} AS uvimg\nCOPY src /src\n" + DOCKERFILE.read_text(encoding="utf-8").replace(
+        f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,from=uvimg,", 1
+    )
+    assert any(p.startswith("runtime 이 다른 이미지 · 스테이지에서 파일을 가져온다 — 마운트") for p in dockerfile_problems(text))
 
 
 @needs_dockerfile
