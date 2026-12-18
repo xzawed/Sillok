@@ -138,7 +138,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
 ```
 
 게시되는 포트는 `8080` 하나입니다.
@@ -377,6 +377,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 - **`kb_status`** — 라벨 하나의 스냅숏입니다.
   한 번도 본 적 없는 라벨은 `NOT_FOUND`가 아니라 0을 보입니다.
   `zero_hit_queries`는 0행을 돌려준 검색의 수입니다.
+  최근 `zero_hit_window_days`일 동안만 셉니다.
+  그보다 오래된 행은 원장에 남지만 세지 않으므로 이 수는 줄 수 있습니다.
 
 ## 동작 방식
 
@@ -592,7 +594,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
 ```
 
 healthcheck가 토큰을 스스로 보내므로 `up --wait`은 그대로 통과합니다.

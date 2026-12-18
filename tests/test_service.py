@@ -457,13 +457,14 @@ def test_status_counts_and_nulls(clean_project):
 
 @needs_db
 def test_status_keys_are_the_whole_contract(clean_project):
-    """service-and-mcp.md 의 상태 응답이 이 여섯 키다. 늘거나 줄면 사본이 낡는다."""
+    """service-and-mcp.md 의 상태 응답이 이 키들이다. 늘거나 줄면 사본이 낡는다."""
     assert set(service.kb_status(DSN, clean_project)) == {
         "documents",
         "chunks",
         "events",
         "last_ingest_at",
         "zero_hit_queries",
+        "zero_hit_window_days",  # D83
         "chunks_without_embedding",
     }
 

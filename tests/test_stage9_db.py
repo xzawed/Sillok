@@ -81,6 +81,28 @@ def test_zero_hit_query_shows_up_in_kb_status(ws, db):
     assert after == before + 1
 
 
+def test_zero_hit_queries_counts_only_the_recent_window(ws, db):
+    """D83. 창 밖의 0건 행은 남아 있지만 세지 않는다 — 원장이 자라도 집계는 창 안의 행만 걷는다.
+
+    행은 실제 검색이 만든 것을 베끼고 시각만 창 경계의 양쪽으로 옮긴다(이 파일의 머리 — 손으로 모양을 짓지 않는다).
+    """
+    window = service.ZERO_HIT_WINDOW_DAYS
+    service.search_docs(DSN, {"project": PROJECT, "query": "이런낱말은없다xyz"})
+    copy = (
+        "INSERT INTO kb_query_logs (project, client, tool, query, filters, hit_paths, hit_count, latency_ms, created_at)"
+        " SELECT project, client, tool, query, filters, hit_paths, hit_count, latency_ms,"
+        "        now() - make_interval(days => %s) + %s::interval"
+        " FROM kb_query_logs WHERE project = %s AND id = (SELECT min(id) FROM kb_query_logs WHERE project = %s)"
+    )
+    db.execute(copy, (window, "1 hour", PROJECT, PROJECT))  # 창 안 — 경계 한 시간 앞
+    db.execute(copy, (window, "-1 hour", PROJECT, PROJECT))  # 창 밖 — 경계 한 시간 뒤
+    assert len(rows(db)) == 3
+
+    status = service.kb_status(DSN, PROJECT)
+    assert status["zero_hit_queries"] == 2
+    assert status["zero_hit_window_days"] == window
+
+
 def test_kb_status_does_not_write_its_own_row(ws, db):
     """D48. 현황을 묻는 질의가 자기가 보고할 수를 늘리면 그 지표가 자기 자신을 센다."""
     service.kb_status(DSN, PROJECT)
