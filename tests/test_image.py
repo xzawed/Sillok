@@ -651,6 +651,29 @@ _API_KEYS = frozenset(
 )
 
 
+def _api_build(text: str) -> dict[str, str] | None:
+    """services.api.build 의 키 · 값(들여쓰기 6). `build: .` 처럼 한 줄 꼴이면 빈 dict, build 가 없으면 None."""
+    inside = api = build = False
+    found: dict[str, str] | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        key, _, value = stripped.partition(":")
+        if indent == 0:
+            inside = _key(key) == "services"
+        elif inside and indent == 2:
+            api = _key(key) == "api"
+        elif inside and api and indent == 4:
+            build = _key(key) == "build"
+            if build:
+                found = {}
+        elif inside and api and build and indent == 6 and found is not None:
+            found[_key(key)] = value.strip().strip("\"'")
+    return found
+
+
 def compose_problems(text: str) -> list[str]:
     problems: list[str] = []
     body = [line for line in text.splitlines() if not line.strip().startswith("#")]
@@ -666,6 +689,11 @@ def compose_problems(text: str) -> list[str]:
     if "environment" not in api:
         return problems + ["api 블록을 읽지 못했다"]
     problems += [f"api 에 허용 목록 밖의 키: {k}" for k in sorted(set(api) - _API_KEYS)]
+    # 운영 이미지는 compose 의 target 이 고른다 — Dockerfile 의 «제품» 규칙은 runtime 에만 걸려 있다. `target: test` 한 줄이면
+    # uv · uvx · pytest 를 실은 이미지가 api 로 뜬다 (#150 11차 Claude, main 부터). 그래서 target 은 runtime 하나다
+    build = _api_build(text)
+    if build is not None and build.get("target") != "runtime":
+        problems.append(f"api 가 runtime 스테이지를 굽지 않는다: target={build.get('target')}")
     # 흐름 모양(`["sillok", "serve"]`)도 목록 모양(`- sillok`)도 같은 command 다
     raw = api.get("command", [])
     command = json.loads(raw[0]) if len(raw) == 1 and raw[0].startswith("[") else raw
@@ -721,6 +749,8 @@ def test_compose_pins_images_and_runs_api_unprivileged():
         ('    user: "10001:10001"', '    user: "10001:10001"\n    volumes_from:\n      - db'),
         ('    user: "10001:10001"', '    user: "10001:10001"\n    cgroup_parent: host'),
         ('    command: ["sillok", "serve"]', "    command:\n      - /bin/uvx\n      - sillok"),
+        ("      target: runtime", "      target: test"),  # 11차 Claude — uv 를 실은 스테이지가 운영 이미지가 된다
+        ("      target: runtime", ""),  # 생략하면 마지막 스테이지가 구워진다 (D22)
     ],
 )
 def test_the_compose_check_bites(old, new):
