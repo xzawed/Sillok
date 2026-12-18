@@ -2064,7 +2064,7 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
         if (!dz) {
           const n = s.length
           const before = new Int32Array(n + 1) // 경계 자리의 앞 깊이
-          const close = new Uint8Array(n) // 낱말인 `)`
+          const close = new Uint8Array(n) // 낱말인 `)` 는 1, 낱말인 `(` 는 2
           let d = 0
           for (let p = 0; p < n; ) {
             before[p] = d
@@ -2073,8 +2073,10 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
               p += 2
               continue
             }
-            if (c === '(') d++
-            else if (c === ')') {
+            if (c === '(') {
+              close[p] = 2
+              d++
+            } else if (c === ')') {
               close[p] = 1
               d--
             }
@@ -2082,17 +2084,25 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
           }
           before[n] = d
           const stop = new Int32Array(n + 1).fill(n)
+          const deep = new Int32Array(n + 1).fill(n)
           const nearest = new Map() // 앞 깊이 → 오른쪽에서 가장 가까운 `)` 낱말
+          const opens = new Map() // 앞 깊이 → 오른쪽에서 가장 가까운 `(` 낱말
           let ws = n
           for (let p = n - 1; p >= 0; p--) {
             const c = s[p]
             if (c === ' ' || c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r') ws = p
-            if (close[p]) nearest.set(before[p], p)
+            if (close[p] === 1) nearest.set(before[p], p)
+            else if (close[p] === 2) opens.set(before[p], p)
             stop[p] = Math.min(ws, nearest.get(before[p]) ?? n)
+            deep[p] = opens.get(before[p] + 32) ?? n
           }
-          dz = { before, stop }
+          dz = { before, stop, deep }
         }
         const p = dz.stop[k]
+        // cmark-gfm 은 대상 안의 괄호가 33 겹이 되면 대상을 버린다(manual_scan_link_url_2 의 `nb_p > 32`, GitHub 렌더로 잼 — 32 겹은 링크).
+        // 모르던 동안 읽기 B · G 가 GitHub 이 글자로 그리는 링크를 맺어 그 대상을 검사 4 · 23 에 더했다(P8, 하네스 154zb). 도달 간선은 A 와
+        // 같은 대상이어야 하는데 A 는 첫 `)` 에서 끊으니 생기지 않았다
+        if (dz.deep[k] < p) return -1
         return dz.before[p] === dz.before[k] ? p : -1
       }
       // `(` 뒤의 대상과 제목 — 꺾쇠 대상, 괄호 짝을 맞춘 대상(빈 것도), 공백 뒤의 제목 `"…"` · `'…'` · `(…)`, 그리고 `)`
@@ -2395,18 +2405,46 @@ function linkIndex(text) {
   // 안의 링크 꼴이다 — GitHub 에서는 링크가 아니니 끊긴 링크로는 보되, § 는 한 줄 안에서 맺힌 꼴로만 밝힌다(main 과 같다).
   // 여러 줄 꼴로 밝히던 동안 HTML 블록 안의 맨 § 가 초록이었다 (2026-12-12 #120 8차 격자, 146l130)
   // extra — 아래 덧붙인 걸음이다. 그 자리(closer)에 이미 맺힌 링크가 없을 때만 더하고, 확실하지 않은 링크(sure: false)로 더한다
-  // `]` 자리 i 의 대상 — 옛 LINK_DEST(`\]\(([^)]+)\)`)와 같은 답: `](` 뒤 첫 `)` 까지(한 글자 이상). 정규식이 `](` 마다 뒤 첫 `)` 를
+  // `]` 자리 i 의 대상 — 옛 LINK_DEST(`\]\(([^)]+)\)`)의 끝: `](` 뒤 첫 `)` 까지(한 글자 이상. 낸 대상은 겹치면 다음 `](` 까지 — 아래). 정규식이 `](` 마다 뒤 첫 `)` 를
   // (없으면 글 끝까지) 훑던 동안 닫히지 않은 `[a](` 줄기에서 이차 시간이 들었다(하네스 154q). 자리 p 부터(p 포함) 첫 `)` 의 자리를 글마다
   // 오른쪽부터 한 번 적어 둔다(없으면 글 길이)
+  // 대상이 다음 링크의 `](` 를 품으면(겹친 대상) 다듬은 대상 안의 공백 여부를 글자마다 읽지 않고 표로 판다 — 공백 든 대상은 건너뛰지 않으니
+  // `'[a](b'.repeat(N) + ' c)'` 의 `]` 마다 글 끝까지의 대상을 읽고 내어 이차 시간 · 이차 출력이 들었다(P7, 하네스 154za). nextBP[p] = p 부터
+  // 첫 `](` 의 `]` 자리, nextWS[p] = p 부터 첫 공백(JS `\s` — trim 과 같은 모음), lastNon[p] = p 앞 마지막 공백 아닌 글자의 자리
   let nextClose = null
+  let nextBP = null
+  let nextWS = null
+  let lastNon = null
   const destA = (i) => {
     if (text[i + 1] !== '(') return null
     if (!nextClose) {
-      nextClose = new Int32Array(text.length + 1).fill(text.length)
-      for (let p = text.length - 1; p >= 0; p--) nextClose[p] = text[p] === ')' ? p : nextClose[p + 1]
+      const n = text.length
+      nextClose = new Int32Array(n + 1).fill(n)
+      nextBP = new Int32Array(n + 1).fill(n)
+      nextWS = new Int32Array(n + 1).fill(n)
+      lastNon = new Int32Array(n + 1).fill(-1)
+      for (let p = n - 1; p >= 0; p--) {
+        nextClose[p] = text[p] === ')' ? p : nextClose[p + 1]
+        nextBP[p] = text[p] === ']' && text[p + 1] === '(' ? p : nextBP[p + 1]
+        nextWS[p] = /\s/.test(text[p]) ? p : nextWS[p + 1]
+      }
+      for (let p = 1; p <= n; p++) lastNon[p] = /\s/.test(text[p - 1]) ? lastNon[p - 1] : p - 1
     }
     const close = nextClose[i + 2]
     if (close >= text.length || close === i + 2) return null
+    const ov = nextBP[i + 2]
+    if (ov < close) {
+      // 겹친 대상 — `](` 의 `(` 를 품어 늘 어림 못 하는 꼴(odd)이다. 공백은 다듬은 대상 [첫 공백 아닌 글자, 마지막 공백 아닌 글자] 안에서만 센다
+      let a = i + 2
+      while (a < close && /\s/.test(text[a])) a++
+      const b = lastNon[close]
+      const gap = nextWS[a] < b
+      // 겹친 대상은 다음 `](` 까지만 낸다 — 공백은 어느 한 조각에 들어 그 조각의 대상으로 운다. 공백 없는 겹친 대상도 자른다 — 그 뒤로
+      // 건너뛰어도 코드 스팬마다 따로 걷는 걸음이 스팬마다 먼 `)` 까지의 대상을 하나씩 냈다(1차 Claude 리뷰 MINOR — main 부터). 낸 대상은
+      // `](` 로 끝나 있는 파일이 되지 않고 조각도 앵커가 되지 않으니 검사 4 · 23 은 옛 대상처럼 운다(경로가 `..` 로 되돌아 있는 파일이
+      // 되던 꼴 `[a](x [b](y/../plan.md)` 는 이제 운다 — 경보 쪽)
+      return { dest: text.slice(i + 2, ov + 2), end: close + 1, gap, odd: true }
+    }
     return { dest: text.slice(i + 2, close), end: close + 1 }
   }
   const walk = (from, to, spans, end = to, code = false, extra = null) => {
@@ -2453,12 +2491,12 @@ function linkIndex(text) {
           if (!m && !o.image && text[i + 1] === '(' && text[i + 2] === ')') maybeBelow = stack.length
           continue
         }
-        const t = m.dest.trim()
-        const gap = /\s/.test(t)
+        const t = m.odd ? '' : m.dest.trim()
+        const gap = m.odd ? m.gap : /\s/.test(t)
         // GitHub 이 이 대상을 어떻게 읽을지 어림하지 못하는 꼴 — 괄호 짝·`\)` 를 넘어 읽고(첫 `)` 에서 멈추는 destA 와 다르다),
         // 꺾쇠 안 공백과 공백 뒤 제목(`"t"`·`'t'`·`(t)`)을 받고, NBSP·`\v`·`\f` 같은 공백 아닌 공백을 대상의 글자로 본다. 이 링크와 그것을
         // 품은 링크를 `§` 에 쓰지 않는다 (2026-12-14 #122 3·4차 리뷰 — main 부터: 바깥 링크로 맨 § 를 밝혔다)
-        const odd = /[(\\]/.test(t) || t[0] === '<' || /[^\S\t\n\r ]/.test(m.dest) || (gap && /["']/.test(t))
+        const odd = m.odd || /[(\\]/.test(t) || t[0] === '<' || /[^\S\t\n\r ]/.test(m.dest) || (gap && /["']/.test(t))
         if (odd) maybeBelow = stack.length
         if (extra) { if (!extra.has(i)) links.push({ opener: o.at, closer: i, dest: m.dest, image: o.image, sure: false }) }
         else links.push({ opener: o.at, closer: i, dest: m.dest, image: o.image, sure: !gap && !odd && !o.maybe && (code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i)) && !refLike(o.at, i) })
@@ -2545,9 +2583,20 @@ function linkIndex(text) {
     }
     return regions[lo]
   }
+  // 스팬은 차례대로 놓이고 겹치지 않는다 — pos 앞에서 시작한 마지막 스팬만 본다. 스팬마다 훑던 동안 링크마다 영역의 스팬을 다 밟아
+  // 코드 스팬마다 링크 꼴이 든 문단에서 이차 시간이 들었다(#148 1차 Claude 리뷰 MINOR — main 부터, 하네스 154zc)
   const inCode = (pos) => {
     const r = regionOf(pos)
-    return r.code || r.spans.some(([a, b]) => a <= pos && pos < b)
+    if (r.code) return true
+    let lo = 0
+    let hi = r.spans.length - 1
+    if (hi < 0 || r.spans[0][0] > pos) return false
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (r.spans[mid][0] <= pos) lo = mid
+      else hi = mid - 1
+    }
+    return pos < r.spans[lo][1]
   }
   const keyOf = (l) => `${l.opener}|${l.closer}|${l.image ? 1 : 0}|${l.dest}`
   const bLinks = new Map(B.links.map((l) => [keyOf(l), l]))
