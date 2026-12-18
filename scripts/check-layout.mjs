@@ -2547,7 +2547,7 @@ for (const p of md) {
 //       가 주석을 연다 — 뒤를 삼킨다(`글 <? a > <!-- b ?> 끝`, 2026-12-16 #126 Claude 리뷰어 1차 MAJOR-1 · 2차 MINOR-1, GitHub 렌더).
 //       그래서 블록이 아닌 줄은 문단(paraId)마다 모아, 처리 지시는 `?>` 전에, CDATA 는 첫 `>` 뒤 `]]>` 전에 `<!--` 가 오면 실패다 —
 //       그 표지들이 코드 스팬 안 글자여도 운다(경보 쪽). 선언 `<!X … >` 는 cmark 도 첫 `>` 에서 닫아 갈리지 않는다.
-//       tagfilter 태그(`<xmp>` · `<script>` 등)의 속성값 안 `<!--` 도 같은 묶음에서 운다 — 아래 FILTERED_TAG.
+//       tagfilter 태그(`<xmp>` · `<script>` 등)의 속성값 안 `<!--` 도 같은 묶음에서 운다 — 아래 filteredTags.
 //       묶음에는 흉내로 이은 줄(approx)의 펜스 줄도 그대로 빠진다 — 넣어 보아도 퍼지에서 막는 거짓 초록이 없고 헛경보만 늘었다(#126 3차).
 //     - 낱 CR 은 GitHub 에서 줄 끝이다 — 게이트는 LF 로만 줄을 나누므로 **파일의 첫 낱 CR 부터 끝까지** 모든 줄(펜스 · 문단도)의 판정을
 //       믿지 않고 그 줄 안에서 닫혀야 하며, 주석이 열린 채 낱 CR 을 만나면 실패다. 낱 CR 은 그 뒤 줄의 펜스 · 문단 판정까지 바꾼다
@@ -2583,20 +2583,30 @@ const RAW_NAMES = ['', 'title', 'textarea', 'style', 'xmp', 'iframe', 'noembed',
 const TAG_STATES = { data: 0, comment: 1, bogus: 2, name: 3, before: 4, attr: 5, after: 6, eq: 7, dq: 8, sq: 9, unq: 10, raw: 11 }
 const isTagSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
 // 상태 글자는 `바탕|원시 이름` 이다 — 이름은 거르지 않은 여는 태그 안(그 태그가 `>` 로 닫히면 raw 로 간다)과 raw 안에서만 붙는다.
-// from · memo 는 드러난 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 끝 상태를 memo 에 적어 두고, 다른 몸이
-// 같은 자리에 같은 상태로 닿으면 거기서 멈춘다. 차례는 결정적이라 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다
+// from · memo 는 드러난 몸 · tagfilter 태그 몸(아래)용이다 — 같은 끝을 가진 몸들을 읽으며 지난 (자리, 상태) 마다 그 자리를 처음 지난
+// 읽기의 번호를 memo 에 적어 두고, 다른 몸이 같은 자리에 같은 상태로 닿으면 거기서 멈춰 그 읽기의 끝 상태를 받는다. 차례는 결정적이라
+// 끝이 같다 — 여는 표지마다 따로 읽는 일이 선형이 된다. 한 읽기는 자리가 앞으로만 가 제 표시를 다시 밟지 않고, 앞선 읽기는 다 끝나
+// 끝 상태가 적혀 있다. 표는 상태마다 몸의 첫 자리부터 끝까지의 Int32Array 다 — (자리, 상태) 를 Map 키로 쌓던 판은 수백만 자 문단 하나에서
+// V8 Map 의 항목 한계(2^24)를 넘어 게이트가 예외로 죽었다(#134 Claude 리뷰어 1차 MINOR-1 — 드러난 몸 길은 main 부터, 함수 수준 실측)
+const htmlMemo = (starts) => {
+  let base = Infinity
+  for (const at of starts) if (at < base) base = at
+  return { base, by: [], out: [] }
+}
 function htmlRead(s, state, from = 0, memo = null) {
   let [st, pend = ''] = state.split('|')
   let cr = false
-  const seen = []
+  const id = memo ? memo.out.push('') : 0   // 이 읽기의 번호(1 부터)
   for (let i = from; i < s.length; i++) {
     if (memo) {
-      const key = (i * 12 + TAG_STATES[st]) * 10 + RAW_NAMES.indexOf(pend)
-      if (memo.has(key)) {
-        ;[st, pend = ''] = memo.get(key).split('|')
+      const code = TAG_STATES[st] * 10 + RAW_NAMES.indexOf(pend)
+      const by = (memo.by[code] ??= new Int32Array(s.length - memo.base))
+      const k = by[i - memo.base]
+      if (k) {
+        ;[st, pend = ''] = memo.out[k - 1].split('|')
         break
       }
-      seen.push(key)
+      by[i - memo.base] = id
     }
     const c = s[i]
     if (c === '\r' && st !== 'data' && st !== 'comment') cr = true
@@ -2674,7 +2684,7 @@ function htmlRead(s, state, from = 0, memo = null) {
     }
   }
   const out = pend ? `${st}|${pend}` : st
-  for (const k of seen) memo.set(k, out)
+  if (memo) memo.out[id - 1] = out
   return { st: out, cr }
 }
 const inTag = (st) => st !== 'data' && st !== 'comment'
@@ -2748,7 +2758,7 @@ function openComments(text) {
     if (!far && (fence[i] || hblock[i])) continue
     const key = far ? `c${seg}` : paraId[i] ? `p${paraId[i]}` : `l${i}`
     // 줄머리(와 낱 CR 뒤)의 `>` 를 뗀 글과 날 글을 둘 다 모아 어느 쪽이든 걸리면 운다(경보 쪽). 줄머리 `>` 는 대개 인용 표지라
-    // 남기면 FILTERED_TAG 가 둘째 줄 표지를 태그 끝으로 읽어 `> 글 <xmp` · `> a="<!--"> 끝` 이 통과했고(Claude 리뷰어 4차 MAJOR-1,
+    // 남기면 태그 끝 걸음(filteredTags)이 둘째 줄 표지를 태그 끝으로 읽어 `> 글 <xmp` · `> a="<!--"> 끝` 이 통과했고(Claude 리뷰어 4차 MAJOR-1,
     // 낱 CR 뒤는 5차 MAJOR-2), 들여 쓴 이음 · 게으른 이음 줄의 `>` 는 내용이라 떼기만 하면 CDATA 의 첫 `>` 를 잃어
     // `글 <![CDATA[ a` · `    > <!-- b ]]> 끝` 이 통과했다(5차 MAJOR-1) — 둘 다 2026-12-16 #126, GitHub 은 삼킨다
     const body = lines[i].replace(/(^|\r)(?:[ \t]*>)+/g, '$1')
@@ -2798,12 +2808,40 @@ function openComments(text) {
   // 태그 이름이 나오는 자리마다 따로 읽는다 — 겹치지 않는 매치만 보면 앞 `<xmp x">` 의 따옴표가 뒤 `<script a=">" b="<!--">` 를
   // 먹고 `>` 에서 멈춰 그 태그를 건너뛴다 (Grok 4차 Q2, GitHub 은 삼킨다)
   const FILTERED_START = /<(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[\s/>])/gi
-  const FILTERED_TAG = /<[A-Za-z]+(?:"[^"]*"|'[^']*'|[^"'>])*>?/y
-  const filteredComment = (t) =>
-    [...t.matchAll(FILTERED_START)].some((m) => {
-      FILTERED_TAG.lastIndex = m.index
-      return FILTERED_TAG.exec(t)[0].includes('<!--')
+  // 태그마다 { 여는 `<` 자리, 태그 끝 } — 끝은 정규식 `/<[A-Za-z]+(?:"[^"]*"|'[^']*'|[^"'>])*>?/y` 를 여는 자리에서 돌린 매치의 끝과 같은 답이다.
+  // 그 정규식은 태그 이름이 나오는 자리마다 태그 끝까지 다시 훑어, 끝 `>` 없는 tagfilter 태그가 많은 글에서 제곱 시간이었다(하네스 154u).
+  // 걸음은 따옴표 밖 `>` 를 넣고 끝나고, 따옴표는 같은 따옴표의 다음 자리까지 건너며, 짝 없는 따옴표 앞이나 글 끝에서 끝난다 — 끝은
+  // 자리만으로 정해져 오른쪽부터 한 번에 채운다
+  const filteredTags = (t) => {
+    const at = [...t.matchAll(FILTERED_START)].map((m) => m.index)
+    if (!at.length) return []
+    const end = new Int32Array(t.length + 1)
+    end[t.length] = t.length
+    let dq = -1   // q 뒤 가장 가까운 `"`
+    let sq = -1   // q 뒤 가장 가까운 `'`
+    for (let q = t.length - 1; q >= 0; q--) {
+      const c = t[q]
+      if (c === '>') end[q] = q + 1
+      else if (c === '"') {
+        end[q] = dq < 0 ? q : end[dq + 1]
+        dq = q
+      } else if (c === "'") {
+        end[q] = sq < 0 ? q : end[sq + 1]
+        sq = q
+      } else end[q] = end[q + 1]
+    }
+    return at.map((k) => ({ at: k, end: end[k + 1] }))
+  }
+  const filteredComment = (t) => {
+    let c = -1   // 지금 태그 자리 뒤 첫 `<!--`(없으면 Infinity) — 태그 자리가 뒤로만 가니 한 번 찾은 자리를 다음 태그에 쓴다
+    return filteredTags(t).some(({ at, end }) => {
+      if (c < at) {
+        c = t.indexOf('<!--', at)
+        if (c < 0) c = Infinity
+      }
+      return c + 4 <= end
     })
+  }
   const inline = []
   for (const g of groups.values()) {
     if ([g.text, g.raw].some((t) => bogusThenComment(t) || filteredComment(t))) inline.push(g.first + 1)
@@ -2863,15 +2901,22 @@ function openComments(text) {
       let open = false
       for (const [end, starts] of ends) {
         const body = t.slice(0, end)
-        const memo = new Map()
+        const memo = htmlMemo(starts)
         for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
       }
-      const bodies = []
-      for (const m of t.matchAll(FILTERED_START)) {
-        FILTERED_TAG.lastIndex = m.index
-        bodies.push(FILTERED_TAG.exec(t)[0].slice(1))
+      // 드러난 몸 가운데 tagfilter 태그의 몸(여는 `<` 뒤부터 태그 끝까지)도 같은 끝끼리 메모를 나눠 읽는다 — 태그마다 몸을 잘라 따로 읽던 판은
+      // 끝 `>` 없는 태그가 많은 글에서 제곱 시간이었다(하네스 154u)
+      const tagEnds = new Map()   // 태그 끝 → 그 끝을 가진 몸의 첫 자리들
+      for (const { at, end } of filteredTags(t)) {
+        if (!tagEnds.has(end)) tagEnds.set(end, [])
+        tagEnds.get(end).push(at + 1)
       }
-      if (open || bodies.some((b) => inTag(htmlRead(b, 'data').st)) || RAW_INLINE.test(t)) {
+      for (const [end, starts] of tagEnds) {
+        const body = t.slice(0, end)
+        const memo = htmlMemo(starts)
+        for (const at of starts) if (inTag(htmlRead(body, 'data', at, memo).st)) open = true
+      }
+      if (open || RAW_INLINE.test(t)) {
         inlineTags.push(g.first + 1)
         break
       }
