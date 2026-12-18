@@ -9718,6 +9718,13 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[나](plan.md#a' + '('.repeat(32) + ')'.repeat(32) + ') 와 [다](plan.md#a' + '('.repeat(33) + ')'.repeat(33) + ') 를 본다.' + NL),
   },
   {
+    // 코드 스팬마다 공백 없는 겹친 대상 — 스팬마다 따로 걷는 걸음이 먼 `)` 까지의 대상을 하나씩 내고(이제 다음 `](` 까지), 링크마다 영역의
+    // 스팬을 다 밟았다(이제 이분 탐색). 대상이 모두 https 라 문구 없이 통과한다 — 옛 걸음은 시한을 넘긴다 (#148 1차 Claude 리뷰 MINOR)
+    id: '154zc 코드 스팬마다 겹친 대상이 든 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '`[a](https://e.com/b`x'.repeat(160_000) + 'c)' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
@@ -10318,7 +10325,7 @@ const META = [
     id: 'M87 둘째 걸음이 대상의 괄호 짝을 읽지 않으면 대상 안 [ 뒤의 맨 § 가 통과한다',
     // 읽기 G 의 확장 자동 링크도 끈다 — 괄호 짝을 못 읽으면 `(https://…[c)` 가 G 에서 자동 링크가 되어 G 가 대신 운다.
     // `(` 를 깊이를 올리지 않는 `)` 낱말로 바꾸면 대상 걸음은 첫 `(` · `)` · 공백류에서 멈춘다 — 옛 걸음의 `(` 에서 멈추기와 같다
-    disable: (s) => s.replace("if (c === '(') d++", "if (c === '(') close[p] = 1").replace('if (rows && !stack.length) {', 'if (false) {'),
+    disable: (s) => s.replace("if (c === '(') {\n              close[p] = 2\n              d++\n            }", "if (c === '(') close[p] = 1\n            ").replace('if (rows && !stack.length) {', 'if (false) {'),
     inject: append('docs/spec.md', NL + '[나](https://e.com/a(b)[c) x](plan.md) §1 을 본다.' + NL),
   },
   {

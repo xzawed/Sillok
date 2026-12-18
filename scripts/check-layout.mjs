@@ -2100,7 +2100,8 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
         }
         const p = dz.stop[k]
         // cmark-gfm 은 대상 안의 괄호가 33 겹이 되면 대상을 버린다(manual_scan_link_url_2 의 `nb_p > 32`, GitHub 렌더로 잼 — 32 겹은 링크).
-        // 모르던 동안 읽기 B · G 가 GitHub 이 글자로 그리는 링크를 맺어 도달 간선으로 셌다(P8, 하네스 154z)
+        // 모르던 동안 읽기 B · G 가 GitHub 이 글자로 그리는 링크를 맺어 그 대상을 검사 4 · 23 에 더했다(P8, 하네스 154zb). 도달 간선은 A 와
+        // 같은 대상이어야 하는데 A 는 첫 `)` 에서 끊으니 생기지 않았다
         if (dz.deep[k] < p) return -1
         return dz.before[p] === dz.before[k] ? p : -1
       }
@@ -2408,7 +2409,7 @@ function linkIndex(text) {
   // (없으면 글 끝까지) 훑던 동안 닫히지 않은 `[a](` 줄기에서 이차 시간이 들었다(하네스 154q). 자리 p 부터(p 포함) 첫 `)` 의 자리를 글마다
   // 오른쪽부터 한 번 적어 둔다(없으면 글 길이)
   // 대상이 다음 링크의 `](` 를 품으면(겹친 대상) 다듬은 대상 안의 공백 여부를 글자마다 읽지 않고 표로 판다 — 공백 든 대상은 건너뛰지 않으니
-  // `'[a](b'.repeat(N) + ' c)'` 의 `]` 마다 글 끝까지의 대상을 읽고 내어 이차 시간 · 이차 출력이 들었다(P7, 하네스 154y). nextBP[p] = p 부터
+  // `'[a](b'.repeat(N) + ' c)'` 의 `]` 마다 글 끝까지의 대상을 읽고 내어 이차 시간 · 이차 출력이 들었다(P7, 하네스 154za). nextBP[p] = p 부터
   // 첫 `](` 의 `]` 자리, nextWS[p] = p 부터 첫 공백(JS `\s` — trim 과 같은 모음), lastNon[p] = p 앞 마지막 공백 아닌 글자의 자리
   let nextClose = null
   let nextBP = null
@@ -2438,9 +2439,11 @@ function linkIndex(text) {
       while (a < close && /\s/.test(text[a])) a++
       const b = lastNon[close]
       const gap = nextWS[a] < b
-      // 공백 든 겹친 대상은 다음 `](` 까지만 낸다 — 그 공백은 어느 한 조각에 들어 그 조각의 대상으로 운다. 낸 대상은 `](` 로 끝나 있는
-      // 파일이 되지 않으니 검사 4 · 23 은 옛 대상처럼 운다(옛 대상이 `..` 로 되돌아 있는 파일이 되던 꼴은 이제 운다)
-      return { dest: gap ? text.slice(i + 2, ov + 2) : text.slice(i + 2, close), end: close + 1, gap, odd: true }
+      // 겹친 대상은 다음 `](` 까지만 낸다 — 공백은 어느 한 조각에 들어 그 조각의 대상으로 운다. 공백 없는 겹친 대상도 자른다 — 그 뒤로
+      // 건너뛰어도 코드 스팬마다 따로 걷는 걸음이 스팬마다 먼 `)` 까지의 대상을 하나씩 냈다(1차 Claude 리뷰 MINOR — main 부터). 낸 대상은
+      // `](` 로 끝나 있는 파일이 되지 않고 조각도 앵커가 되지 않으니 검사 4 · 23 은 옛 대상처럼 운다(경로가 `..` 로 되돌아 있는 파일이
+      // 되던 꼴 `[a](x [b](y/../plan.md)` 는 이제 운다 — 경보 쪽)
+      return { dest: text.slice(i + 2, ov + 2), end: close + 1, gap, odd: true }
     }
     return { dest: text.slice(i + 2, close), end: close + 1 }
   }
@@ -2580,9 +2583,20 @@ function linkIndex(text) {
     }
     return regions[lo]
   }
+  // 스팬은 차례대로 놓이고 겹치지 않는다 — pos 앞에서 시작한 마지막 스팬만 본다. 스팬마다 훑던 동안 링크마다 영역의 스팬을 다 밟아
+  // 코드 스팬마다 링크 꼴이 든 문단에서 이차 시간이 들었다(#148 1차 Claude 리뷰 MINOR — main 부터, 하네스 154zc)
   const inCode = (pos) => {
     const r = regionOf(pos)
-    return r.code || r.spans.some(([a, b]) => a <= pos && pos < b)
+    if (r.code) return true
+    let lo = 0
+    let hi = r.spans.length - 1
+    if (hi < 0 || r.spans[0][0] > pos) return false
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (r.spans[mid][0] <= pos) lo = mid
+      else hi = mid - 1
+    }
+    return pos < r.spans[lo][1]
   }
   const keyOf = (l) => `${l.opener}|${l.closer}|${l.image ? 1 : 0}|${l.dest}`
   const bLinks = new Map(B.links.map((l) => [keyOf(l), l]))
