@@ -485,35 +485,18 @@ def test_only_config_reads_the_environment_in_src():
 
 # --- 상태 응답 예시의 창 ↔ ZERO_HIT_WINDOW_DAYS (D83) -----------------------------
 
-STATUS_EXAMPLES = ("README.md", "README.ko.md", "docs/service-and-mcp.md")
-
-
-@needs_repo_docs
-@pytest.mark.parametrize("name", STATUS_EXAMPLES)
-def test_status_examples_carry_the_window_the_code_returns(name):
-    """응답 예시는 수를 베낀 사본이다 — 상수가 바뀌면 예시가 거짓이 된다 (D83).
-
-    `zero_hit_queries` 를 싣는 JSON 예시마다 `zero_hit_window_days` 가 있고, 그 값이 상수와 같아야 한다.
-    예시가 하나도 없으면 실패한다 — 예시를 지우거나 키를 바꾸면 이 검사가 조용히 비는 길을 막는다.
-    """
-    from sillok import service
-
-    text = (REPO / name).read_text(encoding="utf-8")
-    # 예시는 ```json 펜스 안의 JSON 값이다. 펜스의 값을 하나씩 실제로 읽어 객체마다 짝을 본다 — 개수로 맞추면
-    # 한 예시의 창이 다른 예시의 빈자리를 가리고, 줄로 자르면 여러 줄 객체를 잘못 읽는다(리뷰 지적).
-    fences = [f for f in re.findall(r"^```json\n(.*?)^```", text, flags=re.S | re.M) if '"zero_hit_queries"' in f]
-    assert fences, f"{name} 에 상태 응답 예시가 없다"
-    statuses = [obj for fence in fences for value in _json_values(fence) for obj in _objects_with(value, "zero_hit_queries")]
-    for obj in statuses:
-        assert obj.get("zero_hit_window_days") == service.ZERO_HIT_WINDOW_DAYS, f"{name}: 창이 틀리거나 빠진 예시 {obj}"
-    # 위 펜스 밖(```JSON·~~~·인라인 코드)으로 옮긴 예시는 짝 맞추기를 비켜 간다 — 파일 전체의 수와 맞춰 그 길을 닫는다
-    everywhere = len(re.findall(r'"zero_hit_queries"\s*:', text))
-    assert len(statuses) == everywhere, f"{name}: 응답 예시 {everywhere} 곳 중 ```json 펜스 안에서 읽은 것 {len(statuses)}"
+def _no_duplicate_keys(pairs: list) -> dict:
+    keys = [k for k, _ in pairs]
+    assert len(keys) == len(set(keys)), f"같은 키가 두 번 든 예시 — {keys}"
+    return dict(pairs)
 
 
 def _json_values(fence: str) -> list:
-    """펜스 안의 JSON 값을 차례로 읽는다. 한 줄에 하나든 여러 줄에 걸친 하나든 같다. JSON 이 아니면 실패한다."""
-    decoder, values, i = json.JSONDecoder(), [], 0
+    """펜스 안의 JSON 값을 차례로 읽는다. 한 줄에 하나든 여러 줄에 걸친 하나든 같다. JSON 이 아니면 실패한다.
+
+    같은 키가 한 객체에 두 번 들면 거절한다 — `json` 은 마지막 값만 남겨 앞의 틀린 값을 가린다.
+    """
+    decoder, values, i = json.JSONDecoder(object_pairs_hook=_no_duplicate_keys), [], 0
     while True:
         while i < len(fence) and fence[i].isspace():
             i += 1
@@ -535,3 +518,29 @@ def _objects_with(value, key: str) -> list[dict]:
         for inner in value:
             found.extend(_objects_with(inner, key))
     return found
+
+
+STATUS_EXAMPLES = ("README.md", "README.ko.md", "docs/service-and-mcp.md")
+
+
+@needs_repo_docs
+@pytest.mark.parametrize("name", STATUS_EXAMPLES)
+def test_status_examples_carry_the_window_the_code_returns(name):
+    """응답 예시는 수를 베낀 사본이다 — 상수가 바뀌면 예시가 거짓이 된다 (D83).
+
+    `zero_hit_queries` 를 싣는 JSON 예시마다 `zero_hit_window_days` 가 있고, 그 값이 상수와 같아야 한다.
+    예시가 하나도 없으면 실패한다 — 예시를 지우거나 키를 바꾸면 이 검사가 조용히 비는 길을 막는다.
+    """
+    from sillok import service
+
+    text = (REPO / name).read_text(encoding="utf-8")
+    # 예시는 ```json 펜스 안의 JSON 값이다. 펜스의 값을 하나씩 실제로 읽어 객체마다 짝을 본다 — 개수로 맞추면
+    # 한 예시의 창이 다른 예시의 빈자리를 가리고, 줄로 자르면 여러 줄 객체를 잘못 읽는다(리뷰 지적).
+    fences = [f for f in _JSON_FENCE.findall(text) if '"zero_hit_queries"' in f]
+    statuses = [obj for fence in fences for value in _json_values(fence) for obj in _objects_with(value, "zero_hit_queries")]
+    assert statuses, f"{name} 에 상태 응답 예시가 없다"
+    for obj in statuses:
+        assert obj.get("zero_hit_window_days") == service.ZERO_HIT_WINDOW_DAYS, f"{name}: 창이 틀리거나 빠진 예시 {obj}"
+    # 위 펜스 밖(```JSON·~~~·인라인 코드)으로 옮긴 예시는 짝 맞추기를 비켜 간다 — 파일 전체의 수와 맞춰 그 길을 닫는다
+    everywhere = len(re.findall(r'"zero_hit_queries"\s*:', text))
+    assert len(statuses) == everywhere, f"{name}: 응답 예시 {everywhere} 곳 중 ```json 펜스 안에서 읽은 것 {len(statuses)}"
