@@ -439,6 +439,77 @@ def test_each_file_is_committed_on_its_own(db, clean, workspace, monkeypatch):
     assert seen == [1, 2, 3]
 
 
+def test_a_document_sends_its_chunks_in_one_batch(db, clean, workspace, write, monkeypatch):
+    """2026-12-18 감사 — 청크마다 INSERT 하면 문서 한 편이 청크 수만큼 왕복한다(잰 값은 `_write_document` 의 주석).
+
+    문서마다 `executemany` 한 번이고, 청크 INSERT 를 `execute` 로 보내는 길은 없다. 행은 그대로 다 들어간다.
+    청크가 없는 문서도 빈 배치 하나로 지나간다.
+    """
+    write("docs/many.md", FM + "".join(f"## 절 {i}\n\n본문 {i}\n\n" for i in range(7)))
+    write("docs/empty.md", FM + "# 빈\n")
+    batches: list[int] = []
+    single: list[str] = []
+    real_execute, real_many = psycopg.Cursor.execute, psycopg.Cursor.executemany
+
+    def execute(self, query, *args, **kwargs):
+        if "INSERT INTO kb_chunks" in str(query):
+            single.append(str(query))
+        return real_execute(self, query, *args, **kwargs)
+
+    def executemany(self, query, params_seq, *args, **kwargs):
+        rows = list(params_seq)
+        if "INSERT INTO kb_chunks" in str(query):
+            batches.append(len(rows))
+        return real_many(self, query, rows, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Cursor, "execute", execute)
+    monkeypatch.setattr(psycopg.Cursor, "executemany", executemany)
+    got = run(workspace)
+    monkeypatch.undo()
+
+    assert single == []
+    assert len(batches) == got["files_changed"] == 5
+    assert sum(batches) == got["chunks_upserted"] == len(chunks(db))
+    assert sorted(batches)[0] == 0 and max(batches) == 7
+
+
+def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, clean, workspace, monkeypatch):
+    """#138 리뷰 — 실패하는 청크 INSERT 가 일괄 전송 안에서 나도 문서 하나가 통째로 되돌아간다 (D32).
+
+    다른 실패 검사는 `_write_document` 를 통째로 바꿔 이 길에 닿지 않는다. 여기서는 재색인 때 같은 `chunk_idx` 를
+    둘 내게 해 `UNIQUE (document_id, chunk_idx)` 가 배치의 둘째 행에서 터지게 한다 — 사유에 그 제약 이름이 있어야
+    다른 실패 길(쓰기 전 검증 따위)이 아니라 이 길을 지난 것이다. 옛 문서 행과 옛 청크(DELETE 전)가 남고,
+    같은 연결에서 run 이 `failed` 로 닫힌다(연결이 성하다는 증거). 고친 뒤 다음 run 은 새 본문으로 회복한다.
+    """
+    run(workspace)
+    before_docs = db.execute(
+        "SELECT path, content_hash FROM kb_documents WHERE project = %s ORDER BY path", (PROJECT,)
+    ).fetchall()
+    before = [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)]
+    real_chunk = service.ingest_rules.chunk
+
+    def twins(body):
+        pieces = real_chunk(body)
+        return [pieces[0], pieces[0]] if pieces else pieces
+
+    monkeypatch.setattr(service.ingest_rules, "chunk", twins)
+    (workspace / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8")
+    got = run(workspace)
+    monkeypatch.undo()
+
+    assert got["status"] == "failed"
+    row = db.execute("SELECT status, error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
+    assert row["status"] == "failed"
+    assert row["error"].startswith("docs/a.md: ")
+    assert "kb_chunks_document_id_chunk_idx_key" in row["error"]
+    assert db.execute(
+        "SELECT path, content_hash FROM kb_documents WHERE project = %s ORDER BY path", (PROJECT,)
+    ).fetchall() == before_docs
+    assert [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)] == before
+    assert run(workspace)["status"] == "ok"
+    assert "바뀐 본문" in next(c["content"] for c in chunks(db) if c["path"] == "docs/a.md")
+
+
 # --- 백필 (D31) -------------------------------------------------------------
 
 
