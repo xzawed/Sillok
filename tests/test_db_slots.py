@@ -213,8 +213,11 @@ def test_the_query_log_gives_up_quickly_behind_a_table_lock(caplog):
         finally:
             release.join()
     assert waited < 2, f"기록이 표 락 뒤에서 {waited:.1f}초 섰다"
-    # 다른 까닭(INSERT 오류·연결 실패)으로 빨리 빠져도 위 둘은 참이다 — 빠진 까닭이 락 시한인지 본다
-    assert "lock timeout" in caplog.text, caplog.text
+    # 다른 까닭(INSERT 오류·연결 실패)으로 빨리 빠져도 시간·행 수 단언은 참이다 — 빠진 까닭이 락 시한인지 본다.
+    # 이 로거의 기록만 본다 — `caplog.text` 는 루트로 올라온 다른 출처의 기록도 담는다
+    assert any(
+        r.name == service.log.name and "lock timeout" in r.getMessage() for r in caplog.records
+    ), caplog.text
     with psycopg.connect(DSN) as conn:
         assert conn.execute("SELECT count(*) FROM kb_query_logs WHERE query = %s", (marker,)).fetchone() == (0,)
 
