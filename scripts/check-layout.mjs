@@ -193,10 +193,11 @@ const DEICTIC = [
 function fenceStep(fence, rawLine) {
   const line = rawLine.replace(/\r$/, '')
   if (fence === null) {
-    // 물결 줄기는 앞보기 잡기로 한 번에 먹는다(`(?=(~{3,}))\2`, 되물리지 않음) — `.*` 가 넘지 못하는 낱 CR · U+2028 이 뒤에 오면 줄기를
-    // 한 칸씩 되물려 그때마다 `.*` 로 다시 훑어, 긴 물결 줄기에서 제곱 시간이었다(물결 8만 칸에 게이트 107초, 하네스 154i). 짧은 줄기도
-    // 같은 뒤를 `.*` 로 넘어야 해 답은 같다
-    const m = /^ {0,3}(?:(`{3,})[^`]*|(?=(~{3,}))\2.*)$/.exec(line)
+    // 물결 줄기는 앞보기 잡기로 한 번에 먹는다(`(?=(~{3,}))\2`, 되물리지 않음) — 뒤 글이 넘지 못하는 낱 CR 이 뒤에 오면 줄기를 한 칸씩
+    // 되물려 그때마다 다시 훑어, 긴 물결 줄기에서 제곱 시간이었다(물결 8만 칸에 게이트 107초, 하네스 154i). 짧은 줄기도 같은 뒤를 넘어야
+    // 해 답은 같다. 뒤 글은 `.` 가 아니라 `[^\n\r]` 다 — U+2028 · U+2029 는 GitHub 에서 줄 끝이 아닌 글자인데 `.` 가 넘지 못해, 정보
+    // 문자열에 그것이 든 펜스를 펜스로 보지 않고 그 닫는 줄을 여는 줄로 읽어 뒤 글을 숨겼다(P11, 하네스 154zd)
+    const m = /^ {0,3}(?:(`{3,})[^`]*|(?=(~{3,}))\2[^\n\r]*)$/.exec(line)
     if (!m) return { fence, mark: false }
     const run = m[1] ?? m[2]
     return { fence: { marker: run[0], len: run.length }, mark: true }
@@ -324,13 +325,14 @@ const startsParagraph = (l) =>
   !isBlank(l) && !/^( {4}|\t)/.test(l) && !ATX_LINE.test(l) && !/^ {0,3}>/.test(l) &&
   !LIST_ITEM.test(l) && !THEMATIC.test(l)
 // 목록 항목 머리 — 들여쓰기 · 표지 · 표지 뒤 공백(1–4) · 내용. 내용이 시작하는 칸이 그 항목의 들여쓰기 폭이다.
-const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
-// LIST_HEAD 를 `s.slice(o)` 에 돌린 것과 같은 답을 자르지 않고 낸다 — 앞 공백 수 · 표지 길이 · 표지 끝 자리. 옛 꼴의 `(.*)$` 는 표지 뒤가
-// 글 끝이거나 공백 · 탭이고, 그 뒤 어디에도 `.` 가 넘지 못하는 줄 끝 글자(\n · \r · U+2028 · U+2029)가 없다는 뜻이다 — 그 글자의 마지막
-// 자리(lastEnd, lastLineEnd 가 한 번 잰다)와 견준다. scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
+const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})([^\n\r]*))?$/
+// LIST_HEAD 를 `s.slice(o)` 에 돌린 것과 같은 답을 자르지 않고 낸다 — 앞 공백 수 · 표지 길이 · 표지 끝 자리. 그 꼴의 `([^\n\r]*)$` 는
+// 표지 뒤가 글 끝이거나 공백 · 탭이고, 그 뒤 어디에도 줄 끝 글자(\n · \r)가 없다는 뜻이다 — 그 글자의 마지막 자리(lastEnd, lastLineEnd 가
+// 한 번 잰다)와 견준다. U+2028 · U+2029 는 GitHub 에서 글자다 — `.` 로 쓰던 동안 그것이 든 항목을 항목으로 보지 않아 항목 안 네 칸
+// 들여 쓴 문단을 코드로 숨기고 인용 문단의 게으른 이음으로 읽었다(P11, 하네스 154ze · 154zg). scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
 // 제곱 시간이었다 (하네스 154w)
 const LIST_MARK_AT = /( {0,3})([-*+]|\d{1,9}[.)])/y
-const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf('\u2028'), s.lastIndexOf('\u2029'))
+const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'))
 function listHeadAt(s, o, lastEnd) {
   LIST_MARK_AT.lastIndex = o
   const m = LIST_MARK_AT.exec(s)
@@ -3343,12 +3345,13 @@ if (existsSync(join(ROOT, planPath)) && existsSync(join(ROOT, oqPath))) {
   // gates 의 최대값(8)을 쓰면 안 된다. Q 가 걸린 적 없는 9·10단계가 영원히 빠진다.
   // 제목은 **줄머리에 고정**한다. indexOf 로 찾으면 산문 속의 "## 7." 이나
   // "### 7." 에도 걸려, 실패하지 않은 채 엉뚱한 구간을 잘라 온다.
-  const h7 = plan.search(/^## 7\./m)
-  const h8 = plan.search(/^## 8\./m)
+  // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞는데 GitHub 은 그것을 줄 끝으로 보지 않는다(P11, 하네스 154zk)
+  const h7 = plan.search(/(?<![^\n\r])## 7\./)
+  const h8 = plan.search(/(?<![^\n\r])## 8\./)
   // 펜스·코드 스팬은 뺀다 (검사 8·10·11·14 와 같은 규칙). 예시로 적은 "11. …" 한 줄이
   // 조용히 N 을 올리면, 아직 열지 않은 단계를 게이트가 요구하게 된다.
   const section7 = h7 >= 0 && h8 > h7 ? stripCode(plan.slice(h7, h8)).prose : ''
-  const stepNos = [...section7.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]))
+  const stepNos = [...section7.matchAll(/(?<![^\n\r])(\d+)\. /g)].map((m) => Number(m[1]))
   const lastStep = stepNos.length ? Math.max(...stepNos) : 0
   // **1,2,…,last 와 정확히 같아야 한다.** 최대값과 개수만 보면 마지막 항목이
   // 하나 내려간 경우(10 → 9 가 둘)가 빠져나가고 N 이 조용히 하나 작아진다.
@@ -4103,12 +4106,14 @@ if (existsSync(join(ROOT, adrPath))) {
   // 문단(빈 줄·새 블록 줄에서 끊긴다)마다 주석·처리 지시를 지운다 — 닫는 짝이 **같은 문단 안**에 있을 때만.
   // 짝이 없으면 글자로 그려지고 다음 항목으로 넘어가지 않는다 (GitHub 렌더, 57zp).
   for (let i = 0; i < rlines.length; ) {
-    if (rlines[i].trim() === '') {
+    // 빈 줄은 스페이스 · 탭뿐인 줄이다(isBlank) — trim 으로 보던 동안 U+2028 · NBSP 뿐인 줄에서 문단을 끊어 그 줄을 건너는 주석을 지우지
+    // 않고, GitHub 이 주석으로 숨기는 문장을 찾았다고 쳤다(#149 1차 Claude 리뷰 MAJOR-2 — main 부터, 하네스 154zh)
+    if (isBlank(rlines[i])) {
       i += 1
       continue
     }
     let j = i + 1
-    while (j < rlines.length && rlines[j].trim() !== '' && !isBlockStart(rlines[j])) j += 1
+    while (j < rlines.length && !isBlank(rlines[j]) && !isBlockStart(rlines[j])) j += 1
     let k = i
     let pos = 0
     // 줄이 그대로인 동안 그 줄의 코드 스팬과 짝 없는 여는 꼴을 기억한다 — 짝이 없는 여는 꼴마다 스팬을 다시 세고 짝을 문단 끝까지 다시
@@ -4316,9 +4321,11 @@ if (existsSync(join(ROOT, skillPath))) {
 //     사본은 셋이고(ADR 자신·open-questions·CLAUDE.md) 정본은 ADR 의 마지막 `## Dnn` 이다.
 if (existsSync(join(ROOT, adrPath))) {
   const adrText = readFileSync(join(ROOT, adrPath), 'utf8')
-  const nums = [...adrText.matchAll(/^## D(\d+)/gm)].map((m) => Number(m[1]))
+  // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞아 GitHub 이 글로 그리는 `## D85` 를 마지막 결정으로 셌다
+  // (P11, 하네스 154zf · 154zj)
+  const nums = [...adrText.matchAll(/(?<![^\n\r])## D(\d+)/g)].map((m) => Number(m[1]))
   // 묶음 제목(`## D58–D64`)은 **끝 번호**가 마지막이다.
-  for (const m of adrText.matchAll(/^## D\d+[\u2013\u2014-]D(\d+)/gm)) nums.push(Number(m[1]))
+  for (const m of adrText.matchAll(/(?<![^\n\r])## D\d+[\u2013\u2014-]D(\d+)/g)) nums.push(Number(m[1]))
   if (nums.length) {
     const next = Math.max(...nums) + 1
     for (const p of [adrPath, oqPath, 'CLAUDE.md']) {
@@ -4366,7 +4373,7 @@ if (existsSync(join(ROOT, adrPath))) {
 //     모르는 꼴에서 멈춘다 — 원본에서 질문을 못 찾거나, 질문(`N. `)도 들여 쓴 분기도 아닌 줄이 있으면 실패다.
 if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(ROOT, p)))) {
   const skillText = readFileSync(join(ROOT, skillPath), 'utf8').replace(/\r\n/g, '\n')
-  const tree = /^## 결정 트리[ \t]*\n+```text\n([\s\S]*?)\n```/m.exec(skillText)
+  const tree = /(?<![^\n\r])## 결정 트리[ \t]*\n+```text\n([\s\S]*?)\n```/.exec(skillText)
   const asked = new Map()
   for (const line of (tree ? tree[1] : '').split('\n')) {
     const m = /^(\d+)\. (.+)$/.exec(line)
@@ -4382,7 +4389,7 @@ if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(RO
   const byNumber = (keys) => [...keys].sort((a, b) => a - b).join(',')
   for (const [p, literal] of [['README.ko.md', true], ['README.md', false]]) {
     const text = readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n')
-    const figures = [...text.matchAll(/^```mermaid\n([\s\S]*?)\n```/gm)]
+    const figures = [...text.matchAll(/(?<![^\n\r])```mermaid\n([\s\S]*?)\n```/g)]
       .map((m) => m[1])
       .filter((f) => f.includes('q1{{"1 · '))
     if (figures.length !== 1) {
@@ -4446,8 +4453,13 @@ const headingCache = new Map()
 // (공백 4만 칸에 3.5초. #130 5차 Claude 리뷰 MINOR, 하네스 154b). 같은 답인지는 옛 정규식과의 차등 대조로 쟀다(#131 본문).
 // 글은 `#` 줄기 뒤 공백 줄기 다음부터, 끝 공백 · 닫는 `#` 줄기(글 안에서 앞이 공백일 때만 — 글 머리에서 시작하는 줄기는 글이다,
 // `# ##` 의 글은 `##`)와 그 앞 공백 줄기를 뺀 곳까지다.
-// 글에 줄 끝 글자(`\r` · U+2028 · U+2029)가 들면 그 정규식의 `.` 이 넘지 못해 헤딩이 아니다
+// 글에 U+2028 · U+2029 가 들어도 헤딩이다 — 옛 정규식의 `.` 가 넘지 못해 헤딩이 아니라고 보던 동안 GitHub 이 그리는 헤딩을 목록에서
+// 빼 앞 절을 넓혀, 그 뒤 절을 가리킨 `아래 §X` · `Dnn §X` 가 통과했다(#149 1차 Claude 리뷰 MAJOR-1 — main 부터, 하네스 154zi).
+// 낱 `\r` 은 GitHub 에서 줄 끝이라 줄을 거기서 자른다 — `### \r마` 는 빈 헤딩 뒤 문단 `마` 다(#149 2차 리뷰, GitHub 렌더). 그 뒤 글이
+// 여는 블록은 게이트가 줄로 보지 않으니, 낱 `\r` 이 든 파일의 앵커 · 절은 headingsOf 가 모르는 꼴로 센다(하네스 154zl)
 const atxHeading = (line) => {
+  const cr = line.indexOf('\r')
+  if (cr >= 0) line = line.slice(0, cr)
   const n = line.length
   const sp = (c) => c === ' ' || c === '\t'
   let k = 0
@@ -4470,8 +4482,7 @@ const atxHeading = (line) => {
     end = c
     while (end > b && sp(line[end - 1])) end--
   }
-  const text = line.slice(b, end)
-  return /[\n\r\u2028\u2029]/.test(text) ? null : [line, level, text]
+  return [line, level, line.slice(b, end)]
 }
 
 // 파일의 헤딩 목록·앵커·모르는 꼴. 검사 23(조각)과 24(§ 참조)가 같은 파서를 쓴다.
@@ -4485,6 +4496,11 @@ function headingsOf(p) {
   const { fence, html, para, setext, listCtx } = scanBlocks(lines, start)
   const list = []
   const unknown = []
+  // 줄 가운데의 낱 `\r` — GitHub 은 거기서 줄을 끊어 그 뒤에 헤딩을 열 수 있는데 게이트는 `\n` 으로만 줄을 나눈다. 그 파일의 앵커와
+  // 절 목록을 믿지 않는다: 조각은 모르는 꼴로, 검사 24 는 확인할 수 없다로 운다(#149 2차 Claude 리뷰 MINOR — `### 나\r## 다` 뒤
+  // `### 라` 를 `가` 절의 `아래 §라` 로 셌다, main 부터. 하네스 154zl)
+  const lone = lines.some((l) => l.includes('\r'))
+  if (lone) unknown.push('(줄 가운데 낱 CR 이 든 파일)')
   const used = new Set()
   const counts = new Map()
   for (let i = start; i < lines.length; i++) {
@@ -4503,8 +4519,11 @@ function headingsOf(p) {
     }
     const h = atxHeading(line)
     if (h) {
-      const raw = (h[2] ?? '').trim()
-      if (UNMODELED.test(outsideSpans(raw))) unknown.push(raw)
+      // 글은 깎지 않는다 — atxHeading 이 앞뒤 스페이스 · 탭을 이미 뺐고, GitHub 은 그 밖의 공백(NBSP · U+3000 · U+2028)을 글에 남겨
+      // 앵커가 `마-` 다. trim 이 그것을 지우던 동안 `## 마 <U+2028>` 의 앵커를 `마` 로 셌다(#149 2차 Claude 리뷰 MAJOR, 하네스 154zm–154zo)
+      const raw = h[2] ?? ''
+      // U+2028 · U+2029 가 든 글은 앵커를 어림하지 않는다 — 절 경계는 지키되 앵커는 모르는 꼴이다(경보 쪽)
+      if (UNMODELED.test(outsideSpans(raw)) || /[\u2028\u2029]/.test(raw)) unknown.push(raw)
       const base = githubAnchor(headingText(raw))
       let anchor = base
       if (used.has(anchor)) {
@@ -4514,7 +4533,9 @@ function headingsOf(p) {
         counts.set(base, n)
       }
       used.add(anchor)
-      list.push({ level: h[1].length, raw, line: i + 1, anchor })
+      // 절 이름(name)은 앞뒤 공백을 다 깎는다 — 눈에 같은 `문서 검색` 과 `문서 검색<NBSP>` 를 같은 이름으로 세야 `§문서` 의 모호성이 운다.
+      // 깎지 않은 raw 로 대조하던 동안 NBSP 끝 헤딩이 후보에서 빠져 둘 중 하나에만 맞았다(#149 3차 Claude 리뷰 MAJOR-1, 하네스 154zp)
+      list.push({ level: h[1].length, raw, name: raw.trim(), line: i + 1, anchor })
     } else if (CONTAINED_HEADING.test(line)) {
       unknown.push(line.trim())
     } else if (setext[i]) {
@@ -4522,7 +4543,7 @@ function headingsOf(p) {
       unknown.push(lines.slice(setext[i] - 1, i).map((l) => l.trim()).join(' '))
     }
   }
-  const found = { list, unknown, anchors: used }
+  const found = { list, unknown, anchors: used, lone }
   headingCache.set(p, found)
   return found
 }
@@ -4584,11 +4605,11 @@ const NUMBER_HEAD = (n) => new RegExp(`^${n}\\.(?:\\s|$)`)
 // 그 절에 맞는 헤딩들. 이름으로 가리킨 절은 **하나에만** 맞아야 한다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로
 // 여럿이라, 하나라도 맞으면 통과시키던 판은 번호의 모호함(하네스 139)을 이름으로 다시 들였다 (2026-12-09 재리뷰, 139b).
 // 이름은 **가장 길게** 맞는 헤딩만 남긴다 — `## 문서` 가 `### 문서 검색` 의 앞머리여도 `§문서 검색` 은 뒤엣것이다(139c).
-const longest = (hits) => hits.filter((h) => h.raw.length === Math.max(...hits.map((x) => x.raw.length)))
+const longest = (hits) => hits.filter((h) => h.name.length === Math.max(...hits.map((x) => x.name.length)))
 const sectionMatches = (heads, op) =>
-  op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.raw))
-    : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.raw))
-      : longest(heads.filter((h) => h.raw && op.rest.startsWith(h.raw)))
+  op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.name))
+    : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.name))
+      : longest(heads.filter((h) => h.name && op.rest.startsWith(h.name)))
 // § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
 // 역슬래시로 이스케이프한 엔티티는 글자다 (138d).
 const SECTION_MARK = /§|&(?:sect|#0*167|#[xX]0*[aA]7);/g
@@ -4689,11 +4710,16 @@ for (const p of md) {
   const starts = []
   raw.reduce((o, l) => (starts.push(o), o + l.length + 1), 0)
   const lines = raw.map((l) => l.replace(/\r$/, ''))
-  const fenced = fencedLines(lines)
+  // 첫 낱 CR 부터는 펜스 판정을 믿지 않는다 — GitHub 은 낱 CR 에서 줄을 끊어 `\`\`\`` CR `[plan](plan.md) §999` 의 앞을 닫는 펜스로,
+  // 뒤를 문단으로 그리는데 게이트는 그 줄을 펜스 안으로 보아 § 를 건너뛰었다(#149 3차 Claude 리뷰 MINOR-1 — main 부터, 하네스 154zq)
+  const crAt = lines.findIndex((l) => l.includes('\r'))
+  const fenced = fencedLines(lines).map((f, k) => f && !(crAt >= 0 && k >= crAt))
   const idx = linkIndex(text)
   // 문단 머리의 참조 정의 줄을 뗀 판에서도 펜스·코드일 때만 건너뛴다 — GitHub 은 정의를 떼어 내 뒤 `===` 를 밑줄로 받지 않고 그 뒤
   // 들여 쓴 줄을 문단으로 그린다. 받던 동안 `[^ x]: plan.md` / `===` / `    §1` 의 § 가 초록이었다 (linkIndex 의 읽기 B)
-  const fencedB = idx.lead.includes(true) ? fencedLines(lines.map((l, k) => (idx.lead[k] ? CONTAINER_MARKS.exec(l)[0] : l))) : fenced
+  const fencedB = idx.lead.includes(true)
+    ? fencedLines(lines.map((l, k) => (idx.lead[k] ? CONTAINER_MARKS.exec(l)[0] : l))).map((f, k) => f && !(crAt >= 0 && k >= crAt))
+    : fenced
   const inHole = insideHoles(idx.holes)
   const innermostAt = innermostLinks(idx.links)
   lines.forEach((line, i) => {
@@ -4771,8 +4797,12 @@ for (const p of md) {
       if (qual.dec) {
         // ADR 이 없으면 검사 25 가 한 줄로 운다. 여기서 읽으면 ENOENT 로 게이트가 멈춰 모아 둔 실패를 전부 삼켰다 (2026-12-11 실측).
         if (!adrRendered) continue
+        if (headingsOf(adrPath).lone) {
+          unresolvedRefs.push(`${where} : D${qual.dec} §${op.text} — ADR 에 낱 CR 이 있어 절을 확인할 수 없다`)
+          continue
+        }
         const adrHeads = headingsOf(adrPath).list
-        const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.raw))
+        const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.name))
         if (top < 0) {
           unresolvedRefs.push(`${where} : D${qual.dec} §${op.text} — ADR 에 D${qual.dec} 절이 없다`)
           continue
@@ -4781,6 +4811,10 @@ for (const p of md) {
         place = `ADR D${qual.dec} 에`
       } else if (qual.below) {
         // 이 줄 뒤의 형제 절(같은 수준)과, 첫 형제가 나오기 전까지 이 줄이 든 절 자신의 하위 절.
+        if (headingsOf(p).lone) {
+          unresolvedRefs.push(`${where} : 아래 §${op.text} — 이 파일에 낱 CR 이 있어 절을 확인할 수 없다`)
+          continue
+        }
         const list = headingsOf(p).list
         const level = list.filter((h) => h.line <= i + 1).at(-1)?.level ?? 0
         heads = []
@@ -4802,6 +4836,10 @@ for (const p of md) {
         }
         if (!qual.file.endsWith('.md') || !statSync(join(ROOT, qual.file)).isFile()) {
           unresolvedRefs.push(`${where} : §${op.text} — ${qual.file} 은 .md 파일이 아니다`)
+          continue
+        }
+        if (headingsOf(qual.file).lone) {
+          unresolvedRefs.push(`${where} : §${op.text} — ${qual.file} 에 낱 CR 이 있어 절을 확인할 수 없다`)
           continue
         }
         heads = headingsOf(qual.file).list
