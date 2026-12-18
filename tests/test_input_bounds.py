@@ -505,6 +505,55 @@ def test_a_foreign_workspace_is_quoted_only_when_nameable(tmp_path):
     assert str(exc.value) == "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
 
 
+FOREIGN = "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
+
+
+def test_a_workspace_too_long_to_resolve_is_refused_not_a_server_error(tmp_path):
+    """2026-12-18 실측 — Windows 호스트에서 4만 자 `workspace` 는 `Path.resolve()` 가 `ValueError` 를 던져 INTERNAL 500 이었다.
+
+    300자·5,000자는 같은 호스트에서 VALIDATION 이었다. 풀 수 없는 경로는 설정된 나무일 수 없다 — D37 의 거절이다.
+    Linux 에서 이 입력이 던지는지는 플랫폼이 정한다; 아래 주입 검사가 플랫폼과 상관없이 갈래를 잠근다.
+    """
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace("a" * 40_000, str(tmp_path))
+    assert str(exc.value) == FOREIGN
+
+
+@pytest.mark.parametrize("error", [ValueError("stat: path too long for Windows"), OSError(36, "File name too long")])
+def test_an_unresolvable_requested_workspace_is_a_validation_failure(error, tmp_path, monkeypatch):
+    """요청 쪽 경로를 푸는 데 실패하면 D37 의 거절이다. 문구는 값을 싣는 규칙(D69)을 그대로 따른다."""
+    configured = str(tmp_path)
+    real = service._real
+
+    def _resolve(path):
+        if path != configured:
+            raise error
+        return real(path)
+
+    monkeypatch.setattr(service, "_real", _resolve)
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace("elsewhere", configured)
+    assert str(exc.value) == "workspace must be the configured SILLOK_WORKSPACE (D37): 'elsewhere' is a different tree"
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace("x" * (service.TITLE_MAX + 1), configured)
+    assert str(exc.value) == FOREIGN
+
+
+def test_an_unresolvable_configured_workspace_stays_a_server_error(tmp_path, monkeypatch):
+    """대조군 — 설정된 나무를 못 푸는 것은 클라이언트가 고칠 수 없다. VALIDATION 으로 접지 않는다."""
+    configured = str(tmp_path)
+    real = service._real
+
+    def _resolve(path):
+        if path == configured:
+            raise ValueError("configured tree is broken")
+        return real(path)
+
+    monkeypatch.setattr(service, "_real", _resolve)
+    with pytest.raises(ValueError):
+        service.resolve_workspace("elsewhere", configured)
+
+
 def test_a_huge_timestamp_does_not_come_back_in_the_response(client):
     """2026-12-18 감사 — 백만 자 `occurred_at` 에 422 응답이 약 1MB 였다. 문구만 나가야 한다."""
     r = client.post("/v1/events", json=_event(occurred_at="x" * 1_000_000))
