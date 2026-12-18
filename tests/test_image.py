@@ -119,6 +119,20 @@ def _copy_paths(command: list[str]) -> list[str]:
 _UV_RUN_STEP = re.compile(
     r"(?:\w+=\S*\s+)*(?:uv(?:\s+-\S+)*\s+sync(?:\s+\S+)*|cd\s+\S+|set\s+[-+]\w+(?:\s+pipefail)?|python\s+-m\s+compileall(?:\s+\S+)*|tee(?:\s+\S+)*)"
 )
+# 제품 이미지의 `uv sync` 가 받는 플래그 — 허용 목록이다. `--group` · `--all-groups` · `--all-extras` 나 `--no-dev` 를 뺀 sync 는
+# dev 가 아닌 것까지 깔아 그 안의 PyPI `uv` 휠이 `.venv/bin/uv` 로 남는다 (#150 7차 Claude). `--no-dev` 는 반드시 있다
+_UV_SYNC_FLAGS = {"--frozen", "--locked", "--no-dev", "--no-install-project", "--no-editable", "--compile-bytecode", "-q", "--quiet", "--no-progress"}
+_UV_SYNC = re.compile(r"(?:\w+=\S*\s+)*uv((?:\s+-\S+)*)\s+sync((?:\s+\S+)*)")
+
+
+def _sync_flags_ok(step: str) -> bool:
+    m = _UV_SYNC.fullmatch(step)
+    if not m:
+        return True  # sync 가 아닌 단계는 _UV_RUN_STEP 이 본다
+    flags = (m[1] + m[2]).split()
+    return "--no-dev" in flags and all(f in _UV_SYNC_FLAGS for f in flags)
+
+
 _SHELL_SYNTAX = re.compile(r"[{}()`<>]|(?<!&)&(?!&)|\$\(|(?:^|\s)(?:if|then|for|while|do|done|fi|case|esac|function|eval|exec)(?:\s|$)")
 
 
@@ -241,7 +255,8 @@ def dockerfile_problems(text: str) -> list[str]:
     # 찾았다(#150 1–3차). 그래서 닫힌 규칙으로 본다: 제품 이미지(runtime 과 마지막 스테이지, 그리고 그 둘의 조상 스테이지)는
     #   - uv 이미지를 베이스로 두지 않고,
     #   - 다른 이미지 · 스테이지에서 파일을 가져오지 않으며(COPY · ADD 의 --from, RUN 의 from 마운트),
-    #   - 예외는 uv 이미지(의 `/uv`)를 마운트해 `uv sync` 하는 RUN 이다 — 그 RUN 의 단계는 허용 목록(_UV_RUN_STEP)뿐이다,
+    #   - 예외는 uv 이미지(의 `/uv`)를 마운트해 `uv sync` 하는 RUN 이다 — 그 RUN 의 단계는 허용 목록(_UV_RUN_STEP)뿐이고
+    #     sync 의 플래그도 허용 목록(_UV_SYNC_FLAGS, `--no-dev` 필수)이다,
     #   - 빌드 맥락에서도 이름이 uv · uvx(글롭 포함)인 파일을 들이거나 그 이름으로 두지 않는다.
     # 다른 원천이 필요해지면(빌더 패턴 등) 이 규칙과 ADR D18 을 함께 고친다.
     product: list[str] = []
@@ -281,8 +296,9 @@ def dockerfile_problems(text: str) -> list[str]:
                         continue
                     uv_mounted = True
                 # 줄바꿈도 단계를 가른다 — 판정이 exec 꼴 문자열 안 `\n` 뒤를 `tee` 의 인자로 읽던 꼴 (#150 5차 Grok; Docker 에선 돌지 않는 꼴이다)
-                steps = [t.strip() for t in re.split(r"&&|\|\||;|\||\n", shell) if t.strip()]
-                if uv_mounted and (_SHELL_SYNTAX.search(shell.replace("2>&1", " ")) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)):
+                plain_shell = shell.replace("2>&1", " ")
+                steps = [t.strip() for t in re.split(r"&&|\|\||;|\||\n", plain_shell) if t.strip()]
+                if uv_mounted and (_SHELL_SYNTAX.search(plain_shell) or not all(_UV_RUN_STEP.fullmatch(t) and _sync_flags_ok(t) for t in steps)):
                     problems.append(f"{name} 이 uv 를 마운트한 RUN 에서 uv sync 밖의 일을 한다 — uv 가 이미지에 남을 수 있다: {shell}")
     return problems
 
@@ -363,8 +379,13 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && tee /usr/local/bin/uv < /bin/uv\n"),
         (SYNC_RUN, SYNC_RUN + f'\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/bin/uv ["tee /dev/null\\ncp /bin/uv /usr/local/bin/uv"]'),
         # 5차 Claude — 홑 `&`, 파이프 뒤 명령
-        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev & cp /bin/uv /usr/local/bin/uv\n"),
-        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev &2>&1& cp /bin/uv /usr/local/bin/uv\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | tee /tmp/l & cp /bin/uv /usr/local/bin/uv\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | tee /tmp/l &2>&1& cp /bin/uv /usr/local/bin/uv\n"),
+        # 7차 Claude — dev 가 아닌 그룹 · extra 를 까는 sync
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev --group tools\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev --all-extras\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv --directory=/opt/other sync --frozen --no-dev\n"),  # 7차 Grok — 다른 프로젝트를 sync
         ("FROM runtime AS default", "FROM 1 AS y\nFROM runtime AS default"),  # FROM 의 숫자는 이미지 이름이다 — digest 가 없다
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | sh -c 'cp /bin/uv /usr/local/bin/'\n"),
         (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,FROM=ghcr.io/astral-sh/uv:latest,"),
