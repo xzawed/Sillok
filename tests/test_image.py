@@ -45,6 +45,7 @@ FETCHING = re.compile(
     r"|--python-preference\b|\bapt(?:-get)?\b[^&;|]*\binstall\b|\bapk\b[^&;|]*\badd\b"
 )
 _UV = re.compile(r"(?:^|/)uvx?$")  # `uv`·`uvx`·`/bin/uv`·`/bin/uvx` — test 스테이지는 둘 다 복사해 온다
+_UV_GLOB = re.compile(r"(?:^|/)uv[*?\[]")  # COPY 의 글롭 원천 `/uv*`
 # 대조군의 앵커. runtime 의 의존성 설치는 uv 를 마운트로 빌려 쓰는 두 줄이다
 UV_IMAGE = "ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6"
 SYNC_RUN = f"RUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/bin/uv \\\n    uv sync --frozen --no-dev"
@@ -109,6 +110,7 @@ def dockerfile_problems(text: str) -> list[str]:
     env: dict[str, dict[str, str]] = {}
     execs: dict[str, list[list[str]]] = {}
     carries_uv: dict[str, bool] = {}
+    uv_based: set[str] = set()  # uv 이미지를 베이스로 둔 스테이지 — 거기서 무엇을 복사하든 uv 가 따라올 수 있다
     compiled_src = False
     for c in commands:
         op = c[0].upper()
@@ -121,7 +123,11 @@ def dockerfile_problems(text: str) -> list[str]:
             # 앞 스테이지에서 이어받는 것을 따라간다 — default 는 runtime 의 ENV 를 물려받는다
             env[stage] = dict(env.get(base, {}))
             execs[stage] = list(execs.get(base, []))
-            carries_uv[stage] = carries_uv.get(base, False)
+            # uv 를 든 베이스(`ghcr.io/astral-sh/uv:…-python3.12-…`)도 uv 를 싣는다 — uv 문서가 권하는 모양이다 (#150 1차 리뷰)
+            from_uv = base in uv_based or (base not in defined and "astral-sh/uv" in base)
+            carries_uv[stage] = carries_uv.get(base, False) or from_uv
+            if from_uv:
+                uv_based.add(stage)
             defined.add(stage)
             if stage == "runtime":
                 compiled_src = False  # 다시 정의된 runtime 은 앞의 컴파일을 물려받지 않는다
@@ -131,8 +137,19 @@ def dockerfile_problems(text: str) -> list[str]:
                     problems.append(f"digest 없는 복사 원천: {w}")
             if op == "ADD" and any(re.match(r"https?://|git@", w) for w in c[1:]):
                 problems.append(f"ADD 가 원격을 받는다: {' '.join(c)}")
-            # 마지막 낱말은 목적지다 — 원천 중에 uv · uvx 가 있으면 그 스테이지가 uv 를 싣는다
-            if any(_UV.search(w) for w in c[1:-1] if not w.startswith("--")):
+            # 마지막 낱말은 목적지다 — 원천 중에 uv · uvx 가 있으면 그 스테이지가 uv 를 싣는다. JSON 모양(`["/uv", "/bin/"]`)은
+            # 풀어서 본다 — 낱말이 `"/uv",` 라 맞지 않던 동안 지나갔다 (#150 1차 리뷰)
+            paths = [w for w in c[1:] if not w.startswith("--")]
+            try:
+                paths = [str(p) for p in json.loads(" ".join(paths))]
+            except json.JSONDecodeError:
+                paths = [w.strip("\"'") for w in paths]
+            # 원천이 uv 이미지(또는 그것을 베이스로 둔 스테이지)면 무엇을 복사하든 싣는 것으로 본다 — `/ /` 로 통째로 복사하면
+            # 경로에 uv 가 없다. 경로는 글롭(`/uv*`)도 본다 (#150 1차 Grok)
+            source = next((w.split("=", 1)[1] for w in c[1:] if w.startswith("--from=")), None)
+            if source is not None and (source in uv_based or (source not in defined and "astral-sh/uv" in source)):
+                carries_uv[stage] = True
+            if any(_UV.search(w) or _UV_GLOB.search(w) for w in paths[:-1]):
                 carries_uv[stage] = True
         elif op == "RUN":
             words = c[1:]
@@ -146,6 +163,9 @@ def dockerfile_problems(text: str) -> list[str]:
                 if source is not None and not _pinned_or_stage(source, defined):
                     problems.append(f"digest 없는 마운트 원천: {option}")
             shell = _shell(words)
+            # 마운트한 uv 를 RUN 이 이미지 안으로 옮기는 것도 싣는 것이다 (#150 1차 리뷰)
+            if re.search(r"\b(?:cp|install|mv|ln)\b[^&;|]*\s\S*/uvx?(?=\s|$|[&;|])", shell):
+                carries_uv[stage] = True
             if FETCHING.search(shell):
                 problems.append(f"RUN 이 판 없이 내려받는다: {shell}")
             # 잠금을 벗어난 해석은 판을 고정하지 않는다 — `uv sync` 는 늘 잠금 그대로다 (D18)
@@ -235,6 +255,15 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         # 제품 이미지가 uv 를 다시 싣는 되돌림 (P3) — runtime 에 복사, default 에 test 의 uv 를 복사
         ("WORKDIR /app", f"WORKDIR /app\nCOPY --from={UV_IMAGE} /uv /uvx /bin/"),
         ("FROM runtime AS default", "FROM runtime AS default\nCOPY --from=test /bin/uv /bin/uv"),
+        ("WORKDIR /app", f'WORKDIR /app\nCOPY --from={UV_IMAGE} ["/uv", "/uvx", "/bin/"]'),
+        ("FROM python:3.12-slim@", "FROM ghcr.io/astral-sh/uv:0.12.13-python3.12-bookworm-slim@"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && cp /bin/uv /usr/local/bin/uv\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev && install -m755 /bin/uv /usr/local/bin/\n"),
+        # 1차 Grok 이 찾은 모양 — 통째로 · 따옴표 · 글롭 · 다른 자리에 마운트한 뒤 복사
+        ("WORKDIR /app", f"WORKDIR /app\nCOPY --from={UV_IMAGE} / /usr/local/bin/"),
+        ("WORKDIR /app", f'WORKDIR /app\nCOPY --from={UV_IMAGE} "/uv" "/uvx" "/bin/"'),
+        ("WORKDIR /app", f"WORKDIR /app\nCOPY --from={UV_IMAGE} /uv* /bin/"),
+        (SYNC_RUN, SYNC_RUN + f"\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/mnt/uv cp /mnt/uv /bin/uv"),
     ],
 )
 def test_the_dockerfile_check_bites(old, new):
@@ -294,6 +323,14 @@ def test_the_dockerfile_check_accepts_equivalent_forms(old, new):
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert old in text
     assert dockerfile_problems(text.replace(old, new, 1)) == []
+
+
+@needs_dockerfile
+def test_a_stage_built_on_the_uv_image_carries_uv_whatever_is_copied():
+    """uv 이미지를 베이스로 둔 스테이지에서 루트를 통째로 복사해도 runtime 이 uv 를 싣는다 (#150 1차 Grok)."""
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    text = f"FROM {UV_IMAGE} AS uvsrc\n" + text.replace("WORKDIR /app", "WORKDIR /app\nCOPY --from=uvsrc / /opt/uv/", 1)
+    assert "runtime 이 uv 를 싣는다 — 굽는 때 마운트로만 쓴다" in dockerfile_problems(text)
 
 
 def test_a_stage_alias_does_not_hide_an_unpinned_image():

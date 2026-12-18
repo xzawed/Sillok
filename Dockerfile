@@ -2,7 +2,7 @@
 #
 # D18: CPython 3.12, uv. 이미지도 로컬도 3.12 다.
 
-# 다단계다. runtime 이 제품 이미지이고 test 는 거기에 tests/ 와 dev 의존성을 더한 것이다.
+# 다단계다. runtime 이 제품 이미지이고 test 는 거기에 uv · tests/ · dev 의존성을 더한 것이다.
 # **compose 의 api 는 target: runtime 을 명시해야 한다** (D22) — build 는 마지막 스테이지를 기본으로 쓴다.
 # 맨 아래 default 가 runtime 을 그대로 이어 지금은 빠뜨려도 안전하지만, 그 안전은 스테이지 순서 하나에 기댄다.
 # D18 (2026-09-27): 입력은 digest 로 고정한다. 태그는 사람이 읽으라고 남긴다 — 받는 것은 digest 가 정한다.
@@ -12,7 +12,7 @@ FROM python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4d
 # PYTHONUTF8: cli 가 stdout 을 UTF-8 로 고정하지만 그 전에 죽는 경우까지 덮는다.
 # PATH: plan.md §9 의 판정 명령이 `compose exec api sillok ingest` 다. 이것이 없으면
 # 그 줄이 `executable file not found` 로 죽는다 (2026-09-02 실측). runtime 에는 uv 가 없다 — `uv run` 은 test 스테이지에서만 돈다.
-# UV_NO_CACHE: 캐시가 runtime 이미지에 66 MB 로 구워지고 있었다. 읽기 전용 루트에서 `uv run` 을 불러도 캐시를 만들지 않는다.
+# UV_NO_CACHE: 굽는 때의 uv 캐시가 runtime 이미지에 66 MB 로 구워지고 있었다.
 # UV_COMPILE_BYTECODE: compose 의 api 는 읽기 전용 루트라 .pyc 를 쓰지 못한다 — 굽는 때 미리 만든다 (D18).
 ENV PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \

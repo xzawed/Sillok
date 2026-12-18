@@ -178,11 +178,11 @@ digest 는 `Dockerfile`·`docker-compose.yml`, 빌드 백엔드와 그 의존성
 - **베이스 이미지는 digest 로 고정한다** — `python:3.12-slim`(api)과 `pgvector/pgvector:pg16`(db).
   태그만 두면 같은 커밋이 머신마다 다른 판으로 구워진다. 실측(2026-09-26 감사 호스트): 로컬 태그는 3.12.13 이었고
   레지스트리의 같은 태그는 3.12.14 였다. 셋 다 amd64·arm64 를 담은 다중 아키텍처 인덱스다.
-- **uv 는 판과 digest 를 붙인 공식 이미지에서 복사한다.** `pip install uv` 는 판도 해시도 없었다 —
-  감사 때 0.12.13 이던 것이 다음 날 구운 이미지에서는 0.12.19 였다. 고정한 판은 감사 때의 것이다.
-  **제품 이미지(runtime)에는 uv 가 없다** (2026-12-19, 전체 감사 P3) — 의존성을 설치하는 한 줄에서만 같은 digest 를
+- **uv 는 판과 digest 를 붙인 공식 이미지에서 가져온다** — `test` 는 복사하고 `runtime` 은 굽는 때 마운트로만 빌려 쓴다.
+  `pip install uv` 는 판도 해시도 없었다 — 감사 때 0.12.13 이던 것이 다음 날 구운 이미지에서는 0.12.19 였다. 고정한 판은 감사 때의 것이다.
+  **제품 이미지(runtime)에는 uv 가 없다** (2026-12-19, 2026-12-18 감사 P3) — 의존성을 설치하는 한 줄에서만 같은 digest 를
   마운트로 빌려 쓰고, `uv run` 이 필요한 `test` 스테이지가 복사해 온다. 복사해 두던 동안 아무도 부르지 않는 uv · uvx 가
-  runtime 에 실려 있었다(크기 차이는 그 PR 의 실측이 갖는다). `tests/test_image.py` 가 runtime · default 의 uv 를 막는다.
+  runtime 에 실려 있었다(크기 차이는 #150 의 실측이 갖는다). `tests/test_image.py` 가 runtime · default 의 uv 를 막는다.
 - **빌드 백엔드 `hatchling` 과 그것이 빌드 때 끌어오는 것은 `==` 로 고정한다.** `uv.lock` 밖이라 빌드마다
   PyPI 의 그 시점 최신이 들어왔다. 끌어오는 것은 `build-constraint-dependencies` 이고, `uv lock` 이 그것을
   `uv.lock` 에 옮겨 적는다 — `uv sync --frozen` 은 그 사본을 쓰므로 pyproject 만 고치면 옛 판이 조용히 쓰인다(실측).
