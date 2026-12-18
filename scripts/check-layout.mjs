@@ -184,7 +184,7 @@ const DEICTIC = [
 // 펜스를 정규식으로 짝지으면 열린 펜스 하나가 다음 펜스까지의 본문을 통째로 먹어
 // 그 사이의 위반이 사라진다(false negative). 줄 단위로 상태를 추적하고,
 // 닫히지 않은 펜스는 그 자체를 결함으로 보고한다. ~~~ 펜스도 같이 처리된다.
-// 펜스 한 줄 판정 — stripCode(검사 8 등)와 fencedLines(검사 23·24)가 같이 쓴다. CommonMark 대로:
+// 펜스 한 줄 판정 — stripCode(검사 8 등)와 fencedLines(검사 24)가 같이 쓴다. CommonMark 대로:
 //   여는 줄 = 백틱·물결 셋 이상(백틱 펜스의 정보 문자열에는 백틱이 없다).
 //   닫는 줄 = 여는 펜스와 같은 문자, 같거나 긴 길이, **뒤가 공백뿐.**
 // 길이를 무시하면 ```` 로 연 블록이 안쪽 예시의 ``` 에 닫혀 그 뒤가 산문으로 샌다.
@@ -297,6 +297,9 @@ const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
 // 넓게 잡아도 밑줄을 받지 않는 쪽이라 틀려도 경보 쪽이다. 여러 줄에 걸친 정의는 모른다(밑줄로 받는다 — 전과 같다)
 const LINK_REF_DEF = /^[ \t]*\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
 const CONTAINER_MARKS = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)))*/
+// CONTAINER_MARKS 의 표지 하나씩 — 아래 scanBlocks 끝의 걸음(sureDepth)이 제자리에서 걷는다. 묶음: 앞 공백 · `>` · 순서 표지의 수
+const MARK_AT = /([ \t]*)(?:(>)[ \t]?|(?:[-*+]|(\d{1,9})[.)])(?:[ \t]+|$))/y
+const REST_BLANK = /[ \t]*$/y
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 // 문단 안에서 새 블록을 여는 줄. 그 밖의 줄 — 들여 쓴 줄 · 1 이 아닌 번호 목록 · 7 꼴 태그 줄 — 은 문단을 잇는다
@@ -355,6 +358,8 @@ function thematicFrom(s) {
 // 146l274–146l274d. 맨 꼴은 2829086 부터, 항목 안 각주의 표 꼴은 8856664 부터 놓치고 main 은 잡는다). 아래 scanBlocks 의 각주 여는
 // 고리도 이 이름을 쓴다
 const FOOTNOTE_NAME = '\\[\\^[^\\] \\t\\r\\n]+\\]:'
+// 각주 머리 하나 — 위 MARK_AT 과 같이 제자리에서 걷는다
+const NOTE_AT = new RegExp(`([ \\t]*)${FOOTNOTE_NAME}[ \\t]*`, 'y')
 const FOOTNOTE_DEF = new RegExp(`^ {0,3}${FOOTNOTE_NAME}`)
 const FOOTNOTE_HEAD = new RegExp(`^ {0,3}${FOOTNOTE_NAME}[ \\t]*`)   // 머리와 그 뒤 공백 — 몸이 시작하는 자리
 const FOOTNOTE_HEAD_AT = new RegExp(` {0,3}${FOOTNOTE_NAME}[ \\t]*`, 'y')   // 같은 꼴을 lastIndex 자리에서 — scanBlocks 의 표지 걸음
@@ -1735,20 +1740,145 @@ function scanBlocks(lines, start = 0) {
   // 146l272g 가 헛경보로 울었다. 싼 조건(approx · 구분 줄 꼴)을 먼저 본다 — 줄마다 cellCount 를 부르던 동안 front matter 의 60만 칸 공백
   // 줄에서 끝 공백 떼기가 제곱 시간이 들어 게이트가 멈췄다(하네스 75)
   const pairAt = (k) => k + 1 < n && (approx[k] || approx[k + 1]) && !literal[k] && !literal[k + 1] && delimRow(bare(k + 1)) && cellCount(bare(k)) > 0 && cellCount(bare(k + 1)) === cellCount(bare(k))
+  // 머리 줄의 문단이 열렸을 수 있는 깊이들 — 제 깊이와, 앞 줄이 이을 수 있는 문단(cont)의 깊이 중 이 줄보다 깊은 것(이 줄이 그 문단의
+  // 게으른 이음일 수 있다). 게으른지는 묻지 않는다 — 후보가 많을수록 표를 더 적는 경보 쪽이다. 깊이 하나만 물려주던 시안은 문단을 끊고
+  // 제 깊이에서 새 문단을 연 줄(`> > - item` · `> > [^a]: 글`)의 깊이를 잃어 그 뒤 게으른 머리의 표를 놓쳤다(2차 Claude 리뷰 MAJOR-1).
+  // 이 집합은 늘 '이 줄보다 깊은 것만 남기고 제 깊이를 더한' 꼴이라 위가 가장 얕은 단조 스택이다(분할상환 상수). 빈 줄 · 헤딩 · 가로줄 ·
+  // 펜스 뒤에는 이을 문단이 없다(얕은 줄이어도 문단을 끊는다 — GitHub 렌더). setext 밑줄 꼴과 주 판정의 표 행은 제 깊이의 문단만 끝낸다 —
+  // 게으르면 깊은 문단의 글이다(1차 Claude 리뷰 MAJOR-3). 주 판정은 깊은 문단의 게으른 `> a | b` · `> -|-` 도 표로 읽어, 그 뒤 후보를 다
+  // 지우던 시안은 이어진 게으른 머리의 표를 놓쳤다(3차 Claude 리뷰 MAJOR-1 — main 부터).
+  // 표의 행은 걸음 전 주 판정의 것(mainRow)만 본다 — 걸음이 적는 행을 보던 시안은 답이 묻는 차례에 따라 갈렸다(2차 Claude 리뷰 MAJOR-2).
+  // 아래 걸음의 물음은 줄이 늘기만 하니 앞에서부터 한 번만 걷는다
+  // strip 이 떼는 표지 중 문단 안에서는 표지가 아닐 수 있는 것 — 문단을 끊지 못하는 목록 표지(1 이 아닌 순서 표지 · 빈 항목)와 앞
+  // 공백이 네 칸 이상인 표지 · 각주 머리. 그 줄은 그 자리부터 글(게으른 이음)일 수 있다. 그 앞까지의 `>` 수(lo)와 의심 여부를 돌려준다 —
+  // strip 의 깊이만 쓰던 동안 그 줄의 깊이를 부풀려 진짜 후보를 빼거나, 뗀 몸(빈 몸 · `# h` · `==`)으로 후보를 지워 표를 놓쳤다(3차
+  // Claude 리뷰 MAJOR-2 — main 부터). 칸은 실제 열로 센다 — `>` 가 반쯤 먹은 탭의 남은 칸은 다음 표지의 앞 공백이다. 줄 끝 `\r` 은
+  // strip 처럼 뗀다 — 남기면 줄 끝 빈 항목을 표지로 못 보아 CRLF 파일에서 놓쳤다(4차 Claude 리뷰 MAJOR-1 · 2). 줄 머리의 네 칸은
+  // 의심하지 않는다 — 각주 · 목록 이음이라 의심하면 격자 헛경보가 135꼴 늘었다(남은 것은 PR #147 본문). 줄 길이에 선형이다(제자리 걸음)
+  const sureDepth = (k) => {
+    const l = lines[k].replace(/\r$/, '')
+    let pos = 0
+    let lo = 0
+    let col = 0     // pos 의 실제 열
+    let extra = 0   // `>` 의 선택 공백이 탭이었으면 그 탭의 남은 칸 — 다음 표지의 앞 공백으로 센다
+    for (;;) {
+      MARK_AT.lastIndex = pos
+      const m = MARK_AT.exec(l)
+      NOTE_AT.lastIndex = pos
+      const h = m ? null : NOTE_AT.exec(l)
+      if (!m && !h) return { lo, doubt: false }
+      const t = m || h
+      const lead = colsOf(t[1], col)
+      if (pos > 0 && extra + lead >= 4) return { lo, doubt: true }
+      col += lead
+      extra = 0
+      if (m && m[2]) {
+        lo++
+        col++
+        const sp = l[m.index + t[1].length + 1]
+        if (sp === ' ') col++
+        else if (sp === '\t') {
+          const w = 4 - (col % 4)
+          col += w
+          extra = w - 1
+        }
+      } else {
+        if (m) {
+          if (m[3] !== undefined && !/^0*1$/.test(m[3])) return { lo, doubt: true }
+          REST_BLANK.lastIndex = m.index + m[0].length
+          if (REST_BLANK.test(l)) return { lo, doubt: true }
+        }
+        for (let x = t.index + t[1].length; x < t.index + t[0].length; x++) col = l[x] === '\t' ? col + 4 - (col % 4) : col + 1
+      }
+      pos = t.index + t[0].length
+    }
+  }
+  const mainRow = rowOf.slice()
+  const open = []
+  let next = 0
+  let after = null   // 마지막으로 더한 줄 — 그 줄이 끝내는 문단은 다음 줄을 더하기 전에 뺀다
+  // 깊이 v 를 후보에 넣는다 — v 보다 얕은 것은 위에 남아 있을 수 있어 자리를 찾아 끼운다(끼우는 비용은 그 사이 깊이 수 — 그 줄의 `>` 수 이하)
+  const insert = (v) => {
+    let lo = 0
+    let hi = open.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (open[mid] > v) lo = mid + 1
+      else hi = mid
+    }
+    if (open[lo] !== v) open.splice(lo, 0, v)
+  }
+  const openAt = (k, d) => {
+    for (; next <= k; next++) {
+      if (after && !after.doubt) {
+        const { x, b } = after
+        if (isBlank(b) || ATX_LINE.test(b) || THEMATIC.test(b) || /^ {0,3}(?:```|~~~)/.test(b)) open.length = 0
+        else if (mainRow[x] || UNDERLINE.test(b)) open.pop()
+      }
+      const { b, d: dx } = strip(next)
+      const { lo, doubt } = sureDepth(next)
+      if (doubt) {
+        // 표지로 읽으면 dx, 글로 읽으면 lo 의 게으른 이음 — 둘 다 후보다(경보 쪽). 이 줄 뒤에 후보를 지우지도 않는다
+        while (open.length && open.at(-1) <= lo) open.pop()
+        insert(dx)
+        if (lo !== dx) open.push(lo)
+      } else if (isBlank(b)) open.length = 0
+      else {
+        while (open.length && open.at(-1) <= dx) open.pop()
+        open.push(dx)
+      }
+      after = { x: next, b, doubt }
+    }
+    let lo = 0
+    let hi = open.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (open[mid] > d) lo = mid + 1
+      else hi = mid
+    }
+    return lo < open.length && open[lo] === d
+  }
+  // 몸이 시작하는 실제 열 — 떼어 낸 표지의 탭까지 칸으로 센다. 떼어 낸 몸의 0열부터 세던 시안은 `>> ` 뒤 탭을 네 칸으로 보아 행 하한을
+  // 높여 진짜 행에서 멈췄다(1차 Claude 리뷰 MAJOR-2)
+  const bodyCol = (k) => {
+    const raw = lines[k].replace(/\r$/, '')
+    const b = strip(k).b
+    let col = 0
+    for (let x = 0; x < raw.length - b.length; x++) col = raw[x] === '\t' ? col + 4 - (col % 4) : col + 1
+    return col + colsOf(b, col)
+  }
   for (let i = 0; i + 1 < n; i++) {
-    if (rowOf[i] || !pairAt(i)) continue
+    if (rowOf[i + 1] || !pairAt(i)) continue
+    // 표의 깊이는 구분 줄의 것이다 — 구분 줄은 게으른 줄일 수 없어(GitHub 은 그 줄을 문단 글로 잇는다) 그 컨테이너 안에 있다. 머리는
+    // 그보다 얕아도 그 깊이에서 열린 문단의 게으른 끝 줄이면 머리다. 머리가 더 깊거나 머리의 문단이 더 깊은 데서 열렸으면 구분 줄이 게으르고,
+    // 더 얕은 데서 열렸으면 구분 줄이 새 인용을 연다 — 둘 다 표가 아니다. 머리 줄에서 재던 동안 게으른 · 얕은 머리 뒤 행을 잇지 않아 칸이
+    // 갈린 링크 글의 § 가 초록이었고, 깊은 머리 뒤 얕은 구분 줄을 표로 적어 헛경보를 냈다 (#130 4차 Claude 리뷰 MAJOR-B — main 부터, GitHub 렌더)
+    const d = strip(i + 1).d
+    // 머리가 더 깊으면 후보는 모두 그보다 깊다. 제 깊이도 후보다 — 위 줄이 코드 · HTML 블록이면 GitHub 은 게으른 이음을 받지 않아 머리가
+    // 제 깊이의 문단이다. 물려받은 깊이만 보던 시안은 그 표를 건너뛰었다(1차 Claude 리뷰 MAJOR-1)
+    if (!openAt(i, d)) continue
+    // 주 판정이 머리에만 칸 수를 적은 표(구분 줄부터는 들여 쓴 코드로 읽었다 — 인용 안 각주의 네 칸 이음)도 여기서 잇는다. 머리를 건너던
+    // 동안 그 표의 행을 적지 않았다 (#130 4차 Claude 리뷰 MAJOR-A — main 부터). 이미 적힌 칸 수보다 넓히지 않는다
     let cols = cellCount(bare(i))
-    const d = strip(i).d
+    if (rowOf[i]) cols = Math.min(cols, rowOf[i])
     rowOf[i] = rowOf[i + 1] = cols
-    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && strip(j).d === d; j++) {
+    // 행은 구분 줄의 컨테이너 몸 칸에 있어야 한다 — 표는 게으른 줄을 받지 않는다. 몸 칸은 구분 줄 몸의 실제 열에서 세 칸 안쪽이니 그보다
+    // 덜 들여 쓴 줄에서 멈춘다(그 사이는 잇는다 — 경보 쪽). 각주 몸(네 칸)에 못 미친 `> | 행 |` 을 잇던 동안 헛경보를 냈다
+    const floor = bodyCol(i + 1) - 3
+    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && strip(j).d === d && bodyCol(j) >= floor; j++) {
       if (pairAt(j)) cols = Math.min(cols, cellCount(bare(j)))
       rowOf[j] = cols
     }
   }
   return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, row: rowOf, unclosed: f !== null }
 }
-// 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
-const fencedLines = (lines) => scanBlocks(lines).fence
+// 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다. 위 끝의 걸음이 표의 행으로 적은 줄(row)은 펜스로 보지 않는다 — 주 판정은 인용
+// 안 각주(`> [^g]: 글` 뒤 `>     | x |`)의 몸 칸을 몰라 네 칸 들여 쓴 표를 들여 쓴 코드로 읽는다. 그 줄의 § 를 건너던 동안 GitHub 이 표로
+// 그려 칸이 갈린 링크 글의 § 가 초록이었다(#130 4차 Claude 리뷰 MAJOR-A — main 부터). 코드였어도 § 를 더 보는 쪽이라 경보 쪽이다
+const fencedLines = (lines) => {
+  const b = scanBlocks(lines)
+  return b.fence.map((f, k) => f && !b.row[k])
+}
 
 // 링크 색인 — 검사 4(파일)·5(도달성)·23(조각)·24(§ 앞의 링크와 링크 글 안의 §)가 같이 쓴다 (2026-12-11 Grok 설계 판정).
 // 파일을 블록 영역으로 자른다 — scanBlocks 의 문단(paraId)마다 하나, 문단 밖의 글 줄(헤딩·표 행 등)은 줄마다 하나,
