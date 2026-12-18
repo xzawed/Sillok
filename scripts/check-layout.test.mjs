@@ -9980,7 +9980,7 @@ const META = [
   {
     // 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 그 안쪽 링크를 품은 바깥 링크로 맨 § 를 밝힌다 (147zzh)
     id: 'M66 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 바깥 링크로 맨 § 가 통과한다',
-    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m[1])', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
+    disable: (s) => s.replace(' || dx.odd[i + 2] < close', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
   },
   {
@@ -10104,8 +10104,9 @@ const META = [
   },
   {
     id: 'M87 둘째 걸음이 대상의 괄호 짝을 읽지 않으면 대상 안 [ 뒤의 맨 § 가 통과한다',
-    // 읽기 G 의 확장 자동 링크도 끈다 — 괄호 짝을 못 읽으면 `(https://…[c)` 가 G 에서 자동 링크가 되어 G 가 대신 운다
-    disable: (s) => s.replace("if (c === '(') depth++", "if (c === '(') break").replace('if (rows && !stack.length) {', 'if (false) {'),
+    // 읽기 G 의 확장 자동 링크도 끈다 — 괄호 짝을 못 읽으면 `(https://…[c)` 가 G 에서 자동 링크가 되어 G 가 대신 운다.
+    // `(` 를 깊이를 올리지 않는 `)` 낱말로 바꾸면 대상 걸음은 첫 `(` · `)` · 공백류에서 멈춘다 — 옛 걸음의 `(` 에서 멈추기와 같다
+    disable: (s) => s.replace("if (c === '(') d++", "if (c === '(') close[p] = 1").replace('if (rows && !stack.length) {', 'if (false) {'),
     inject: append('docs/spec.md', NL + '[나](https://e.com/a(b)[c) x](plan.md) §1 을 본다.' + NL),
   },
   {
