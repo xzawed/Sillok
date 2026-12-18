@@ -9787,6 +9787,35 @@ const CASES = [
     mutate: (dir) => edit(dir, 'docs/plan.md', (t) => t.replace('10. 스모크:', 'x\u202811. 가짜' + NL + '10. 스모크:')),
   },
   {
+    // 줄 가운데 낱 CR — GitHub 은 `### 나` CR `## 다` 를 두 헤딩으로 그려 뒤 `### 라` 는 `다` 의 하위 절인데, 게이트는 `\n` 으로만 줄을
+    // 나눠 `가` 절의 `아래 §라` 로 셌다 (#149 2차 Claude 리뷰 MINOR — main 부터). 그 파일의 절은 확인할 수 없다로 운다
+    id: '154zl 낱 CR 이 든 파일의 절은 확인할 수 없다',
+    expect: 'fail',
+    mentions: ['아래 §라 — 이 파일에 낱 CR 이 있어 절을 확인할 수 없다'],
+    mutate: append('docs/spec.md', NL + '## 가' + NL + NL + '아래 §라 를 본다.' + NL + NL + '### 나\r## 다' + NL + NL + '### 라' + NL),
+  },
+  {
+    // 헤딩 글 끝의 NBSP 는 GitHub 앵커에서 지워질 뿐 앞 공백의 `-` 를 남긴다(`다-`). trim 이 먼저 지우던 동안 `#다` 를 맞는 조각으로 셌다
+    // (#149 2차 Claude 리뷰 MINOR — main 부터, GitHub 렌더의 id 로 잼)
+    id: '154zm 끝에 NBSP 가 든 헤딩의 앵커를 깎지 않는다',
+    expect: 'fail',
+    mentions: ['끊긴 조각 #다 '],
+    mutate: append('docs/spec.md', NL + '## 다 \u00a0' + NL + NL + '[x](#다)' + NL),
+  },
+  {
+    id: '154zn 끝에 NBSP 가 든 헤딩의 앵커는 다- 다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '## 다 \u00a0' + NL + NL + '[x](#다-)' + NL),
+  },
+  {
+    // 같은 trim 이 글 끝의 U+2028 을 지워 `## 마 <U+2028>` 를 모르는 꼴로 보내지 않고 `#마` 를 맞는 조각으로 셌다 — GitHub 앵커는 `마-` 다
+    // (#149 2차 Claude 리뷰 MAJOR — 1차 고침이 낳은 거짓 초록)
+    id: '154zo 끝에 U+2028 이 든 헤딩을 모르는 꼴로 센다',
+    expect: 'fail',
+    mentions: ['앵커를 계산할 줄 모르는 꼴이다'],
+    mutate: append('docs/spec.md', NL + '## 마 \u2028 ' + NL + NL + '[x](#마)' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',

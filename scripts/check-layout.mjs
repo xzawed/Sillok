@@ -4453,10 +4453,13 @@ const headingCache = new Map()
 // (공백 4만 칸에 3.5초. #130 5차 Claude 리뷰 MINOR, 하네스 154b). 같은 답인지는 옛 정규식과의 차등 대조로 쟀다(#131 본문).
 // 글은 `#` 줄기 뒤 공백 줄기 다음부터, 끝 공백 · 닫는 `#` 줄기(글 안에서 앞이 공백일 때만 — 글 머리에서 시작하는 줄기는 글이다,
 // `# ##` 의 글은 `##`)와 그 앞 공백 줄기를 뺀 곳까지다.
-// 글에 `\r` · U+2028 · U+2029 가 들어도 헤딩이다 — 옛 정규식의 `.` 가 넘지 못해 헤딩이 아니라고 보던 동안 GitHub 이 그리는 헤딩을 목록에서
-// 빼 앞 절을 넓혀, 그 뒤 절을 가리킨 `아래 §X` · `Dnn §X` 가 통과했다(#149 1차 Claude 리뷰 MAJOR-1 — main 부터). 그 글의 앵커는
-// 모르는 꼴로 센다(headingsOf, 하네스 154zi)
+// 글에 U+2028 · U+2029 가 들어도 헤딩이다 — 옛 정규식의 `.` 가 넘지 못해 헤딩이 아니라고 보던 동안 GitHub 이 그리는 헤딩을 목록에서
+// 빼 앞 절을 넓혀, 그 뒤 절을 가리킨 `아래 §X` · `Dnn §X` 가 통과했다(#149 1차 Claude 리뷰 MAJOR-1 — main 부터, 하네스 154zi).
+// 낱 `\r` 은 GitHub 에서 줄 끝이라 줄을 거기서 자른다 — `### \r마` 는 빈 헤딩 뒤 문단 `마` 다(#149 2차 리뷰, GitHub 렌더). 그 뒤 글이
+// 여는 블록은 게이트가 줄로 보지 않으니, 낱 `\r` 이 든 파일의 앵커 · 절은 headingsOf 가 모르는 꼴로 센다(하네스 154zl)
 const atxHeading = (line) => {
+  const cr = line.indexOf('\r')
+  if (cr >= 0) line = line.slice(0, cr)
   const n = line.length
   const sp = (c) => c === ' ' || c === '\t'
   let k = 0
@@ -4493,6 +4496,11 @@ function headingsOf(p) {
   const { fence, html, para, setext, listCtx } = scanBlocks(lines, start)
   const list = []
   const unknown = []
+  // 줄 가운데의 낱 `\r` — GitHub 은 거기서 줄을 끊어 그 뒤에 헤딩을 열 수 있는데 게이트는 `\n` 으로만 줄을 나눈다. 그 파일의 앵커와
+  // 절 목록을 믿지 않는다: 조각은 모르는 꼴로, 검사 24 는 확인할 수 없다로 운다(#149 2차 Claude 리뷰 MINOR — `### 나\r## 다` 뒤
+  // `### 라` 를 `가` 절의 `아래 §라` 로 셌다, main 부터. 하네스 154zl)
+  const lone = lines.some((l) => l.includes('\r'))
+  if (lone) unknown.push('낱 CR')
   const used = new Set()
   const counts = new Map()
   for (let i = start; i < lines.length; i++) {
@@ -4511,9 +4519,11 @@ function headingsOf(p) {
     }
     const h = atxHeading(line)
     if (h) {
-      const raw = (h[2] ?? '').trim()
-      // 낱 `\r`(GitHub 은 거기서 줄을 끊는다) · U+2028 · U+2029 가 든 글은 앵커를 어림하지 못한다 — 절 경계는 지키되 앵커는 모르는 꼴이다
-      if (UNMODELED.test(outsideSpans(raw)) || /[\r\u2028\u2029]/.test(raw)) unknown.push(raw)
+      // 글은 깎지 않는다 — atxHeading 이 앞뒤 스페이스 · 탭을 이미 뺐고, GitHub 은 그 밖의 공백(NBSP · U+3000 · U+2028)을 글에 남겨
+      // 앵커가 `마-` 다. trim 이 그것을 지우던 동안 `## 마 <U+2028>` 의 앵커를 `마` 로 셌다(#149 2차 Claude 리뷰 MAJOR, 하네스 154zm–154zo)
+      const raw = h[2] ?? ''
+      // U+2028 · U+2029 가 든 글은 앵커를 어림하지 않는다 — 절 경계는 지키되 앵커는 모르는 꼴이다(경보 쪽)
+      if (UNMODELED.test(outsideSpans(raw)) || /[\u2028\u2029]/.test(raw)) unknown.push(raw)
       const base = githubAnchor(headingText(raw))
       let anchor = base
       if (used.has(anchor)) {
@@ -4531,7 +4541,7 @@ function headingsOf(p) {
       unknown.push(lines.slice(setext[i] - 1, i).map((l) => l.trim()).join(' '))
     }
   }
-  const found = { list, unknown, anchors: used }
+  const found = { list, unknown, anchors: used, lone }
   headingCache.set(p, found)
   return found
 }
@@ -4780,6 +4790,10 @@ for (const p of md) {
       if (qual.dec) {
         // ADR 이 없으면 검사 25 가 한 줄로 운다. 여기서 읽으면 ENOENT 로 게이트가 멈춰 모아 둔 실패를 전부 삼켰다 (2026-12-11 실측).
         if (!adrRendered) continue
+        if (headingsOf(adrPath).lone) {
+          unresolvedRefs.push(`${where} : D${qual.dec} §${op.text} — ADR 에 낱 CR 이 있어 절을 확인할 수 없다`)
+          continue
+        }
         const adrHeads = headingsOf(adrPath).list
         const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.raw))
         if (top < 0) {
@@ -4790,6 +4804,10 @@ for (const p of md) {
         place = `ADR D${qual.dec} 에`
       } else if (qual.below) {
         // 이 줄 뒤의 형제 절(같은 수준)과, 첫 형제가 나오기 전까지 이 줄이 든 절 자신의 하위 절.
+        if (headingsOf(p).lone) {
+          unresolvedRefs.push(`${where} : 아래 §${op.text} — 이 파일에 낱 CR 이 있어 절을 확인할 수 없다`)
+          continue
+        }
         const list = headingsOf(p).list
         const level = list.filter((h) => h.line <= i + 1).at(-1)?.level ?? 0
         heads = []
@@ -4811,6 +4829,10 @@ for (const p of md) {
         }
         if (!qual.file.endsWith('.md') || !statSync(join(ROOT, qual.file)).isFile()) {
           unresolvedRefs.push(`${where} : §${op.text} — ${qual.file} 은 .md 파일이 아니다`)
+          continue
+        }
+        if (headingsOf(qual.file).lone) {
+          unresolvedRefs.push(`${where} : §${op.text} — ${qual.file} 에 낱 CR 이 있어 절을 확인할 수 없다`)
           continue
         }
         heads = headingsOf(qual.file).list
