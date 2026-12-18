@@ -9558,37 +9558,38 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + ('[a' + NL).repeat(200_000)),
   },
-  // 아래 다섯은 링크 색인이 `](` · `]` 마다 뒤나 쌓인 대괄호를 다시 훑은 자리다(#132 가 남긴 S3 과 같은 부류의 읽기 A). main 에서 `run` 의
-  // 시한을 넘기고, 고침 하나만 옛 비용으로 되돌려도 그 고침의 케이스가 시한을 넘긴다
+  // 아래 다섯은 링크 색인이 `](` · `]` 마다 뒤나 쌓인 대괄호를 다시 훑은 자리다(#132 가 남긴 S3 과 같은 부류의 읽기 A). 다섯 모두 main 에서
+  // `run` 의 시한을 넘기고, 고침 하나만 옛 비용으로 되돌린 게이트에서도 그 고침의 케이스가 시한을 넘긴다(2026-12-18 실측, PR #133 본문)
   {
-    // 둘째 · 셋째 읽기(ghRead)의 괄호 짝 대상 걸음이 `](` 마다 닫히지 않는 괄호를 글 끝까지 걸었다 — 첫 `)` 가 가까워 읽기 A 는 짧다
+    // 둘째 · 셋째 읽기(ghRead)의 괄호 짝 대상 걸음이 `](` 마다 닫히지 않는 괄호를 글 끝까지 걸었다 — 첫 `)` 가 가까워 읽기 A 는 짧다.
+    // 대상이 외부 주소라 읽기 A 의 링크는 확인하지 않는다. 셋째 읽기는 첫 주소부터 줄 끝까지를 확장 자동 링크로 먹어 둘째 읽기만 걷는다
     id: '154p 닫히지 않는 괄호 대상 줄기가 게이트를 멈추지 않는다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + 'x ' + '[a]((x)'.repeat(200_000) + NL),
+    mutate: append('docs/spec.md', NL + 'x ' + '[a](https://e.com/((x)'.repeat(200_000) + NL),
   },
   {
-    // 읽기 A 의 대상 꼴이 `](` 마다 뒤 첫 `)` 를 글 끝까지 찾았다 — 꺾쇠 대상이라 ghRead 의 걸음은 다음 `<` 에서 멈춘다
+    // 읽기 A 의 대상 꼴(옛 LINK_DEST)이 `](` 마다 뒤 첫 `)` 를 글 끝까지 찾았다 — 꺾쇠 대상이라 ghRead 의 걸음은 다음 `<` 에서 멈춘다
     id: '154q 닫는 괄호 없는 대상 줄기가 게이트를 멈추지 않는다',
     expect: 'pass',
     mutate: append('docs/spec.md', NL + 'x ' + '[a](<b'.repeat(200_000) + NL),
   },
   {
-    // 읽기 A 가 먼 `)` 까지의 대상을 `](` 마다 다시 훑어 공백 · `(` · 따옴표를 찾았다 — 공백 든 대상은 링크가 아니라 건너뛰지 않는다
-    id: '154r 먼 닫는 괄호까지 공백 든 대상 줄기가 게이트를 멈추지 않는다',
-    expect: 'pass',
-    mutate: append('docs/spec.md', NL + 'x ' + '[a](<'.repeat(200_000) + ' )' + NL),
-  },
-  {
     // 읽기 A 가 링크마다 쌓인 대괄호를 모두 죽였다
-    id: '154s 대괄호 줄기 뒤 링크가 많은 문단이 게이트를 멈추지 않는다',
+    id: '154r 대괄호 줄기 뒤 링크가 많은 문단이 게이트를 멈추지 않는다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(200_000) + '[a](https://e.com)'.repeat(200_000) + NL),
+    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '[a](https://e.com)'.repeat(300_000) + NL),
   },
   {
-    // 읽기 A 가 어림 못 하는 대상(괄호 든 대상 · 빈 대상)마다 쌓인 대괄호를 모두 표시했다 — 문단 둘이 두 자리를 따로 본다
-    id: '154t 대괄호 줄기 뒤 어림 못 하는 대상이 많은 문단이 게이트를 멈추지 않는다',
+    // 읽기 A 가 어림 못 하는 대상(여기서는 괄호 든 대상)마다 쌓인 대괄호를 모두 표시했다 — 이미지라 바깥을 죽이지 않는다
+    id: '154s 대괄호 줄기 뒤 괄호 든 대상이 많은 문단이 게이트를 멈추지 않는다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(200_000) + '![a](https://e.com/(x))'.repeat(200_000) + NL + NL + 'x ' + '['.repeat(200_000) + '[a]()'.repeat(200_000) + NL),
+    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '![a](https://e.com/(x))'.repeat(300_000) + NL),
+  },
+  {
+    // 154s 의 짝 — 빈 대상 `]()` 마다 쌓인 대괄호를 모두 표시했다
+    id: '154t 대괄호 줄기 뒤 빈 대상이 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '[a]()'.repeat(300_000) + NL),
   },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
@@ -9980,7 +9981,7 @@ const META = [
   {
     // 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 그 안쪽 링크를 품은 바깥 링크로 맨 § 를 밝힌다 (147zzh)
     id: 'M66 안쪽 대상의 NBSP 를 어림 못 하는 꼴로 보지 않으면 바깥 링크로 맨 § 가 통과한다',
-    disable: (s) => s.replace(' || dx.odd[i + 2] < close', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
+    disable: (s) => s.replace(' || /[^\\S\\t\\n\\r ]/.test(m.dest)', '').replace('if (!b || !b.sure || !g || !g.sure) l.sure = false', ''),
     inject: append('docs/spec.md', NL + '[가 [나](https://example.com/a\u00a0b) 다](plan.md) §1 을 본다.' + NL),
   },
   {

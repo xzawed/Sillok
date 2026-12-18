@@ -1729,9 +1729,6 @@ const fencedLines = (lines) => scanBlocks(lines).fence
 // (sure: false) — 기록하지 않던 동안 그 뒤의 맨 § 가 초록이었다 (2026-12-14 #120 의 남긴 것, Grok 설계 판정 25aa9a0, 하네스 147 계열).
 // 앞선 판(closesLink, 오른쪽에서 짝을 세던 것)의 이력: 예전 정규식은 링크 글의 대괄호를 넘지 못해 배지의 바깥 대상을
 // 보지 않았고(145 계열), 대상을 먹던 판은 짝 없는 `](` 가 뒤 링크를 삼켰다(145j 계열). 둘 다 이 색인이 그대로 잡는다.
-// JS 의 `\s` 가 공백으로 치는 UTF-16 낱자 — String.prototype.trim 이 떼는 것과 같은 집합이다(공백 + 줄 끝). 읽기 A 의 대상 표(destA)가 쓴다
-const JS_SPACE = new Uint8Array(65536).map((_, c) => (/\s/.test(String.fromCharCode(c)) ? 1 : 0))
-const jsSpace = (c) => JS_SPACE[c] === 1
 // 정의 줄의 머리(`[이름]:` 과 그 뒤). 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다. 각주 머리(FOOTNOTE_LEAD)는 먼저
 // 떼므로 여기 오는 `[^…]:` 는 각주 이름이 아닌 것(`[^ x]:`·`[^]:`)이다. `\` 뒤의 어느 글자도, 줄 구분 글자 U+2028·U+2029(`.` 가
 // 넘지 못한다)도 받는다 — `(?!\^)` 와 `.` 를 쓰던 동안 그런 정의를 놓쳤다 (2026-12-14 #122 1차 리뷰)
@@ -1885,8 +1882,9 @@ function ghRead(raw, starts, regions, lead, labels, notes, lineAt, rows = null) 
       // 괄호 짝 대상의 끝 — 대상 걸음은 `\` + ASCII 문장 부호를 한 낱말로 넘고 `(` · `)` 로 깊이를 세며, 공백류에서나 시작 깊이 아래로
       // 내려가는 `)` 에서 멈춘다. 그 걸음을 `](` 마다 새로 하던 동안 공백 없는 긴 `[a](` 줄기에서 이차 시간이 들었다(하네스 154p).
       // 조각 전체를 한 번 걷어 둔다 — 걸음은 이스케이프 아닌 글자 뒤에서 늘 같은 낱말 경계에 서므로(그 글자는 혼자이거나 짝의 둘째다)
-      // `(` · 공백류 바로 뒤인 대상 시작은 처음부터 걸은 걸음의 경계다. 경계 p 에서 시작한 걸음이 멈추는 곳은 p 뒤 첫 공백류와, p 의 앞
-      // 깊이와 같은 앞 깊이를 가진 p 뒤 첫 `)` 낱말(깊이는 한 칸씩 변하므로 처음 시작 깊이 아래로 내려가는 자리) 중 이른 쪽이다.
+      // `(` · 공백류 바로 뒤인 대상 시작은 처음부터 걸은 걸음의 경계다. 경계 p 에서 시작한 걸음이 멈추는 곳은 p 부터(p 포함) 첫 공백류와,
+      // p 의 앞 깊이와 같은 앞 깊이를 가진 p 부터 첫 `)` 낱말(깊이는 한 칸씩 변하므로 처음 시작 깊이 아래로 내려가는 자리)과, 조각 끝 중
+      // 가장 이른 쪽이다(p 가 그 `)` 면 빈 대상).
       // 공백류는 문장 부호가 아니라 짝의 둘째가 되지 않는다 — 공백류 글자는 모두 경계다
       let dz = null
       const destEnd = (k) => {
@@ -2224,44 +2222,24 @@ function linkIndex(text) {
   // 안의 링크 꼴이다 — GitHub 에서는 링크가 아니니 끊긴 링크로는 보되, § 는 한 줄 안에서 맺힌 꼴로만 밝힌다(main 과 같다).
   // 여러 줄 꼴로 밝히던 동안 HTML 블록 안의 맨 § 가 초록이었다 (2026-12-12 #120 8차 격자, 146l130)
   // extra — 아래 덧붙인 걸음이다. 그 자리(closer)에 이미 맺힌 링크가 없을 때만 더하고, 확실하지 않은 링크(sure: false)로 더한다
-  // `]` 자리 i 의 대상 — 옛 LINK_DEST(`\]\(([^)]+)\)`)와 같은 답: `](` 뒤 첫 `)` 까지(한 글자 이상). 그 대상의 판정(다듬은 대상 안의 공백 ·
-  // `(` · `\` · 머리 `<` · 따옴표, 대상 안의 공백 아닌 공백)도 대상 글을 훑지 않고 표로 본다. `](` 마다 뒤 첫 `)` 까지(없으면 글 끝까지)
-  // 훑고 그 대상을 다시 훑던 동안 닫히지 않은 `[a](` 줄기에서 이차 시간이 들었다(하네스 154p). 표는 글 전체에서 오른쪽부터 한 번 —
-  // 자리 p 뒤(p 포함) 첫 X 의 자리(없으면 글 길이)다. 공백은 JS 의 `\s` · trim 과 같은 집합(jsSpace)이다
-  let dx = null
+  // `]` 자리 i 의 대상 — 옛 LINK_DEST(`\]\(([^)]+)\)`)와 같은 답: `](` 뒤 첫 `)` 까지(한 글자 이상). 정규식이 `](` 마다 뒤 첫 `)` 를
+  // (없으면 글 끝까지) 훑던 동안 닫히지 않은 `[a](` 줄기에서 이차 시간이 들었다(하네스 154q). 자리 p 부터(p 포함) 첫 `)` 의 자리를 글마다
+  // 오른쪽부터 한 번 적어 둔다(없으면 글 길이)
+  let nextClose = null
   const destA = (i) => {
     if (text[i + 1] !== '(') return null
-    if (!dx) {
-      const n = text.length
-      const mk = () => new Int32Array(n + 1).fill(n)
-      const paren = mk(), space = mk(), solid = mk(), punct = mk(), odd = mk(), quote = mk()
-      const lastSolid = new Int32Array(n + 1).fill(-1) // p 앞(p 빼고) 마지막 공백 아닌 글자
-      for (let p = n - 1; p >= 0; p--) {
-        const c = text.charCodeAt(p)
-        const w = jsSpace(c)
-        paren[p] = c === 41 ? p : paren[p + 1]
-        space[p] = w ? p : space[p + 1]
-        solid[p] = w ? solid[p + 1] : p
-        punct[p] = c === 40 || c === 92 ? p : punct[p + 1]
-        odd[p] = w && c !== 9 && c !== 10 && c !== 13 && c !== 32 ? p : odd[p + 1]
-        quote[p] = c === 34 || c === 39 ? p : quote[p + 1]
-      }
-      for (let p = 1; p <= n; p++) lastSolid[p] = jsSpace(text.charCodeAt(p - 1)) ? lastSolid[p - 1] : p - 1
-      dx = { paren, space, solid, punct, odd, quote, lastSolid }
+    if (!nextClose) {
+      nextClose = new Int32Array(text.length + 1).fill(text.length)
+      for (let p = text.length - 1; p >= 0; p--) nextClose[p] = text[p] === ')' ? p : nextClose[p + 1]
     }
-    const close = dx.paren[i + 2]
+    const close = nextClose[i + 2]
     if (close >= text.length || close === i + 2) return null
-    // 다듬은 대상 = [a, b)
-    const a = dx.solid[i + 2]
-    const b = a < close ? dx.lastSolid[close] + 1 : a
-    const gap = a < b && dx.space[a] < b
-    const odd = (a < b && (dx.punct[a] < b || text[a] === '<')) || dx.odd[i + 2] < close || (gap && dx.quote[a] < b)
-    return { dest: text.slice(i + 2, close), end: close + 1, gap, odd }
+    return { dest: text.slice(i + 2, close), end: close + 1 }
   }
   const walk = (from, to, spans, end = to, code = false, extra = null) => {
     const stack = []
     // stack[0..deadBelow) 의 이미지 아닌 여는 것은 죽었고 stack[0..maybeBelow) 는 어림 못 하는 링크를 품었다 — 쌓인 것을 모두 고치던 동안
-    // `[` 줄기 뒤 링크가 많으면 이차 시간이 들었다(하네스 154p). 꺼낼 때 제 자리로 보고, 꺼낸 깊이 아래로 줄인다
+    // `[` 줄기 뒤 링크가 많으면 이차 시간이 들었다(하네스 154r · 154s · 154t). 꺼낼 때 제 자리로 보고, 꺼낸 깊이 아래로 줄인다
     let deadBelow = 0
     let maybeBelow = 0
     let h = 0
@@ -2302,11 +2280,12 @@ function linkIndex(text) {
           if (!m && !o.image && text[i + 1] === '(' && text[i + 2] === ')') maybeBelow = stack.length
           continue
         }
-        const { gap, odd } = m
+        const t = m.dest.trim()
+        const gap = /\s/.test(t)
         // GitHub 이 이 대상을 어떻게 읽을지 어림하지 못하는 꼴 — 괄호 짝·`\)` 를 넘어 읽고(첫 `)` 에서 멈추는 destA 와 다르다),
         // 꺾쇠 안 공백과 공백 뒤 제목(`"t"`·`'t'`·`(t)`)을 받고, NBSP·`\v`·`\f` 같은 공백 아닌 공백을 대상의 글자로 본다. 이 링크와 그것을
         // 품은 링크를 `§` 에 쓰지 않는다 (2026-12-14 #122 3·4차 리뷰 — main 부터: 바깥 링크로 맨 § 를 밝혔다)
-        // (판정은 destA 가 표로 한다)
+        const odd = /[(\\]/.test(t) || t[0] === '<' || /[^\S\t\n\r ]/.test(m.dest) || (gap && /["']/.test(t))
         if (odd) maybeBelow = stack.length
         if (extra) { if (!extra.has(i)) links.push({ opener: o.at, closer: i, dest: m.dest, image: o.image, sure: false }) }
         else links.push({ opener: o.at, closer: i, dest: m.dest, image: o.image, sure: !gap && !odd && !o.maybe && (code ? lineAt(o.at) === lineAt(i) : sureSpan(o.at, i)) && !refLike(o.at, i) })
