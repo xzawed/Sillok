@@ -299,7 +299,7 @@ const LINK_REF_DEF = /^[ \t]*\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(
 const CONTAINER_MARKS = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)))*/
 // CONTAINER_MARKS 의 표지 하나씩 — 아래 scanBlocks 끝의 걸음(sureDepth)이 제자리에서 걷는다. 묶음: 앞 공백 · `>` · 순서 표지의 수
 const MARK_AT = /([ \t]*)(?:(>)[ \t]?|(?:[-*+]|(\d{1,9})[.)])(?:[ \t]+|$))/y
-const REST_BLANK = /[ \t\r]*$/y
+const REST_BLANK = /[ \t]*$/y
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 // 문단 안에서 새 블록을 여는 줄. 그 밖의 줄 — 들여 쓴 줄 · 1 이 아닌 번호 목록 · 7 꼴 태그 줄 — 은 문단을 잇는다
@@ -359,7 +359,7 @@ function thematicFrom(s) {
 // 고리도 이 이름을 쓴다
 const FOOTNOTE_NAME = '\\[\\^[^\\] \\t\\r\\n]+\\]:'
 // 각주 머리 하나 — 위 MARK_AT 과 같이 제자리에서 걷는다
-const NOTE_AT = new RegExp(`[ \\t]*${FOOTNOTE_NAME}[ \\t]*`, 'y')
+const NOTE_AT = new RegExp(`([ \\t]*)${FOOTNOTE_NAME}[ \\t]*`, 'y')
 const FOOTNOTE_DEF = new RegExp(`^ {0,3}${FOOTNOTE_NAME}`)
 const FOOTNOTE_HEAD = new RegExp(`^ {0,3}${FOOTNOTE_NAME}[ \\t]*`)   // 머리와 그 뒤 공백 — 몸이 시작하는 자리
 const FOOTNOTE_HEAD_AT = new RegExp(` {0,3}${FOOTNOTE_NAME}[ \\t]*`, 'y')   // 같은 꼴을 lastIndex 자리에서 — scanBlocks 의 표지 걸음
@@ -1750,31 +1750,47 @@ function scanBlocks(lines, start = 0) {
   // 표의 행은 걸음 전 주 판정의 것(mainRow)만 본다 — 걸음이 적는 행을 보던 시안은 답이 묻는 차례에 따라 갈렸다(2차 Claude 리뷰 MAJOR-2).
   // 아래 걸음의 물음은 줄이 늘기만 하니 앞에서부터 한 번만 걷는다
   // strip 이 떼는 표지 중 문단 안에서는 표지가 아닐 수 있는 것 — 문단을 끊지 못하는 목록 표지(1 이 아닌 순서 표지 · 빈 항목)와 앞
-  // 공백이 네 칸 이상인 표지. 그 줄은 그 자리부터 글(게으른 이음)일 수 있다. 그 앞까지의 `>` 수(lo)와 의심 여부를 돌려준다 — strip 의
-  // 깊이만 쓰던 동안 그 줄의 깊이를 부풀려 진짜 후보를 빼거나, 뗀 몸(빈 몸 · `# h` · `==`)으로 후보를 지워 표를 놓쳤다(3차 Claude 리뷰
-  // MAJOR-2 — main 부터). 줄 길이에 선형이다(제자리 걸음)
+  // 공백이 네 칸 이상인 표지 · 각주 머리. 그 줄은 그 자리부터 글(게으른 이음)일 수 있다. 그 앞까지의 `>` 수(lo)와 의심 여부를 돌려준다 —
+  // strip 의 깊이만 쓰던 동안 그 줄의 깊이를 부풀려 진짜 후보를 빼거나, 뗀 몸(빈 몸 · `# h` · `==`)으로 후보를 지워 표를 놓쳤다(3차
+  // Claude 리뷰 MAJOR-2 — main 부터). 칸은 실제 열로 센다 — `>` 가 반쯤 먹은 탭의 남은 칸은 다음 표지의 앞 공백이다. 줄 끝 `\r` 은
+  // strip 처럼 뗀다 — 남기면 줄 끝 빈 항목을 표지로 못 보아 CRLF 파일에서 놓쳤다(4차 Claude 리뷰 MAJOR-1 · 2). 줄 머리의 네 칸은
+  // 의심하지 않는다 — 각주 · 목록 이음이라 의심하면 격자 헛경보가 135꼴 늘었다(남은 것은 PR #147 본문). 줄 길이에 선형이다(제자리 걸음)
   const sureDepth = (k) => {
-    const l = lines[k]
+    const l = lines[k].replace(/\r$/, '')
     let pos = 0
     let lo = 0
+    let col = 0     // pos 의 실제 열
+    let extra = 0   // `>` 의 선택 공백이 탭이었으면 그 탭의 남은 칸 — 다음 표지의 앞 공백으로 센다
     for (;;) {
       MARK_AT.lastIndex = pos
       const m = MARK_AT.exec(l)
-      if (m) {
-        if (pos > 0 && colsOf(m[1]) >= 4) return { lo, doubt: true }
-        if (m[2]) lo++
-        else {
+      NOTE_AT.lastIndex = pos
+      const h = m ? null : NOTE_AT.exec(l)
+      if (!m && !h) return { lo, doubt: false }
+      const t = m || h
+      const lead = colsOf(t[1], col)
+      if (pos > 0 && extra + lead >= 4) return { lo, doubt: true }
+      col += lead
+      extra = 0
+      if (m && m[2]) {
+        lo++
+        col++
+        const sp = l[m.index + t[1].length + 1]
+        if (sp === ' ') col++
+        else if (sp === '\t') {
+          const w = 4 - (col % 4)
+          col += w
+          extra = w - 1
+        }
+      } else {
+        if (m) {
           if (m[3] !== undefined && !/^0*1$/.test(m[3])) return { lo, doubt: true }
           REST_BLANK.lastIndex = m.index + m[0].length
           if (REST_BLANK.test(l)) return { lo, doubt: true }
         }
-        pos = m.index + m[0].length
-        continue
+        for (let x = t.index + t[1].length; x < t.index + t[0].length; x++) col = l[x] === '\t' ? col + 4 - (col % 4) : col + 1
       }
-      NOTE_AT.lastIndex = pos
-      const h = NOTE_AT.exec(l)
-      if (!h) return { lo, doubt: false }
-      pos = h.index + h[0].length
+      pos = t.index + t[0].length
     }
   }
   const mainRow = rowOf.slice()
