@@ -139,8 +139,11 @@ _UV_SETTINGS = {"UV_LINK_MODE", "UV_NO_CACHE", "UV_COMPILE_BYTECODE", "UV_PYTHON
 _UV_NAME = re.compile(r"(?<![\w$])(UV_\w+)=")
 
 
-def _env_keys(words: list[str]) -> list[str]:
-    """`ENV` · `ARG` 의 키. `ENV K=V …` 와 옛 꼴 `ENV K V` 를 둘 다 받는다."""
+def _env_keys(op: str, words: list[str]) -> list[str]:
+    """`ENV` · `ARG` 의 키. `ENV K=V …` 와 옛 꼴 `ENV K V` 를 둘 다 받는다. `ARG` 는 옛 꼴이 없고 낱말마다 이름이다
+    (`ARG BUILD_ID UV_PROJECT=…` — 10차 Claude). 이름에는 따옴표가 없으니 `ARG` 는 shlex 를 거치지 않는다"""
+    if op == "ARG":
+        return [w.split("=", 1)[0] for w in words]
     words = shlex.split(" ".join(words))
     if not words:
         return []
@@ -287,7 +290,9 @@ def dockerfile_problems(text: str) -> list[str]:
                 problems.append(f"{name} 이 /app 밖에서 일한다 — 제품 스테이지의 WORKDIR 은 /app 이다: {' '.join(c)}")
             if op == "SHELL":  # RUN 을 감싸는 셸은 단계 허용 목록 밖에서 돈다 (#150 9차 Grok)
                 problems.append(f"{name} 이 SHELL 을 바꾼다 — 제품 스테이지의 RUN 은 기본 셸로 돈다: {' '.join(c)}")
-            if op in {"ENV", "ARG"} and any(k.startswith("UV_") and k not in _UV_SETTINGS for k in _env_keys(c[1:])):
+            if op == "ONBUILD":  # 안의 명령을 이 판정이 보지 않는다 — 이 이미지를 베이스로 쓰는 쪽에서 돈다 (#150 10차 Claude)
+                problems.append(f"{name} 이 ONBUILD 를 둔다: {' '.join(c)}")
+            if op in {"ENV", "ARG"} and any(k.startswith("UV_") and k not in _UV_SETTINGS for k in _env_keys(op, c[1:])):
                 problems.append(f"{name} 이 허용 목록(_UV_SETTINGS) 밖의 uv 설정을 둔다: {' '.join(c)}")
             if op in {"COPY", "ADD"}:
                 if any(w.startswith("--from=") for w in c[1:]):
@@ -423,6 +428,8 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         ("    uv sync --frozen --no-dev\n", "    UV_WORKING_DIRECTORY=tools uv sync --frozen --no-dev\n"),
         (SYNC_RUN, "ENV UV_PROJECT /app/tools\n" + SYNC_RUN),
         (SYNC_RUN, "ARG UV_PROJECT=/app/tools\n" + SYNC_RUN),
+        (SYNC_RUN, "ARG BUILD_ID UV_PROJECT=/app/tools\n" + SYNC_RUN),  # 10차 Claude — 이름이 여럿인 ARG
+        ("WORKDIR /app", f"WORKDIR /app\nONBUILD COPY --from={UV_IMAGE} /uv /bin/uv"),  # 10차 Claude
         (SYNC_RUN, SYNC_RUN.replace("RUN ", "RUN --mount=type=secret,id=p,env=UV_PROJECT ", 1)),
         (SYNC_RUN, 'SHELL ["/bin/sh", "-c", "cp /bin/uv /usr/local/bin/uv && eval \\"$1\\"", "x"]\n' + SYNC_RUN),  # 9차 Grok
         ("FROM runtime AS default", "FROM 1 AS y\nFROM runtime AS default"),  # FROM 의 숫자는 이미지 이름이다 — digest 가 없다
@@ -513,6 +520,7 @@ def test_the_dockerfile_check_accepts_equivalent_forms(old, new):
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev 2>&1 | tee /tmp/sync.log\n"),
         ("COPY tests ./tests", "COPY --from=0 /app/pyproject.toml /tmp/\nCOPY tests ./tests"),
         ("    uv sync --frozen --no-dev\n", "    set -o pipefail && uv sync --frozen --no-dev 2>&1 | tee /tmp/sync.log\n"),
+        ("WORKDIR /app", "WORKDIR /app\nARG NOTE=it's"),  # 10차 Claude — ARG 값의 홑따옴표에 판정이 죽지 않는다
         ("source=/uv,target=/bin/uv", "src=/uv,dst=/bin/uv"),
         ("RUN python -m compileall -q src", "RUN python -m compileall -q src\nCOPY 5"),
     ],
