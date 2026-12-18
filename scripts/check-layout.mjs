@@ -4500,7 +4500,7 @@ function headingsOf(p) {
   // 절 목록을 믿지 않는다: 조각은 모르는 꼴로, 검사 24 는 확인할 수 없다로 운다(#149 2차 Claude 리뷰 MINOR — `### 나\r## 다` 뒤
   // `### 라` 를 `가` 절의 `아래 §라` 로 셌다, main 부터. 하네스 154zl)
   const lone = lines.some((l) => l.includes('\r'))
-  if (lone) unknown.push('낱 CR')
+  if (lone) unknown.push('(줄 가운데 낱 CR 이 든 파일)')
   const used = new Set()
   const counts = new Map()
   for (let i = start; i < lines.length; i++) {
@@ -4533,7 +4533,9 @@ function headingsOf(p) {
         counts.set(base, n)
       }
       used.add(anchor)
-      list.push({ level: h[1].length, raw, line: i + 1, anchor })
+      // 절 이름(name)은 앞뒤 공백을 다 깎는다 — 눈에 같은 `문서 검색` 과 `문서 검색<NBSP>` 를 같은 이름으로 세야 `§문서` 의 모호성이 운다.
+      // 깎지 않은 raw 로 대조하던 동안 NBSP 끝 헤딩이 후보에서 빠져 둘 중 하나에만 맞았다(#149 3차 Claude 리뷰 MAJOR-1, 하네스 154zp)
+      list.push({ level: h[1].length, raw, name: raw.trim(), line: i + 1, anchor })
     } else if (CONTAINED_HEADING.test(line)) {
       unknown.push(line.trim())
     } else if (setext[i]) {
@@ -4603,11 +4605,11 @@ const NUMBER_HEAD = (n) => new RegExp(`^${n}\\.(?:\\s|$)`)
 // 그 절에 맞는 헤딩들. 이름으로 가리킨 절은 **하나에만** 맞아야 한다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로
 // 여럿이라, 하나라도 맞으면 통과시키던 판은 번호의 모호함(하네스 139)을 이름으로 다시 들였다 (2026-12-09 재리뷰, 139b).
 // 이름은 **가장 길게** 맞는 헤딩만 남긴다 — `## 문서` 가 `### 문서 검색` 의 앞머리여도 `§문서 검색` 은 뒤엣것이다(139c).
-const longest = (hits) => hits.filter((h) => h.raw.length === Math.max(...hits.map((x) => x.raw.length)))
+const longest = (hits) => hits.filter((h) => h.name.length === Math.max(...hits.map((x) => x.name.length)))
 const sectionMatches = (heads, op) =>
-  op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.raw))
-    : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.raw))
-      : longest(heads.filter((h) => h.raw && op.rest.startsWith(h.raw)))
+  op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.name))
+    : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.name))
+      : longest(heads.filter((h) => h.name && op.rest.startsWith(h.name)))
 // § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
 // 역슬래시로 이스케이프한 엔티티는 글자다 (138d).
 const SECTION_MARK = /§|&(?:sect|#0*167|#[xX]0*[aA]7);/g
@@ -4708,11 +4710,16 @@ for (const p of md) {
   const starts = []
   raw.reduce((o, l) => (starts.push(o), o + l.length + 1), 0)
   const lines = raw.map((l) => l.replace(/\r$/, ''))
-  const fenced = fencedLines(lines)
+  // 첫 낱 CR 부터는 펜스 판정을 믿지 않는다 — GitHub 은 낱 CR 에서 줄을 끊어 `\`\`\`` CR `[plan](plan.md) §999` 의 앞을 닫는 펜스로,
+  // 뒤를 문단으로 그리는데 게이트는 그 줄을 펜스 안으로 보아 § 를 건너뛰었다(#149 3차 Claude 리뷰 MINOR-1 — main 부터, 하네스 154zq)
+  const crAt = lines.findIndex((l) => l.includes('\r'))
+  const fenced = fencedLines(lines).map((f, k) => f && !(crAt >= 0 && k >= crAt))
   const idx = linkIndex(text)
   // 문단 머리의 참조 정의 줄을 뗀 판에서도 펜스·코드일 때만 건너뛴다 — GitHub 은 정의를 떼어 내 뒤 `===` 를 밑줄로 받지 않고 그 뒤
   // 들여 쓴 줄을 문단으로 그린다. 받던 동안 `[^ x]: plan.md` / `===` / `    §1` 의 § 가 초록이었다 (linkIndex 의 읽기 B)
-  const fencedB = idx.lead.includes(true) ? fencedLines(lines.map((l, k) => (idx.lead[k] ? CONTAINER_MARKS.exec(l)[0] : l))) : fenced
+  const fencedB = idx.lead.includes(true)
+    ? fencedLines(lines.map((l, k) => (idx.lead[k] ? CONTAINER_MARKS.exec(l)[0] : l))).map((f, k) => f && !(crAt >= 0 && k >= crAt))
+    : fenced
   const inHole = insideHoles(idx.holes)
   const innermostAt = innermostLinks(idx.links)
   lines.forEach((line, i) => {
@@ -4795,7 +4802,7 @@ for (const p of md) {
           continue
         }
         const adrHeads = headingsOf(adrPath).list
-        const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.raw))
+        const top = adrHeads.findIndex((h) => DECISION_HEAD(qual.dec).test(h.name))
         if (top < 0) {
           unresolvedRefs.push(`${where} : D${qual.dec} §${op.text} — ADR 에 D${qual.dec} 절이 없다`)
           continue

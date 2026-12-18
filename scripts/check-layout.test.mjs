@@ -9816,6 +9816,22 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '## 마 \u2028 ' + NL + NL + '[x](#마)' + NL),
   },
   {
+    // 절 이름은 앞뒤 공백을 다 깎은 글로 견준다 — 앵커를 위해 깎지 않은 글로 견주던 동안 눈에 같은 `문서 검색` 과 `문서 검색<NBSP>` 중
+    // 하나에만 맞아 `§문서` 의 모호성 경보가 사라졌다 (#149 3차 Claude 리뷰 MAJOR-1 — 2차 고침이 낳은 거짓 초록)
+    id: '154zp 끝에 NBSP 가 든 같은 이름의 절도 모호성으로 센다',
+    expect: 'fail',
+    mentions: ['그 이름으로 시작하는 절이 여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색\u00a0' + NL),
+  },
+  {
+    // § 를 쓴 파일의 첫 낱 CR 부터는 펜스 판정을 믿지 않는다 — GitHub 은 `\`\`\`` CR 뒤를 펜스 밖 문단으로 그리는데 게이트는 펜스 안으로
+    // 보아 끊긴 § 를 건너뛰었다 (#149 3차 Claude 리뷰 MINOR-1 — main 부터)
+    id: '154zq 낱 CR 로 닫힌 펜스 뒤의 § 를 건너뛰지 않는다',
+    expect: 'fail',
+    mentions: ['§999 — docs/plan.md 에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '```' + NL + 'x' + NL + '```\r[plan](plan.md) §999' + NL + '```' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
