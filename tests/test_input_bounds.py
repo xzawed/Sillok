@@ -480,6 +480,31 @@ def test_a_timestamp_message_quotes_the_value_only_when_it_is_nameable(raw, mess
     assert _rejected(occurred_at=raw) == message
 
 
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("2026-08-31T09:00:00", "since needs a UTC offset (Z or ±HH:MM): '2026-08-31T09:00:00'"),
+        (_LONGEST + "x", "since is not ISO-8601"),
+    ],
+)
+def test_every_timestamp_field_follows_the_same_quoting_rule(raw, message):
+    """같은 함수를 지나는 다른 필드도 같은 규칙이다 — 한 자리만 되돌리면 여기가 붉다."""
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.parse_timestamp(raw, "since")
+    assert str(exc.value) == message
+
+
+def test_a_foreign_workspace_is_quoted_only_when_nameable(tmp_path):
+    """ingest 의 `workspace` 도 같은 규칙이다 (2026-12-18 #137 리뷰 — 32,000자 경로에 32,079자 문구였다)."""
+    short, long = str(tmp_path / "x"), str(tmp_path / ("x" * service.TITLE_MAX))
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace(short, str(tmp_path))
+    assert str(exc.value) == f"workspace must be the configured SILLOK_WORKSPACE (D37): {short!r} is a different tree"
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace(long, str(tmp_path))
+    assert str(exc.value) == "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
+
+
 def test_a_huge_timestamp_does_not_come_back_in_the_response(client):
     """2026-12-18 감사 — 백만 자 `occurred_at` 에 422 응답이 약 1MB 였다. 문구만 나가야 한다."""
     r = client.post("/v1/events", json=_event(occurred_at="x" * 1_000_000))

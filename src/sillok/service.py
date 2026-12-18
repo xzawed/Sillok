@@ -1767,8 +1767,12 @@ def resolve_workspace(requested: object, configured: str) -> str:
     if _unc_or_device(requested):
         raise ValidationFailed(UNC_WORKSPACE_MESSAGE)
     if _real(requested) != _real(configured):
+        # 받은 경로는 시각 값과 같은 규칙으로만 싣는다 — 천장 없이 되읊으면 본문 상한까지가 응답이 된다
+        # (2026-12-18 #137 리뷰 실측: 32,000자 경로에 32,079자 문구).
         raise ValidationFailed(
             f"workspace must be the configured SILLOK_WORKSPACE (D37): {requested!r} is a different tree"
+            if _nameable(requested)
+            else "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
         )
     return configured
 
