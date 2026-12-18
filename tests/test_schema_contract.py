@@ -72,6 +72,20 @@ _GRANT = re.compile(
     r"([a-z_][a-z0-9_]*(?:\s*,\s*[a-z_][a-z0-9_]*)*)\s+TO\s+([a-z_][a-z0-9_]*)",
     re.I,
 )
+# D81. 인덱스와 컬럼을 더하는 문장은 마이그레이션에서 이 두 꼴의 DO 블록 안에만 있다 — `IF NOT EXISTS` 만으로는 이미 있어도
+# 표 락을 청해(인덱스는 SHARE, 컬럼은 ACCESS EXCLUSIVE) 열린 트랜잭션 뒤에 서고, 그 뒤에 그 표의 질의가 줄을 섰다(2026-12-18 실측).
+# 찾는 이름과 만드는 이름이 다르면 멈춘다 — 다르면 이미 있는 것을 찾아 영영 건너뛰거나 다시 락을 청한다.
+_GUARD_INDEX = re.compile(
+    r"DO\s+\$\$\s*BEGIN\s+IF\s+to_regclass\s*\(\s*'public\.([a-z_][a-z0-9_]*)'\s*\)\s+IS\s+NULL\s+THEN\s+"
+    r"(CREATE\s+(?:UNIQUE\s+)?INDEX\s[^;]*);\s*END\s+IF\s*;\s*END\s*\$\$",
+    re.I | re.S,
+)
+_GUARD_COLUMN = re.compile(
+    r"DO\s+\$\$\s*BEGIN\s+IF\s+NOT\s+EXISTS\s*\(\s*SELECT\s+FROM\s+pg_attribute\s+WHERE\s+attrelid\s*=\s*"
+    r"'public\.([a-z_][a-z0-9_]*)'::regclass\s+AND\s+attname\s*=\s*'([a-z_][a-z0-9_]*)'\s+AND\s+NOT\s+attisdropped\s*\)\s+THEN\s+"
+    r"(ALTER\s+TABLE\s[^;]*);\s*END\s+IF\s*;\s*END\s*\$\$",
+    re.I | re.S,
+)
 _PRIVILEGES = {
     "TABLE": {"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"},
     "SEQUENCE": {"USAGE", "SELECT", "UPDATE"},
@@ -211,6 +225,29 @@ class Schema(NamedTuple):
     grants: frozenset[tuple[str, str, str, str]]  # (TABLE|SEQUENCE, 객체, 역할, 권한)
 
 
+def _unguard(stmt: str) -> str:
+    """D81 의 DO 블록이면 그 안의 DDL 을, 아니면 그대로 돌려준다. 찾는 이름이 만드는 이름과 다르면 멈춘다."""
+    if m := _GUARD_INDEX.fullmatch(stmt):
+        inner = m.group(2).strip()
+        made = _INDEX.match(inner)
+        if not made or made.group(2) != m.group(1):
+            raise AssertionError(f"찾는 인덱스와 만드는 인덱스가 다르다: {m.group(1)} / {inner[:60]}")
+        return inner
+    if m := _GUARD_COLUMN.fullmatch(stmt):
+        inner = m.group(3).strip()
+        made = _ADD_COLUMN.match(inner)
+        if not made or (made.group(1), _column(made.group(2).strip())[0]) != (m.group(1), m.group(2)):
+            raise AssertionError(f"찾는 컬럼과 더하는 컬럼이 다르다: {m.group(1)}.{m.group(2)} / {inner[:60]}")
+        return inner
+    return stmt
+
+
+def unguarded_ddl(sql: str) -> list[str]:
+    """D81. DO 블록 밖에 있는 `CREATE INDEX`·`ADD COLUMN` — 마이그레이션에서는 없어야 한다."""
+    code, _ = scan(sql)
+    return [t.strip()[:60] for _, _, t in _statements(code) if _INDEX.match(t.strip()) or _ADD_COLUMN.match(t.strip())]
+
+
 def parse_schema(sql: str) -> Schema:
     """SQL 을 차례로 적용한 스키마와, 컬럼에 붙은 enum 주석과, 인덱스와, 확장.
 
@@ -227,6 +264,7 @@ def parse_schema(sql: str) -> Schema:
     for s, e, text in _statements(code):
         stripped = text.strip()
         head = s + len(text) - len(text.lstrip())
+        stripped = _unguard(stripped)
         if m := _EXTENSION.match(stripped):
             extensions.add(m.group(1))
             anchors.append((s, e, head, "", None))
@@ -750,3 +788,66 @@ def test_the_migration_enum_comments_are_the_code_sets():
     for key, values in enums.items():
         assert key in CODE_SETS, key
         assert values == CODE_SETS[key], key
+
+
+# --- D81 가드 ------------------------------------------------------------------
+
+
+def test_every_index_and_column_the_migrations_add_is_guarded():
+    """D81. 마이그레이션의 `CREATE INDEX`·`ADD COLUMN` 은 카탈로그를 보는 DO 블록 안에만 있다.
+
+    `IF NOT EXISTS` 만 단 문장은 이미 있어도 표 락을 청한다 — 열린 읽기 트랜잭션 뒤에서 재기동 러너가
+    무관한 `search_events` 를 19.9초 세웠다(2026-12-18 감사 실측). 새 파일이 맨 문장을 쓰면 여기서 운다.
+    """
+    assert unguarded_ddl(migration_sql()) == []
+
+
+def test_a_guard_parses_to_the_same_schema_as_the_bare_statement():
+    bare = "CREATE TABLE t (a int);\nCREATE INDEX IF NOT EXISTS t_a ON t (a);\nALTER TABLE t ADD COLUMN IF NOT EXISTS b int;\n"
+    guarded = (
+        "CREATE TABLE t (a int);\n"
+        "DO $$\nBEGIN\n  IF to_regclass('public.t_a') IS NULL THEN\n    CREATE INDEX IF NOT EXISTS t_a ON t (a);\n"
+        "  END IF;\nEND\n$$;\n"
+        "DO $$\nBEGIN\n  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.t'::regclass\n"
+        "                 AND attname = 'b' AND NOT attisdropped) THEN\n"
+        "    ALTER TABLE t ADD COLUMN IF NOT EXISTS b int;\n  END IF;\nEND\n$$;\n"
+    )
+    assert parse_schema(guarded) == parse_schema(bare)
+    assert unguarded_ddl(bare) == ["CREATE INDEX IF NOT EXISTS t_a ON t (a)", "ALTER TABLE t ADD COLUMN IF NOT EXISTS b int"]
+    assert unguarded_ddl(guarded) == []
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        # 찾는 인덱스가 다르다 — 그 이름이 없으면 매번 락을 청하고, 있으면 이 인덱스를 영영 만들지 않는다
+        "DO $$ BEGIN IF to_regclass('public.t_b') IS NULL THEN CREATE INDEX t_a ON t (a); END IF; END $$;",
+        # 찾는 컬럼이 다르다
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.t'::regclass "
+        "AND attname = 'c' AND NOT attisdropped) THEN ALTER TABLE t ADD COLUMN b int; END IF; END $$;",
+        # 찾는 표가 다르다
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.u'::regclass "
+        "AND attname = 'b' AND NOT attisdropped) THEN ALTER TABLE t ADD COLUMN b int; END IF; END $$;",
+    ],
+)
+def test_a_guard_that_names_something_else_stops_the_parser(guard):
+    with pytest.raises(AssertionError, match="다르다"):
+        parse_schema("CREATE TABLE t (a int);\nCREATE TABLE u (a int);\n" + guard)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # 없을 때가 아니라 있을 때 만든다
+        "DO $$ BEGIN IF to_regclass('public.t_a') IS NOT NULL THEN CREATE INDEX t_a ON t (a); END IF; END $$;",
+        # 지운 컬럼을 있는 것으로 센다 — 지운 뒤 다시 더하는 마이그레이션이 영영 건너뛴다
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.t'::regclass "
+        "AND attname = 'b') THEN ALTER TABLE t ADD COLUMN b int; END IF; END $$;",
+        # 가드 안에 문장이 둘
+        "DO $$ BEGIN IF to_regclass('public.t_a') IS NULL THEN CREATE INDEX t_a ON t (a); CREATE INDEX t_b ON t (a); "
+        "END IF; END $$;",
+    ],
+)
+def test_a_body_that_is_not_the_guard_is_an_unknown_statement(body):
+    with pytest.raises(AssertionError):
+        parse_schema("CREATE TABLE t (a int);\n" + body)

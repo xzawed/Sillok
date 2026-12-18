@@ -4,6 +4,8 @@
 -- 두 번째 스키마 정의가 아니다. 컬럼을 바꾸려면 data-model.md 를 먼저 고친다.
 --
 -- 재기동이 안전해야 하므로 전부 IF NOT EXISTS 다 (D17).
+-- 인덱스는 그것만으로 모자란다 — `CREATE INDEX IF NOT EXISTS` 는 이미 있어도 표에 SHARE 락을 청해 열린 쓰기 뒤에 서고,
+-- 그 뒤에 그 표의 쓰기가 줄을 선다(2026-12-18 실측). 그래서 카탈로그를 보고 없을 때만 만든다 (D81).
 --
 -- HNSW 인덱스는 여기 없다. v1 은 만들지 않는다 (D33) — 행이 적어 이득이 없고,
 -- kb_events 쪽은 채울 값이 아예 없다 (D34: v1 은 이벤트를 임베딩하지 않는다).
@@ -68,8 +70,20 @@ CREATE TABLE IF NOT EXISTS kb_events (
   created_by        text
 );
 
-CREATE INDEX IF NOT EXISTS kb_events_project_time ON kb_events (project, occurred_at DESC);
-CREATE INDEX IF NOT EXISTS kb_events_filter ON kb_events (project, kind, result, module);
+DO $$
+BEGIN
+  IF to_regclass('public.kb_events_project_time') IS NULL THEN
+    CREATE INDEX IF NOT EXISTS kb_events_project_time ON kb_events (project, occurred_at DESC);
+  END IF;
+END
+$$;
+DO $$
+BEGIN
+  IF to_regclass('public.kb_events_filter') IS NULL THEN
+    CREATE INDEX IF NOT EXISTS kb_events_filter ON kb_events (project, kind, result, module);
+  END IF;
+END
+$$;
 
 -- 운영
 CREATE TABLE IF NOT EXISTS kb_ingest_runs (
@@ -100,5 +114,17 @@ CREATE TABLE IF NOT EXISTS kb_query_logs (
 );
 
 -- 인덱스 (HNSW 제외 — 위 주석 참조)
-CREATE INDEX IF NOT EXISTS kb_chunks_tsv ON kb_chunks USING gin (tsv);
-CREATE INDEX IF NOT EXISTS kb_docs_lookup ON kb_documents (project, doc_type, status, module);
+DO $$
+BEGIN
+  IF to_regclass('public.kb_chunks_tsv') IS NULL THEN
+    CREATE INDEX IF NOT EXISTS kb_chunks_tsv ON kb_chunks USING gin (tsv);
+  END IF;
+END
+$$;
+DO $$
+BEGIN
+  IF to_regclass('public.kb_docs_lookup') IS NULL THEN
+    CREATE INDEX IF NOT EXISTS kb_docs_lookup ON kb_documents (project, doc_type, status, module);
+  END IF;
+END
+$$;

@@ -41,6 +41,12 @@ DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 # DB 가 없을 때 서비스가 아무 메시지 없이 멈춘 것처럼 보인다 (실측으로 확인).
 CONNECT_TIMEOUT_SECONDS = 10
 
+# D81. 마이그레이션 문장이 표 락을 기다리는 시한. 강한 락을 기다리는 DDL 뒤에는 그 표의 다른 질의가 전부 줄을 선다 —
+# 열린 읽기 트랜잭션 하나 뒤에서 재기동 러너가 무관한 `search_events` 를 19.9초 세웠다(2026-12-18 감사 실측).
+# 이미 적용된 DB 에서는 파일마다 카탈로그를 보고 건너뛰어 락을 잡지 않는다 — 이 시한은 **처음 적용**이 붐비는 DB 를
+# 만났을 때 오래 세우지 않고 파일 이름과 함께 멈추게 한다. 러너끼리 줄 서는 advisory 락(D80)에는 걸지 않는다.
+LOCK_TIMEOUT_MS = 3000
+
 # 001_extensions.sql 처럼 숫자로 시작하는 것만 마이그레이션으로 본다.
 # `fullmatch` 로 쓴다 — `$` 는 끝의 개행 하나 앞에서도 맞아 `002_b.sql<LF>` 를 받았다 (2026-12-09 리뷰).
 # 숫자는 ASCII 만이다 — `\d` 는 `００３_x.sql` 을 받고 `int` 가 3 으로 읽었다 (2026-12-09 리뷰).
@@ -273,6 +279,9 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
             if not stray:
                 conn.execute(_MIGRATION_PATH)  # `_lock` 의 commit 으로 두 SET 이 세션에 남는다
                 _lock(conn)
+                # 줄을 선 **뒤에** 건다 — 앞에 걸면 다른 러너를 기다리는 advisory 락이 이 시한에 끊긴다 (D80·D81).
+                conn.execute(f"SET lock_timeout = {int(LOCK_TIMEOUT_MS)}")
+                conn.commit()
         except psycopg.Error as exc:  # 기다리다 statement_timeout 등으로 끊겼다
             raise MigrationFailed(f"러너의 락을 잡지 못했다: {_scrub(exc, dsn)} (D17)") from None
         if stray:

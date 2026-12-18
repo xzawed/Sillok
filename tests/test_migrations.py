@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 
 import psycopg
 import pytest
@@ -333,6 +335,12 @@ def test_redact_leaves_passwordless_dsn_alone():
 _COMMENT_BLOCK = re.compile(r"/\*.*?\*/", re.DOTALL)
 _DOLLAR_BODY = re.compile(r"\$\$(.*?)\$\$", re.DOTALL)
 _COMMENT_LINE = re.compile(r"--[^\n]*")
+# D81. 카탈로그를 보고 없을 때만 만드는 DO 블록 — 이 꼴 하나만 선언으로 읽는다. 찾는 이름과 만드는 이름이 같아야 한다.
+_GUARDED_INDEX = re.compile(
+    r"DO\s+\$\$\s*BEGIN\s+IF\s+to_regclass\s*\(\s*'public\.(?P<guard>[a-z_][a-z0-9_]*)'\s*\)\s+IS\s+NULL\s+THEN\s+"
+    r"(?P<stmt>CREATE\s+(?:UNIQUE\s+)?INDEX\s[^;$]*);\s*END\s+IF\s*;\s*END\s*\$\$",
+    re.IGNORECASE,
+)
 
 # CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] <이름> ON <표> [USING <방법>]
 _CREATE_INDEX = re.compile(
@@ -357,6 +365,13 @@ def indexes_in_stripped_sql(sql: str) -> dict[str, str]:
 
     벗기는 단계를 분리해 두는 것은 그 단계가 실제로 일하는지 검사가 보기 위해서다.
     """
+    def unguard(m: re.Match) -> str:
+        inner = _CREATE_INDEX.search(m.group("stmt"))
+        if not inner or inner.group("name").rpartition(".")[2] != m.group("guard"):
+            raise AssertionError(f"찾는 인덱스와 만드는 인덱스가 다르다: {m.group('guard')}")
+        return m.group("stmt") + ";"
+
+    sql = _GUARDED_INDEX.sub(unguard, sql)
     for body in _DOLLAR_BODY.findall(sql):
         if re.search(r"\bINDEX\b", body, re.IGNORECASE):
             # 달러 인용 안의 CREATE INDEX 는 선언이 아니다. 이 파서는 SQL 을 모르므로
@@ -480,9 +495,20 @@ def test_schema_qualified_name_matches_the_catalog():
 
 
 def test_dollar_quoting_is_rejected_not_guessed():
-    """이 파서는 SQL 을 모른다. 달러 인용 안의 CREATE INDEX 는 선언이 아니다."""
+    """이 파서는 SQL 을 모른다. D81 의 가드 꼴 밖의 달러 인용 안 CREATE INDEX 는 선언이 아니다."""
     with pytest.raises(AssertionError, match="달러 인용"):
         declared_indexes("DO $$ BEGIN CREATE INDEX ghost ON t (c); END $$;")
+    # 가드 꼴인데 조건이 다르면(없을 때가 아니라 있을 때 만든다) 가드가 아니다
+    with pytest.raises(AssertionError, match="달러 인용"):
+        declared_indexes("DO $$ BEGIN IF to_regclass('public.x') IS NOT NULL THEN CREATE INDEX x ON t (c); END IF; END $$;")
+
+
+def test_a_guarded_index_is_declared_and_its_guard_must_name_it():
+    """D81. 카탈로그를 보고 없을 때만 만드는 꼴은 선언이다. 찾는 이름이 다르면 영영 건너뛰거나 매번 락을 청한다 — 멈춘다."""
+    guarded = "DO $$\nBEGIN\n  IF to_regclass('public.x') IS NULL THEN\n    CREATE INDEX IF NOT EXISTS x ON t USING gin (c);\n  END IF;\nEND\n$$;"
+    assert declared_indexes(guarded) == {"x": "gin"}
+    with pytest.raises(AssertionError, match="다르다"):
+        declared_indexes(guarded.replace("'public.x'", "'public.y'"))
 
 
 def test_a_dollar_body_without_an_index_is_not_a_declaration():
@@ -775,10 +801,13 @@ def test_the_rules_migration_never_resets_the_version():
     """러너는 매 기동 모든 .sql 을 다시 돌린다 (D17). `UPDATE` 가 있으면 `serve` 마다 판이 0 으로 돌아가
     전량 재색인이 된다 — 006 은 `ADD COLUMN IF NOT EXISTS` 하나여야 한다."""
     sql = _migration_text("006_rules_version.sql")
-    statements = [s.strip() for s in strip_sql_comments(sql).split(";") if s.strip()]
-    assert statements == [
-        "ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS rules_version int NOT NULL DEFAULT 0"
-    ]
+    # D81 의 가드 안에 문장 하나다 — 가드 밖에도 안에도 `UPDATE` 가 없다.
+    body = re.sub(r"\s+", " ", strip_sql_comments(sql)).strip()
+    assert body == (
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.kb_documents'::regclass "
+        "AND attname = 'rules_version' AND NOT attisdropped) THEN "
+        "ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS rules_version int NOT NULL DEFAULT 0; END IF; END $$;"
+    )
 
 
 @needs_db
@@ -828,3 +857,60 @@ def test_no_trgm_index_exists(applied, conn):
         """
     ).fetchall()
     assert rows == []
+
+
+# --- D81 재실행은 표 락을 잡지 않고, 처음 적용은 오래 세우지 않는다 ---------------------------
+
+
+@needs_db
+@pytest.mark.parametrize("mode", ["ACCESS SHARE", "ROW EXCLUSIVE"])
+def test_a_rerun_takes_no_table_lock_behind_open_transactions(applied, mode):
+    """D81. 이미 적용된 DB 에서 러너를 다시 돌리는 동안 원장 표마다 열린 읽기(ACCESS SHARE)·쓰기(ROW EXCLUSIVE)가 있어도
+    기다리지 않는다 — 가드가 빠진 문장은 락을 청해 시한(`LOCK_TIMEOUT_MS`)에 `MigrationFailed` 로 운다.
+    가드 전에는 `ADD COLUMN IF NOT EXISTS` 가 읽기 뒤에, `CREATE INDEX IF NOT EXISTS` 가 쓰기 뒤에 섰다 (2026-12-18 실측)."""
+    with psycopg.connect(DSN) as holder:
+        holder.execute(f"LOCK {', '.join(TABLES)} IN {mode} MODE")
+        try:
+            started = time.monotonic()
+            migrations.apply(DSN)
+            assert time.monotonic() - started < migrations.LOCK_TIMEOUT_MS / 1000
+        finally:
+            holder.rollback()
+
+
+@needs_db
+def test_a_first_apply_behind_an_open_transaction_stops_at_the_lock_timeout(applied, tmp_path, monkeypatch):
+    """D81. 락이 필요한 처음 적용은 열린 트랜잭션 뒤에서 시한만큼만 기다리고 파일 이름과 함께 멈춘다 — 그 뒤에
+    그 표의 질의가 줄을 서는 시간이 그 시한을 넘지 않는다. 시한이 없으면 아래 holder 가 놓을 때까지 기다렸다 통과한다."""
+    monkeypatch.setattr(migrations, "LOCK_TIMEOUT_MS", 300)
+    (tmp_path / "001_needs_a_lock.sql").write_text("LOCK kb_events IN ACCESS EXCLUSIVE MODE;\n", encoding="utf-8")
+    with psycopg.connect(DSN) as holder:
+        holder.execute("SELECT 1 FROM kb_events LIMIT 1")  # ACCESS SHARE 를 쥔 채 열어 둔다
+        release = threading.Timer(10, holder.rollback)  # 시한이 없으면 여기서 풀린다 — 무한히 매달리지 않게
+        release.start()
+        try:
+            started = time.monotonic()
+            with pytest.raises(migrations.MigrationFailed) as caught:
+                migrations.apply(DSN, tmp_path)
+            assert time.monotonic() - started < 5
+        finally:
+            release.cancel()
+            holder.rollback()
+    assert "001_needs_a_lock.sql" in str(caught.value)
+    assert "lock timeout" in str(caught.value)
+
+
+@needs_db
+def test_the_lock_timeout_does_not_cut_the_wait_for_another_runner(applied, monkeypatch):
+    """D80 그대로 — 러너끼리 줄 서는 advisory 락은 시한 없이 기다린다. 시한을 그 앞에 걸면 두 번째 러너가 끊긴다."""
+    monkeypatch.setattr(migrations, "LOCK_TIMEOUT_MS", 200)
+    with psycopg.connect(DSN, autocommit=True) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (migrations.MIGRATION_LOCK_KEY,))
+        unlock = threading.Timer(1.0, lambda: other.execute("SELECT pg_advisory_unlock(%s)", (migrations.MIGRATION_LOCK_KEY,)))
+        unlock.start()
+        try:
+            started = time.monotonic()
+            migrations.apply(DSN)
+            assert time.monotonic() - started >= 0.9
+        finally:
+            unlock.join()  # 실패해도 락을 놓고 나서 연결을 닫는다 — 다음 검사의 러너가 매달리지 않게
