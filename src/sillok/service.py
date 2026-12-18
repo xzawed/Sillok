@@ -1842,7 +1842,17 @@ def resolve_workspace(requested: object, configured: str) -> str:
     # D78. 푸는 것(`_real`)보다 먼저다 — Windows 에서 `Path.resolve()` 는 UNC 를 푸는 동안 그 서버에 접속한다.
     if _unc_or_device(requested):
         raise ValidationFailed(UNC_WORKSPACE_MESSAGE)
-    if _real(requested) != _real(configured):
+    # 설정 쪽을 **먼저**, 접지 않고 푼다 — 그쪽 실패는 클라이언트가 고칠 수 없는 서버 결함이다.
+    # 요청 쪽 실패를 먼저 보면 설정 쪽이 깨진 서버도 D37 거절로 보고됐다 (2026-12-18 #144 Grok 리뷰).
+    configured_real = _real(configured)
+    try:
+        # 풀 수 없는 요청 경로는 설정된 나무일 수 없다 — D37 의 거절이다 (2026-12-18 실측, 둘 다 INTERNAL 500 이었다):
+        # Windows 호스트의 4만 자 경로는 `ValueError`(path too long), 순환 링크는 `RuntimeError`(Symlink loop) —
+        # 관리자 권한 없이 만드는 junction 으로 재현했다. `RecursionError` 는 `RuntimeError` 의 하위라 함께 접힌다.
+        requested_real = _real(requested)
+    except (ValueError, OSError, RuntimeError):
+        requested_real = None
+    if requested_real != configured_real:
         # 받은 경로는 시각 값과 같은 규칙으로만 싣는다 — 천장 없이 되읊으면 본문 상한까지가 응답이 된다
         # (2026-12-18 #137 리뷰 실측: 32,000자 경로에 32,079자 문구).
         raise ValidationFailed(

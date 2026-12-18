@@ -9,6 +9,10 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -503,6 +507,89 @@ def test_a_foreign_workspace_is_quoted_only_when_nameable(tmp_path):
     with pytest.raises(service.ValidationFailed) as exc:
         service.resolve_workspace(long, str(tmp_path))
     assert str(exc.value) == "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
+
+
+FOREIGN = "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
+
+
+def test_a_workspace_too_long_to_resolve_is_refused_not_a_server_error(tmp_path):
+    """2026-12-18 실측 — Windows 호스트에서 4만 자 `workspace` 는 `Path.resolve()` 가 `ValueError` 를 던져 INTERNAL 500 이었다.
+
+    300자·5,000자는 같은 호스트에서 VALIDATION 이었다. 풀 수 없는 경로는 설정된 나무일 수 없다 — D37 의 거절이다.
+    Linux 에서 이 입력이 던지는지는 플랫폼이 정한다; 아래 주입 검사가 플랫폼과 상관없이 갈래를 잠근다.
+    """
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace("a" * 40_000, str(tmp_path))
+    assert str(exc.value) == FOREIGN
+
+
+def test_a_workspace_on_a_link_loop_is_refused_not_a_server_error(tmp_path):
+    """2026-12-18 #144 리뷰 실측 — 순환 junction 을 가리키는 workspace 는 `RuntimeError`(Symlink loop)로 500 이었다.
+
+    Windows 는 관리자 권한 없이 만들 수 있는 junction 으로, 그 밖은 symlink 로 순환을 만든다 — CI(ubuntu)에서도 문다.
+    """
+    ja, jb = tmp_path / "ja", tmp_path / "jb"
+    if sys.platform == "win32":
+        import _winapi
+
+        jb.mkdir()
+        _winapi.CreateJunction(str(jb), str(ja))
+        jb.rmdir()
+        _winapi.CreateJunction(str(ja), str(jb))
+    else:
+        os.symlink(jb, ja)
+        os.symlink(ja, jb)
+    with pytest.raises(RuntimeError):
+        Path(ja).resolve()  # 대조 — 이 입력이 실제로 순환을 만든다
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace(str(ja), str(tmp_path))
+    assert str(exc.value).endswith("is a different tree")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("stat: path too long for Windows"),
+        RuntimeError("Symlink loop from 'x'"),
+        RecursionError("maximum recursion depth exceeded"),
+        OSError(36, "File name too long"),
+    ],
+)
+def test_an_unresolvable_requested_workspace_is_a_validation_failure(error, tmp_path, monkeypatch):
+    """요청 쪽 경로를 푸는 데 실패하면 D37 의 거절이다. 문구는 값을 싣는 규칙(D69)을 그대로 따른다."""
+    configured = str(tmp_path)
+    real = service._real
+
+    def _resolve(path):
+        if path != configured:
+            raise error
+        return real(path)
+
+    monkeypatch.setattr(service, "_real", _resolve)
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace("elsewhere", configured)
+    assert str(exc.value) == "workspace must be the configured SILLOK_WORKSPACE (D37): 'elsewhere' is a different tree"
+    with pytest.raises(service.ValidationFailed) as exc:
+        service.resolve_workspace("x" * (service.TITLE_MAX + 1), configured)
+    assert str(exc.value) == FOREIGN
+
+
+def test_an_unresolvable_configured_workspace_stays_a_server_error(tmp_path, monkeypatch):
+    """대조군 — 설정된 나무를 못 푸는 것은 클라이언트가 고칠 수 없다. VALIDATION 으로 접지 않는다."""
+    configured = str(tmp_path)
+    real = service._real
+
+    def _resolve(path):
+        if path == configured:
+            raise ValueError("configured tree is broken")
+        return real(path)
+
+    monkeypatch.setattr(service, "_real", _resolve)
+    with pytest.raises(ValueError):
+        service.resolve_workspace("elsewhere", configured)
+    # 요청이 설정과 같은 글자일 때도 — 요청 쪽 실패를 먼저 보면 여기가 D37 거절로 접혔다 (#144 Grok 리뷰).
+    with pytest.raises(ValueError):
+        service.resolve_workspace(configured, configured)
 
 
 def test_a_huge_timestamp_does_not_come_back_in_the_response(client):
