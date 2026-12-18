@@ -477,10 +477,14 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
     """#138 리뷰 — 실패하는 청크 INSERT 가 일괄 전송 안에서 나도 문서 하나가 통째로 되돌아간다 (D32).
 
     다른 실패 검사는 `_write_document` 를 통째로 바꿔 이 길에 닿지 않는다. 여기서는 재색인 때 같은 `chunk_idx` 를
-    둘 내게 해 `UNIQUE (document_id, chunk_idx)` 가 배치의 둘째 행에서 터지게 한다 — 옛 청크(DELETE 전)가 남고,
-    run 은 `failed` 이고 사유에 경로가 붙으며, 연결이 망가지지 않아 다음 run 은 `ok` 다.
+    둘 내게 해 `UNIQUE (document_id, chunk_idx)` 가 배치의 둘째 행에서 터지게 한다 — 사유에 그 제약 이름이 있어야
+    다른 실패 길(쓰기 전 검증 따위)이 아니라 이 길을 지난 것이다. 옛 문서 행과 옛 청크(DELETE 전)가 남고,
+    같은 연결에서 run 이 `failed` 로 닫힌다(연결이 성하다는 증거). 고친 뒤 다음 run 은 새 본문으로 회복한다.
     """
     run(workspace)
+    before_docs = db.execute(
+        "SELECT path, content_hash FROM kb_documents WHERE project = %s ORDER BY path", (PROJECT,)
+    ).fetchall()
     before = [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)]
     real_chunk = service.ingest_rules.chunk
 
@@ -497,6 +501,10 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
     row = db.execute("SELECT status, error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
     assert row["status"] == "failed"
     assert row["error"].startswith("docs/a.md: ")
+    assert "kb_chunks_document_id_chunk_idx_key" in row["error"]
+    assert db.execute(
+        "SELECT path, content_hash FROM kb_documents WHERE project = %s ORDER BY path", (PROJECT,)
+    ).fetchall() == before_docs
     assert [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)] == before
     assert run(workspace)["status"] == "ok"
     assert "바뀐 본문" in next(c["content"] for c in chunks(db) if c["path"] == "docs/a.md")
