@@ -329,7 +329,7 @@ const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})([^\n\r]*))?$/
 // LIST_HEAD 를 `s.slice(o)` 에 돌린 것과 같은 답을 자르지 않고 낸다 — 앞 공백 수 · 표지 길이 · 표지 끝 자리. 그 꼴의 `([^\n\r]*)$` 는
 // 표지 뒤가 글 끝이거나 공백 · 탭이고, 그 뒤 어디에도 줄 끝 글자(\n · \r)가 없다는 뜻이다 — 그 글자의 마지막 자리(lastEnd, lastLineEnd 가
 // 한 번 잰다)와 견준다. U+2028 · U+2029 는 GitHub 에서 글자다 — `.` 로 쓰던 동안 그것이 든 항목을 항목으로 보지 않아 항목 안 네 칸
-// 들여 쓴 문단을 코드로 숨겼다(P11, 하네스 154ze). scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
+// 들여 쓴 문단을 코드로 숨기고 인용 문단의 게으른 이음으로 읽었다(P11, 하네스 154ze · 154zg). scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
 // 제곱 시간이었다 (하네스 154w)
 const LIST_MARK_AT = /( {0,3})([-*+]|\d{1,9}[.)])/y
 const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'))
@@ -3345,7 +3345,7 @@ if (existsSync(join(ROOT, planPath)) && existsSync(join(ROOT, oqPath))) {
   // gates 의 최대값(8)을 쓰면 안 된다. Q 가 걸린 적 없는 9·10단계가 영원히 빠진다.
   // 제목은 **줄머리에 고정**한다. indexOf 로 찾으면 산문 속의 "## 7." 이나
   // "### 7." 에도 걸려, 실패하지 않은 채 엉뚱한 구간을 잘라 온다.
-  // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞는데 GitHub 은 그것을 줄 끝으로 보지 않는다(P11)
+  // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞는데 GitHub 은 그것을 줄 끝으로 보지 않는다(P11, 하네스 154zk)
   const h7 = plan.search(/(?<![^\n\r])## 7\./)
   const h8 = plan.search(/(?<![^\n\r])## 8\./)
   // 펜스·코드 스팬은 뺀다 (검사 8·10·11·14 와 같은 규칙). 예시로 적은 "11. …" 한 줄이
@@ -4106,12 +4106,14 @@ if (existsSync(join(ROOT, adrPath))) {
   // 문단(빈 줄·새 블록 줄에서 끊긴다)마다 주석·처리 지시를 지운다 — 닫는 짝이 **같은 문단 안**에 있을 때만.
   // 짝이 없으면 글자로 그려지고 다음 항목으로 넘어가지 않는다 (GitHub 렌더, 57zp).
   for (let i = 0; i < rlines.length; ) {
-    if (rlines[i].trim() === '') {
+    // 빈 줄은 스페이스 · 탭뿐인 줄이다(isBlank) — trim 으로 보던 동안 U+2028 · NBSP 뿐인 줄에서 문단을 끊어 그 줄을 건너는 주석을 지우지
+    // 않고, GitHub 이 주석으로 숨기는 문장을 찾았다고 쳤다(#149 1차 Claude 리뷰 MAJOR-2 — main 부터, 하네스 154zh)
+    if (isBlank(rlines[i])) {
       i += 1
       continue
     }
     let j = i + 1
-    while (j < rlines.length && rlines[j].trim() !== '' && !isBlockStart(rlines[j])) j += 1
+    while (j < rlines.length && !isBlank(rlines[j]) && !isBlockStart(rlines[j])) j += 1
     let k = i
     let pos = 0
     // 줄이 그대로인 동안 그 줄의 코드 스팬과 짝 없는 여는 꼴을 기억한다 — 짝이 없는 여는 꼴마다 스팬을 다시 세고 짝을 문단 끝까지 다시
@@ -4320,7 +4322,7 @@ if (existsSync(join(ROOT, skillPath))) {
 if (existsSync(join(ROOT, adrPath))) {
   const adrText = readFileSync(join(ROOT, adrPath), 'utf8')
   // 줄 머리는 `\n` · `\r` 뒤만이다 — `/m` 의 `^` 는 U+2028 · U+2029 뒤에도 맞아 GitHub 이 글로 그리는 `## D85` 를 마지막 결정으로 셌다
-  // (P11, 하네스 154zf)
+  // (P11, 하네스 154zf · 154zj)
   const nums = [...adrText.matchAll(/(?<![^\n\r])## D(\d+)/g)].map((m) => Number(m[1]))
   // 묶음 제목(`## D58–D64`)은 **끝 번호**가 마지막이다.
   for (const m of adrText.matchAll(/(?<![^\n\r])## D\d+[\u2013\u2014-]D(\d+)/g)) nums.push(Number(m[1]))
@@ -4451,7 +4453,9 @@ const headingCache = new Map()
 // (공백 4만 칸에 3.5초. #130 5차 Claude 리뷰 MINOR, 하네스 154b). 같은 답인지는 옛 정규식과의 차등 대조로 쟀다(#131 본문).
 // 글은 `#` 줄기 뒤 공백 줄기 다음부터, 끝 공백 · 닫는 `#` 줄기(글 안에서 앞이 공백일 때만 — 글 머리에서 시작하는 줄기는 글이다,
 // `# ##` 의 글은 `##`)와 그 앞 공백 줄기를 뺀 곳까지다.
-// 글에 줄 끝 글자(`\r` · U+2028 · U+2029)가 들면 그 정규식의 `.` 이 넘지 못해 헤딩이 아니다
+// 글에 `\r` · U+2028 · U+2029 가 들어도 헤딩이다 — 옛 정규식의 `.` 가 넘지 못해 헤딩이 아니라고 보던 동안 GitHub 이 그리는 헤딩을 목록에서
+// 빼 앞 절을 넓혀, 그 뒤 절을 가리킨 `아래 §X` · `Dnn §X` 가 통과했다(#149 1차 Claude 리뷰 MAJOR-1 — main 부터). 그 글의 앵커는
+// 모르는 꼴로 센다(headingsOf, 하네스 154zi)
 const atxHeading = (line) => {
   const n = line.length
   const sp = (c) => c === ' ' || c === '\t'
@@ -4475,8 +4479,7 @@ const atxHeading = (line) => {
     end = c
     while (end > b && sp(line[end - 1])) end--
   }
-  const text = line.slice(b, end)
-  return /[\n\r\u2028\u2029]/.test(text) ? null : [line, level, text]
+  return [line, level, line.slice(b, end)]
 }
 
 // 파일의 헤딩 목록·앵커·모르는 꼴. 검사 23(조각)과 24(§ 참조)가 같은 파서를 쓴다.
@@ -4509,7 +4512,8 @@ function headingsOf(p) {
     const h = atxHeading(line)
     if (h) {
       const raw = (h[2] ?? '').trim()
-      if (UNMODELED.test(outsideSpans(raw))) unknown.push(raw)
+      // 낱 `\r`(GitHub 은 거기서 줄을 끊는다) · U+2028 · U+2029 가 든 글은 앵커를 어림하지 못한다 — 절 경계는 지키되 앵커는 모르는 꼴이다
+      if (UNMODELED.test(outsideSpans(raw)) || /[\r\u2028\u2029]/.test(raw)) unknown.push(raw)
       const base = githubAnchor(headingText(raw))
       let anchor = base
       if (used.has(anchor)) {

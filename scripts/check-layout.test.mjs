@@ -9749,6 +9749,44 @@ const CASES = [
     mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x\u2028## D85 — 가짜' + NL),
   },
   {
+    // LIST_HEAD 도 — U+2028 이 든 항목 줄을 새 블록으로 보지 않아 인용 문단의 게으른 이음으로 읽고, 인용 밖 항목에서 끊기는 링크로 § 를
+    // 밝혔다 (#149 1차 Claude 리뷰 MINOR-1, GitHub 렌더로 잼 — 인용 문단과 목록이 갈린다)
+    id: '154zg U+2028 이 든 목록 항목 줄은 인용 문단을 잇지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '> 인용 [참고 §1' + NL + '- a\u2028b](plan.md)' + NL),
+  },
+  {
+    // 검사 19 의 문단 끊기는 빈 줄을 스페이스 · 탭으로만 본다 — trim 으로 보던 동안 U+2028 뿐인 줄에서 문단을 끊어 그 줄을 건너는 주석을
+    // 지우지 않고, GitHub 이 주석으로 숨기는 면제 문장을 찾았다고 쳤다 (#149 1차 Claude 리뷰 MAJOR-2 — main 부터)
+    id: '154zh 검사 19 는 U+2028 뿐인 줄을 건너는 주석 속 면제 문장을 세지 않는다',
+    expect: 'fail',
+    mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('처음부터 표를 갖는다.' + NL + '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.' + NL, '처음부터 표를 갖는다. <!--' + NL + '  \u2028' + NL + '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.' + NL + '  -->' + NL)),
+  },
+  {
+    // 글에 U+2028 이 든 헤딩도 GitHub 은 헤딩으로 그린다 — 목록에서 빼던 동안 앞 절이 넓어져 그 뒤 절의 `아래 §다` 가 통과했다
+    // (#149 1차 Claude 리뷰 MAJOR-1 — main 부터)
+    id: '154zi U+2028 이 든 헤딩은 절을 끝낸다',
+    expect: 'fail',
+    mentions: ['아래 §다 — 이 줄 뒤 같은 절 안에 그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '## 가' + NL + NL + '### 나\u2028x' + NL + NL + '아래 §다 를 본다.' + NL + NL + '## 다' + NL),
+  },
+  {
+    // 154zf 의 묶음 제목 꼴 — `x<U+2028>## D84–D86` 의 끝 번호를 마지막 결정으로 셌다 (P11)
+    id: '154zj U+2028 뒤의 묶음 제목을 ADR 의 결정으로 세지 않는다',
+    expect: 'fail',
+    mentions: ['존재하지 않는 D86 을 참조한다'],
+    absent: ['다음 번호는 D87', '열거가 D84 에서 끊긴다'],
+    mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x\u2028## D84–D86 — 가짜' + NL),
+  },
+  {
+    // plan §7 의 번호 목록 — `/m` 의 `^` 로 U+2028 뒤 `11. ` 을 단계로 세어 순서가 어긋났다고 울었다. GitHub 에서는 9 단계 항목의 글이다 (P11)
+    id: '154zk U+2028 뒤의 번호를 plan §7 의 단계로 세지 않는다',
+    expect: 'pass',
+    mutate: (dir) => edit(dir, 'docs/plan.md', (t) => t.replace('10. 스모크:', 'x\u202811. 가짜' + NL + '10. 스모크:')),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
