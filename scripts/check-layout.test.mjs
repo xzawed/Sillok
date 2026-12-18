@@ -9722,7 +9722,7 @@ const CASES = [
     // 스팬을 다 밟았다(이제 이분 탐색). 대상이 모두 https 라 문구 없이 통과한다 — 옛 걸음은 시한을 넘긴다 (#148 1차 Claude 리뷰 MINOR)
     id: '154zc 코드 스팬마다 겹친 대상이 든 문단이 게이트를 멈추지 않는다',
     expect: 'pass',
-    mutate: append('docs/spec.md', NL + 'x ' + '`[a](https://e.com/b`x'.repeat(160_000) + 'c)' + NL),
+    mutate: append('docs/spec.md', NL + 'x ' + '`[a](https://e.com/b`x'.repeat(400_000) + 'c)' + NL),
   },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
