@@ -9707,6 +9707,37 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1](plan.md) | 나 |' + NL + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '| [가 §2 | 나](plan.md) |' + NL + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> 글 [가 §3 | 나](plan.md)' + NL),
   },
+  {
+    // 인용 안 각주의 첫 줄이 글이면 네 칸 이음 줄의 표를 주 판정이 머리만 적고 구분 줄부터는 들여 쓴 코드로 읽는다. 머리가 게으르거나 얕은
+    // 인용 줄이어도 구분 줄의 깊이에서 열린 문단의 끝 줄이면 GitHub 은 표를 그린다 (#130 4차 Claude 리뷰 MAJOR-A · B — main 부터, GitHub 렌더로 잼,
+    // 2026-12-19)
+    id: '153i 인용 안 각주의 이음 줄 표와 게으른 · 얕은 머리의 두 겹 표에서 칸을 건너는 링크로 § 를 밝히거나 고아 문서에 닿지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', 'docs/orphan1.md : 진입점 README.md 에서 도달 불가', 'docs/orphan2.md : 진입점 README.md 에서 도달 불가'],
+    mutate: (dir) => {
+      for (const k of [1, 2]) write(`docs/orphan${k}.md`, FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '본문[^pa].' + NL + NL + '> [^pa]: 글' + NL + '>     | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL + '>     | a | b | [고아](orphan1.md) |' + NL + NL + '> > 글' + NL + '| x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §2 | 나](plan.md) |' + NL + '> > | a | b | [고아](orphan2.md) |' + NL + NL + '> > 글' + NL + '> | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §3 | 나](plan.md) |' + NL)(dir)
+    },
+  },
+  {
+    // 구분 줄이 머리보다 얕으면 게으른 줄이라 GitHub 은 표를 열지 않고 문단으로 그려 링크가 남는다 (#130 4차 Claude 리뷰 MAJOR-B 의 반대 방향, GitHub 렌더)
+    id: '153j 머리보다 얕은 구분 줄 꼴 뒤의 링크 글 안 § 를 맨 § 로 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> > | x | y |' + NL + '> |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    // 얕은 머리의 문단이 구분 줄과 다른 깊이에서 열렸으면 구분 줄은 새 인용을 열 뿐이라 표가 아니다 (GitHub 렌더, 2026-12-19 격자 g4)
+    id: '153k 다른 깊이 문단의 게으른 줄 뒤 더 깊은 인용의 구분 줄 꼴 뒤 링크 글 안 § 를 맨 § 로 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '> - 글' + NL + '| x | y |' + NL + '>   > |---|---|' + NL + '>   > | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    // 표는 게으른 줄을 받지 않는다 — 각주 몸 칸(네 칸)에 못 미친 `> | 행 |` 에서 GitHub 은 표를 닫고 문단으로 그려 링크가 남는다 (GitHub 렌더,
+    // 2026-12-19 격자 g4)
+    id: '153l 각주 몸 칸에 못 미친 행 꼴의 링크 글 안 § 를 맨 § 로 보지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '본문[^pb].' + NL + NL + '> [^pb]: 글' + NL + '| x | y |' + NL + '>     |---|---|' + NL + '> | [가 §1 | 나](plan.md) |' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -10591,7 +10622,7 @@ const META = [
   },
   {
     id: 'M159 컨테이너 표지를 다 뗀 꼴로 표를 찾지 않으면 두 겹 컨테이너 안 표의 칸을 건너는 링크로 § 를 밝힌다',
-    disable: (s) => s.replace('if (rowOf[i] || !pairAt(i)) continue', 'if (true) continue'),
+    disable: (s) => s.replace('if (rowOf[i + 1] || !pairAt(i)) continue', 'if (true) continue'),
     inject: append('docs/spec.md', NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL),
   },
   {
@@ -10606,6 +10637,24 @@ const META = [
     id: 'M161 깊이가 각주 이름의 > 를 세면 그 각주 표의 칸을 건너는 링크로 § 를 밝힌다',
     disable: (s) => s.replace('      if (!h) return { b, d }' + NL + '      b = b.slice(h[0].length)', '      if (!h) return { b, d }' + NL + "      d += h[0].split('>').length - 1" + NL + '      b = b.slice(h[0].length)'),
     inject: append('docs/spec.md', NL + '본문[^>].' + NL + NL + '> [^>]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    id: 'M162 표의 깊이를 머리 줄에서 재면 게으른 머리 뒤 두 겹 표의 칸을 건너는 링크로 § 를 밝힌다',
+    disable: (s) => s.replace('const d = strip(i + 1).d', 'const d = strip(i).d'),
+    inject: append('docs/spec.md', NL + '> > 글' + NL + '| x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    id: 'M163 주 판정이 머리만 적은 표를 건너면 인용 안 각주 이음 줄 표가 버리는 칸의 링크로 고아 문서에 닿는다',
+    disable: (s) => s.replace('if (rowOf[i + 1] || !pairAt(i)) continue', 'if (rowOf[i] || rowOf[i + 1] || !pairAt(i)) continue'),
+    inject: (dir) => {
+      write('docs/orphan1.md', FM + '# 고아')(dir)
+      append('docs/spec.md', NL + '본문[^pa].' + NL + NL + '> [^pa]: 글' + NL + '>     | x | y |' + NL + '>     |---|---|' + NL + '>     | a | b | [고아](orphan1.md) |' + NL)(dir)
+    },
+  },
+  {
+    id: 'M164 표의 행으로 적은 줄을 펜스로 보면 인용 안 각주 이음 줄 표의 칸을 건너는 링크 글의 § 를 건너뛴다',
+    disable: (s) => s.replace('return b.fence.map((f, k) => f && !b.row[k])', 'return b.fence'),
+    inject: append('docs/spec.md', NL + '본문[^pa].' + NL + NL + '> [^pa]: 글' + NL + '>     | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',

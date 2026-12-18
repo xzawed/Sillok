@@ -1718,16 +1718,20 @@ function scanBlocks(lines, start = 0) {
   // 표 안의 머리 · 구분 줄 꼴은 새 표가 아니라 그 표의 행이다(GitHub 은 표 안에서 표를 열지 않는다) — 그 자리에서 끊으면 바깥 걸음이 그 줄을 새
   // 머리로 잡아 더 많은 칸을 물려주어 GitHub 이 버리는 칸의 링크를 길로 셌다(3차 MAJOR-1 — 7f9def6 이 낳았다). 그래서 끊지 않고 칸 수를 작은
   // 쪽으로 줄인다 — 같은 깊이에서 컨테이너가 바뀌어 정말 새 표가 열린 자리(`> - > | a | b | c |` 뒤 `> > | x |`)도 칸을 더 버리는 쪽이라 경보 쪽이다
+  // o — 그 줄이 목록 표지나 각주 머리로 컨테이너를 연다(게으른 줄이 아니다)
   const strip = (k) => {
     let b = lines[k].replace(/\r$/, '')
     let d = 0
+    let o = false
     for (;;) {
       const m = CONTAINER_MARKS.exec(b)[0]
       d += m.split('>').length - 1
+      if (/[^\s>]/.test(m)) o = true
       b = b.slice(m.length)
       const h = FOOTNOTE_LEAD.exec(b)
-      if (!h) return { b, d }
+      if (!h) return { b, d, o }
       b = b.slice(h[0].length)
+      o = true
     }
   }
   const bare = (k) => strip(k).b
@@ -1735,20 +1739,52 @@ function scanBlocks(lines, start = 0) {
   // 146l272g 가 헛경보로 울었다. 싼 조건(approx · 구분 줄 꼴)을 먼저 본다 — 줄마다 cellCount 를 부르던 동안 front matter 의 60만 칸 공백
   // 줄에서 끝 공백 떼기가 제곱 시간이 들어 게이트가 멈췄다(하네스 75)
   const pairAt = (k) => k + 1 < n && (approx[k] || approx[k + 1]) && !literal[k] && !literal[k + 1] && delimRow(bare(k + 1)) && cellCount(bare(k)) > 0 && cellCount(bare(k + 1)) === cellCount(bare(k))
+  // 줄의 문단 깊이(home) — 앞 줄이 이을 수 있는 문단(cont)보다 얕은 줄은 그 문단의 게으른 이음으로 보고 그 깊이를 물려받는다. 컨테이너를
+  // 여는 줄(o)이나 문단을 끊거나 블록을 열 수 있는 줄은 게으른 줄이 아니라 제 깊이로 둔다 — 모르면 제 깊이가 표를 더 잇는 경보 쪽이다.
+  // 빈 줄 · 헤딩 · 가로줄 · setext 밑줄 · 펜스 · 표의 행 뒤에는 이을 문단이 없다 — 가로줄 · `===` 뒤 게으른 줄로 물려받던 시안은 그 뒤 맨
+  // 표를 놓쳤다(격자 g6 · g7).
+  // 묻는 줄은 늘기만 하니 앞에서부터 한 번만 걷는다
+  const home = []
+  const cont = []
+  const homeOf = (k) => {
+    for (let x = home.length; x <= k; x++) {
+      const { b, d, o } = strip(x)
+      const lazy = x > 0 && cont[x - 1] > d && !o && !interruptsParagraph(b) && !/^ {0,3}[<`~]/.test(b)
+      home.push(isBlank(b) ? -1 : lazy ? cont[x - 1] : d)
+      cont.push(isBlank(b) || rowOf[x] || ATX_LINE.test(b) || THEMATIC.test(b) || UNDERLINE.test(b) || /^ {0,3}(?:```|~~~)/.test(b) ? -1 : home[x])
+    }
+    return home[k]
+  }
   for (let i = 0; i + 1 < n; i++) {
-    if (rowOf[i] || !pairAt(i)) continue
+    if (rowOf[i + 1] || !pairAt(i)) continue
+    // 표의 깊이는 구분 줄의 것이다 — 구분 줄은 게으른 줄일 수 없어(GitHub 은 그 줄을 문단 글로 잇는다) 그 컨테이너 안에 있다. 머리는
+    // 그보다 얕아도 그 깊이에서 열린 문단의 게으른 끝 줄이면 머리다. 머리가 더 깊거나 머리의 문단이 더 깊은 데서 열렸으면 구분 줄이 게으르고,
+    // 더 얕은 데서 열렸으면 구분 줄이 새 인용을 연다 — 둘 다 표가 아니다. 머리 줄에서 재던 동안 게으른 · 얕은 머리 뒤 행을 잇지 않아 칸이
+    // 갈린 링크 글의 § 가 초록이었고, 깊은 머리 뒤 얕은 구분 줄을 표로 적어 헛경보를 냈다 (#130 4차 Claude 리뷰 MAJOR-B — main 부터, GitHub 렌더)
+    const d = strip(i + 1).d
+    if (strip(i).d > d || homeOf(i) !== d) continue
+    // 주 판정이 머리에만 칸 수를 적은 표(구분 줄부터는 들여 쓴 코드로 읽었다 — 인용 안 각주의 네 칸 이음)도 여기서 잇는다. 머리를 건너던
+    // 동안 그 표의 행을 적지 않았다 (#130 4차 Claude 리뷰 MAJOR-A — main 부터). 이미 적힌 칸 수보다 넓히지 않는다
     let cols = cellCount(bare(i))
-    const d = strip(i).d
+    if (rowOf[i]) cols = Math.min(cols, rowOf[i])
     rowOf[i] = rowOf[i + 1] = cols
-    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && strip(j).d === d; j++) {
+    // 행은 구분 줄의 컨테이너 몸 칸에 있어야 한다 — 표는 게으른 줄을 받지 않는다. 몸 칸은 구분 줄의 들여쓰기에서 세 칸 안쪽이니 그보다
+    // 덜 들여 쓴 줄에서 멈춘다(그 사이는 잇는다 — 경보 쪽). 각주 몸(네 칸)에 못 미친 `> | 행 |` 을 잇던 동안 헛경보를 냈다
+    const floor = colsOf(bare(i + 1)) - 3
+    for (let j = i + 2; j < n && !literal[j] && !rowOf[j] && !isBlank(bare(j)) && strip(j).d === d && colsOf(bare(j)) >= floor; j++) {
       if (pairAt(j)) cols = Math.min(cols, cellCount(bare(j)))
       rowOf[j] = cols
     }
   }
   return { fence, html, para, setext, listCtx, paraId, literal, approx, hblock, row: rowOf, unclosed: f !== null }
 }
-// 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다.
-const fencedLines = (lines) => scanBlocks(lines).fence
+// 줄마다 코드 펜스 안인지(펜스 줄 포함) — 검사 24 가 쓴다. 위 끝의 걸음이 표의 행으로 적은 줄(row)은 펜스로 보지 않는다 — 주 판정은 인용
+// 안 각주(`> [^g]: 글` 뒤 `>     | x |`)의 몸 칸을 몰라 네 칸 들여 쓴 표를 들여 쓴 코드로 읽는다. 그 줄의 § 를 건너던 동안 GitHub 이 표로
+// 그려 칸이 갈린 링크 글의 § 가 초록이었다(#130 4차 Claude 리뷰 MAJOR-A — main 부터). 코드였어도 § 를 더 보는 쪽이라 경보 쪽이다
+const fencedLines = (lines) => {
+  const b = scanBlocks(lines)
+  return b.fence.map((f, k) => f && !b.row[k])
+}
 
 // 링크 색인 — 검사 4(파일)·5(도달성)·23(조각)·24(§ 앞의 링크와 링크 글 안의 §)가 같이 쓴다 (2026-12-11 Grok 설계 판정).
 // 파일을 블록 영역으로 자른다 — scanBlocks 의 문단(paraId)마다 하나, 문단 밖의 글 줄(헤딩·표 행 등)은 줄마다 하나,
