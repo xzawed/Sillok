@@ -115,9 +115,9 @@ def _copy_paths(command: list[str]) -> list[str]:
 # uv 를 마운트한 RUN 이 할 수 있는 단계 — 허용 목록이다. 옮기는 명령을 금지 목록으로 잡던 동안 `/bin/cp` · `if …; then cp` ·
 # `sh -c 'cp …'` 가 지나갔다 (#150 4차 Claude). 앞의 `NAME=값` 은 떼고 본다. 셸 구문(`if` · `{` · `$(` · 백틱)과 리다이렉션
 # (`tee /usr/local/bin/uv < /bin/uv` — 4차 Grok) · 홑 `&`(뒤 명령이 앞 단계의 인자로 먹힌다 — 5차 Claude)는 단계가 아니다.
-# 로그를 남기는 `2>&1 | tee …` 의 `2>&1` 만은 떼고 본다
+# 로그를 남기는 `2>&1 | tee …` 의 `2>&1` 만은 공백으로 바꿔 본다 — 빈 문자열로 지우면 `&2>&1&` 이 `&&` 로 붙었다 (#150 6차 Claude)
 _UV_RUN_STEP = re.compile(
-    r"(?:\w+=\S*\s+)*(?:uv(?:\s+-\S+)*\s+sync(?:\s+\S+)*|cd\s+\S+|set\s+[-+]\w+|python\s+-m\s+compileall(?:\s+\S+)*|tee(?:\s+\S+)*)"
+    r"(?:\w+=\S*\s+)*(?:uv(?:\s+-\S+)*\s+sync(?:\s+\S+)*|cd\s+\S+|set\s+[-+]\w+(?:\s+pipefail)?|python\s+-m\s+compileall(?:\s+\S+)*|tee(?:\s+\S+)*)"
 )
 _SHELL_SYNTAX = re.compile(r"[{}()`<>]|(?<!&)&(?!&)|\$\(|(?:^|\s)(?:if|then|for|while|do|done|fi|case|esac|function|eval|exec)(?:\s|$)")
 
@@ -150,7 +150,8 @@ def dockerfile_problems(text: str) -> list[str]:
     # 스테이지 이름은 Docker 처럼 대소문자를 가리지 않는다 (#150 2차 리뷰)
     parent: dict[str, str | None] = {}
     order: list[str] = []
-    numbered: dict[str, str] = {}  # `--from=0` 처럼 자리 번호로 부르는 스테이지 (#150 5차 Claude, main 부터)
+    # `--from=0` 처럼 자리 번호로 부르는 스테이지 (#150 5차 Claude, main 부터). COPY · 마운트의 원천에서만 받는다 — FROM 의 숫자는 이미지 이름이다
+    numbered: dict[str, str] = {}
     external: dict[str, str] = {}
     body: dict[str, list[list[str]]] = {}
     compiled_src = False
@@ -166,7 +167,6 @@ def dockerfile_problems(text: str) -> list[str]:
             stage = (args[2] if len(args) >= 3 and args[1].upper() == "AS" else f"#{len(order)}").lower()
             order.append(stage)
             numbered[str(len(order) - 1)] = stage
-            defined.add(str(len(order) - 1))
             inner = base.lower() if base.lower() in defined else None
             # 앞 스테이지에서 이어받는 것을 따라간다 — default 는 runtime 의 ENV 를 물려받는다
             env[stage] = dict(env.get(inner, {})) if inner else {}
@@ -182,7 +182,7 @@ def dockerfile_problems(text: str) -> list[str]:
             body[stage].append(c)
         if op in {"COPY", "ADD"}:
             for w in c[1:]:
-                if w.startswith("--from=") and not _pinned_or_stage(w.split("=", 1)[1].lower(), defined):
+                if w.startswith("--from=") and not _pinned_or_stage(w.split("=", 1)[1].lower(), defined | numbered.keys()):
                     problems.append(f"digest 없는 복사 원천: {w}")
             if op == "ADD" and any(re.match(r"https?://|git@", w) for w in c[1:]):
                 problems.append(f"ADD 가 원격을 받는다: {' '.join(c)}")
@@ -195,7 +195,7 @@ def dockerfile_problems(text: str) -> list[str]:
             for option in (f for f in flags if f.startswith("--mount=")):
                 parts = _mount_parts(option)
                 source = parts.get("from") or (parts.get("source") if parts.get("type") == "image" else None)
-                if source is not None and not _pinned_or_stage(source.lower(), defined):
+                if source is not None and not _pinned_or_stage(source.lower(), defined | numbered.keys()):
                     problems.append(f"digest 없는 마운트 원천: {option}")
             shell = _shell(words)
             if FETCHING.search(shell):
@@ -280,9 +280,9 @@ def dockerfile_problems(text: str) -> list[str]:
                         problems.append(f"{name} 이 다른 이미지 · 스테이지에서 파일을 가져온다 — 마운트: {option}")
                         continue
                     uv_mounted = True
-                # 줄바꿈도 단계를 가른다 — exec 꼴의 문자열 안 `\n` 이 `tee` 의 인자로 먹히던 꼴 (#150 5차 Grok)
+                # 줄바꿈도 단계를 가른다 — 판정이 exec 꼴 문자열 안 `\n` 뒤를 `tee` 의 인자로 읽던 꼴 (#150 5차 Grok; Docker 에선 돌지 않는 꼴이다)
                 steps = [t.strip() for t in re.split(r"&&|\|\||;|\||\n", shell) if t.strip()]
-                if uv_mounted and (_SHELL_SYNTAX.search(shell.replace("2>&1", "")) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)):
+                if uv_mounted and (_SHELL_SYNTAX.search(shell.replace("2>&1", " ")) or not all(_UV_RUN_STEP.fullmatch(t) for t in steps)):
                     problems.append(f"{name} 이 uv 를 마운트한 RUN 에서 uv sync 밖의 일을 한다 — uv 가 이미지에 남을 수 있다: {shell}")
     return problems
 
@@ -364,6 +364,8 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         (SYNC_RUN, SYNC_RUN + f'\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/bin/uv ["tee /dev/null\\ncp /bin/uv /usr/local/bin/uv"]'),
         # 5차 Claude — 홑 `&`, 파이프 뒤 명령
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev & cp /bin/uv /usr/local/bin/uv\n"),
+        ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev &2>&1& cp /bin/uv /usr/local/bin/uv\n"),
+        ("FROM runtime AS default", "FROM 1 AS y\nFROM runtime AS default"),  # FROM 의 숫자는 이미지 이름이다 — digest 가 없다
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | sh -c 'cp /bin/uv /usr/local/bin/'\n"),
         (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,FROM=ghcr.io/astral-sh/uv:latest,"),
         ("WORKDIR /app", "WORKDIR /app\nCOPY vendor/uv-0.12.13-linux /usr/local/bin/uv"),
@@ -450,6 +452,7 @@ def test_the_dockerfile_check_accepts_equivalent_forms(old, new):
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev | tee /tmp/sync.log\n"),
         ("    uv sync --frozen --no-dev\n", "    uv sync --frozen --no-dev 2>&1 | tee /tmp/sync.log\n"),
         ("COPY tests ./tests", "COPY --from=0 /app/pyproject.toml /tmp/\nCOPY tests ./tests"),
+        ("    uv sync --frozen --no-dev\n", "    set -o pipefail && uv sync --frozen --no-dev 2>&1 | tee /tmp/sync.log\n"),
         ("source=/uv,target=/bin/uv", "src=/uv,dst=/bin/uv"),
         ("RUN python -m compileall -q src", "RUN python -m compileall -q src\nCOPY 5"),
     ],
@@ -477,6 +480,15 @@ def test_a_stage_that_only_names_the_uv_image_may_be_mounted():
     """uv 이미지에 이름만 붙인 스테이지(`FROM <uv> AS uvimg`)를 마운트하는 것은 그 이미지를 마운트하는 것이다 (#150 4차 Claude)."""
     text = f"FROM {UV_IMAGE} AS uvimg\n" + DOCKERFILE.read_text(encoding="utf-8").replace(
         f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,from=uvimg,", 1
+    )
+    assert dockerfile_problems(text) == []
+
+
+@needs_dockerfile
+def test_the_uv_image_may_be_mounted_by_its_stage_number():
+    """첫 스테이지를 uv 이미지로 두고 `from=0` 으로 마운트하는 것도 그 이미지를 마운트하는 것이다 (#150 6차 Claude)."""
+    text = f"FROM {UV_IMAGE}\n" + DOCKERFILE.read_text(encoding="utf-8").replace(
+        f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,from=0,", 1
     )
     assert dockerfile_problems(text) == []
 

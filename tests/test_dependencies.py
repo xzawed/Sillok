@@ -119,6 +119,19 @@ def _dev_only_modules() -> set[str]:
     }
 
 
+def test_the_runtime_dependencies_do_not_pull_in_uv():
+    """런타임 이미지에는 uv 가 없다 (D18, 2026-12-18 감사 P3). Dockerfile 판정(`tests/test_image.py`)은 이미지를 굽는 줄만 본다 —
+    런타임 의존성이 PyPI 의 `uv` 휠을 직접 · 전이로 끌어오면 `uv sync --no-dev` 가 `.venv/bin/uv` · `uvx` 를 싣는다 (#150 6차 Claude)."""
+    data = tomllib.loads(LOCK.read_text(encoding="utf-8"))
+    packages: dict[str, list[dict]] = {}
+    for package in data["package"]:
+        packages.setdefault(_canon(package["name"]), []).append(package)
+    (root,) = packages["sillok"]
+    runtime = _reach(packages, root.get("dependencies", []))
+    assert {"fastapi", "psycopg", "mcp"} <= runtime, sorted(runtime)  # 대조군 — 닫힘이 비면 아래는 언제나 통과한다
+    assert "uv" not in runtime
+
+
 def test_the_app_imports_nothing_that_only_the_dev_group_installs():
     """런타임 이미지는 `--no-dev` 로 굽는다. dev 그룹으로만 설치되는 것을 `src/` 가 import 하면 호스트 검사는 초록이고
     이미지에서만 죽는다 — `_embed` 가 `httpx.Timeout` 을 쓴 첫 판이 그랬다 (2026-09-27 리뷰, 키가 있는 모든 임베딩).
