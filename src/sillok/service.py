@@ -472,6 +472,12 @@ def event_stats(
     where, params = _event_filters(project, module, since)
 
     with connect(dsn) as conn, conn.cursor() as cur:
+        # **다섯 문장이 한 스냅숏을 본다.** 서버 기본값(READ COMMITTED)이면 문장마다 새 스냅숏이라
+        # 그 사이 커밋된 `save_event` 가 `by_kind` 에만 들어가 `total` 과 합이 어긋났다
+        # (2026-12-18 감사 실측: 쓰기 넷 아래 879번 중 130번). 읽기만 하므로 READ ONLY 다 —
+        # 원장은 덧붙이기만 하니 직렬화 실패가 날 일이 없다. 첫 문장 전에 정해야 BEGIN 에 실린다.
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        conn.read_only = True
         cur.execute(
             f"""
             SELECT count(*) AS total,
