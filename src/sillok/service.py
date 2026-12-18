@@ -111,11 +111,22 @@ def reject_query(keys: list[str], allowed: frozenset[str]) -> None:
         raise ValidationFailed(_naming("duplicate field", repeated[0]))
 
 
+def _nameable(text: str) -> bool:
+    """문구에 실어도 되는 클라이언트 글인가 (D69). 비지 않고 200자 이하이며 담을 수 있는 글자뿐이다."""
+    return 0 < len(text) <= TITLE_MAX and "\x00" not in text and not _SURROGATE.search(text)
+
+
 def _naming(message: str, name: str) -> str:
     """키 이름을 문구에 실어도 되는가 (D69). 실을 수 없으면 자르지 않고 고정 문구만 낸다."""
-    if 0 < len(name) <= TITLE_MAX and "\x00" not in name and not _SURROGATE.search(name):
-        return f"{message}: {name}"
-    return message
+    return f"{message}: {name}" if _nameable(name) else message
+
+
+def _quoting(message: str, raw: str) -> str:
+    """받은 시각 값을 문구에 실어도 되는가 — 키 이름과 같은 규칙이다 (D68 의 2026-12-18 주석).
+
+    예전에는 천장 없이 되읊어 백만 자 값이 약 1MB 응답이 됐다 (2026-12-18 감사 실측).
+    """
+    return f"{message}: {raw!r}" if _nameable(raw) else message
 
 # 짝 없는 서로게이트. `require_text` 가 쓴다 — 왜 거르는지는 그 함수의 docstring 이다.
 _SURROGATE = re.compile("[\ud800-\udfff]")
@@ -249,9 +260,9 @@ def parse_timestamp(raw: object, field: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError:
-        raise ValidationFailed(f"{field} is not ISO-8601: {raw!r}") from None
+        raise ValidationFailed(_quoting(f"{field} is not ISO-8601", raw)) from None
     if parsed.tzinfo is None:
-        raise ValidationFailed(f"{field} needs a UTC offset (Z or ±HH:MM): {raw!r}")
+        raise ValidationFailed(_quoting(f"{field} needs a UTC offset (Z or ±HH:MM)", raw))
     try:
         return parsed.astimezone(timezone.utc)
     except OverflowError:
@@ -260,7 +271,7 @@ def parse_timestamp(raw: object, field: str) -> datetime:
         # 잡지 않으면 D21 의 포괄 예외가 INTERNAL 500 으로 접는다 — 클라이언트 입력인데도.
         # 실측 2026-09-04: `occurred_at` · `stats.since` · `search_events` 의 `since`·`until`.
         raise ValidationFailed(
-            f"{field} is outside the representable range once shifted to UTC: {raw!r}"
+            _quoting(f"{field} is outside the representable range once shifted to UTC", raw)
         ) from None
 
 
@@ -1764,8 +1775,12 @@ def resolve_workspace(requested: object, configured: str) -> str:
     if _unc_or_device(requested):
         raise ValidationFailed(UNC_WORKSPACE_MESSAGE)
     if _real(requested) != _real(configured):
+        # 받은 경로는 시각 값과 같은 규칙으로만 싣는다 — 천장 없이 되읊으면 본문 상한까지가 응답이 된다
+        # (2026-12-18 #137 리뷰 실측: 32,000자 경로에 32,079자 문구).
         raise ValidationFailed(
             f"workspace must be the configured SILLOK_WORKSPACE (D37): {requested!r} is a different tree"
+            if _nameable(requested)
+            else "workspace must be the configured SILLOK_WORKSPACE (D37): a different tree"
         )
     return configured
 
