@@ -422,3 +422,61 @@ def test_the_compose_check_bites(old, new):
     text = COMPOSE.read_text(encoding="utf-8")
     assert old in text, f"대조군의 앵커가 사라졌다: {old!r}"
     assert compose_problems(text.replace(old, new, 1)), (old, new)
+
+
+def _api_healthcheck_script(text: str) -> str:
+    """api 의 healthcheck 가 `python -c` 로 돌리는 글. 접힌 스칼라(`>-`)는 줄을 공백 하나로 잇는다."""
+    lines = text.splitlines()
+    at = lines.index("        - -c")
+    assert lines[at + 1].strip() == "- >-", lines[at + 1]
+    body = []
+    for line in lines[at + 2:]:
+        if not line.startswith(" " * 10):
+            break
+        body.append(line.strip())
+    return " ".join(body)
+
+
+@needs_compose
+def test_the_api_healthcheck_follows_sillok_port():
+    """2026-12-18 감사 — healthcheck 가 8080 을 박아 두어 `SILLOK_PORT=9090` 스택은 9090 에서 200 인데도 unhealthy 였다.
+
+    compose 의 그 글을 그대로 꺼내 임시 포트의 가짜 `/v1/status` 에 대고 돌린다. 앱과 같은 `SILLOK_PORT` 를
+    읽으면 0 이고, 다른 포트(닫힌 포트)를 주면 1 이다.
+    """
+    import http.server
+    import os
+    import subprocess
+    import sys
+    import threading
+
+    class Status(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 — http.server 의 이름이다
+            body = b'{"ok":true,"data":{}}' if self.path.startswith("/v1/status?") else b'{"ok":false}'
+            self.send_response(200 if self.path.startswith("/v1/status?") else 404)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    script = _api_healthcheck_script(COMPOSE.read_text(encoding="utf-8"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Status)
+    closed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Status)
+    closed_port = closed.server_address[1]
+    closed.server_close()  # 그 포트는 이제 아무도 듣지 않는다
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        env = {k: v for k, v in os.environ.items() if k not in ("SILLOK_PORT", "SILLOK_BEARER_TOKEN")}
+
+        def check(port: int) -> int:
+            return subprocess.run(
+                [sys.executable, "-c", script], env={**env, "SILLOK_PORT": str(port)}, timeout=30
+            ).returncode
+
+        assert check(server.server_address[1]) == 0
+        assert check(closed_port) == 1
+    finally:
+        server.shutdown()
+        server.server_close()

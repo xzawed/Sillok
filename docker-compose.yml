@@ -87,6 +87,10 @@ services:
       # SILLOK_BEARER_TOKEN 이 설정되면 D7 게이트가 켜진다. 검사도 토큰을 보내야 한다 —
       # 안 보내면 자기 게이트에 401 로 막혀 컨테이너가 영원히 unhealthy 가 되고
       # up --wait 이 실패한다 (실측으로 확인).
+      #
+      # 포트는 앱과 같은 SILLOK_PORT 를 읽는다. 빈 값은 앱처럼 기본값 8080 이다 (config.load).
+      # 8080 을 박아 두던 동안 SILLOK_PORT 를 바꾼 스택은 그 포트에서 200 을 주면서도
+      # 영원히 unhealthy 였다 (2026-12-18 감사 실측).
       test:
         - CMD
         - python
@@ -94,7 +98,8 @@ services:
         - >-
           import http.client as h,os,sys;
           t=os.environ.get('SILLOK_BEARER_TOKEN','');
-          c=h.HTTPConnection('127.0.0.1',8080,timeout=3);
+          p=int(os.environ.get('SILLOK_PORT') or 8080);
+          c=h.HTTPConnection('127.0.0.1',p,timeout=3);
           c.request('GET','/v1/status?project=healthcheck',
           headers={'Authorization':'Bearer '+t} if t else {});
           r=c.getresponse();
