@@ -38,7 +38,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 ### 아직 답이 없는 것
 
 [docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 U절의 Q48 하나다**(D63 해시 범위) —
-단계를 막지 않는다. 그 앞은 T절의 Q47까지 D80이, 그 뒤 V절의 Q49 를 D81이 닫았다.
+단계를 막지 않는다. 그 앞은 T절의 Q47까지 D80이 닫았다.
 새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D82 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —

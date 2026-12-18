@@ -840,7 +840,8 @@ def test_a_guard_that_names_something_else_stops_the_parser(guard):
     [
         # 없을 때가 아니라 있을 때 만든다
         "DO $$ BEGIN IF to_regclass('public.t_a') IS NOT NULL THEN CREATE INDEX t_a ON t (a); END IF; END $$;",
-        # 지운 컬럼을 있는 것으로 센다 — 지운 뒤 다시 더하는 마이그레이션이 영영 건너뛴다
+        # `NOT attisdropped` 가 빠진 꼴 — 꼴을 하나로 묶는다. 지운 컬럼은 이름이 `........pg.dropped.N........` 로 바뀌어
+        # 이 조건만으로도 겹치지 않지만(PG16 실측), 꼴이 둘이면 파서가 읽는 범위가 넓어진다
         "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.t'::regclass "
         "AND attname = 'b') THEN ALTER TABLE t ADD COLUMN b int; END IF; END $$;",
         # 가드 안에 문장이 둘

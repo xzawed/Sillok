@@ -881,11 +881,15 @@ def test_a_rerun_takes_no_table_lock_behind_open_transactions(applied, mode):
 @needs_db
 def test_a_first_apply_behind_an_open_transaction_stops_at_the_lock_timeout(applied, tmp_path, monkeypatch):
     """D81. 락이 필요한 처음 적용은 열린 트랜잭션 뒤에서 시한만큼만 기다리고 파일 이름과 함께 멈춘다 — 그 뒤에
-    그 표의 질의가 줄을 서는 시간이 그 시한을 넘지 않는다. 시한이 없으면 아래 holder 가 놓을 때까지 기다렸다 통과한다."""
+    그 표의 질의가 줄을 서는 시간이 그 시한을 넘지 않는다. 시한이 없으면 아래 holder 가 놓을 때까지 기다렸다 통과한다.
+
+    원장 표를 잠그지 않는다 — 검사 DB 는 제품과 같은 DB 라(D55) 표를 잠그면 살아 있는 `api` 가 함께 선다.
+    트랜잭션 advisory 락도 `lock_timeout` 에 걸리므로 표 락 대신 그것으로 잰다 (D80 의 키와 다른 키)."""
     monkeypatch.setattr(migrations, "LOCK_TIMEOUT_MS", 300)
-    (tmp_path / "001_needs_a_lock.sql").write_text("LOCK kb_events IN ACCESS EXCLUSIVE MODE;\n", encoding="utf-8")
+    key = migrations.MIGRATION_LOCK_KEY + 1
+    (tmp_path / "001_needs_a_lock.sql").write_text(f"SELECT pg_advisory_xact_lock({key});\n", encoding="utf-8")
     with psycopg.connect(DSN) as holder:
-        holder.execute("SELECT 1 FROM kb_events LIMIT 1")  # ACCESS SHARE 를 쥔 채 열어 둔다
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (key,))  # 쥔 채 트랜잭션을 열어 둔다
         release = threading.Timer(10, holder.rollback)  # 시한이 없으면 여기서 풀린다 — 무한히 매달리지 않게
         release.start()
         try:

@@ -149,10 +149,10 @@ Postgres 이미지는 확장 파일이 들어 있는 것(`pgvector/pgvector:pg16
 `DATABASE_URL` 의 역할을 `sillok_service` 에 넣고 그 역할이 원장을 고칠 수 없는지 잰 뒤에야 bind 한다.
 역할의 이름과 암호가 DSN 에서 오므로 그 SQL 만은 러너가 만든다. 러너 둘은 주인의 연결에서 advisory 락 하나로 줄 선다.
 마이그레이션은 `search_path = public` 으로 돈다 — 주인의 search_path(`"$user"` 등)를 쓰지 않는다. public 밖에 `kb_` 표가 있으면 적용 전에 멈춘다.
+파일 하나가 실패하면 그 파일 이름과 가린 드라이버 문구로 멈춘다(`MigrationFailed`) — 트레이스백이 아니다.
 
 → **2026-12-18** (D81): `IF NOT EXISTS` 는 결과를 멱등하게 할 뿐 락은 멱등하지 않다 — 이미 있어도 인덱스는 SHARE, 컬럼은
 ACCESS EXCLUSIVE 를 청한다. 인덱스·컬럼을 더하는 문장은 카탈로그를 보는 DO 블록 안에 두고, 러너는 줄을 선 뒤 `lock_timeout` 을 건다.
-파일 하나가 실패하면 그 파일 이름과 가린 드라이버 문구로 멈춘다(`MigrationFailed`) — 트레이스백이 아니다.
 
 ### D18 실행 환경
 
@@ -4355,15 +4355,15 @@ D59 를 코드의 부재가 아니라 DB 가 집행한다.
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D81 | C | ① 마이그레이션의 `CREATE INDEX`·`ALTER TABLE … ADD COLUMN` 은 카탈로그를 보는 DO 블록 안에만 둔다 — 인덱스는 `to_regclass('public.<이름>') IS NULL`, 컬럼은 `pg_attribute` 에 그 이름이 없고 지운 컬럼이 아닐 때만 돈다. 안의 문장은 `IF NOT EXISTS` 를 그대로 단다. 이미 적용된 DB 의 재기동은 원장 표에 락을 청하지 않는다. ② 러너는 advisory 락(D80)을 얻은 **뒤에** 세션에 `lock_timeout` 을 건다 — 값은 `src/sillok/migrations.py` 의 `LOCK_TIMEOUT_MS` 하나다. 처음 적용이 열린 트랜잭션을 만나면 그만큼만 기다리고 그 파일 이름과 함께 `MigrationFailed` 로 멈춘다. 러너끼리는 D80 그대로 시한 없이 줄 선다. ③ 적용 이력 표는 두지 않는다 — D17 그대로 매 기동 모든 `.sql` 을 다시 돌린다. ④ 감싸지 않은 문장은 검사가 거절한다(`tests/test_schema_contract.py`) | Q49 |
+| D81 | C | ① 마이그레이션의 `CREATE INDEX`·`ALTER TABLE … ADD COLUMN` 은 카탈로그를 보는 DO 블록 안에만 둔다 — 인덱스는 `to_regclass('public.<이름>') IS NULL`, 컬럼은 `pg_attribute` 에 지우지 않은 그 이름의 컬럼이 없을 때만 돈다(`NOT attisdropped` 는 꼴을 하나로 묶는 장치다 — 지운 컬럼은 이름이 바뀌어 겹치지 않는다). 안의 문장은 `IF NOT EXISTS` 를 그대로 단다. 이미 적용된 DB 의 재기동은 원장 표에 락을 청하지 않는다. ② 러너는 advisory 락(D80)을 얻은 **뒤에** 세션에 `lock_timeout` 을 건다 — 값은 `src/sillok/migrations.py` 의 `LOCK_TIMEOUT_MS` 하나다. 처음 적용이 열린 트랜잭션을 만나면 그만큼만 기다리고 그 파일 이름과 함께 `MigrationFailed` 로 멈춘다. 러너끼리는 D80 그대로 시한 없이 줄 선다. ③ 적용 이력 표는 두지 않는다 — D17 그대로 매 기동 모든 `.sql` 을 다시 돌린다. ④ 감싸지 않은 문장은 검사가 거절한다(`tests/test_schema_contract.py`) | Q49 |
 
 ### 왜
 
 Q49 의 사실 그대로였다 — 2026-12-18 감사에서 `kb_events` 에 읽기 트랜잭션 하나를 열어 둔 채 `sillok migrate` 를 다시 돌리자
 `004` 의 `ADD COLUMN IF NOT EXISTS` 가 컬럼이 이미 있는데도 ACCESS EXCLUSIVE 를 청해 줄을 섰고(`pg_locks` 로 확인),
 그 뒤에 선 무관한 `search_events` 가 19.9초 기다렸다. 같은 날 PG16 에서 파일마다 잰 결과 — 읽기를 붙잡으면 `003`·`004`·`006` 의 `ADD COLUMN` 이,
-쓰기를 붙잡으면 `002`·`004`·`005` 의 `CREATE INDEX` 도 막혔다. `001` 의 확장·표 만들기와 `007` 의 권한·DO 블록은 막히지 않았다.
-`serve`·`mcp`·`migrate` 가 뜰 때마다 도는 길이라(D17) 재기동 한 번이 원장 전체를 세울 수 있었다.
+쓰기를 붙잡으면 `002`·`004`·`005` 의 `CREATE INDEX` 도 막혔다. `001` 의 확장, `002` 의 표 만들기(`CREATE TABLE IF NOT EXISTS`), `007` 의 권한·DO 블록은 막히지 않았다.
+`serve`·`mcp`·`migrate` 가 뜰 때마다 도는 길이라(D17) 재기동 한 번이 원장 표를 하나씩 세울 수 있었다(파일 하나가 트랜잭션 하나다).
 
 고친 뒤 같은 프로브에서 일곱 파일이 읽기·쓰기 어느 쪽을 붙잡아도 막히지 않았다(빈 DB 에서 한 번 적용한 뒤 다시 돌려 잼).
 검사는 원장 표 다섯에 읽기·쓰기 락을 쥔 채 `apply()` 가 시한 안에 끝나는지 보고, 가드 하나를 벗기면 붉다.
@@ -4388,7 +4388,7 @@ Q49 의 사실 그대로였다 — 2026-12-18 감사에서 `kb_events` 에 읽�
 - **처음 적용은 여전히 락을 잡는다** — 새 컬럼·인덱스를 더하는 마이그레이션이 붐비는 원장을 만나면 시한만큼 그 표를 세우고 멈춘다.
   `restart: unless-stopped` 가 다시 시도한다. 시한 안에 끝나는 것은 보장하지 않는다 — 열린 트랜잭션이 비켜야 붙는다
 - **`CREATE INDEX CONCURRENTLY` 는 여전히 쓸 수 없다** — 파일 하나가 트랜잭션 하나다 (D32 · `004` 의 머리 주석)
-- **`001` 의 `CREATE TABLE IF NOT EXISTS`·`CREATE EXTENSION IF NOT EXISTS` 와 `007` 의 `GRANT` 는 감싸지 않는다** — 같은 날 실측에서 막히지 않았다.
+- **`001` 의 `CREATE EXTENSION IF NOT EXISTS`, `002` 의 `CREATE TABLE IF NOT EXISTS`, `007` 의 `GRANT` 는 감싸지 않는다** — 같은 날 실측에서 막히지 않았다.
   `GRANT` 가 카탈로그 행을 고치는 것은 그대로다
 - **가드는 이름만 본다** — 같은 이름이 다른 정의로 있으면 건너뛴다 (D17 의 천장, `docs/operations.md`)
 

@@ -292,10 +292,10 @@ docker compose exec api sillok ingest --project <name>
 고치지 않고 넘어가면서 성공을 보고한다.** 컬럼·인덱스 정의를 바꾸는 변경이 필요해지면
 멱등만으로는 부족하다 — 먼저 결정하고 ADR에 적는다.
 
-**재기동은 원장 표에 락을 잡지 않는다 (D81).** 인덱스·컬럼을 더하는 문장은 카탈로그를 보고 없을 때만 돈다 —
+**재기동은 이미 있는 인덱스·컬럼에 표 락을 청하지 않는다 (D81).** 그것들을 더하는 문장은 카탈로그를 보고 없을 때만 돈다 —
 `IF NOT EXISTS` 만으로는 이미 있어도 락을 청해, 열린 트랜잭션 하나 뒤에서 그 표의 질의가 줄을 섰다.
 락이 정말 필요한 **처음 적용**은 시한(`src/sillok/migrations.py` 의 `LOCK_TIMEOUT_MS`)만 기다리고 파일 이름과 함께 멈춘다.
-`restart: unless-stopped` 가 다시 시도하므로 붐비는 순간을 지나면 저절로 붙는다. 러너끼리는 여전히 시한 없이 줄을 선다 (D80).
+compose 의 `api` 는 `restart: unless-stopped` 가 다시 시도하므로 붐비는 순간을 지나면 저절로 붙는다 — stdio(`sillok mcp`)·`sillok migrate` 는 다시 실행한다. 러너끼리는 여전히 시한 없이 줄을 선다 (D80).
 
 ## 검사가 쓰는 DB
 
