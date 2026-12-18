@@ -440,11 +440,13 @@ def test_each_file_is_committed_on_its_own(db, clean, workspace, monkeypatch):
 
 
 def test_a_document_sends_its_chunks_in_one_batch(db, clean, workspace, write, monkeypatch):
-    """2026-12-18 감사 — 청크마다 INSERT 하면 문서 한 편이 청크 수만큼 왕복한다(540청크에 149ms → 한 번에 57ms).
+    """2026-12-18 감사 — 청크마다 INSERT 하면 문서 한 편이 청크 수만큼 왕복한다(잰 값은 `_write_document` 의 주석).
 
     문서마다 `executemany` 한 번이고, 청크 INSERT 를 `execute` 로 보내는 길은 없다. 행은 그대로 다 들어간다.
+    청크가 없는 문서도 빈 배치 하나로 지나간다.
     """
     write("docs/many.md", FM + "".join(f"## 절 {i}\n\n본문 {i}\n\n" for i in range(7)))
+    write("docs/empty.md", FM + "# 빈\n")
     batches: list[int] = []
     single: list[str] = []
     real_execute, real_many = psycopg.Cursor.execute, psycopg.Cursor.executemany
@@ -466,9 +468,38 @@ def test_a_document_sends_its_chunks_in_one_batch(db, clean, workspace, write, m
     monkeypatch.undo()
 
     assert single == []
-    assert len(batches) == got["files_changed"] == 4
+    assert len(batches) == got["files_changed"] == 5
     assert sum(batches) == got["chunks_upserted"] == len(chunks(db))
-    assert max(batches) == 7
+    assert sorted(batches)[0] == 0 and max(batches) == 7
+
+
+def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, clean, workspace, monkeypatch):
+    """#138 리뷰 — 실패하는 청크 INSERT 가 일괄 전송 안에서 나도 문서 하나가 통째로 되돌아간다 (D32).
+
+    다른 실패 검사는 `_write_document` 를 통째로 바꿔 이 길에 닿지 않는다. 여기서는 재색인 때 같은 `chunk_idx` 를
+    둘 내게 해 `UNIQUE (document_id, chunk_idx)` 가 배치의 둘째 행에서 터지게 한다 — 옛 청크(DELETE 전)가 남고,
+    run 은 `failed` 이고 사유에 경로가 붙으며, 연결이 망가지지 않아 다음 run 은 `ok` 다.
+    """
+    run(workspace)
+    before = [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)]
+    real_chunk = service.ingest_rules.chunk
+
+    def twins(body):
+        pieces = real_chunk(body)
+        return [pieces[0], pieces[0]] if pieces else pieces
+
+    monkeypatch.setattr(service.ingest_rules, "chunk", twins)
+    (workspace / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8")
+    got = run(workspace)
+    monkeypatch.undo()
+
+    assert got["status"] == "failed"
+    row = db.execute("SELECT status, error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
+    assert row["status"] == "failed"
+    assert row["error"].startswith("docs/a.md: ")
+    assert [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)] == before
+    assert run(workspace)["status"] == "ok"
+    assert "바뀐 본문" in next(c["content"] for c in chunks(db) if c["path"] == "docs/a.md")
 
 
 # --- 백필 (D31) -------------------------------------------------------------
