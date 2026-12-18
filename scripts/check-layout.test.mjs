@@ -9591,6 +9591,13 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + 'x ' + '['.repeat(300_000) + '[a]()'.repeat(300_000) + NL),
   },
+  // 아래는 검사 27 · 28 이 tagfilter 태그마다 태그 끝까지 다시 훑고 몸을 따로 읽은 자리다(#131 이 남긴 S7). main 에서 `run` 의 시한을 넘긴다
+  {
+    // 끝 `>` 없는 태그 이름 줄기 — 태그마다 정규식이 글 끝까지 훑고(검사 27 의 속성값 안 주석) htmlRead 가 몸을 따로 읽었다(검사 28)
+    id: '154u 끝 없는 tagfilter 태그가 많은 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '<xmp '.repeat(150_000) + NL),
+  },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
@@ -10227,7 +10234,7 @@ const META = [
   },
   {
     id: 'M109 검사 27 의 tagfilter 태그 규칙을 끄면 속성값 안 주석이 통과한다',
-    disable: (s) => s.replace("FILTERED_TAG.exec(t)[0].includes('<!--')", 'false'),
+    disable: (s) => s.replace('return c + 4 <= end', 'return false'),
     inject: append('docs/spec.md', NL + '- 글 <Script' + NL + '  a=">" b="x <!--"> 끝' + NL),
   },
   {
@@ -10267,7 +10274,7 @@ const META = [
   },
   {
     id: 'M117 검사 28 이 tagfilter 태그 몸을 모으지 않으면 속성값 안에서 연 태그가 통과한다',
-    disable: (s) => s.replace('bodies.push(FILTERED_TAG.exec(t)[0].slice(1))', 'FILTERED_TAG.exec(t)'),
+    disable: (s) => s.replace('tagEnds.get(end).push(at + 1)', '0'),
     inject: append('docs/spec.md', NL + "글 <xmp a=\"<b c='\"> 끝" + NL),
   },
   {
