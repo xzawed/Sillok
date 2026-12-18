@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -522,16 +523,22 @@ def test_a_workspace_too_long_to_resolve_is_refused_not_a_server_error(tmp_path)
     assert str(exc.value) == FOREIGN
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="관리자 권한 없이 순환 링크를 만드는 길(junction)은 Windows 것이다")
 def test_a_workspace_on_a_link_loop_is_refused_not_a_server_error(tmp_path):
-    """2026-12-18 #144 리뷰 실측 — 순환 junction 을 가리키는 workspace 는 `RuntimeError`(Symlink loop)로 500 이었다."""
-    import _winapi
+    """2026-12-18 #144 리뷰 실측 — 순환 junction 을 가리키는 workspace 는 `RuntimeError`(Symlink loop)로 500 이었다.
 
+    Windows 는 관리자 권한 없이 만들 수 있는 junction 으로, 그 밖은 symlink 로 순환을 만든다 — CI(ubuntu)에서도 문다.
+    """
     ja, jb = tmp_path / "ja", tmp_path / "jb"
-    jb.mkdir()
-    _winapi.CreateJunction(str(jb), str(ja))
-    jb.rmdir()
-    _winapi.CreateJunction(str(ja), str(jb))
+    if sys.platform == "win32":
+        import _winapi
+
+        jb.mkdir()
+        _winapi.CreateJunction(str(jb), str(ja))
+        jb.rmdir()
+        _winapi.CreateJunction(str(ja), str(jb))
+    else:
+        os.symlink(jb, ja)
+        os.symlink(ja, jb)
     with pytest.raises(RuntimeError):
         Path(ja).resolve()  # 대조 — 이 입력이 실제로 순환을 만든다
     with pytest.raises(service.ValidationFailed) as exc:
