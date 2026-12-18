@@ -227,43 +227,61 @@ def test_event_stats_text_is_bounded_by_the_field_caps_and_the_row_limits(clean_
 
 @needs_db
 def test_event_stats_counts_every_bucket_from_one_snapshot(clean_project, monkeypatch):
-    """2026-12-18 감사 — 다섯 문장이 각자 스냅숏이면 그 사이 커밋된 행이 일부 칸에만 들어간다.
+    """2026-12-18 감사 — 다섯 문장이 각자 스냅숏이면 그 틈에 커밋된 행이 일부 칸에만 들어간다.
 
-    `total` 을 센 문장 바로 뒤에 다른 연결이 행 하나를 커밋하게 끼운다. 격리 수준을 빼면
-    (서버 기본 READ COMMITTED) `by_kind` 가 그 행을 보고 `total` 보다 하나 많아 여기가 붉다.
+    첫 문장(`total`) 바로 뒤에 다른 연결이 행 둘을 커밋하게 끼운다. 끼운 행은 `module`·`root_cause` 까지 채워
+    다섯 칸 모두에 들어갈 수 있게 한다. 문장마다 서버가 연 트랜잭션의 격리 수준·read_only·스냅숏을
+    같은 연결의 다른 커서로 잰다 — 연결 속성만 보면 BEGIN 뒤에 바꾼 값도 맞아 보이고,
+    한 문장만 다른 연결로 옮겨도 그 문장의 스냅숏이 달라 여기가 붉다.
     """
-    service.save_event(DSN, body())
+    for _ in range(2):
+        service.save_event(DSN, body(module="auth", root_cause="pool exhausted"))
     original = psycopg.Cursor.execute
-    state = {"fired": False}
+    seen: list[dict] = []
+    busy = False
 
     def spy(self, query, *args, **kwargs):
+        nonlocal busy
         result = original(self, query, *args, **kwargs)
-        if not state["fired"] and "AS total" in str(query):
-            state["fired"] = True
-            # 서버가 실제로 그 트랜잭션을 어떻게 여는지 잰다 — 연결 속성만 보면 BEGIN 뒤에 바꾼 값도 맞아 보인다.
-            # 같은 연결의 다른 커서로 묻는다 — 같은 커서면 `total` 의 결과를 덮는다.
-            state["tx"] = original(
-                self.connection.cursor(),
-                "SELECT current_setting('transaction_isolation') AS iso,"
-                " current_setting('transaction_read_only') AS ro",
-            ).fetchone()
-            with psycopg.connect(DSN, autocommit=True) as other:
-                other.execute(
-                    "INSERT INTO kb_events (project, kind, title, summary, result, occurred_at)"
-                    " VALUES (%s, 'incident', 't', 's', 'partial', now())",
-                    (clean_project,),
+        if busy:  # 끼우는 INSERT 가 다시 이 spy 를 지난다
+            return result
+        busy = True
+        try:
+            with self.connection.cursor() as probe:
+                seen.append(
+                    original(
+                        probe,
+                        "SELECT current_setting('transaction_isolation') AS iso,"
+                        " current_setting('transaction_read_only') AS ro,"
+                        " pg_current_snapshot()::text AS snap",
+                    ).fetchone()
                 )
+            if len(seen) == 1:
+                with psycopg.connect(DSN, autocommit=True) as other:
+                    for _ in range(2):
+                        other.execute(
+                            "INSERT INTO kb_events (project, kind, title, summary, result, occurred_at,"
+                            " module, root_cause) VALUES (%s, 'incident', 't', 's', 'partial', now(),"
+                            " 'auth', 'pool exhausted')",
+                            (clean_project,),
+                        )
+        finally:
+            busy = False
         return result
 
     monkeypatch.setattr(psycopg.Cursor, "execute", spy)
     stats = service.event_stats(DSN, clean_project)
     monkeypatch.undo()
 
-    assert state["tx"] == {"iso": "repeatable read", "ro": "on"}
-    assert stats["total"] == 1
-    assert stats["by_kind"] == {"failure": 1}
-    assert stats["by_result"] == {"failure": 1}
-    assert service.event_stats(DSN, clean_project)["total"] == 2  # 끼운 행은 정말 커밋됐다
+    assert len(seen) == 5  # 합계 · kind · result · module · repeat_causes
+    assert {(s["iso"], s["ro"]) for s in seen} == {("repeatable read", "on")}
+    assert len({s["snap"] for s in seen}) == 1
+    assert stats["total"] == 2
+    assert stats["by_kind"] == {"failure": 2}
+    assert stats["by_result"] == {"failure": 2}
+    assert stats["by_module"] == {"auth": 2}
+    assert stats["repeat_causes"] == [{"module": "auth", "root_cause": "pool exhausted", "count": 2}]
+    assert service.event_stats(DSN, clean_project)["total"] == 4  # 끼운 행은 정말 커밋됐다
 
 
 @needs_db
