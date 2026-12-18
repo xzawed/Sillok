@@ -1340,7 +1340,7 @@ function scanBlocks(lines, start = 0) {
           o += fn[0].length
         } else body = whole.slice(o)
       }
-      items.push(...opened)
+      for (const x of opened) items.push(x)   // 펼침 인자는 한 줄의 표지가 십몇만 개면 스택을 넘쳤다 (하네스 154w)
       emptyItem = opened.length > 0 && isBlank(body)
       const open = fenceStep(null, body)
       if (open.mark) {
@@ -2354,7 +2354,8 @@ function linkIndex(text) {
       reg.spans = spans
       // approx 줄을 건너는 스팬은 § 를 숨기지 않는다. HTML 줄(runs 가 이은 것)에 걸친 스팬도 — 블록이었다면 GitHub 은 백틱을 글자로
       // 그린다. 숨기던 동안 인용 안 목록 뒤 HTML 블록 속 백틱 § 가 초록이었다 (2026-12-12 #120 돌연변이, 146l140)
-      holes.push(...spans.filter(([a, b]) => sureSpan(a, b) && !htmlSpan(a, b)))
+      // 펼침 인자(`push(...)`)로 넣지 않는다 — 한 문단의 스팬이 십몇만 개면 인자가 스택을 넘쳐 게이트가 죽었다 (하네스 154x)
+      for (const [a, b] of spans) if (sureSpan(a, b) && !htmlSpan(a, b)) holes.push([a, b])
       walk(reg.from, reg.to, spans)
       for (const [a, b] of spans) walk(a, b, null, reg.to, true)
       // approx 줄을 건너는 스팬은 링크도 삼키지 않는다 — 흉내로 이은 줄들이 GitHub 에서 다른 블록이면 그 백틱은 짝을 이루지 않는다.
