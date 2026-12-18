@@ -457,6 +457,36 @@ def test_blank_only_is_missing_for_title_and_summary_only(field, message):
     assert _rejected(**{field: "   "}).startswith(message)
 
 
+_LONGEST = "x" * service.TITLE_MAX
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        # 실을 수 있는 값은 그대로 싣는다 — 200자까지.
+        (_LONGEST, f"occurred_at is not ISO-8601: {_LONGEST!r}"),
+        ("2026-08-31T09:00:00", "occurred_at needs a UTC offset (Z or ±HH:MM): '2026-08-31T09:00:00'"),
+        (
+            "0001-01-01T00:00:00+23:59",
+            "occurred_at is outside the representable range once shifted to UTC: '0001-01-01T00:00:00+23:59'",
+        ),
+        # 실을 수 없는 값은 자르지 않고 문구만 낸다 (D69 의 키 이름 규칙 — D68 의 2026-12-18 주석).
+        (_LONGEST + "x", "occurred_at is not ISO-8601"),
+        ("x\x00", "occurred_at is not ISO-8601"),
+        ("x\ud800", "occurred_at is not ISO-8601"),
+    ],
+)
+def test_a_timestamp_message_quotes_the_value_only_when_it_is_nameable(raw, message):
+    assert _rejected(occurred_at=raw) == message
+
+
+def test_a_huge_timestamp_does_not_come_back_in_the_response(client):
+    """2026-12-18 감사 — 백만 자 `occurred_at` 에 422 응답이 약 1MB 였다. 문구만 나가야 한다."""
+    r = client.post("/v1/events", json=_event(occurred_at="x" * 1_000_000))
+    assert r.status_code == 422
+    assert r.json() == {"ok": False, "error": {"code": "VALIDATION", "message": "occurred_at is not ISO-8601"}}
+
+
 @pytest.mark.parametrize("field", ["kind", "result"])
 @pytest.mark.parametrize("bad", [1, True, 1.5])
 def test_hashable_non_string_enums_keep_the_same_message(field, bad):

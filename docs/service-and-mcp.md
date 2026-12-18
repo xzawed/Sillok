@@ -72,6 +72,8 @@ D25가 `resolved_at`에서 이미 이름 붙인 부류이고(`클라이언트 �
   `<field> must not contain unpaired surrogates`. 이모지처럼 **짝이 맞는** 값은 걸리지 않는다
 - **UTC로 옮기면 표현 범위를 벗어나는 시각**도 `VALIDATION`이다 (`0001-01-01T00:00:00+23:59` 같은 값).
   ISO-8601로도 `datetime`으로도 멀쩡하고 옮기는 순간 깨지므로 오프셋 검사와는 다른 자리다
+- **시각 문구는 받은 값을 모르는 키 이름과 같은 규칙으로만 싣는다** — 비지 않고 200자 이하이며 NUL·짝 없는 서로게이트가 없으면
+  `<field> is not ISO-8601: '<값>'`, 아니면 `<field> is not ISO-8601` 만이다. 자르지 않는다 (D68 의 2026-12-18 주석 · D69)
 - **타입이 틀린 enum**(배열·객체인 `kind`·`result`)과 **`payload` 안의 NaN·Infinity**도 `VALIDATION`이다 (D68).
   문구는 `kind must be one of [...]` · `payload must not contain NaN or Infinity`
 - **천장을 넘는 값**은 `VALIDATION`이다 — 필드 천장은 [저장](#저장), 질의는 [검색](#검색), 본문은 아래 (D68)
