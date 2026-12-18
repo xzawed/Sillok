@@ -507,6 +507,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `NOT_FOUND` | 404 | 하나를 지목한 조회에 답이 없다. 집합 질의는 대신 빈 결과다 |
 | `CONFLICT` | 409 | 같은 project를 이미 색인하고 있거나, `save_doc`의 `base_hash`가 맞지 않는다 |
 | `INTERNAL` | 500 | 서버 결함. 문구는 언제나 고정 문자열 `internal error` |
+| `BUSY` | 503 | 요청의 DB 연결 자리가 다 찼다. 기다리지 않고 바로 거절한다. 문구는 고정 문자열 `server busy` |
 
 빈 검색 결과는 오류가 아닙니다 — `{ "results": [] }` 그대로이고,
 모델이 채울 문장을 넣지 않습니다.

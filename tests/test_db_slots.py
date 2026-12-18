@@ -142,6 +142,32 @@ def test_closing_the_connection_gives_the_slot_back(monkeypatch):
 
 
 @needs_db
+def test_a_connection_the_server_dropped_still_gives_its_slot_back(monkeypatch):
+    """끊긴 연결은 psycopg 에서 `closed` 라 그 `__exit__` 가 닫기 전에 돌아온다 — 그래도 자리는 돌아와야 한다.
+
+    운영자가 락 뒤에 선 요청들의 백엔드를 끊는 것이 D82 가 다루는 바로 그 장면이다.
+    """
+    slots = _slots(monkeypatch, 1)
+    with pytest.raises(psycopg.OperationalError):
+        with service.connect(DSN) as conn:
+            conn.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+    assert conn.closed
+    assert _free(slots) == 1
+
+
+@needs_db
+def test_a_failed_commit_still_gives_its_slot_back(monkeypatch):
+    """`commit()` 이 실패하면 psycopg 의 `__exit__` 는 `close()` 에 닿지 않는다 — 그래도 자리는 돌아와야 한다."""
+    slots = _slots(monkeypatch, 1)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        with service.connect(DSN) as conn:
+            # 미룬 제약은 COMMIT 에서야 검사한다 — 몸은 성공하고 `__exit__` 의 commit 이 실패한다
+            conn.execute("CREATE TEMP TABLE t_slots (id int PRIMARY KEY DEFERRABLE INITIALLY DEFERRED)")
+            conn.execute("INSERT INTO t_slots VALUES (1), (1)")
+    assert _free(slots) == 1
+
+
+@needs_db
 def test_a_full_house_turns_the_next_request_away_and_a_freed_slot_serves_it(monkeypatch):
     """자리를 다 쥔 동안 다음 요청은 바로 Busy 이고, 하나가 닫히면 같은 요청이 돈다."""
     _slots(monkeypatch, 2)
@@ -157,6 +183,31 @@ def test_a_full_house_turns_the_next_request_away_and_a_freed_slot_serves_it(mon
     finally:
         first.close()
         second.close()
+
+
+@needs_db
+def test_the_query_log_gives_up_quickly_behind_a_table_lock():
+    """D82 ④. 기록 연결은 자리를 세지 않으니 표 락 뒤에서 오래 서면 요청의 스레드를 쥔다 — 시한 안에 포기한다.
+
+    잡는 쪽은 5초 뒤 놓는다. 시한이 없으면 기록은 그 5초를 다 기다리고, 있으면 그 전에 경고 한 줄로 끝난다.
+    """
+    marker = f"slots-lock-{time.time_ns()}"
+    with psycopg.connect(DSN) as holder:
+        holder.execute("LOCK TABLE kb_query_logs IN ACCESS EXCLUSIVE MODE")
+        release = threading.Timer(5, holder.rollback)
+        release.start()
+        try:
+            started = time.perf_counter()
+            service._log_query(
+                DSN, client="http", tool="search_events", project="t_slots", query=marker,
+                params={}, results=[], with_paths=False, started=time.perf_counter(),
+            )
+            waited = time.perf_counter() - started
+        finally:
+            release.join()
+    assert waited < 2, f"기록이 표 락 뒤에서 {waited:.1f}초 섰다"
+    with psycopg.connect(DSN) as conn:
+        assert conn.execute("SELECT count(*) FROM kb_query_logs WHERE query = %s", (marker,)).fetchone() == (0,)
 
 
 @needs_db

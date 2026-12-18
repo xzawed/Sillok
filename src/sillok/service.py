@@ -173,6 +173,8 @@ class Event:
 DB_SLOTS = 32
 _SLOTS = threading.BoundedSemaphore(DB_SLOTS)
 BUSY_MESSAGE = "server busy"
+# D82 ④. 질의 원장 기록(자리를 세지 않는다)이 표 락을 기다리는 최대 시간.
+LOG_LOCK_TIMEOUT_MS = 200
 
 
 class Busy(Exception):
@@ -183,6 +185,15 @@ class _Counted(psycopg.Connection):
     """닫힐 때 쥔 자리를 놓는 연결. `with connect(...)` 가 닫으므로 호출자가 따로 놓지 않는다."""
 
     _slot: threading.BoundedSemaphore | None = None
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        # psycopg 의 `__exit__` 는 연결이 이미 닫혔으면(끊긴 연결은 늘 `closed` 다) 바로 돌아오고, `commit()` 이
+        # 실패해도 `close()` 에 닿지 않는다 — 어느 쪽이든 자리가 영영 돌아오지 않는다. 락 뒤에 선 요청들의 백엔드를
+        # 운영자가 끊으면 자리가 한꺼번에 새어 재기동 전까지 모든 요청이 BUSY 다(리뷰 지적, psycopg 3.3.4 소스).
+        try:
+            super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
 
     def close(self) -> None:
         try:
@@ -1252,6 +1263,10 @@ def _log_query(
             "latency_ms": latency_ms,
         }
         with connect(dsn, autocommit=True, counted=False) as conn, conn.cursor() as cur:
+            # D82 ④. 자리를 세지 않는 이 연결이 표 락 뒤에 서면 요청의 스레드를 쥔 채 기다린다 — `kb_query_logs` 를
+            # ACCESS EXCLUSIVE 로 쥐자 검색 45 개가 풀을 다 쥐어 무관한 `event_stats` 가 11.1초였다(2026-12-18 실측).
+            # 시한을 넘으면 기록 하나가 빠지고 D50 대로 경고 한 줄이다.
+            cur.execute(f"SET lock_timeout = {int(LOG_LOCK_TIMEOUT_MS)}")
             cur.execute(
                 """
                 INSERT INTO kb_query_logs
