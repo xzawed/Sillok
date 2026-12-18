@@ -9738,6 +9738,28 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + '본문[^pb].' + NL + NL + '> [^pb]: 글' + NL + '| x | y |' + NL + '>     |---|---|' + NL + '> | [가 §1 | 나](plan.md) |' + NL),
   },
+  {
+    // 위 줄이 코드 · HTML 블록이면 GitHub 은 게으른 이음을 받지 않아 머리가 제 깊이의 문단이다. 머리가 게으를 수만 있어도(`<b>` · 백틱 · `~`
+    // 머리) 표다 (#147 1차 Claude 리뷰 MAJOR-1 · 3, GitHub 렌더로 잼, 2026-12-19)
+    id: '153m 코드 · HTML 블록 뒤 머리와 블록 꼴로 시작하는 게으른 머리의 두 겹 표에서 칸을 건너는 링크로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2', '무엇의 절인지 밝히지 않은 §3', '무엇의 절인지 밝히지 않은 §4', '무엇의 절인지 밝히지 않은 §5', '무엇의 절인지 밝히지 않은 §6'],
+    mutate: append('docs/spec.md', NL + '> > >     code' + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL + NL + '> > > ```' + NL + '> > > code' + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §2 | 나](plan.md) |' + NL + NL + '> > > <div>' + NL + '> > | x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §3 | 나](plan.md) |' + NL + NL + '> > 글' + NL + '<b>x</b> | y' + NL + '> > |---|---|' + NL + '> > | [가 §4 | 나](plan.md) |' + NL + NL + '> > 글' + NL + '`a` | y' + NL + '> > |---|---|' + NL + '> > | [가 §5 | 나](plan.md) |' + NL + NL + '> > 글' + NL + '~x | y' + NL + '> > |---|---|' + NL + '> > | [가 §6 | 나](plan.md) |' + NL),
+  },
+  {
+    // 행 하한은 실제 열로 잰다 — `>> ` 뒤 탭은 한 칸이다 (#147 1차 Claude 리뷰 MAJOR-2, GitHub 렌더)
+    id: '153n 표지 뒤 탭으로 들여 쓴 구분 줄의 두 겹 표에서 칸을 건너는 링크로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1'],
+    mutate: append('docs/spec.md', NL + '>> | x | y |' + NL + '>> ' + '\t' + '|---|---|' + NL + '>> | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    // 게으른 `===` · `--` 는 밑줄이 아니라 문단의 글이다 — 그 뒤 게으른 머리도 안쪽 인용의 표다 (#147 1차 Claude 리뷰 MAJOR-3 — main 부터, GitHub 렌더)
+    id: '153o 게으른 밑줄 꼴 뒤 게으른 머리의 두 겹 표에서 칸을 건너는 링크로 § 를 밝히지 않는다',
+    expect: 'fail',
+    mentions: ['무엇의 절인지 밝히지 않은 §1', '무엇의 절인지 밝히지 않은 §2'],
+    mutate: append('docs/spec.md', NL + '> > 글' + NL + '===' + NL + '| x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §1 | 나](plan.md) |' + NL + NL + '> > 글' + NL + '--' + NL + '| x | y |' + NL + '> > |---|---|' + NL + '> > | [가 §2 | 나](plan.md) |' + NL),
+  },
 ]
 
 // 메타 케이스: **이 케이스가 정말 그 검사 때문에 실패하는가.**
@@ -10635,7 +10657,7 @@ const META = [
   },
   {
     id: 'M161 깊이가 각주 이름의 > 를 세면 그 각주 표의 칸을 건너는 링크로 § 를 밝힌다',
-    disable: (s) => s.replace('      if (!h) return { b, d, o }' + NL + '      b = b.slice(h[0].length)', '      if (!h) return { b, d, o }' + NL + "      d += h[0].split('>').length - 1" + NL + '      b = b.slice(h[0].length)'),
+    disable: (s) => s.replace('      if (!h) return { b, d }' + NL + '      b = b.slice(h[0].length)', '      if (!h) return { b, d }' + NL + "      d += h[0].split('>').length - 1" + NL + '      b = b.slice(h[0].length)'),
     inject: append('docs/spec.md', NL + '본문[^>].' + NL + NL + '> [^>]: | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL),
   },
   {
