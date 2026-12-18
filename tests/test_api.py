@@ -241,11 +241,12 @@ def _serve_once(app, path: str) -> int:
 
 
 def _tracebacks(caplog) -> list[str]:
-    # 우리 앱과 서버의 기록만 센다 — 이벤트 루프(asyncio)의 연결 정리 기록은 이 검사가 묻는 것이 아니다.
+    # 이벤트 루프의 연결 정리 기록(asyncio 의 `ConnectionResetError`, Windows Proactor)만 뺀다 — 이 검사가 묻는 것이 아니다.
+    # 로거 이름으로 넓게 거르면 같은 예외를 다른 로거가 한 번 더 남기는 회귀를 못 본다 (#145 2차 리뷰).
     return [
         f"{r.name}: {r.getMessage()}"
         for r in caplog.records
-        if r.exc_info and r.name.split(".")[0] in ("sillok", "uvicorn")
+        if r.exc_info and not (r.name == "asyncio" and isinstance(r.exc_info[1], ConnectionResetError))
     ]
 
 

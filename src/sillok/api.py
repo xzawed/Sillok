@@ -517,13 +517,15 @@ def create_app(cfg: Config) -> FastAPI:
         # 서버 로그에는 전부 남기고 클라이언트에는 고정 문구만 준다.
         log.exception("처리되지 않은 예외: %s %s", request.method, request.url.path)
         # 이 예외는 이 뒤 ServerErrorMiddleware 가 다시 던진다 — 서버가 같은 것을 또 남기지 않게 표식을 단다.
-        # **우리 줄이 실제로 나갈 수 있을 때만** — 이 로거를 끄거나 수준을 올린 설정에서 표식을 달면
-        # 서버의 줄이 그 실패의 유일한 기록인데 그것까지 지워진다 (2026-12-18 #145 Grok 리뷰).
+        # **이 로거가 ERROR 를 받을 때만** — 로거를 끄거나 수준을 올린 설정에서 표식을 달면 서버의 줄이 그 실패의
+        # 유일한 기록인데 그것까지 지워진다 (2026-12-18 #145 Grok 리뷰). 로거·핸들러에 단 Filter 와 핸들러 수준은
+        # 이 관문이 보지 않는다 — `sillok serve` 의 로그 설정(cli 의 basicConfig)에는 그런 것이 없다.
         if log.isEnabledFor(logging.ERROR):
             try:
                 setattr(exc, _LOGGED, True)
             except Exception:  # noqa: BLE001 - 표식이 없으면 서버 줄이 남을 뿐이다. 응답은 그대로 나가야 한다
-                # 속성 설정을 거절하는 예외가 있다 — mcp 의 frozen dataclass 예외는 `FrozenInstanceError` 를 냈다(#145 리뷰 실측).
+                # 속성 설정을 거절하는 예외가 있다 — mcp 의 frozen dataclass 예외(`AttributeError` 하위의
+                # `FrozenInstanceError`, #145 리뷰 실측). `__setattr__` 을 덮어 다른 예외를 내는 것까지 여기서 삼킨다.
                 pass
         response = error(ErrorCode.INTERNAL, INTERNAL_MESSAGE)
         # 이 응답은 SecurityHeaders 보다 바깥(ServerErrorMiddleware)에서 나간다 — 헤더를 여기서 단다 (D77).
