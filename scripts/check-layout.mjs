@@ -327,7 +327,7 @@ const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 // 자리(lastEnd, lastLineEnd 가 한 번 잰다)와 견준다. scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
 // 제곱 시간이었다 (하네스 154w)
 const LIST_MARK_AT = /( {0,3})([-*+]|\d{1,9}[.)])/y
-const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf(' '), s.lastIndexOf(' '))
+const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf('\u2028'), s.lastIndexOf('\u2029'))
 function listHeadAt(s, o, lastEnd) {
   LIST_MARK_AT.lastIndex = o
   const m = LIST_MARK_AT.exec(s)
