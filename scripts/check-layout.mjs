@@ -322,6 +322,32 @@ const startsParagraph = (l) =>
   !LIST_ITEM.test(l) && !THEMATIC.test(l)
 // 목록 항목 머리 — 들여쓰기 · 표지 · 표지 뒤 공백(1–4) · 내용. 내용이 시작하는 칸이 그 항목의 들여쓰기 폭이다.
 const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
+// LIST_HEAD 를 `s.slice(o)` 에 돌린 것과 같은 답을 자르지 않고 낸다 — 앞 공백 수 · 표지 길이 · 표지 끝 자리. 옛 꼴의 `(.*)$` 는 표지 뒤가
+// 글 끝이거나 공백 · 탭이고, 그 뒤 어디에도 `.` 가 넘지 못하는 줄 끝 글자(\n · \r · U+2028 · U+2029)가 없다는 뜻이다 — 그 글자의 마지막
+// 자리(lastEnd, lastLineEnd 가 한 번 잰다)와 견준다. scanBlocks 가 표지마다 남은 줄 끝까지 다시 훑던 동안 맨 표지 줄기(`1. 1. 1. …`)에서
+// 제곱 시간이었다 (하네스 154w)
+const LIST_MARK_AT = /( {0,3})([-*+]|\d{1,9}[.)])/y
+const lastLineEnd = (s) => Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\r'), s.lastIndexOf(' '), s.lastIndexOf(' '))
+function listHeadAt(s, o, lastEnd) {
+  LIST_MARK_AT.lastIndex = o
+  const m = LIST_MARK_AT.exec(s)
+  if (!m) return null
+  const end = o + m[0].length
+  if (end < s.length && s[end] !== ' ' && s[end] !== '\t') return null
+  return lastEnd >= end ? null : { lead: m[1].length, mark: m[2].length, end }
+}
+// THEMATIC 를 `s.slice(o)` 에 돌린 것과 같은 답을 내려고, 정규식을 돌릴 수 있는 꼬리의 시작을 한 번 잰다 — 그 꼴은 끝까지 한 글자
+// (`*` · `_` · `-`)와 공백 · 탭뿐이고 그 글자는 꼬리의 마지막 공백 아닌 글자다. 이 자리보다 앞에서 시작하면 그 글자도 공백 · 탭도 아닌
+// 글자를 품어 맞지 않는다(Infinity 는 어느 꼬리도 맞지 않는다). 표지마다 THEMATIC 을 남은 줄에 다시 돌리던 동안 `- - - … x` 에서 제곱
+// 시간이었다 (하네스 154w)
+function thematicFrom(s) {
+  let k = s.length
+  while (k > 0 && (s[k - 1] === ' ' || s[k - 1] === '\t')) k--
+  const c = s[k - 1]
+  if (c !== '*' && c !== '_' && c !== '-') return Infinity
+  while (k > 0 && (s[k - 1] === c || s[k - 1] === ' ' || s[k - 1] === '\t')) k--
+  return k
+}
 // GFM 각주 정의 머리 — 네 칸 들여 쓴 줄을 담는 컨테이너다 (GitHub 렌더, 144 계열).
 // 이름은 `]` · 공백 · 탭 · 줄바꿈이 아닌 글자다 — NBSP · `\v` · `\f` · U+3000 같은 JS `\s` 도 이름에 든다(GitHub 렌더). `\s` 를 빼던 동안
 // `[참고 §1` · `[^a␣b]: 다](plan.md)` 를 한 문단으로 확실히 이어 GitHub 이 끊는 링크 글 안 § 를 밝히고, 그 각주 몸 칸(+4)을 몰라
@@ -331,6 +357,7 @@ const LIST_HEAD = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]{1,4})(.*))?$/
 const FOOTNOTE_NAME = '\\[\\^[^\\] \\t\\r\\n]+\\]:'
 const FOOTNOTE_DEF = new RegExp(`^ {0,3}${FOOTNOTE_NAME}`)
 const FOOTNOTE_HEAD = new RegExp(`^ {0,3}${FOOTNOTE_NAME}[ \\t]*`)   // 머리와 그 뒤 공백 — 몸이 시작하는 자리
+const FOOTNOTE_HEAD_AT = new RegExp(` {0,3}${FOOTNOTE_NAME}[ \\t]*`, 'y')   // 같은 꼴을 lastIndex 자리에서 — scanBlocks 의 표지 걸음
 // GFM 표의 구분 줄 꼴 — 들여쓰기는 아래 delimRow 가 떼고 칸은 부르는 자리(tableHead)가 잰다.
 // 칸 사이 공백은 GFM 의 spacechar 다 — 탭 밖에 `\v`·`\f` 도 든다. 공백·탭만 받던 동안 `[참고 §1` · `다](plan.md)` · `:-:` + 폼피드를
 // 한 문단으로 확실히 이어 GitHub 이 표 머리로 끊는 링크 글 안 § 를 밝혔다 (2026-12-13 #120 Grok 27차 회귀 리뷰, 146l271 · 146l271b.
@@ -1262,30 +1289,46 @@ function scanBlocks(lines, start = 0) {
       // 항목 · 겹친 각주 · 표지 뒤 탭은 2829086 이, 각주 안 항목 둘째 문단의 표는 8856664 가 낳았다 (2026-12-14 #120, 146l273–146l273h ·
       // 146l273t. main 은 잡거나 운다)
       let more = !(inPara && fitsIn(pc, line) && !interruptsParagraph(body))
+      // 표지 · 각주 머리를 떼는 동안 body 는 처음 body(whole)의 꼬리 `whole.slice(o)` 다 — 자르지 않고 자리(o)만 민다. 표지마다 남은
+      // 줄을 다시 자르고 THEMATIC · LIST_HEAD 로 끝까지 다시 훑던 동안 맨 표지 줄기에서 제곱 시간이었다 (하네스 154w). 넓은 표지(아래)만
+      // 꼬리가 아닌 body 를 만들고, 그 body 는 공백 넷 이상이나 공백뿐으로 시작해 표지 · 수평선 · 각주 머리 어느 것도 더 열지 못한다
+      const whole = body
+      let o = 0
+      const lastEnd = more ? lastLineEnd(whole) : -1
+      const thematicAt = more ? thematicFrom(whole) : Infinity
       while (more) {
-        for (let m; !THEMATIC.test(body) && (m = LIST_HEAD.exec(body)); ) {
+        for (let m; !(o >= thematicAt && THEMATIC.test(whole.slice(o))) && (m = listHeadAt(whole, o, lastEnd)); ) {
           // 표지 뒤 공백이 들여쓰기 폭이다. 내용이 없거나 공백이 다섯 칸 이상이면 폭은 표지 + 1 이고, 다섯 칸 이상이면
           // 남은 공백째 내용이 들여 쓴 코드다 — 펜스가 아니다 (142q·142r·142s).
-          const after = (m[3] ?? '') + (m[4] ?? '')
-          const ws = /^[ \t]*/.exec(after)[0]
+          let wsEnd = m.end
+          while (whole[wsEnd] === ' ' || whole[wsEnd] === '\t') wsEnd++
           // 탭은 다음 4 의 배수 칸까지다 — 칸은 줄 머리부터 센다. 늘 네 칸으로 세면 `- ` 뒤 탭(두 칸)을 넓다고 본다 (142w·142x)
-          const from = bcol + m[1].length + m[2].length
+          const from = bcol + m.lead + m.mark
           let col = from
-          for (const ch of ws) col = ch === '\t' ? col + 4 - (col % 4) : col + 1
+          for (let k = m.end; k < wsEnd; k++) col = whole[k] === '\t' ? col + 4 - (col % 4) : col + 1
           const width = col - from
-          const narrow = after.length > ws.length && width < 5
-          inner += m[1].length + m[2].length + (narrow ? width : 1)
+          const narrow = wsEnd < whole.length && width < 5
+          inner += m.lead + m.mark + (narrow ? width : 1)
           opened.push(inner)
+          o = wsEnd
+          if (narrow) {
+            bcol = col
+            continue
+          }
           // 넓으면 표지 뒤 한 칸만 쓰고 남은 칸은 공백으로 남긴다 — 탭 글자를 통째로 떼면 탭의 남은 칸이 사라져
           // 들여 쓴 코드가 펜스로 열린다 (142wc·142wd)
-          body = narrow ? after.slice(ws.length) : ' '.repeat(Math.max(width - 1, 0)) + after.slice(ws.length)
-          bcol = narrow ? col : from + 1
+          body = ' '.repeat(Math.max(width - 1, 0)) + whole.slice(o)
+          bcol = from + 1
+          more = false
+          break
         }
+        if (!more) break
         // 각주 정의는 문단 안에서도, 항목 표지 뒤(`- [^b]: `)에서도 연다 — 틀려도 코드를 산문으로 읽는 쪽(경보)으로만 틀린다. 항목 뒤에서
         // 열지 않던 동안 각주 몸 칸(+4)을 몰라 `- [^b]: [참고 §1 | y` · `        -|-` 의 표를 거절해 § 를 밝히고 게으른 `  -|-` 를 구분 줄로
         // 받아 끊긴 링크를 놓쳤다 (2026-12-13 #120 Claude 리뷰어 28차 부류 탐색 발견 3, 146l272e–146l272g. § 는 8856664 가 낳았고 링크는
         // 1차 리뷰 판부터 놓쳤다. main 은 잡는다)
-        const fn = FOOTNOTE_HEAD.exec(body)
+        FOOTNOTE_HEAD_AT.lastIndex = o
+        const fn = FOOTNOTE_HEAD_AT.exec(whole)
         more = !!fn
         // 각주 이름의 칸은 UTF-8 바이트로 센다 — cmark-gfm 은 블록 머리를 ASCII 로 여겨 글자마다 바이트만큼 칸을 민다. 칸을 달리 재던 동안
         // `[^가1]: -⇥` 뒤 탭 폭을 GitHub 과 달리 재 항목 몸 칸을 틀리고 끊긴 링크를 놓쳤다(2829086 부터, 146l273u). 거울 꼴의 § 는 글자로 센
@@ -1294,8 +1337,8 @@ function scanBlocks(lines, start = 0) {
           inner += 4
           opened.push(inner)
           for (const ch of fn[0]) bcol = ch === '\t' ? bcol + 4 - (bcol % 4) : bcol + Buffer.byteLength(ch)
-          body = body.slice(fn[0].length)
-        }
+          o += fn[0].length
+        } else body = whole.slice(o)
       }
       items.push(...opened)
       emptyItem = opened.length > 0 && isBlank(body)
@@ -3888,13 +3931,35 @@ if (existsSync(join(ROOT, adrPath))) {
     while (j < rlines.length && rlines[j].trim() !== '' && !isBlockStart(rlines[j])) j += 1
     let k = i
     let pos = 0
+    // 줄이 그대로인 동안 그 줄의 코드 스팬과 짝 없는 여는 꼴을 기억한다 — 짝이 없는 여는 꼴마다 스팬을 다시 세고 짝을 문단 끝까지 다시
+    // 찾던 동안 닫히지 않은 `<!--` 가 많은 ADR 문단에서 제곱 시간이었다(하네스 154z). 한 여는 꼴 뒤 이 줄 · 뒤 줄에 짝이 없으면 같은 줄의
+    // 더 뒤 같은 꼴에도 없다(찾는 자리가 그 안이다) — 옛 걸음이 그 꼴마다 `pos = m.index + 1` 로 넘던 것과 같은 답이다
+    let seen = null
+    let seenK = -1
+    let spans = []
+    const dead = new Set()
+    const inSpan = (at) => {
+      let lo = 0
+      let hi = spans.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (spans[mid][1] <= at) lo = mid + 1
+        else hi = mid
+      }
+      return lo < spans.length && spans[lo][0] <= at
+    }
     while (k < j) {
       const line = rlines[k]
-      const spans = codeSpans(line)
+      if (line !== seen || k !== seenK) {
+        seen = line
+        seenK = k
+        spans = codeSpans(line)
+        dead.clear()
+      }
       const re = /<!--|<\?/g
       re.lastIndex = pos
       let m
-      while ((m = re.exec(line)) && spans.some(([x, y]) => m.index >= x && m.index < y));
+      while ((m = re.exec(line)) && (inSpan(m.index) || dead.has(m[0])));
       if (!m) {
         k += 1
         pos = 0
@@ -3905,6 +3970,7 @@ if (existsSync(join(ROOT, adrPath))) {
       let c = line.indexOf(closer, m.index + m[0].length)
       while (c < 0 && ++k2 < j) c = rlines[k2].indexOf(closer)
       if (c < 0) {
+        dead.add(m[0])
         pos = m.index + 1   // 짝이 없다 — 글자다
         continue
       }
@@ -4351,6 +4417,76 @@ const subtreeOf = (list, i) => {
   for (let j = i + 1; j < list.length && list[j].level > list[i].level; j++) out.push(list[j])
   return out
 }
+// § 앞 글(left)의 끝에서 거꾸로 읽는 세 꼴 — 옛 정규식 `\`(?:[A-Za-z][\w-]*:)?([^\`\s:]+\.md)\`[ \t]*$` · `(?:^|[^\w])D(\d+)[ \t]*$` ·
+// `아래[ \t]*$` 와 같은 답이다. 끝에 걸린 정규식은 § 마다 left 의 처음부터 다시 훑어 한 줄의 많은 § 에서 제곱 시간이었다(하네스 154x).
+// 거꾸로 읽는 걸음은 이 § 와 앞 § 사이 글만 밟는다 — § 는 공백 · 숫자 · 백틱 · 이름 글자가 아니라 걸음이 넘지 못한다
+const endOf = (left) => {
+  let t = left.length
+  while (t > 0 && (left[t - 1] === ' ' || left[t - 1] === '\t')) t--
+  return t
+}
+const WORDISH = /[\w-]/
+// `` `plan.md` `` · `` `doc:plan.md` `` 의 파일 이름(접두는 `[A-Za-z][\w-]*:`) — 여는 백틱은 닫는 백틱 앞 첫 백틱이다(이름 · 접두에 백틱이 없다)
+function mdSpanBefore(left) {
+  const close = endOf(left) - 1
+  if (close < 0 || left[close] !== '`') return null
+  let k = close
+  while (k > 0 && left[k - 1] !== '`' && left[k - 1] !== ':' && !/\s/.test(left[k - 1])) k--
+  const name = left.slice(k, close)
+  if (name.length < 4 || !name.endsWith('.md')) return null
+  if (left[k - 1] === '`') return name
+  if (left[k - 1] !== ':') return null
+  let s = k - 1
+  while (s > 0 && WORDISH.test(left[s - 1])) s--
+  return s > 0 && s < k - 1 && left[s - 1] === '`' && /[A-Za-z]/.test(left[s]) ? name : null
+}
+// `D30 ` 의 번호 — D 앞은 줄 머리이거나 낱말 글자(\w)가 아니다
+function decisionBefore(left) {
+  const t = endOf(left)
+  let d = t
+  while (d > 0 && left[d - 1] >= '0' && left[d - 1] <= '9') d--
+  if (d === t || d === 0 || left[d - 1] !== 'D') return null
+  return d - 1 === 0 || !/\w/.test(left[d - 2]) ? left.slice(d, t) : null
+}
+// 이름으로 가리킨 절의 글 — 옛 `rest.split(/[\s—·,.()|]/)[0]` 과 같은 답이다. split 은 § 마다 줄 끝까지 조각을 만들었다 (하네스 154x)
+const nameEnd = (rest) => {
+  const k = rest.search(/[\s—·,.()|]/)
+  return k < 0 ? rest.length : k
+}
+const belowBefore = (left) => {
+  const t = endOf(left)
+  return t >= 2 && left[t - 2] === '아' && left[t - 1] === '래'
+}
+// 이 자리를 품은 코드 스팬(holes)이 있는가 — 구간을 시작 순으로 놓고 앞 구간들의 가장 먼 끝과 견준다(이분 찾기). 구간마다 다
+// 견주던 `some` 은 § 마다 파일의 스팬을 다 밟았다 (하네스 154x)
+function insideHoles(holes) {
+  const sorted = [...holes].sort((x, y) => x[0] - y[0])
+  const reach = []
+  for (const [, b] of sorted) reach.push(Math.max(reach.at(-1) ?? -Infinity, b))
+  return (pos) => {
+    let lo = 0
+    let hi = sorted.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (sorted[mid][0] < pos) lo = mid + 1
+      else hi = mid
+    }
+    return lo > 0 && reach[lo - 1] > pos
+  }
+}
+// 이 자리를 품은 가장 안쪽 링크(여는 자리가 가장 뒤 — 같으면 색인 순서의 첫 링크) — 옛 `links.reduce` 와 같은 답이다. 묻는 자리는 파일
+// 안에서 뒤로만 가므로, 여는 자리가 지난 링크를 차례로 쌓고 닫는 자리가 지난 것을 위에서 버린다. 버린 링크는 뒤 자리에서도 품지 못하고,
+// 남은 맨 위가 품는 링크 가운데 여는 자리가 가장 뒤다. § 마다 모든 링크를 다 밟던 동안 제곱 시간이었다 (하네스 154x)
+function innermostLinks(links) {
+  const order = links.map((l, k) => [l, k]).sort((x, y) => x[0].opener - y[0].opener || y[1] - x[1]).map(([l]) => l)
+  const stack = []
+  let next = 0
+  return (pos) => {
+    while (next < order.length && order[next].opener < pos) stack.push(order[next++])
+    while (stack.length && stack.at(-1).closer <= pos) stack.pop()
+    return stack.at(-1) ?? null
+  }
+}
 const bareRefs = []
 const unresolvedRefs = []
 let sectionRefs = 0
@@ -4365,6 +4501,8 @@ for (const p of md) {
   // 문단 머리의 참조 정의 줄을 뗀 판에서도 펜스·코드일 때만 건너뛴다 — GitHub 은 정의를 떼어 내 뒤 `===` 를 밑줄로 받지 않고 그 뒤
   // 들여 쓴 줄을 문단으로 그린다. 받던 동안 `[^ x]: plan.md` / `===` / `    §1` 의 § 가 초록이었다 (linkIndex 의 읽기 B)
   const fencedB = idx.lead.includes(true) ? fencedLines(lines.map((l, k) => (idx.lead[k] ? CONTAINER_MARKS.exec(l)[0] : l))) : fenced
+  const inHole = insideHoles(idx.holes)
+  const innermostAt = innermostLinks(idx.links)
   lines.forEach((line, i) => {
     if ((fenced[i] && fencedB[i]) || !line.match(SECTION_MARK)) return
     let prev = null
@@ -4378,7 +4516,7 @@ for (const p of md) {
       }
       // 코드 스팬 안의 § 는 참조가 아니다 — 링크 색인과 같은 스팬(줄을 건너는 것도)을 쓴다 (146u)
       const pos = starts[i] + at
-      if (idx.holes.some(([a, b]) => pos > a && pos < b)) continue
+      if (inHole(pos)) continue
       const where = `${p}:${i + 1}`
       const left = line.slice(0, at)
       const rest = line.slice(at + mark.length)
@@ -4387,12 +4525,12 @@ for (const p of md) {
       // 가장 안쪽 링크가 확실하지 않으면(sure 거짓) 바깥 링크로 넘어가지 않고 맨 § 로 운다 — 넘어가던 동안 안쪽 링크의 sure 를 낮추자
       // `[가 </a> [바 §7 사](https://e.com x) 다](plan.md)` 의 § 를 바깥 plan.md 로 밝혀 초록이었다 (2026-12-14 #122 7차 리뷰 — main 은
       // 안쪽 링크의 바깥 문서로 운다). 이렇게 하면 밝히는 § 는 main 이 같은 링크로 밝히던 것을 넘지 않는다
-      const innermost = idx.links.reduce((w, l) => (l.opener < pos && pos < l.closer && (!w || l.opener > w.opener) ? l : w), null)
+      const innermost = innermostAt(pos)
       const inLinkText = innermost && innermost.sure ? innermost : null
       const num = /^(D?)(\d+)/.exec(rest)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
-        : { kind: 'name', rest, text: rest.split(/[\s—·,.()|]/)[0] || rest.slice(0, 12), end: null }
+        : { kind: 'name', rest, text: rest.slice(0, nameEnd(rest)) || rest.slice(0, 12), end: null }
       let m
       let qual = null
       const linkQual = (target) => {
@@ -4406,12 +4544,12 @@ for (const p of md) {
       // 않는다 — 가장 안쪽 링크와 같은 까닭이다(바깥으로 넘어가면 sure 를 낮춘 링크 뒤의 § 를 바깥 대상으로 밝힌다, 2026-12-14 #122 8차 Grok)
       if ((m = linkBefore(left)) && idx.closers.has(starts[i] + m.index)) {
         if (idx.sureClosers.has(starts[i] + m.index)) qual = linkQual(m[1])
-      } else if ((m = /`(?:[A-Za-z][\w-]*:)?([^`\s:]+\.md)`[ \t]*$/.exec(left))) {
-        const cands = md.filter((q) => q === m[1] || q.endsWith('/' + m[1]))
-        qual = cands.length === 1 ? { file: cands[0] } : { missing: m[1], count: cands.length }
-      } else if ((m = /(?:^|[^\w])D(\d+)[ \t]*$/.exec(left))) {
-        qual = { dec: m[1] }
-      } else if (/아래[ \t]*$/.test(left)) {
+      } else if ((m = mdSpanBefore(left))) {
+        const cands = md.filter((q) => q === m || q.endsWith('/' + m))
+        qual = cands.length === 1 ? { file: cands[0] } : { missing: m, count: cands.length }
+      } else if ((m = decisionBefore(left))) {
+        qual = { dec: m }
+      } else if (belowBefore(left)) {
         qual = { below: true }
       } else if (prev && /^[ \t]*(?:·|,|과|와|및|and)[ \t]*$/.test(line.slice(prev.end, at))) {
         qual = prev.qual
@@ -4610,13 +4748,22 @@ else {
     )
   const EMPTY = /^(?:지금 )?(?:다시 )?(?:하나도 )?(?:없다|없습니다)$/
   const LIST = /^((?:(?![,.;]|없|Q\d).)*?)(Q\d+(?: ?[·ㆍ] ?Q\d+)*) ([가-힣]+?)(?:이)?(?:다|입니다)$/
+  // 주석(`<!-- … -->`)을 줄바꿈만 남긴 공백으로 — 옛 `.replace(/<!--[\s\S]*?-->/g, …)` 와 같은 답이다. 그 정규식은 닫히지 않은 `<!--`
+  // 마다 글 끝까지 다시 훑어 제곱 시간이었다(하네스 154y). 한 `<!--` 뒤에 `-->` 가 없으면 그 뒤 `<!--` 에도 없다 — 거기서 멈춘다
+  const blankComments = (s) => {
+    let out = ''
+    let from = 0
+    for (let a = s.indexOf('<!--'); a >= 0; a = s.indexOf('<!--', from)) {
+      const z = s.indexOf('-->', a + 4)
+      if (z < 0) break
+      out += s.slice(from, a) + s.slice(a, z + 3).replace(/[^\n]/g, ' ')
+      from = z + 3
+    }
+    return out + s.slice(from)
+  }
   let anchored = 0
   for (const p of md) {
-    const prose = stripInlineLinks(
-      stripCode(readFileSync(join(ROOT, p), 'utf8'))
-        .prose.replace(/\r/g, '')
-        .replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' ')),
-    )
+    const prose = stripInlineLinks(blankComments(stripCode(readFileSync(join(ROOT, p), 'utf8')).prose.replace(/\r/g, '')))
       .replace(/[*_]/g, '')
       .replace(/[ \t\u00a0]+/g, ' ')
     for (const m of prose.matchAll(TRIGGER)) {

@@ -9670,6 +9670,34 @@ const CASES = [
     expect: 'pass',
     mutate: append('docs/spec.md', NL + 'x <xmp <? <xmp <b <xmp "' + 'a'.repeat(6_000_000) + '>" end' + NL),
   },
+  // 아래 넷은 #134 가 남긴 같은 답의 제곱 시간이다 — 표지 · § · 닫히지 않은 `<!--` 마다 남은 줄이나 글 끝까지 다시 훑었다. 넷 모두 main 에서
+  // `run` 의 시한을 넘기고 이 판은 몇 초 안이다(2026-12-19 실측, 이 케이스를 더한 PR 본문)
+  {
+    // scanBlocks 의 표지 걸음 — 표지마다 THEMATIC · LIST_HEAD 가 남은 줄 끝까지 다시 훑었다(`- ` 줄기 끝의 `x` 는 THEMATIC 이 끝까지 가서야
+    // 틀린다). 번호 표지 줄은 LIST_HEAD 의 `(.*)$` 만 탄다
+    id: '154w 맨 목록 표지 줄기가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'a' + NL + NL + '- '.repeat(100_000) + 'x' + NL + NL + '1. '.repeat(100_000) + 'x' + NL),
+  },
+  {
+    // 검사 24 의 § 고리 — § 마다 앞 글 끝에 걸린 정규식이 줄 머리부터 다시 훑고, 코드 스팬 · 링크를 다 밟고, 이름을 줄 끝까지 조각냈다.
+    // 링크 글 안이라 § 는 그 링크의 대상(spec.md 의 `목표` 절)으로 밝혀 통과한다
+    id: '154x 한 줄의 많은 § 가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '[가 ' + '`a` §목표 '.repeat(50_000) + '](spec.md)' + NL),
+  },
+  {
+    // 검사 25 의 열린 Q 문장 읽기가 주석을 지우는 정규식 — 닫히지 않은 `<!--` 마다 글 끝까지 다시 훑었다
+    id: '154y 닫히지 않은 주석 머리가 많은 문서가 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + 'x ' + '<!-- '.repeat(400_000) + NL),
+  },
+  {
+    // 검사 19 의 ADR 렌더 — 닫히지 않은 `<!--` 마다 그 줄의 코드 스팬을 다시 세고 짝을 문단 끝까지 다시 찾았다
+    id: '154z 닫히지 않은 주석 머리가 많은 ADR 문단이 게이트를 멈추지 않는다',
+    expect: 'pass',
+    mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x ' + '<!-- '.repeat(100_000) + NL),
+  },
   {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
