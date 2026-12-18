@@ -1735,22 +1735,40 @@ function scanBlocks(lines, start = 0) {
   // 146l272g 가 헛경보로 울었다. 싼 조건(approx · 구분 줄 꼴)을 먼저 본다 — 줄마다 cellCount 를 부르던 동안 front matter 의 60만 칸 공백
   // 줄에서 끝 공백 떼기가 제곱 시간이 들어 게이트가 멈췄다(하네스 75)
   const pairAt = (k) => k + 1 < n && (approx[k] || approx[k + 1]) && !literal[k] && !literal[k + 1] && delimRow(bare(k + 1)) && cellCount(bare(k)) > 0 && cellCount(bare(k + 1)) === cellCount(bare(k))
-  // 줄이 게으른 이음일 때의 문단 깊이(home) — 앞 줄이 이을 수 있는 문단(cont)보다 얕은 줄은 그 문단의 게으른 이음일 수 있어 그 깊이를
-  // 물려받는다. 아래 걸음은 제 깊이와 이 깊이 중 하나라도 구분 줄 깊이면 표로 적으니(경보 쪽) 게으른지 모르는 줄도 물려받는다 — 문단을
-  // 끊거나 블록을 여는 꼴(`<b>`·백틱·`~` 머리)을 게으르지 않다고 끊던 시안은 그 게으른 머리의 표를 놓쳤다(1차 Claude 리뷰 MAJOR-3).
-  // 빈 줄 · 헤딩 · 가로줄 · 같은 깊이 setext 밑줄 · 펜스 · 표의 행 뒤에는 이을 문단이 없다 — 가로줄 · `===` 뒤 게으른 줄로 물려받던 시안은
-  // 그 뒤 맨 표를 놓쳤다(격자 g6 · g7). 게으른 `===` · `--` 는 밑줄이 아니라 글이다(1차 Claude 리뷰 MAJOR-3). 묻는 줄은 늘기만 하니
-  // 앞에서부터 한 번만 걷는다
-  const home = []
-  const cont = []
-  const homeOf = (k) => {
-    for (let x = home.length; x <= k; x++) {
-      const { b, d } = strip(x)
-      const lazy = x > 0 && cont[x - 1] > d
-      home.push(isBlank(b) ? -1 : lazy ? cont[x - 1] : d)
-      cont.push(isBlank(b) || rowOf[x] || ATX_LINE.test(b) || THEMATIC.test(b) || !lazy && UNDERLINE.test(b) || /^ {0,3}(?:```|~~~)/.test(b) ? -1 : home[x])
+  // 머리 줄의 문단이 열렸을 수 있는 깊이들 — 제 깊이와, 앞 줄이 이을 수 있는 문단(cont)의 깊이 중 이 줄보다 깊은 것(이 줄이 그 문단의
+  // 게으른 이음일 수 있다). 게으른지는 묻지 않는다 — 후보가 많을수록 표를 더 적는 경보 쪽이다. 깊이 하나만 물려주던 시안은 문단을 끊고
+  // 제 깊이에서 새 문단을 연 줄(`> > - item` · `> > [^a]: 글`)의 깊이를 잃어 그 뒤 게으른 머리의 표를 놓쳤다(2차 Claude 리뷰 MAJOR-1).
+  // 이 집합은 늘 '이 줄보다 깊은 것만 남기고 제 깊이를 더한' 꼴이라 위가 가장 얕은 단조 스택이다(분할상환 상수). 빈 줄 · 헤딩 · 가로줄 ·
+  // 펜스 · 주 판정의 표 행 뒤에는 이을 문단이 없고, setext 밑줄 꼴은 제 깊이의 문단만 끝낸다 — 게으르면 글이다(1차 Claude 리뷰 MAJOR-3).
+  // 표의 행은 걸음 전 주 판정의 것(mainRow)만 본다 — 걸음이 적는 행을 보던 시안은 답이 묻는 차례에 따라 갈렸다(2차 Claude 리뷰 MAJOR-2).
+  // 아래 걸음의 물음은 줄이 늘기만 하니 앞에서부터 한 번만 걷는다
+  const mainRow = rowOf.slice()
+  const open = []
+  let next = 0
+  let after = null   // 마지막으로 더한 줄 — 그 줄이 끝내는 문단은 다음 줄을 더하기 전에 뺀다
+  const openAt = (k, d) => {
+    for (; next <= k; next++) {
+      if (after) {
+        const { x, b } = after
+        if (isBlank(b) || mainRow[x] || ATX_LINE.test(b) || THEMATIC.test(b) || /^ {0,3}(?:```|~~~)/.test(b)) open.length = 0
+        else if (UNDERLINE.test(b)) open.pop()
+      }
+      const { b, d: dx } = strip(next)
+      if (isBlank(b)) open.length = 0
+      else {
+        while (open.length && open.at(-1) <= dx) open.pop()
+        open.push(dx)
+      }
+      after = { x: next, b }
     }
-    return home[k]
+    let lo = 0
+    let hi = open.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (open[mid] > d) lo = mid + 1
+      else hi = mid
+    }
+    return lo < open.length && open[lo] === d
   }
   // 몸이 시작하는 실제 열 — 떼어 낸 표지의 탭까지 칸으로 센다. 떼어 낸 몸의 0열부터 세던 시안은 `>> ` 뒤 탭을 네 칸으로 보아 행 하한을
   // 높여 진짜 행에서 멈췄다(1차 Claude 리뷰 MAJOR-2)
@@ -1768,9 +1786,9 @@ function scanBlocks(lines, start = 0) {
     // 더 얕은 데서 열렸으면 구분 줄이 새 인용을 연다 — 둘 다 표가 아니다. 머리 줄에서 재던 동안 게으른 · 얕은 머리 뒤 행을 잇지 않아 칸이
     // 갈린 링크 글의 § 가 초록이었고, 깊은 머리 뒤 얕은 구분 줄을 표로 적어 헛경보를 냈다 (#130 4차 Claude 리뷰 MAJOR-B — main 부터, GitHub 렌더)
     const d = strip(i + 1).d
-    // 머리가 더 깊으면 제 깊이도 물려받은 깊이도 그보다 깊다. 위 줄이 코드 · HTML 블록이면 GitHub 은 게으른 이음을 받지 않아 머리가 제 깊이의
-    // 문단이다 — 물려받은 깊이만 보던 시안은 그 표를 건너뛰었다(1차 Claude 리뷰 MAJOR-1). 둘 중 하나면 적는다(경보 쪽)
-    if (strip(i).d !== d && homeOf(i) !== d) continue
+    // 머리가 더 깊으면 후보는 모두 그보다 깊다. 제 깊이도 후보다 — 위 줄이 코드 · HTML 블록이면 GitHub 은 게으른 이음을 받지 않아 머리가
+    // 제 깊이의 문단이다. 물려받은 깊이만 보던 시안은 그 표를 건너뛰었다(1차 Claude 리뷰 MAJOR-1)
+    if (!openAt(i, d)) continue
     // 주 판정이 머리에만 칸 수를 적은 표(구분 줄부터는 들여 쓴 코드로 읽었다 — 인용 안 각주의 네 칸 이음)도 여기서 잇는다. 머리를 건너던
     // 동안 그 표의 행을 적지 않았다 (#130 4차 Claude 리뷰 MAJOR-A — main 부터). 이미 적힌 칸 수보다 넓히지 않는다
     let cols = cellCount(bare(i))
