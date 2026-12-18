@@ -297,6 +297,9 @@ const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
 // 넓게 잡아도 밑줄을 받지 않는 쪽이라 틀려도 경보 쪽이다. 여러 줄에 걸친 정의는 모른다(밑줄로 받는다 — 전과 같다)
 const LINK_REF_DEF = /^[ \t]*\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
 const CONTAINER_MARKS = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)))*/
+// CONTAINER_MARKS 의 표지 하나씩 — 아래 scanBlocks 끝의 걸음(sureDepth)이 제자리에서 걷는다. 묶음: 앞 공백 · `>` · 순서 표지의 수
+const MARK_AT = /([ \t]*)(?:(>)[ \t]?|(?:[-*+]|(\d{1,9})[.)])(?:[ \t]+|$))/y
+const REST_BLANK = /[ \t\r]*$/y
 const THEMATIC = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/
 const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 // 문단 안에서 새 블록을 여는 줄. 그 밖의 줄 — 들여 쓴 줄 · 1 이 아닌 번호 목록 · 7 꼴 태그 줄 — 은 문단을 잇는다
@@ -355,6 +358,8 @@ function thematicFrom(s) {
 // 146l274–146l274d. 맨 꼴은 2829086 부터, 항목 안 각주의 표 꼴은 8856664 부터 놓치고 main 은 잡는다). 아래 scanBlocks 의 각주 여는
 // 고리도 이 이름을 쓴다
 const FOOTNOTE_NAME = '\\[\\^[^\\] \\t\\r\\n]+\\]:'
+// 각주 머리 하나 — 위 MARK_AT 과 같이 제자리에서 걷는다
+const NOTE_AT = new RegExp(`[ \\t]*${FOOTNOTE_NAME}[ \\t]*`, 'y')
 const FOOTNOTE_DEF = new RegExp(`^ {0,3}${FOOTNOTE_NAME}`)
 const FOOTNOTE_HEAD = new RegExp(`^ {0,3}${FOOTNOTE_NAME}[ \\t]*`)   // 머리와 그 뒤 공백 — 몸이 시작하는 자리
 const FOOTNOTE_HEAD_AT = new RegExp(` {0,3}${FOOTNOTE_NAME}[ \\t]*`, 'y')   // 같은 꼴을 lastIndex 자리에서 — scanBlocks 의 표지 걸음
@@ -1739,27 +1744,74 @@ function scanBlocks(lines, start = 0) {
   // 게으른 이음일 수 있다). 게으른지는 묻지 않는다 — 후보가 많을수록 표를 더 적는 경보 쪽이다. 깊이 하나만 물려주던 시안은 문단을 끊고
   // 제 깊이에서 새 문단을 연 줄(`> > - item` · `> > [^a]: 글`)의 깊이를 잃어 그 뒤 게으른 머리의 표를 놓쳤다(2차 Claude 리뷰 MAJOR-1).
   // 이 집합은 늘 '이 줄보다 깊은 것만 남기고 제 깊이를 더한' 꼴이라 위가 가장 얕은 단조 스택이다(분할상환 상수). 빈 줄 · 헤딩 · 가로줄 ·
-  // 펜스 · 주 판정의 표 행 뒤에는 이을 문단이 없고, setext 밑줄 꼴은 제 깊이의 문단만 끝낸다 — 게으르면 글이다(1차 Claude 리뷰 MAJOR-3).
+  // 펜스 뒤에는 이을 문단이 없다(얕은 줄이어도 문단을 끊는다 — GitHub 렌더). setext 밑줄 꼴과 주 판정의 표 행은 제 깊이의 문단만 끝낸다 —
+  // 게으르면 깊은 문단의 글이다(1차 Claude 리뷰 MAJOR-3). 주 판정은 깊은 문단의 게으른 `> a | b` · `> -|-` 도 표로 읽어, 그 뒤 후보를 다
+  // 지우던 시안은 이어진 게으른 머리의 표를 놓쳤다(3차 Claude 리뷰 MAJOR-1 — main 부터).
   // 표의 행은 걸음 전 주 판정의 것(mainRow)만 본다 — 걸음이 적는 행을 보던 시안은 답이 묻는 차례에 따라 갈렸다(2차 Claude 리뷰 MAJOR-2).
   // 아래 걸음의 물음은 줄이 늘기만 하니 앞에서부터 한 번만 걷는다
+  // strip 이 떼는 표지 중 문단 안에서는 표지가 아닐 수 있는 것 — 문단을 끊지 못하는 목록 표지(1 이 아닌 순서 표지 · 빈 항목)와 앞
+  // 공백이 네 칸 이상인 표지. 그 줄은 그 자리부터 글(게으른 이음)일 수 있다. 그 앞까지의 `>` 수(lo)와 의심 여부를 돌려준다 — strip 의
+  // 깊이만 쓰던 동안 그 줄의 깊이를 부풀려 진짜 후보를 빼거나, 뗀 몸(빈 몸 · `# h` · `==`)으로 후보를 지워 표를 놓쳤다(3차 Claude 리뷰
+  // MAJOR-2 — main 부터). 줄 길이에 선형이다(제자리 걸음)
+  const sureDepth = (k) => {
+    const l = lines[k]
+    let pos = 0
+    let lo = 0
+    for (;;) {
+      MARK_AT.lastIndex = pos
+      const m = MARK_AT.exec(l)
+      if (m) {
+        if (pos > 0 && colsOf(m[1]) >= 4) return { lo, doubt: true }
+        if (m[2]) lo++
+        else {
+          if (m[3] !== undefined && !/^0*1$/.test(m[3])) return { lo, doubt: true }
+          REST_BLANK.lastIndex = m.index + m[0].length
+          if (REST_BLANK.test(l)) return { lo, doubt: true }
+        }
+        pos = m.index + m[0].length
+        continue
+      }
+      NOTE_AT.lastIndex = pos
+      const h = NOTE_AT.exec(l)
+      if (!h) return { lo, doubt: false }
+      pos = h.index + h[0].length
+    }
+  }
   const mainRow = rowOf.slice()
   const open = []
   let next = 0
   let after = null   // 마지막으로 더한 줄 — 그 줄이 끝내는 문단은 다음 줄을 더하기 전에 뺀다
+  // 깊이 v 를 후보에 넣는다 — v 보다 얕은 것은 위에 남아 있을 수 있어 자리를 찾아 끼운다(끼우는 비용은 그 사이 깊이 수 — 그 줄의 `>` 수 이하)
+  const insert = (v) => {
+    let lo = 0
+    let hi = open.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (open[mid] > v) lo = mid + 1
+      else hi = mid
+    }
+    if (open[lo] !== v) open.splice(lo, 0, v)
+  }
   const openAt = (k, d) => {
     for (; next <= k; next++) {
-      if (after) {
+      if (after && !after.doubt) {
         const { x, b } = after
-        if (isBlank(b) || mainRow[x] || ATX_LINE.test(b) || THEMATIC.test(b) || /^ {0,3}(?:```|~~~)/.test(b)) open.length = 0
-        else if (UNDERLINE.test(b)) open.pop()
+        if (isBlank(b) || ATX_LINE.test(b) || THEMATIC.test(b) || /^ {0,3}(?:```|~~~)/.test(b)) open.length = 0
+        else if (mainRow[x] || UNDERLINE.test(b)) open.pop()
       }
       const { b, d: dx } = strip(next)
-      if (isBlank(b)) open.length = 0
+      const { lo, doubt } = sureDepth(next)
+      if (doubt) {
+        // 표지로 읽으면 dx, 글로 읽으면 lo 의 게으른 이음 — 둘 다 후보다(경보 쪽). 이 줄 뒤에 후보를 지우지도 않는다
+        while (open.length && open.at(-1) <= lo) open.pop()
+        insert(dx)
+        if (lo !== dx) open.push(lo)
+      } else if (isBlank(b)) open.length = 0
       else {
         while (open.length && open.at(-1) <= dx) open.pop()
         open.push(dx)
       }
-      after = { x: next, b }
+      after = { x: next, b, doubt }
     }
     let lo = 0
     let hi = open.length
