@@ -4454,7 +4454,7 @@ v1 은 연결 풀이 없고(D32) 요청에 시한도 없어, 막힌 표 하나�
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D83 | B | ① `kb_status` 의 `zero_hit_queries` 는 최근 창 안의 `hit_count = 0` 행만 센다. 창의 길이(일)는 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 하나이고, 시계는 `created_at` 을 찍는 DB 의 `now()` 다. ② 응답에 `zero_hit_window_days` 를 더해 그 값을 싣는다 — 응답 모양의 정본은 [service-and-mcp.md 의 상태](../docs/service-and-mcp.md#상태)이고, 문서의 응답 예시가 상수와 같은지는 검사가 본다. ③ 행은 지우지 않는다 — D51 의 `지우지 않는다` 는 그대로다. 집계는 D51 의 `(project, created_at DESC)` 인덱스를 범위로 걷는다 | Q51 |
+| D83 | B | ① `kb_status` 의 `zero_hit_queries` 는 최근 창 안의 `hit_count = 0` 행만 센다. 창의 길이(일)는 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 하나이고, 시계는 `created_at` 을 찍는 DB 의 `now()` 다. ② 응답에 `zero_hit_window_days` 를 더해 그 값을 싣는다 — 응답 모양의 정본은 [service-and-mcp.md 의 상태](../docs/service-and-mcp.md#상태)이고, 그 절과 README 두 벌의 응답 예시가 상수와 같은지는 검사가 본다. ③ 행은 지우지 않는다 — D51 의 `지우지 않는다` 는 그대로다. 집계는 D51 의 `(project, created_at DESC)` 인덱스를 범위로 걷는다 | Q51 |
 
 ### 왜
 
@@ -4478,7 +4478,7 @@ Q51 의 사실 그대로였다 — 집계가 원장의 0건 행 전부를 걸어
 | 창을 7일로 둔다 | 검색이 드문드문한 저장소에서 신호가 쉽게 사라진다 — 30일로 둔다 (Grok 판정) |
 | 새 부분 인덱스를 더한다 | 창 집계는 기존 `(project, created_at DESC)` 의 범위로 걷는다 — 위 실측이 그 인덱스만으로 낸 값이다 |
 
-### D83 가 닫지 않는 것
+### D83 이 닫지 않는 것
 
 - **수가 줄 수 있다** — 0건 질의가 창 밖으로 나가거나 검색이 뜸해도 준다. 줄어든 수나 0 을 문서가 나아졌다는 뜻으로 읽을 근거는 없고,
   어떻게 읽을지는 정하지 않는다 (Grok 지적)

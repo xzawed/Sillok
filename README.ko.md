@@ -376,7 +376,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   Git에는 절대 쓰지 않습니다. `base_hash`를 주면, 그사이 바뀐 문서는 `CONFLICT`로 거절합니다.
 - **`kb_status`** — 라벨 하나의 스냅숏입니다.
   한 번도 본 적 없는 라벨은 `NOT_FOUND`가 아니라 0을 보입니다.
-  `zero_hit_queries`는 최근 `zero_hit_window_days`일 동안 0행을 돌려준 검색의 수입니다.
+  `zero_hit_queries`는 0행을 돌려준 검색의 수입니다.
+  최근 `zero_hit_window_days`일 동안만 셉니다.
   그보다 오래된 행은 원장에 남지만 세지 않으므로 이 수는 줄 수 있습니다.
 
 ## 동작 방식

@@ -499,8 +499,12 @@ def test_status_examples_carry_the_window_the_code_returns(name):
     from sillok import service
 
     text = (REPO / name).read_text(encoding="utf-8")
-    counts = len(re.findall(r'"zero_hit_queries"\s*:', text))
-    windows = [int(v) for v in re.findall(r'"zero_hit_window_days"\s*:\s*(\d+)', text)]
-    assert counts >= 1, f"{name} 에 상태 응답 예시가 없다"
-    assert len(windows) == counts, f"{name}: zero_hit_queries 예시 {counts} 곳 중 창을 싣는 곳 {len(windows)}"
-    assert set(windows) == {service.ZERO_HIT_WINDOW_DAYS}, f"{name}: 예시의 창 {windows}"
+    # 예시는 JSON 펜스 안에 있다. 펜스마다 짝을 맞춘다 — 파일 전체로 세면 한 예시의 창 둘이 다른 예시의 빈자리를 가린다.
+    fences = [f for f in re.findall(r"```json\n(.*?)```", text, flags=re.S) if '"zero_hit_queries"' in f]
+    assert fences, f"{name} 에 상태 응답 예시가 없다"
+    for fence in fences:
+        for line_or_block in ([fence] if fence.lstrip().startswith("{\n") else fence.splitlines()):
+            counts = len(re.findall(r'"zero_hit_queries"\s*:', line_or_block))
+            windows = [int(v) for v in re.findall(r'"zero_hit_window_days"\s*:\s*(\d+)', line_or_block)]
+            assert len(windows) == counts, f"{name}: 창이 빠진 예시 — {line_or_block[:120]!r}"
+            assert set(windows) <= {service.ZERO_HIT_WINDOW_DAYS}, f"{name}: 예시의 창 {windows}"

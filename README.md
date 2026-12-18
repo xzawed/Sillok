@@ -377,7 +377,8 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
   It never writes to Git. With `base_hash`, a document that changed underneath gets `CONFLICT`.
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
-  `zero_hit_queries` counts the searches that returned no rows in the last `zero_hit_window_days` days.
+  `zero_hit_queries` counts the searches that returned no rows
+  in the last `zero_hit_window_days` days.
   Older rows stay in the ledger but are not counted, so the number can go down.
 
 ## How it works

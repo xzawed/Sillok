@@ -174,6 +174,7 @@ CREATE INDEX kb_query_logs_project_time ON kb_query_logs (project, created_at DE
 
 `kb_query_logs_project_time` 은 `005` 가 만든다 (D51). `kb_status` 가 부를 때마다
 `project` 로 좁혀 `hit_count = 0` 을 세는데 이 표에는 PK 말고 인덱스가 없었다.
+D83 부터 그 집계는 최근 창만 세고 이 인덱스의 `created_at` 범위로 걷는다.
 
 ## 권한
 
