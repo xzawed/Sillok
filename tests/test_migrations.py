@@ -867,7 +867,8 @@ def test_no_trgm_index_exists(applied, conn):
 def test_a_rerun_takes_no_table_lock_behind_open_transactions(applied, mode):
     """D81. 이미 적용된 DB 에서 러너를 다시 돌리는 동안 원장 표마다 열린 읽기(ACCESS SHARE)·쓰기(ROW EXCLUSIVE)가 있어도
     기다리지 않는다 — 가드가 빠진 문장은 락을 청해 시한(`LOCK_TIMEOUT_MS`)에 `MigrationFailed` 로 운다.
-    가드 전에는 `ADD COLUMN IF NOT EXISTS` 가 읽기 뒤에, `CREATE INDEX IF NOT EXISTS` 가 쓰기 뒤에 섰다 (2026-12-18 실측)."""
+    가드 전에는 `ADD COLUMN IF NOT EXISTS` 가 읽기 뒤에, `CREATE INDEX IF NOT EXISTS` 가 쓰기 뒤에 섰다 (2026-12-18 실측).
+    두 모드는 DML 과 겹치지 않아 검사 DB(제품과 같다, D55)의 `api` 를 세우지 않는다 — 가드가 빠진 회귀 때만 시한만큼 선다."""
     with psycopg.connect(DSN) as holder:
         holder.execute(f"LOCK {', '.join(TABLES)} IN {mode} MODE")
         try:
@@ -883,7 +884,7 @@ def test_a_first_apply_behind_an_open_transaction_stops_at_the_lock_timeout(appl
     """D81. 락이 필요한 처음 적용은 열린 트랜잭션 뒤에서 시한만큼만 기다리고 파일 이름과 함께 멈춘다 — 그 뒤에
     그 표의 질의가 줄을 서는 시간이 그 시한을 넘지 않는다. 시한이 없으면 아래 holder 가 놓을 때까지 기다렸다 통과한다.
 
-    원장 표를 잠그지 않는다 — 검사 DB 는 제품과 같은 DB 라(D55) 표를 잠그면 살아 있는 `api` 가 함께 선다.
+    원장 표를 강한 락으로 잠그지 않는다 — 검사 DB 는 제품과 같은 DB 라(D55) 그러면 살아 있는 `api` 가 함께 선다.
     트랜잭션 advisory 락도 `lock_timeout` 에 걸리므로 표 락 대신 그것으로 잰다 (D80 의 키와 다른 키)."""
     monkeypatch.setattr(migrations, "LOCK_TIMEOUT_MS", 300)
     key = migrations.MIGRATION_LOCK_KEY + 1

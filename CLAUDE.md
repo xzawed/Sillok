@@ -85,7 +85,7 @@ Sillok은 RAG 플랫폼이 아니라 **저장 위치를 강제하는 지식 원�
 | 배포 | Docker Compose (db + api 2개). `api` 는 비루트·읽기 전용 루트 — `docker cp` 불가, 파일은 표준입력 (D18). 이벤트 덤프는 저장소 밖 (D37). 요청은 원장을 못 고치는 `sillok_api` 로, 러너만 주인으로 붙는다 (D80) |
 | 런타임 | CPython 3.12, uv, pytest (D18) |
 | 환경변수 | `DATABASE_URL` + `SILLOK_HOST`·`SILLOK_PORT`·`SILLOK_WORKSPACE`·`SILLOK_BEARER_TOKEN`·`SILLOK_MIGRATION_DATABASE_URL` + `OPENAI_API_KEY` (D16·D80) |
-| 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전 멱등 적용 (D17) |
+| 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전 멱등 적용 (D17). 인덱스·컬럼 추가는 카탈로그를 보는 DO 블록 안에만 (D81, `tests/test_schema_contract.py`) |
 | CLI | `sillok ingest`, `sillok serve` (+ 러너 `sillok migrate`, stdio `sillok mcp`) |
 | ingest 경로 | CLI가 Service 함수를 인프로세스 호출. CLI는 자기 SQL을 갖지 않는다 (D19) |
 | 색인 경로 | `docs/**`, 루트 `README*`, `adr/**` — 이 셋만 |
