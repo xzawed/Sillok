@@ -4521,6 +4521,33 @@ if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(RO
 // UNMODELED 가 잡는다.
 const githubAnchor = (text) =>
   text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}\- ]/gu, '').replace(/ /g, '-')
+// 절 이름의 **모호성**은 표지를 접은 글로도 본다 — 헤딩 이름과 § 뒤 글을 같은 키로 접는다: 대개 보이지 않는 서식 글자(Cf — ZWSP · ZWJ ·
+// 소프트 하이픈 · BOM 따위, 이모지를 잇는 ZWJ 처럼 모양을 바꾸는 것도 있다)와
+// 강조 · 코드 표지(`*` `~` `_` 백틱)를 뺀다(역슬래시는 남긴다 — 이스케이프 아닌 `\` 는 글자다). 원문으로만 견주던 동안 `### 문서 검색` 과 `### 문서 검색<ZWSP>` ·
+// `### *문서* 검색` 은 GitHub 에서 같은 이름인데 하나에만 맞아 `§문서 검색` 의 모호성이 울지 않았다(#149 4차 리뷰가 남긴 후보 F4).
+// **키는 경보만 더하고 절을 찾지 않는다** — 표지를 빼는 것은 렌더의 흉내라 글자로 남는 `~` · `*` 도 뺀다. 키로 찾던 판은
+// `## 1~3장` 을 `§13장` 에, `## \*9. x` 를 `§9` 에 맞췄다(#155 1차 Grok Q2 · Q3). 그래서 절은 원문으로 찾고(번호 · 결정 번호도),
+// 원문으로 하나가 맞을 때 키로 가장 길게 맞는 절 가운데 그 절이 아닌 것이 있으면 여럿으로 센다. 키로만 맞는 이름은 예전처럼 `그런 절이 없다` 다(헛경보 쪽).
+const SECTION_KEY_DROP = /[\p{Cf}*~_`]/u
+const SECTION_KEY_DROP_ALL = new RegExp(SECTION_KEY_DROP.source, 'gu')
+const sectionKey = (text) => text.replace(SECTION_KEY_DROP_ALL, '')
+// § 뒤 글은 줄마다 한 번 접고 원문 자리 → 접은 자리 표를 둔다 — § 마다 줄 나머지를 접던 동안 한 줄의 많은 § 에서 제곱 시간이었다(하네스 154x).
+function keyedLine(line) {
+  const at = new Int32Array(line.length + 1)
+  const parts = []
+  let k = 0
+  for (let i = 0; i < line.length; ) {
+    const ch = String.fromCodePoint(line.codePointAt(i))
+    for (let j = 0; j < ch.length; j++) at[i + j] = k
+    if (!SECTION_KEY_DROP.test(ch)) {
+      parts.push(ch)
+      k += ch.length
+    }
+    i += ch.length
+  }
+  at[line.length] = k
+  return { text: parts.join(''), at }
+}
 function headingText(raw) {
   let out = ''
   let from = 0
@@ -4626,7 +4653,8 @@ function headingsOf(p) {
       used.add(anchor)
       // 절 이름(name)은 앞뒤 공백을 다 깎는다 — 눈에 같은 `문서 검색` 과 `문서 검색<NBSP>` 를 같은 이름으로 세야 `§문서` 의 모호성이 운다.
       // 깎지 않은 raw 로 대조하던 동안 NBSP 끝 헤딩이 후보에서 빠져 둘 중 하나에만 맞았다(#149 3차 Claude 리뷰 MAJOR-1, 하네스 154zp)
-      list.push({ level: h[1].length, raw, name: raw.trim(), line: i + 1, anchor })
+      // key 는 sectionKey 로 접은 이름이다 — 위 sectionKey. 절은 name(원문)으로 찾고 key 는 모호성 경보만 더한다.
+      list.push({ level: h[1].length, raw, name: raw.trim(), key: sectionKey(raw).trim(), line: i + 1, anchor })
     } else if (CONTAINED_HEADING.test(line)) {
       unknown.push(line.trim())
     } else if (setext[i]) {
@@ -4684,6 +4712,7 @@ for (const p of md) {
 //       아래 §X(이 줄 뒤의 형제 절과 이 줄이 든 절 자신의 하위 절 — 형제의 하위 절은 남의 절이다, 하네스 137b)
 //     바로 앞의 참조에 `·`·`,`·`과`·`와`·`및`·`and` 로 이어 쓴 § 는 앞의 대상을 물려받는다 (`§7·§9`).
 //     X 는 절 번호(`N.` 으로 시작하는 헤딩) · 결정 번호(`Dnn` 으로 시작하는 헤딩) · 절 이름(그 제목으로 시작하는 글)이다.
+//     절은 원문으로 찾고, 이름의 모호성은 sectionKey 로 접은 글로도 본다 — 위 sectionKey.
 //     파일로 밝힌 **절 번호**는 그 파일의 `##` 이하 수준에서만 찾는다 — ADR 의 `### 9.` 는 D33 의 하위 절이라,
 //     거기 맞으면 맨 §9 의 모호함이 그대로 돌아온다 (하네스 139). 하위 절은 `Dnn §N` 으로 밝힌다.
 //     절 이름은 **앞머리만** 본다 — 조사가 붙어(`§색인의`) 낱말 끝을 가를 수 없다.
@@ -4696,11 +4725,19 @@ const NUMBER_HEAD = (n) => new RegExp(`^${n}\\.(?:\\s|$)`)
 // 그 절에 맞는 헤딩들. 이름으로 가리킨 절은 **하나에만** 맞아야 한다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로
 // 여럿이라, 하나라도 맞으면 통과시키던 판은 번호의 모호함(하네스 139)을 이름으로 다시 들였다 (2026-12-09 재리뷰, 139b).
 // 이름은 **가장 길게** 맞는 헤딩만 남긴다 — `## 문서` 가 `### 문서 검색` 의 앞머리여도 `§문서 검색` 은 뒤엣것이다(139c).
-const longest = (hits) => hits.filter((h) => h.name.length === Math.max(...hits.map((x) => x.name.length)))
+const longest = (hits, by = 'name') => hits.filter((h) => h[by].length === Math.max(...hits.map((x) => x[by].length)))
 const sectionMatches = (heads, op) =>
   op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.name))
     : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.name))
-      : longest(heads.filter((h) => h.name && op.rest.startsWith(h.name)))
+      : nameMatches(heads, op)
+function nameMatches(heads, op) {
+  const raw = longest(heads.filter((h) => h.name && op.rest.startsWith(h.name)))
+  if (raw.length !== 1) return raw
+  // 키로 맞은 것은 **키 길이**로 가장 긴 것을 고른다 — 원문 길이로 고르던 동안 `### **API**` 가 `### API 키` 를 이겨 `§API 키` 가
+  // 헛경보였고, `§*문서* 검색` · `§문서 검색<ZWSP>` 는 경보를 놓쳤다(#155 2차 Claude MINOR-1, 156k–156m)
+  const keyed = longest(heads.filter((h) => h.key && op.keyLine.startsWith(h.key, op.keyFrom)), 'key')
+  return keyed.some((h) => h !== raw[0]) ? [...new Set([...raw, ...keyed])] : raw
+}
 // § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
 // 역슬래시로 이스케이프한 엔티티는 글자다 (138d).
 const SECTION_MARK = /§|&(?:sect|#0*167|#[xX]0*[aA]7);/g
@@ -4817,6 +4854,7 @@ for (const p of md) {
     if ((fenced[i] && fencedB[i]) || !line.match(SECTION_MARK)) return
     let prev = null
     const nameEnd = nameEnds(line)
+    let keyed = null
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
       // 개체 참조는 앞 백슬래시가 홀수 개일 때만 글자 그대로다 — `\\&sect;` 는 백슬래시 하나와 § 로 그려진다 (GitHub 렌더)
       // 백슬래시는 뒤에서 센다 — 정규식 `\\*$` 는 줄기의 자리마다 끝까지 다시 훑어 긴 백슬래시 줄기에서 제곱 시간이었다(하네스 154c)
@@ -4839,9 +4877,17 @@ for (const p of md) {
       const innermost = innermostAt(pos)
       const inLinkText = innermost && innermost.sure ? innermost : null
       const num = /^(D?)(\d+)/.exec(rest)
+      if (!num && !keyed) keyed = keyedLine(line)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
-        : { kind: 'name', rest, text: rest.slice(0, nameEnd(at + mark.length) - (at + mark.length)) || rest.slice(0, 12), end: null }
+        : {
+            kind: 'name',
+            rest,
+            keyLine: keyed.text,
+            keyFrom: keyed.at[at + mark.length],
+            text: rest.slice(0, nameEnd(at + mark.length) - (at + mark.length)) || rest.slice(0, 12),
+            end: null,
+          }
       let m
       let qual = null
       const linkQual = (target) => {
