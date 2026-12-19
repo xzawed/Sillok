@@ -1907,13 +1907,43 @@ const fencedLines = (lines) => {
 // 정의 줄의 머리(`[이름]:` 과 그 뒤). 대상 뒤는 보지 않는다 — 제목이 다음 줄로 넘어가도 정의다. 각주 머리(FOOTNOTE_LEAD)는 먼저
 // 떼므로 여기 오는 `[^…]:` 는 각주 이름이 아닌 것(`[^ x]:`·`[^]:`)이다. `\` 뒤의 어느 글자도, 줄 구분 글자 U+2028·U+2029(`.` 가
 // 넘지 못한다)도 받는다 — `(?!\^)` 와 `.` 를 쓰던 동안 그런 정의를 놓쳤다 (2026-12-14 #122 1차 리뷰)
-const DEF_HEAD = /^[ \t]*\[((?:[^[\]\\]|\\[^])+)\]:[ \t]*([^]*)$/
+// 이름 덩이(`[`·`]`·`\` 아닌 글자, 또는 `\` 와 그 뒤 한 글자)를 from 부터 읽어 멈춘 자리를 돌려준다 — 짝 없는 `\` 나 `[` 에서는 -1.
+// 정규식 `(?:[^[\]\\]|\\[^])+` 와 같은 답이다. 정규식으로 두던 동안 아주 긴 이름(수백만 글자)에서 V8 의 되추적 스택이 넘쳐
+// 게이트가 판정 대신 RangeError 로 죽었다 (2026-12-18 감사 P9)
+function labelRun(s, from) {
+  let i = from
+  while (i < s.length) {
+    const c = s[i]
+    if (c === ']') return i
+    if (c === '[') return -1
+    if (c === '\\') {
+      if (i + 1 >= s.length) return -1
+      i += 2
+    } else i += 1
+  }
+  return -1
+}
+// DEF_HEAD — `^[ \t]*\[(이름 덩이+)\]:[ \t]*(나머지)$` 의 [전체, 이름, 나머지] 또는 null
+function defHead(body) {
+  let i = 0
+  while (body[i] === ' ' || body[i] === '\t') i++
+  if (body[i] !== '[') return null
+  const close = labelRun(body, i + 1)
+  if (close <= i + 1 || body[close + 1] !== ':') return null
+  let j = close + 2
+  while (body[j] === ' ' || body[j] === '\t') j++
+  return [body, body.slice(i + 1, close), body.slice(j)]
+}
 // 각주 머리 — 정의 줄을 모을 때는 들여쓰기를 가리지 않는다. FOOTNOTE_HEAD 처럼 0–3칸만 받던 동안 목록 안 4칸·`>` 뒤 탭의 각주
 // 머리를 떼지 못해 그 몸을 대상으로 보거나(헛경보) 이름에 `[` 가 든 머리 뒤의 정의를 놓쳤다 (2026-12-14 #122 2차 리뷰). 다만 들여 쓴
 // 머리는 문단의 이음 줄일 수 있다 — 아래 정의 모으기
 const FOOTNOTE_LEAD = new RegExp(`^[ \\t]*${FOOTNOTE_NAME}[ \\t]*`)
 // 여러 줄 이름의 끝 줄(`x]: 대상`) — 줄에 `[` 없이 `]:` 가 온다. `\[`·`\]` 는 글자라 넘는다
-const DEF_TAIL = /^(?:[^[\]\\]|\\[^])*\]:/
+// DEF_TAIL — `^(이름 덩이*)\]:` 인가 (위 labelRun 과 같은 까닭으로 루프다)
+function defTail(body) {
+  const close = labelRun(body, 0)
+  return close >= 0 && body[close + 1] === ':'
+}
 // `[` 에서 시작하는 이름 — 1000 덩이에서 멈춘다(아래 refLike 의 접기 설명). 둘째 묶음이 비면 닫는 `]` 가 없다
 const REF_LABEL_AT = /\[((?:[^[\]\\]|\\[^]){0,1000})(\]?)/y
 const PREV_LABEL = /\[((?:[^[\]\\]|\\[^])*)\]$/
@@ -2305,7 +2335,7 @@ function linkIndex(text) {
   const defName = []
   const notes = new Set()
   const readDef = (body, i) => {
-    const m = DEF_HEAD.exec(body)
+    const m = defHead(body)
     if (m) {
       defLine[i] = true
       labels.add(refKey(m[1]))
@@ -2318,7 +2348,7 @@ function linkIndex(text) {
       // 대상 CR 로 defs 에 넣어 검사 4 의 다듬기로 사라졌다 (2026-12-15 #123 1차 리뷰 발견 1 — 위 NIT 고침이 낳았다)
       if (!/[^ \t]/.test(rest.split('\r')[0])) { if (bad.at(-1) !== i) bad.push(i) }
       else defs.push(rest[0] === '<' && close > 0 ? rest.slice(1, close) : rest.split(/[ \t]/)[0])
-    } else if (DEF_TAIL.test(body) && bad.at(-1) !== i) bad.push(i)
+    } else if (defTail(body) && bad.at(-1) !== i) bad.push(i)
   }
   raw.forEach((l, i) => {
     if (blocks.literal[i]) return
