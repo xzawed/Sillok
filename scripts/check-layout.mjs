@@ -4530,16 +4530,23 @@ const githubAnchor = (text) =>
 // 원문으로 하나가 맞을 때 키로 가장 길게 맞는 절 가운데 그 절이 아닌 것이 있으면 여럿으로 센다. 키로만 맞는 이름은 예전처럼 `그런 절이 없다` 다(헛경보 쪽).
 const SECTION_KEY_DROP = /[\p{Cf}*~_`]/u
 const SECTION_KEY_DROP_ALL = new RegExp(SECTION_KEY_DROP.source, 'gu')
-const sectionKey = (text) => text.replace(SECTION_KEY_DROP_ALL, '')
+// **넓은 키**(wide)는 Cf 가 아닌 무시 가능 글자(이체 선택자 U+FE0F · 한글 채움 U+3164 · CGJ U+034F 따위)도 뺀다 — 손으로 고른 목록이 아니라
+// Unicode 의 Default_Ignorable_Code_Point 다(F4 가 남긴 틈 H2). 위 키를 넓히지 않고 **따로 두어 둘 중 하나라도 여럿이면 여럿**으로 센다.
+// 위 키를 넓히던 #156 1차는 main 의 실패를 통과시켰다 — 헤딩이 무시 가능 글자뿐이면 키가 비어 후보에서 빠지고, 그 글자 뒤 공백은
+// trim 에 깎여 § 쪽(깎지 않는다)과 어긋났다(1차 Grok · Claude, 156q · 156r). 위 키는 main 그대로라 경보는 main 의 것을 다 품는다.
+// 넓은 키는 앞을 깎지 않는다 — § 쪽 접은 글도 이름 앞 글자를 지운 자리의 공백을 그대로 두기 때문이다(앞 ZWSP 뒤 공백, 156t — main 부터).
+const SECTION_WIDE_DROP = /[\p{Cf}\p{Default_Ignorable_Code_Point}*~_`]/u
+const SECTION_WIDE_DROP_ALL = new RegExp(SECTION_WIDE_DROP.source, 'gu')
+const sectionKey = (text, drop = SECTION_KEY_DROP_ALL) => text.replace(drop, '')
 // § 뒤 글은 줄마다 한 번 접고 원문 자리 → 접은 자리 표를 둔다 — § 마다 줄 나머지를 접던 동안 한 줄의 많은 § 에서 제곱 시간이었다(하네스 154x).
-function keyedLine(line) {
+function keyedLine(line, drop = SECTION_KEY_DROP) {
   const at = new Int32Array(line.length + 1)
   const parts = []
   let k = 0
   for (let i = 0; i < line.length; ) {
     const ch = String.fromCodePoint(line.codePointAt(i))
     for (let j = 0; j < ch.length; j++) at[i + j] = k
-    if (!SECTION_KEY_DROP.test(ch)) {
+    if (!drop.test(ch)) {
       parts.push(ch)
       k += ch.length
     }
@@ -4653,8 +4660,9 @@ function headingsOf(p) {
       used.add(anchor)
       // 절 이름(name)은 앞뒤 공백을 다 깎는다 — 눈에 같은 `문서 검색` 과 `문서 검색<NBSP>` 를 같은 이름으로 세야 `§문서` 의 모호성이 운다.
       // 깎지 않은 raw 로 대조하던 동안 NBSP 끝 헤딩이 후보에서 빠져 둘 중 하나에만 맞았다(#149 3차 Claude 리뷰 MAJOR-1, 하네스 154zp)
-      // key 는 sectionKey 로 접은 이름이다 — 위 sectionKey. 절은 name(원문)으로 찾고 key 는 모호성 경보만 더한다.
-      list.push({ level: h[1].length, raw, name: raw.trim(), key: sectionKey(raw).trim(), line: i + 1, anchor })
+      // key · wide 는 sectionKey 로 접은 이름이다 — 위 sectionKey. 절은 name(원문)으로 찾고 key · wide 는 모호성 경보만 더한다.
+      const wide = sectionKey(raw.trim(), SECTION_WIDE_DROP_ALL).trimEnd()
+      list.push({ level: h[1].length, raw, name: raw.trim(), key: sectionKey(raw).trim(), wide, line: i + 1, anchor })
     } else if (CONTAINED_HEADING.test(line)) {
       unknown.push(line.trim())
     } else if (setext[i]) {
@@ -4735,7 +4743,9 @@ function nameMatches(heads, op) {
   if (raw.length !== 1) return raw
   // 키로 맞은 것은 **키 길이**로 가장 긴 것을 고른다 — 원문 길이로 고르던 동안 `### **API**` 가 `### API 키` 를 이겨 `§API 키` 가
   // 헛경보였고, `§*문서* 검색` · `§문서 검색<ZWSP>` 는 경보를 놓쳤다(#155 2차 Claude MINOR-1, 156k–156m)
-  const keyed = longest(heads.filter((h) => h.key && op.keyLine.startsWith(h.key, op.keyFrom)), 'key')
+  // 넓은 키(wide)도 같은 방식으로 따로 고르고 합친다 — 둘 중 하나라도 그 절이 아닌 것을 찾으면 여럿이다(위 SECTION_WIDE_DROP).
+  const keyedBy = (key, line, from) => longest(heads.filter((h) => h[key] && line.startsWith(h[key], from)), key)
+  const keyed = [...keyedBy('key', op.keyLine, op.keyFrom), ...keyedBy('wide', op.wideLine, op.wideFrom)]
   return keyed.some((h) => h !== raw[0]) ? [...new Set([...raw, ...keyed])] : raw
 }
 // § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
@@ -4855,6 +4865,7 @@ for (const p of md) {
     let prev = null
     const nameEnd = nameEnds(line)
     let keyed = null
+    let wided = null
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
       // 개체 참조는 앞 백슬래시가 홀수 개일 때만 글자 그대로다 — `\\&sect;` 는 백슬래시 하나와 § 로 그려진다 (GitHub 렌더)
       // 백슬래시는 뒤에서 센다 — 정규식 `\\*$` 는 줄기의 자리마다 끝까지 다시 훑어 긴 백슬래시 줄기에서 제곱 시간이었다(하네스 154c)
@@ -4877,7 +4888,10 @@ for (const p of md) {
       const innermost = innermostAt(pos)
       const inLinkText = innermost && innermost.sure ? innermost : null
       const num = /^(D?)(\d+)/.exec(rest)
-      if (!num && !keyed) keyed = keyedLine(line)
+      if (!num && !keyed) {
+        keyed = keyedLine(line)
+        wided = keyedLine(line, SECTION_WIDE_DROP)
+      }
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
         : {
@@ -4885,6 +4899,8 @@ for (const p of md) {
             rest,
             keyLine: keyed.text,
             keyFrom: keyed.at[at + mark.length],
+            wideLine: wided.text,
+            wideFrom: wided.at[at + mark.length],
             text: rest.slice(0, nameEnd(at + mark.length) - (at + mark.length)) || rest.slice(0, 12),
             end: null,
           }
