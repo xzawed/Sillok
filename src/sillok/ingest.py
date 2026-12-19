@@ -73,7 +73,7 @@ def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
 
 # 유도 규칙(청크·`heading_path`·메타)의 판 (D71). 규칙이 바뀌면 올린다 — 본문이 같은 문서도 한 번 다시 만든다.
 # 올리지 않고 바꾸면 tests/test_ingest.py 의 digest 검사가 운다.
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 # CommonMark 6형 HTML 블록을 여는 태그 (D29 — 빈 줄에서 끝난다). 제목 찾기만 쓴다; 청크는 보지 않는다 (D30 §5).
 # 목록은 GitHub(cmark-gfm)을 따른다 — 게이트의 HTML_BLOCK_TAGS 와 같고, CommonMark 최신판과 달리 `search` 가 없다
@@ -571,11 +571,17 @@ def first_h1(text: str) -> str | None:
     HTML 블록은 CommonMark 6형이라 **빈 줄에서 끝난다** — `</div>` 를 기다리지 않는다.
     그래서 `<div align="center">` · 빈 줄 · H1 이면 그 H1 이 잡힌다. 빈 줄 없이 블록 **안에** 든 `# ` 는
     제목이 아니다 — 예전에는 그것을 잡았다 (2026-09-26 감사 F020). 청크는 HTML 블록을 보지 않는다 (D30 §5).
+    HTML 블록 안의 줄은 펜스를 열지 않는다 — 블록과 펜스를 한 걸음에 본다. 펜스를 먼저 걷던 동안 `<div>` 바로 뒤의
+    ```` ``` ```` 줄이 닫히지 않는 펜스를 열어 뒤의 제목이 전부 사라졌다(README 제목 NULL, 2026-12-18 감사 P13 · GitHub 렌더로 잼).
     """
     in_html = False
-    for line in _outside_fences(text):
+    fence: _Fence = None
+    for line in text.split("\n"):
         if in_html:
             in_html = bool(line.strip(" \t"))
+            continue
+        fence, mark = _fence_step(fence, line)
+        if mark or fence is not None:
             continue
         start = _HTML_BLOCK_START.match(line)
         if start and start.group(1).lower() in _HTML_BLOCK_TAGS:
