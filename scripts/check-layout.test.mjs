@@ -10238,8 +10238,9 @@ const CASES = [
   },
   // 키 코드 변이 84개를 하나씩 넣은 점검에서 어느 케이스도 잡지 못한 거짓 초록 아홉을 닫는 꼴(#156 5차 Claude MINOR).
   // 156zg 는 키 후보에 원문 절이 빠지고 다른 절만 남는 꼴(합치기 · some 의 비교), 156zh 는 두 자리 표가 갈리는 줄 머리(keyFrom 을
-  // 넓은 표 · 원문 자리로 읽기), 156zi · 156zj 는 이어진 Cf(g 정규식의 lastIndex 가 하나 걸러 남김 · 좁은 정규식의 u),
-  // 156zk · 156zl 은 `&sect;`(자리를 § 한 글자로 셈).
+  // 넓은 표 · 원문 자리로 읽기), 156zi 는 넓은 줄의 이어진 Cf(g 정규식의 lastIndex 가 하나 걸러 남김), 156zj 는 좁은 줄의 이어진 Cf
+  // (같은 lastIndex · 좁은 정규식의 u), 156zk · 156zl 은 `&sect;`(자리를 § 한 글자로 셈), 156zm 은 표지 글자뿐인 이름(두 키가 비어
+  // 이름의 trim 만이 지킨다 — #156 6차 Claude MINOR, main 부터 있던 틈).
   {
     id: '156zg 키 후보에 원문 절이 빠지고 더 긴 다른 절만 남아도 모호성으로 센다 (H2)',
     expect: 'fail',
@@ -10275,6 +10276,12 @@ const CASES = [
     expect: 'fail',
     mentions: ['여럿이다 (2개)'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 &sect;문서 검색 을 본다.' + NL + NL + '### ' + '문서 검색' + NL + NL + '### ' + '~~문서~~ 검색' + String.fromCodePoint(0xfe0f) + NL),
+  },
+  {
+    id: '156zm 표지 글자뿐인 이름에 끝 NBSP 만 다른 같은 이름의 절도 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §* 을 본다.' + NL + NL + '### *' + NL + NL + '### *' + String.fromCodePoint(0xa0) + NL),
   },
   // 넓은 키의 § 줄 자리 표 — 156w 는 § 뒤 글의 보조 평면 글자(서러게이트 짝을 한 글자로 읽는다), 156x 는 줄 머리의 무시 가능 글자
   // (좁은 키의 자리 표로 넓은 줄을 읽으면 빗나간다), 156z 는 § 앞 보조 평면 글자(자리 표가 짝마다 두 칸씩 센다). #156 2·3차 Claude NIT.
