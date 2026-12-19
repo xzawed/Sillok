@@ -660,19 +660,25 @@ def _api_build(text: str, service: str = "api") -> dict[str, str] | None:
         elif inside and api and indent == 4:
             build = _key(key) == "build"
             if build:
-                found = {}
+                # 같은 줄의 값(`build: .` · `build: {…, tags: […]}`)은 아래 키로 읽히지 않는다 — 따로 적어 둔다 (14차 Claude)
+                found = {"(한 줄 꼴)": value.strip()} if value.strip() else {}
         elif inside and api and build and indent == 6 and found is not None:
             found[_key(key)] = value.strip().strip("\"'")
     return found
 
 
 # api 의 build 블록 전체 — build 를 통째로 지우는 대조군이 쓴다
-_API_BUILD_BLOCK = (
-    "    build:\n      context: .\n"
-    + "".join(line + "\n" for line in COMPOSE.read_text(encoding="utf-8").split("      context: .\n", 1)[1].split("\n")[:3])
-    if COMPOSE.exists()
-    else ""
-)
+def _api_build_block() -> str:
+    """앵커를 못 찾으면 빈 문자열 — 대조군의 `assert old in text` 가 한 건으로 실패한다(가져올 때 죽어 스위트를 멈추지 않는다, 14차 Claude)."""
+    text = COMPOSE.read_text(encoding="utf-8") if COMPOSE.exists() else ""
+    head = "  api:\n    build:\n      context: .\n"
+    if head not in text:
+        return ""
+    tail = text.split(head, 1)[1].split("\n")[:3]
+    return "    build:\n      context: .\n" + "".join(line + "\n" for line in tail)
+
+
+_API_BUILD_BLOCK = _api_build_block()
 
 
 def compose_problems(text: str) -> list[str]:
@@ -680,6 +686,9 @@ def compose_problems(text: str) -> list[str]:
     body = [line for line in text.splitlines() if not line.strip().startswith("#")]
     # 병합 키와 extends 는 다른 곳의 설정을 이 블록에 들인다 — 블록만 봐서는 안 보인다
     problems += [f"병합·상속: {line.strip()}" for line in body if _key(line).startswith(("<<", "extends"))]
+    # 최상위 키도 허용 목록이다 — `include:` 는 다른 파일의 서비스 설정을 병합해 api 에 image 를 되살린다 (14차 Grok)
+    top = {_key(line.partition(":")[0]) for line in body if line.strip() and not line[0].isspace()}
+    problems += [f"compose 에 허용 목록 밖의 최상위 키: {k}" for k in sorted(top - {"services", "volumes", "name"})]
     services = _services(text)
     # `build:` 가 있는 서비스의 image 는 받아 오는 것이 아니라 구운 것의 이름이다
     pulled = [s["image"][0] for s in services.values() if s.get("image") and "build" not in s]
@@ -704,8 +713,9 @@ def compose_problems(text: str) -> list[str]:
         if other != "api" and "build" in conf and conf.get("image"):
             problems.append(f"{other} 가 구운 이미지에 이름을 붙인다 — api 와 겹칠 수 있다: {conf['image']}")
         # build.tags 도 이름을 붙인다 — test 가 `sillok-api` 로 구워지면 api 가 그것을 쓴다 (13차 Grok)
-        if other != "api" and "build" in conf and "tags" in (_api_build(text, other) or {}):
-            problems.append(f"{other} 의 build 가 tags 로 이름을 붙인다 — api 와 겹칠 수 있다")
+        other_build = _api_build(text, other) or {}
+        if other != "api" and "build" in conf and ("tags" in other_build or "(한 줄 꼴)" in other_build):
+            problems.append(f"{other} 의 build 가 tags 로 이름을 붙이거나 한 줄 꼴이라 읽을 수 없다 — api 와 겹칠 수 있다: {other_build}")
     # 흐름 모양(`["sillok", "serve"]`)도 목록 모양(`- sillok`)도 같은 command 다
     raw = api.get("command", [])
     command = json.loads(raw[0]) if len(raw) == 1 and raw[0].startswith("[") else raw
@@ -725,6 +735,18 @@ def compose_problems(text: str) -> list[str]:
     if api.get("volumes") != [".:/workspace:ro"]:
         problems.append(f"api 의 마운트가 읽기 전용 나무 하나가 아니다: {api.get('volumes')}")
     return problems
+
+
+# Compose 가 기본으로 찾는 다른 이름 — 있으면 docker-compose.yml 대신 쓰이거나(compose.yaml) 자동으로 겹친다(*.override.*).
+# 위의 검사는 docker-compose.yml 하나를 읽으니, 이 이름들은 아무도 보지 않는다 (14차 Claude, main 부터). compose.override.yml 은
+# gitignore 된 로컬 파일이고 그 예시는 compose.override.example.yml 이다 (D16)
+_OTHER_COMPOSE = ("compose.yaml", "compose.yml", "docker-compose.yaml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml")
+
+
+@needs_compose
+def test_no_other_compose_file_is_picked_up():
+    present = [name for name in _OTHER_COMPOSE if (ROOT / name).exists()]
+    assert present == [], f"검사하지 않는 compose 파일이 있다: {present}"
 
 
 @needs_compose
@@ -772,7 +794,9 @@ def test_compose_pins_images_and_runs_api_unprivileged():
         # 13차 Claude — api 가 받아 온 이미지로 뜨는 길: build 옆의 image(먼저 pull 한다), build 없이 image 만
         ("    build:\n      context: .", "    image: ghcr.io/example/sillok:latest\n    build:\n      context: .", ),
         ("      target: test\n", "      target: test\n      tags:\n        - sillok-api\n"),  # 13차 Grok
-        (_API_BUILD_BLOCK, ""),  # build 가 없으면 남이 구운 이미지로 뜬다 — image: 는 위의 대조군이 따로 본다
+        ("    build:\n      context: .\n      target: test\n", "    build: {context: ., target: test, tags: [sillok-api]}\n"),  # 14차 Claude
+        ("services:\n", "include:\n  - compose.uv.yml\nservices:\n"),  # 14차 Grok — 다른 파일을 병합한다
+        (_API_BUILD_BLOCK, ""),  # api 는 저장소의 runtime 을 굽는다 — build 가 없으면 그 보장이 없다(image: 와 함께면 남의 이미지, 위의 대조군)
     ],
 )
 def test_the_compose_check_bites(old, new):
