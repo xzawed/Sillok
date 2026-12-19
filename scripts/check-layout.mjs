@@ -296,7 +296,27 @@ const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/
 // 링크 참조 정의 한 줄(`[a]: /u`, 제목 선택). 각주 정의(`[^1]:`)는 컨테이너라 아니다. 이것만으로 된 문단은 문단이 아니다 —
 // 뒤 `===` 는 글이고 `---` 는 수평선이다(GitHub). 밑줄로 받으면 뒤 들여 쓴 이음 줄을 코드로 숨겼다 (4차 리뷰, 144zzr).
 // 넓게 잡아도 밑줄을 받지 않는 쪽이라 틀려도 경보 쪽이다. 여러 줄에 걸친 정의는 모른다(밑줄로 받는다 — 전과 같다)
-const LINK_REF_DEF = /^[ \t]*\[(?!\^)(?:[^[\]\\]|\\.)+\]:[ \t]*(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
+// 이름 덩이는 루프로 읽는다 — 정규식 `(?:[^[\]\\]|\\.)+` 로 두던 동안 아주 긴 이름에서 V8 의 되추적 스택이 넘쳐 게이트가 RangeError 로
+// 죽었다 (#151 1차 Claude — readDef 와 같은 부류, main 부터). `\` 뒤는 `.` 처럼 줄 끝 글자(\n · \r · U+2028 · U+2029)가 아니어야 한다
+const LINK_REF_DEF_REST = /^(?:<[^<>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
+function isLinkRefDef(s) {
+  let i = 0
+  while (s[i] === ' ' || s[i] === '\t') i++
+  if (s[i] !== '[') return false
+  if (s[i + 1] === '^') return false
+  let k = i + 1
+  for (; k < s.length && s[k] !== ']'; k++) {
+    if (s[k] === '[') return false
+    if (s[k] === '\\') {
+      if (k + 1 >= s.length || '\n\r\u2028\u2029'.includes(s[k + 1])) return false
+      k++
+    }
+  }
+  if (k >= s.length || k === i + 1 || s[k + 1] !== ':') return false
+  let j = k + 2
+  while (s[j] === ' ' || s[j] === '\t') j++
+  return LINK_REF_DEF_REST.test(s.slice(j))
+}
 const CONTAINER_MARKS = /^(?:[ \t]*(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)))*/
 // CONTAINER_MARKS 의 표지 하나씩 — 아래 scanBlocks 끝의 걸음(sureDepth)이 제자리에서 걷는다. 묶음: 앞 공백 · `>` · 순서 표지의 수
 const MARK_AT = /([ \t]*)(?:(>)[ \t]?|(?:[-*+]|(\d{1,9})[.)])(?:[ \t]+|$))/y
@@ -1154,7 +1174,7 @@ function scanBlocks(lines, start = 0) {
   const refsOnly = (from, to) => {
     if (refMemo.from !== from) refMemo = { from, next: from, bad: Infinity }
     for (; refMemo.bad === Infinity && refMemo.next < to; refMemo.next++) {
-      if (!LINK_REF_DEF.test(lines[refMemo.next].replace(/\r$/, '').replace(CONTAINER_MARKS, ''))) refMemo.bad = refMemo.next
+      if (!isLinkRefDef(lines[refMemo.next].replace(/\r$/, '').replace(CONTAINER_MARKS, ''))) refMemo.bad = refMemo.next
     }
     return to <= refMemo.bad
   }

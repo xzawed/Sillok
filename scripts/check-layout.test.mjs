@@ -9849,6 +9849,15 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '[x' + NL + 'a'.repeat(9e6) + ']: nope.md' + NL),
   },
   {
+    // 참조 정의만으로 된 문단인지 보는 scanBlocks 의 LINK_REF_DEF 도 같은 꼴이었다 — 정의 줄 뒤에 `===` 가 오면 그 정규식이 넘쳤다
+    // (#151 1차 Claude 리뷰 MINOR, main 부터)
+    id: '154zt 아주 긴 이름의 정의 뒤 === 도 판정한다 — 스택이 넘치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    absent: ['RangeError'],
+    mutate: append('docs/spec.md', NL + '[' + 'a'.repeat(9e6) + ']: nope.md' + NL + '===' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
@@ -10380,7 +10389,7 @@ const META = [
   {
     // scanBlocks 가 각주 이름이 아닌 `[^ x]:` 를 정의로 받으면 뒤 `===` 가 글이 되어 정의 줄이 뒷줄과 한 영역이 된다 (147zzu)
     id: 'M75 scanBlocks 가 ^ 정의로 문단을 이으면 정의 줄과 짝 맺은 끊긴 링크·맨 § 가 통과한다',
-    disable: (s) => s.replace('const LINK_REF_DEF = /^[ \\t]*\\[(?!\\^)', 'const LINK_REF_DEF = /^[ \\t]*\\[(?!\\^[^\\] \\t\\r\\n]+\\]:)').replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {').replace('holes: holes.filter(([a, b]) => bHoles.has(`${a}|${b}`))', 'holes'),
+    disable: (s) => s.replace("  if (s[i + 1] === '^') return false", "  if (/^\\^[^\\] \\t\\r\\n]+\\]:/.test(s.slice(i + 1))) return false").replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {').replace('holes: holes.filter(([a, b]) => bHoles.has(`${a}|${b}`))', 'holes'),
     inject: append('docs/spec.md', NL + '[^ x]: plan.md "[a"' + NL + '===' + NL + '](http:[b](nope.md) 를 본다.' + NL + NL + '[^ x]: plan.md "`"' + NL + '===' + NL + '가 ` 나 ` 다 §1 ` 라' + NL),
   },
   // ---- 읽기 B 의 메타 — 둘째 걸음의 규칙과 소비자마다 합치는 자리를 하나씩 끈다 (148 계열) ----
