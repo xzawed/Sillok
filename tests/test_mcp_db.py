@@ -576,12 +576,28 @@ def _tool_functions() -> dict[str, ast.AST]:
     return out
 
 
-def _catching(node: ast.AST) -> set[int]:
-    """예외를 **잡는** 자리의 노드 — `except X` 의 X, `isinstance(e, X)`·`issubclass(e, X)` 의 X.
+# 잡는 **표** — 각 줄의 첫 칸이 예외 종류이고 `classify` 가 그것을 `isinstance` 로만 읽는다 (C3, 2026-12-19).
+# 표를 모듈 수준 대입으로 옮기자 그 참조가 `isinstance` 밖으로 나가 모든 도구가 다섯 코드를 다 낸다고 셌다(CI 실측).
+# 표가 정말 잡기에만 쓰이는지는 `test_the_catch_table_is_only_read_by_isinstance` 가 잠근다.
+_CATCH_TABLES = {"CONTRACT_FAILURES"}
 
-    여기서 계약 예외를 참조하는 것은 그 코드를 내는 길이 아니다 (`api.classify` 가 넷을 다 참조한다).
+
+def _catching(node: ast.AST) -> set[int]:
+    """예외를 **잡는** 자리의 노드 — `except X` 의 X, `isinstance(e, X)`·`issubclass(e, X)` 의 X,
+    그리고 잡는 표(`_CATCH_TABLES`)의 각 줄 첫 칸.
+
+    여기서 계약 예외를 참조하는 것은 그 코드를 내는 길이 아니다 (`api.classify` 가 다섯을 다 참조한다).
     """
     out: set[int] = set()
+    if (
+        isinstance(node, (ast.Assign, ast.AnnAssign))
+        and any(isinstance(t, ast.Name) and t.id in _CATCH_TABLES
+                for t in (node.targets if isinstance(node, ast.Assign) else [node.target]))
+        and isinstance(node.value, ast.Tuple)
+    ):
+        for row in node.value.elts:
+            assert isinstance(row, ast.Tuple) and row.elts, "잡는 표의 줄은 (예외 종류, 접기) 다"
+            out |= {id(n) for n in ast.walk(row.elts[0])}
     for sub in ast.walk(node):
         if isinstance(sub, ast.ExceptHandler) and sub.type is not None:
             out |= {id(n) for n in ast.walk(sub.type)}
@@ -640,6 +656,36 @@ def raisable_codes(tool: str) -> set[str]:
     if ("service", "connect") in seen:
         codes.add("INTERNAL")
     return codes
+
+
+def test_the_catch_table_is_only_read_by_isinstance():
+    """`_CATCH_TABLES` 가 첫 칸을 잡는 자리로 세는 근거 — 그 이름을 읽는 곳은 `for kind, fold in 표` 뿐이고,
+    `kind` 는 `isinstance` 의 둘째 인자로만 쓰인다. 다른 데서 표를 읽으면(던지기 등) 이 검사가 운다."""
+    tree = ast.parse((SRC_DIR / "api.py").read_text(encoding="utf-8"))
+    loops = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.For) and isinstance(node.iter, ast.Name) and node.iter.id in _CATCH_TABLES
+    ]
+    reads = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id in _CATCH_TABLES and isinstance(node.ctx, ast.Load)
+    ]
+    assert len(loops) == len(reads) == 2, (len(loops), len(reads))  # classify 와 핸들러 등록
+    for loop in loops:
+        assert isinstance(loop.target, ast.Tuple) and isinstance(loop.target.elts[0], ast.Name)
+        kind = loop.target.elts[0].id
+        uses = [n for stmt in loop.body for n in ast.walk(stmt) if isinstance(n, ast.Name) and n.id == kind]
+        for use in uses:
+            parents = [
+                n for stmt in loop.body for n in ast.walk(stmt)
+                if isinstance(n, ast.Call) and any(a is use for a in n.args)
+            ]
+            assert parents, f"{kind} 를 호출 인자 밖에서 쓴다"
+            for call_node in parents:
+                func = call_node.func
+                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+                # 핸들러 등록은 종류를 넘겨 그 종류를 **잡게** 한다 — 던지는 길이 아니다.
+                assert (name == "isinstance" and call_node.args[1] is use) or name == "add_exception_handler", name
 
 
 def test_raisable_codes_reads_the_code():
