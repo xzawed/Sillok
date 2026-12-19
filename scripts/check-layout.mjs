@@ -4126,11 +4126,13 @@ function skillHeader(all) {
   if (i < lines.length && !blank(lines[i])) return { why: '헤더 인용 다음 줄이 빈 줄이 아니다' }
   return { lines, start, end: i }
 }
-// 머리(front matter · H1 · 헤더 인용) 줄에 쓸 수 있는 글자 — 허용 목록이다. 출력되는 ASCII 에서 `<`(HTML · 주석 · 자동 링크) ·
-// `&`(문자 참조) · `\`(이스케이프) · `[` `]`(링크 · 참조 정의 · 각주 — title 이나 버려지는 정의 속으로 줄을 삼킨다)를 빼고,
-// 완성형 한글 · `·` · `—` · `§` 만 더한다. 숨기거나 같은 글자로 그려지는 다른 글자(NBSP · 폭 없는 공백 · 풀어 쓴 한글 · U+2028)를
-// 금지 목록으로 쫓으면 리뷰마다 새 꼴이 나왔다 (#153 3 · 4차 리뷰) — 허용 목록으로 좁힌다.
-const SKILL_HEADER_CHAR = /^[\x20-\x25\x27-\x3b\x3d-\x5a\x5e-\x7e\uac00-\ud7a3\u00b7\u2014\u00a7]$/u
+// 머리(front matter · H1 · 헤더 인용) 줄에 쓸 수 있는 글자 — 허용 목록이고, 지금 머리가 쓰는 글자만 둔다: 영숫자 · 공백 ·
+// `#` `(` `)` `*` `,` `-` `.` `/` `:` `>` `_` `` ` `` · 완성형 한글 · `·` `—` `§`. 글을 숨기거나 다른 글로 그리는 길은 모두 다른
+// 글자가 연다 — `<`(HTML · 주석) · `&`(참조) · `\`(이스케이프) · `[` `]`(참조 정의 title · 각주) · `$` `%`(수식과 TeX 주석) ·
+// `!`(YAML 태그) · NBSP · 폭 없는 공백 · 풀어 쓴 한글. 금지 목록으로 쫓으면 리뷰마다 새 꼴이 나왔다 (#153 3 · 4 · 5차 리뷰).
+const SKILL_HEADER_CHAR = /^[ #()*,\-./0-9:>A-Z_`a-z\uac00-\ud7a3\u00b7\u2014\u00a7]$/u
+// 펜스(백틱 셋 이상)는 머리에 열지 않는다 — ```math 펜스는 줄을 나눈 `해` / `시` 를 한 수식으로 그린다 (#153 5차 리뷰).
+const SKILL_HEADER_FENCE = /```/
 
 // 18. `status` 의 생애가 증거를 갖는가 (D61).
 //     `superseded` 와 `stale` 은 **왜 그런지**를 front matter 로 남긴다.
@@ -4397,12 +4399,15 @@ if (existsSync(join(ROOT, skillPath))) {
     for (let k = 0; k < h.end; k++) {
       const line = h.lines[k]
       const bad = [...line].find((ch) => !SKILL_HEADER_CHAR.test(ch))
+      if (SKILL_HEADER_FENCE.test(line)) {
+        fail(`${skillPath} : 머리 ${k + 1}행이 펜스(백틱 셋)를 연다 — 머리에는 코드 · 수식 블록을 두지 않는다 (D85)`)
+      }
       if (bad !== undefined) {
         const cp = bad.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
         fail(`${skillPath} : 머리 ${k + 1}행에 쓸 수 없는 글자 U+${cp} 가 있다 — front matter · H1 · 헤더 인용은 허용한 글자만 쓴다 (D85)`)
       }
       // 해시 값 밖의 글은 ASCII 문장부호를 지우고 `해시` 를 찾는다 — 강조 · 코드 표지(`**해**시`)로 끊어도 그려지는 글은 이어진다.
-      // 공백은 남긴다 — `이해 시점` 은 `해시` 로 그려지지 않는다.
+      // 공백과 영숫자는 남긴다 — 허용 글자에는 그것을 숨기는 길이 없어 `해x시` · `이해 시점` 은 `해시` 로 그려지지 않는다.
       const rest = k >= h.start && SKILL_STAMP_LINE.test(line) ? line.slice(SKILL_STAMP_HEAD.length + 12) : line
       if (rest.replace(/[!-\/:-@\[-`{-~]/g, '').includes('해시')) {
         fail(`${skillPath} : 머리 ${k + 1}행이 해시 값 밖에서 '해시' 를 적는다 — 대조할 줄은 하나다 (D85)`)
