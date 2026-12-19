@@ -691,9 +691,19 @@ def compose_problems(text: str) -> list[str]:
     problems += [f"api 에 허용 목록 밖의 키: {k}" for k in sorted(set(api) - _API_KEYS)]
     # 운영 이미지는 compose 의 target 이 고른다 — Dockerfile 의 «제품» 규칙은 runtime 에만 걸려 있다. `target: test` 한 줄이면
     # uv · uvx · pytest 를 실은 이미지가 api 로 뜬다 (#150 11차 Claude, main 부터). 그래서 target 은 runtime 하나다
+    # target 만 잠그면 dockerfile · dockerfile_inline · context 가 다른 Dockerfile 을 고른다 (12차 Claude) — build 는 정확히 이 둘이다
     build = _api_build(text)
-    if build is not None and build.get("target") != "runtime":
-        problems.append(f"api 가 runtime 스테이지를 굽지 않는다: target={build.get('target')}")
+    if build is not None and build != {"context": ".", "target": "runtime"}:
+        problems.append(f"api 가 저장소의 Dockerfile 의 runtime 스테이지를 굽지 않는다: build={build}")
+    # 이름이 겹치면 다른 서비스가 구운 이미지(test = runtime + uv · pytest)를 api 가 그대로 쓴다 — compose 는 있는 이름을 다시
+    # 굽지 않는다 (12차 Claude, main 부터). api 밖의 빌드 서비스는 image: 를 두지 않고, api 의 이름은 그 기본 이름과 겹치지 않는다
+    for other, conf in services.items():
+        if other != "api" and "build" in conf:
+            if conf.get("image"):
+                problems.append(f"{other} 가 구운 이미지에 이름을 붙인다 — api 와 겹칠 수 있다: {conf['image']}")
+            own = (api.get("image") or [""])[0].partition(":")[0]
+            if own and (own == other or own.endswith(f"-{other}") or own.endswith(f"_{other}")):
+                problems.append(f"api 의 이미지 이름이 {other} 의 기본 이름과 겹친다: {own}")
     # 흐름 모양(`["sillok", "serve"]`)도 목록 모양(`- sillok`)도 같은 command 다
     raw = api.get("command", [])
     command = json.loads(raw[0]) if len(raw) == 1 and raw[0].startswith("[") else raw
@@ -751,6 +761,13 @@ def test_compose_pins_images_and_runs_api_unprivileged():
         ('    command: ["sillok", "serve"]', "    command:\n      - /bin/uvx\n      - sillok"),
         ("      target: runtime", "      target: test"),  # 11차 Claude — uv 를 실은 스테이지가 운영 이미지가 된다
         ("      target: runtime", ""),  # 생략하면 마지막 스테이지가 구워진다 (D22)
+        # 12차 Claude — runtime 을 두고 다른 Dockerfile 을 고르는 키, 이름이 겹치는 test 이미지
+        ("      target: runtime", "      target: runtime\n      dockerfile: Dockerfile.dev"),
+        ("      target: runtime", "      target: runtime\n      target: test"),  # 12차 Grok — 겹친 키는 compose 처럼 뒤의 것이 이긴다
+        ("      target: runtime", "      target: runtime\n      dockerfile_inline: |\n        FROM ghcr.io/astral-sh/uv:latest AS runtime"),
+        ("      context: .\n      # **반드시", "      context: ./tools/api\n      # **반드시"),
+        ('  test:\n    profiles: ["test"]\n', '  test:\n    profiles: ["test"]\n    image: sillok-api\n'),
+        ("    build:\n      context: .", "    image: sillok-test\n    build:\n      context: .", ),
     ],
 )
 def test_the_compose_check_bites(old, new):
