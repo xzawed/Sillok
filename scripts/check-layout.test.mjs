@@ -204,10 +204,14 @@ async function inOrder(items, work) {
 
 // 치환이 빗나가면 파일이 그대로다. 그러면 "고장을 주입했다" 는 전제가 거짓인데
 // 케이스는 조용히 통과한다 — 문서 문구가 바뀌면 정확히 그렇게 된다.
+// CRLF 작업 트리(`core.autocrlf=true`, Git for Windows 기본)에서는 줄 끝이 모두 CRLF 인 파일을 LF 로 맞춘 글에 주입하고 줄 끝을 되돌린다 —
+// 하네스의 바늘과 주입 글은 NL(LF)로 쓴다. 되돌릴 때는 CR 이 앞에 없는 LF 만 CRLF 로 바꾸므로 주입이 일부러 넣은 CRLF · 낱 CR 은 그대로다.
+// LF 사본(CI)에서는 아무것도 바꾸지 않는다. LF 바늘이 맞지 않아 그 체크아웃에서 주입 실패로 붉던 케이스들이 있었다(#154 가 남긴 H1).
 const edit = (dir, rel, fn) => {
   const p = join(dir, rel)
   const before = readFileSync(p, 'utf8')
-  const after = fn(before)
+  const crlfOnly = before.includes(CRLF) && !/(?<!\r)\n/.test(before)
+  const after = crlfOnly ? fn(before.replace(/\r\n/g, NL)).replace(/(?<!\r)\n/g, CRLF) : fn(before)
   if (after === before) throw new Error(`주입이 아무것도 바꾸지 못했다: ${rel}`)
   writeFileSync(p, after, 'utf8')
 }
@@ -230,15 +234,12 @@ const prepend = (rel, text) => (dir) => edit(dir, rel, (s) => text + s)
 // SKILL 의 해시를 게이트(검사 20, D85)와 같은 계산으로 다시 찍는다 — 값 12자리를 0 으로 둔 정규화한 파일 전체의 sha256 앞 12자리.
 // `stamp` 는 해시 자리를 찾는 정규식(첫 일치, 값은 끝 12자리)이다. 다른 판의 게이트를 흉내 내려면 바꿔 넘긴다(58j).
 // LF · BOM 없는 글에만 쓴다 — 원문과 정규화한 글의 자리가 같아야 해서다(낱 CR 이면 둘이 갈린다, #153 3차 리뷰 NIT).
-// 해시는 게이트의 skillNormal 처럼 BOM 을 지우고 CR 을 LF 로 맞춘 글로 낸다 — 정규화는 16진 글자를 건드리지 않으므로 원문의 값 자리를
-// 0 으로 두고 정규화한 글이 게이트가 해시하는 글과 같다. LF 글만 받던 동안 CRLF 작업 트리(`core.autocrlf=true`)에서 이 도우미를 쓰는
-// 케이스가 모두 주입 실패로 붉었다(#154 가 남긴 H1).
 const restampSkill = (t, stamp = /(?:^|\n)> 본문 해시: sha256:([0-9a-f]{12})/) => {
+  if (t.includes('\r') || t.startsWith('\uFEFF')) throw new Error('restampSkill 은 LF · BOM 없는 글에만 쓴다')
   const m = stamp.exec(t)
   if (!m) throw new Error('닻이 없다: 해시 자리')
   const at = m.index + m[0].length - 12
-  const zeroed = (t.slice(0, at) + '0'.repeat(12) + t.slice(at + 12)).replace(/^\uFEFF/, '').replace(/\r\n?/g, NL)
-  const digest = createHash('sha256').update(zeroed, 'utf8').digest('hex').slice(0, 12)
+  const digest = createHash('sha256').update(t.slice(0, at) + '0'.repeat(12) + t.slice(at + 12), 'utf8').digest('hex').slice(0, 12)
   return t.slice(0, at) + digest + t.slice(at + 12)
 }
 // 검사 29(`.md` 의 낱 CR)를 끈다 — 낱 CR 을 넣어 다른 검사의 낱 CR 처리를 재는 메타는 이것을 `base` 로 둔다.
@@ -10097,11 +10098,7 @@ const CASES = [
     id: '154zh 검사 19 는 U+2028 뿐인 줄을 건너는 주석 속 면제 문장을 세지 않는다',
     expect: 'fail',
     mentions: ['D62 의 면제 문장이 D62 절 안에 하나여야 한다'],
-    // 줄 끝은 그 파일의 것을 쓴다 — LF 로만 찾던 동안 CRLF 작업 트리에서 바늘이 맞지 않아 주입 실패였다(H1).
-    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => {
-      const e = t.includes(CRLF) ? CRLF : NL
-      return t.replace('처음부터 표를 갖는다.' + e + '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.' + e, '처음부터 표를 갖는다. <!--' + e + '  \u2028' + e + '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.' + e + '  -->' + e)
-    }),
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('처음부터 표를 갖는다.' + NL + '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.' + NL, '처음부터 표를 갖는다. <!--' + NL + '  \u2028' + NL + '  면제는 정확히 넷이다: `## D26` · `## D27` · `## D28` · `## D29`.' + NL + '  -->' + NL)),
   },
   {
     // 글에 U+2028 이 든 헤딩도 GitHub 은 헤딩으로 그린다 — 목록에서 빼던 동안 앞 절이 넓어져 그 뒤 절의 `아래 §다` 가 통과했다
