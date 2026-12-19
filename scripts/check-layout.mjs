@@ -4090,19 +4090,48 @@ function frontMatterOf(p) {
   )
 }
 
-// D63. 대상은 **헤더 인용 블록 다음부터 끝까지**이고 D30 의 정규화를 쓴다 —
-// 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
+// D63 · D85. 대상은 **파일 전체**이고 해시 값 12자리만 자리표시자 `000000000000` 으로 바꾼다 — front matter(`name`·`description`
+// 포함) · H1 · 헤더 · 해시 줄의 나머지 글과 자리 · 본문이 모두 대상이다. 해시가 품을 수 없는 것은 제 값뿐이다.
+// D63 의 처음 범위(헤더 인용 블록 다음부터)는 `description` 을 뜻이 반대인 문장으로 바꿔도, 기준일을 바꿔도 통과했다 (Q48).
+// 해시 줄을 통째로 빼던 첫 판은 그 줄을 `description` 줄 끝으로 옮긴 뒤 description 을 바꿔도 통과했다 (#153 1차 리뷰).
+// 자리표시자를 넣을 곳은 검사 20 이 틀의 해시 줄에서 읽은 값이다.
+// D30 의 정규화를 쓴다 — 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
 // **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
 // 여기서는 다르다고 했다 (감사 F081).
-function skillBodyDigest(text) {
-  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
-  // 시작과 이어짐을 같은 기준으로 본다. `>` 만 있는 줄로 시작해도 헤더는 헤더다.
-  let i = lines.findIndex((l) => l.startsWith('>'))
-  if (i < 0) return ''
-  while (i < lines.length && lines[i].startsWith('>')) i += 1
-  const body = lines.slice(i).join('\n')
+const SKILL_STAMP_HEAD = '> 본문 해시: sha256:'
+const skillNormal = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+function skillBodyDigest(all, lineAt) {
+  const at = lineAt + SKILL_STAMP_HEAD.length
+  const body = all.slice(0, at) + '0'.repeat(12) + all.slice(at + 12)
   return createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
 }
+// D85 ④ — 사본을 든 사람이 대조하는 그 한 줄이 게이트가 검사한 줄이어야 한다. 그래서 머리(front matter · H1 · 헤더 인용)는
+// **정해진 틀**이고, 바뀌는 자리는 `description`(아래 글자만, `해시` 없이) · 기준일 · 해시 값 12자리뿐이다.
+// 글자 허용 목록 · 백틱 · `해시` · 구조 판정으로 렌더 술수를 하나씩 막던 동안 리뷰마다 새 꼴이 나왔다 — HTML 주석 · 펜스 ·
+// 참조 정의 title · 각주 · 수식과 TeX 주석 · 줄을 넘는 코드 스팬 · 백틱을 먹는 자동 링크 (#153 3–8차 리뷰 렌더 실측).
+// 머리는 배포용 고정 글이라 틀로 맞춘다 (Grok 판정 T). **머리의 글을 고치려면 이 틀을 같은 커밋에서 고친다.**
+const SKILL_HEAD = [
+  /^---$/,
+  /^name: sillok-storage$/,
+  // 한글이 든 문장이고 한글 · 영숫자로 시작해 공백 아닌 글자로 끝난다 — `true` · `1_000` · 빈 값 · 앞 쉼표는 YAML 이 문자열로
+  // 읽지 않거나 깨진다(#153 9차 리뷰). 사본을 싣는 로더가 읽는 것이 이 문자열이다.
+  /^description: (?!.*해시)(?=.*[\uac00-\ud7a3])[\uac00-\ud7a3A-Za-z0-9](?:[\uac00-\ud7a3A-Za-z0-9 ,.()_\u00b7\u2014]*[\uac00-\ud7a3A-Za-z0-9,.()_\u00b7\u2014])?$/u,
+  /^title: Sillok Skill — 저장 위치 규칙$/,
+  /^doc_type: other$/,
+  /^status: current$/,
+  /^module: null$/,
+  /^---$/,
+  /^$/,
+  /^# Sillok Skill — 저장 위치 규칙$/,
+  /^$/,
+  /^> \*\*배포용 산출물\.\*\* 이 폴더를 대상 프로젝트로 복사해서 쓴다\.$/,
+  /^> 원본: `Sillok:docs\/skills\/sillok-storage\/SKILL\.md` · 기준일 \d{4}-\d{2}-\d{2}$/,
+  /^> 본문 해시: sha256:[0-9a-f]{12} \(게이트가 지킨다, D63\)$/,
+  /^> 사본을 고치지 말고 원본을 고친 뒤 다시 복사한다\.$/,
+  /^> 상위 계약: `Sillok:docs\/plan\.md` §4$/,
+  /^$/,
+]
+const SKILL_STAMP_ROW = 13
 
 // 18. `status` 의 생애가 증거를 갖는가 (D61).
 //     `superseded` 와 `stale` 은 **왜 그런지**를 front matter 로 남긴다.
@@ -4349,21 +4378,33 @@ if (existsSync(join(ROOT, adrPath))) {
 
 // 20. 배포되는 SKILL 의 헤더 해시가 본문과 맞는가 (D63).
 //     사본은 이 한 줄을 공개 저장소와 대조한다. **원본이 낡은 해시를 들고 나갈 수 없어야**
-//     그 대조에 뜻이 있다. 대상은 헤더 인용 블록 다음부터 파일 끝까지다.
+//     그 대조에 뜻이 있다. 대상은 해시 값 12자리만 자리표시자로 바꾼 파일 전체다 (D85).
+//     사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다 (D85 ④) — 머리는 `SKILL_HEAD` 의 틀과 줄마다 맞아야 하고,
+//     해시는 틀의 해시 줄에서만 읽으며, `본문 해시: sha256:` 은 파일에 한 번만 나온다.
 const skillPath = 'docs/skills/sillok-storage/SKILL.md'
 if (existsSync(join(ROOT, skillPath))) {
-  const skill = readFileSync(join(ROOT, skillPath), 'utf8')
-  const stamped = /본문 해시: sha256:([0-9a-f]{12})/.exec(skill)
-  if (!stamped) {
-    fail(`${skillPath} : 헤더에 본문 해시가 없다 (D63)`)
+  const all = skillNormal(readFileSync(join(ROOT, skillPath), 'utf8'))
+  if (all.split('본문 해시: sha256:').length > 2) {
+    fail(`${skillPath} : 해시 줄이 둘 이상이다 — \`본문 해시: sha256:\` 은 헤더 인용 한 줄에만 둔다 (D85)`)
+  }
+  const lines = all.split('\n')
+  SKILL_HEAD.forEach((row, k) => {
+    if (!row.test(lines[k] ?? '')) {
+      fail(`${skillPath} : 머리 ${k + 1}행이 틀과 다르다 — 머리는 정해진 글이고 description · 기준일 · 해시 값만 바뀐다 (D85, 검사 20 의 SKILL_HEAD)`)
+    }
+  })
+  const stamp = /^> 본문 해시: sha256:([0-9a-f]{12})/.exec(lines[SKILL_STAMP_ROW] ?? '')
+  if (!stamp) {
+    fail(`${skillPath} : 헤더에 본문 해시가 없다 — ${SKILL_STAMP_ROW + 1}행 (D63)`)
   } else {
-    const digest = skillBodyDigest(skill)
-    if (digest !== stamped[1]) {
-      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${stamped[1]} vs 본문 ${digest} (D63)`)
+    const lineAt = lines.slice(0, SKILL_STAMP_ROW).reduce((n, l) => n + l.length + 1, 0)
+    const value = stamp[1]
+    const digest = skillBodyDigest(all, lineAt)
+    if (digest !== value) {
+      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${value} vs 파일 전체 ${digest} (D63 · D85)`)
     }
   }
 }
-
 
 // 21. `Dnn 이후로` 가 ADR 의 마지막 D 번호를 따라가는가.
 //     **같은 자리가 다섯 번 낡았다.** RETIRED 에 D33·D42·D47·D53·D54 세대가 사후 등록돼 있다 —
