@@ -10164,7 +10164,7 @@ const CASES = [
     ['156h', '`_` 강조', '### _문서_ 검색'],
     ['156i', '`~~` 취소선', '### ~~문서~~ 검색'],
     // Cf 가 아닌 무시 가능 글자(Default_Ignorable_Code_Point, 넓은 키) — 26d8ab6 에서 통과했다(H2). 156s 는 헤딩 쪽 보조 평면 글자다
-    // (§ 줄 쪽 자리 표의 서러게이트 짝은 아래 156w)
+    // (§ 뒤 보조 평면 글자를 한 글자로 접는 것은 아래 156w, § 앞 보조 평면 글자의 자리 표는 156z)
     ['156n', '이체 선택자(U+FE0F)', '### 문서 검색' + String.fromCodePoint(0xfe0f), 'H2'],
     ['156o', '한글 채움(U+3164)', '### 문서 검색' + String.fromCodePoint(0x3164), 'H2'],
     ['156p', '결합 자소 잇기(U+034F)', '### 문서' + String.fromCodePoint(0x034f) + ' 검색', 'H2'],
@@ -10209,8 +10209,22 @@ const CASES = [
     mentions: ['여럿이다 (2개)'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 을 본다.' + NL + NL + '### 문서' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' 문서' + NL),
   },
+  {
+    // 좁은 키의 표지 빼기(`~` `_` 백틱)와 끝 trim — 넓은 키는 앞 ZWSP 뒤 공백 때문에 맞지 않아 좁은 키만 운다(#156 3차 Claude MINOR-1).
+    // main 26d8ab6 에서도 실패한다 — 실측
+    id: '156y 표지와 끝 NBSP 가 든 앞 ZWSP 절도 좁은 키로 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 끝 을 본다.' + NL + NL + '### 문서 검색 끝' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' ~~문서~~ _검색_ `끝`' + String.fromCodePoint(0xa0) + NL),
+  },
   // 넓은 키의 § 줄 자리 표 — 156w 는 § 뒤 글의 보조 평면 글자(서러게이트 짝을 한 글자로 읽는다), 156x 는 줄 머리의 무시 가능 글자
-  // (좁은 키의 자리 표로 넓은 줄을 읽으면 빗나간다). #156 2차 Claude NIT-1 · NIT-2.
+  // (좁은 키의 자리 표로 넓은 줄을 읽으면 빗나간다), 156z 는 § 앞 보조 평면 글자(자리 표가 짝마다 두 칸씩 센다). #156 2·3차 Claude NIT.
+  {
+    id: '156z § 앞에 보조 평면 글자가 있어도 § 자리를 맞게 읽는다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + String.fromCodePoint(0x1f600) + ' 아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCodePoint(0xfe0f) + NL),
+  },
   {
     id: '156w § 뒤 글의 보조 평면 글자도 넓은 키로 접는다 (H2)',
     expect: 'fail',
