@@ -30,7 +30,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
-- ADR의 결정은 D1–D85 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
+- ADR의 결정은 D1–D86 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
@@ -39,7 +39,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 [docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 하나도 없다** —
 U절의 Q48(D63 해시 범위)을 D85가 닫았다.
-새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D86 이후로 적는다.
+새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D87 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
@@ -48,9 +48,8 @@ U절의 Q48(D63 해시 범위)을 D85가 닫았다.
 
 **아래 셋은 이력이 아니라 지금 도는 규칙이라 미러로 남긴다.**
 
-- **D65** — 문서 벡터가 있으면 D33이 지정한 `hit_count=0` 신호가 `search_docs` 에서 죽는다.
-  **답은 `대신하지 않는다`다** — 거리 임계값은 분포가 겹쳐 상수를 못 정하고,
-  키워드 팔 카운터는 절반이 조사·어미 문제를 센다
+- **D86** — 임베딩 제공자를 부르지 않는다. `search_docs` 는 키워드 팔 하나이고 `score` 는 그 목록 위의 RRF 다.
+  `embedding` 컬럼·`vector` 확장·`pgvector` 이미지는 **스키마에 남지만** 읽고 쓰는 코드가 없다 — 지우는 것은 다음 결정이다
 - **D48–D52** — 로그를 남기는 표면은 검색 둘, `client` 는 `http`·`mcp`, `hit_count` 는 돌려준 행 수다
 - **D66** — 여러 저장소를 섬기려면 **스택 전체**를 복제한다 (자체 `DATABASE_URL`·나무·포트).
   같은 DSN 에 `api` 만 여럿 두지 않는다 — 실측에서 색인이 지워지고 검색과 원문이 갈라졌다.
@@ -75,24 +74,23 @@ Sillok은 RAG 플랫폼이 아니라 **저장 위치를 강제하는 지식 원�
 | 항목 | 값 |
 |---|---|
 | 언어/프레임워크 | Python, FastAPI, MCP Python SDK |
-| DB | PostgreSQL 16+, 확장 `vector`(pgvector) · `pg_trgm` |
-| 임베딩 | `text-embedding-3-small`, **`vector(1536)`** 고정 |
-| 키 없을 때 | `embedding`은 NULL, `tsv` 키워드 검색만 동작 |
+| DB | PostgreSQL 16+, 확장 `vector`(pgvector) · `pg_trgm` — 둘 다 선언만 있고 쓰지 않는다 (D34 · D86) |
+| 임베딩 | **없다 (D86).** 검색은 `tsv` 키워드만. `embedding vector(1536)` 컬럼은 채우는 코드 없이 남는다 |
 | tsvector 구성 | `simple` (한·영 혼용) |
 | MCP | stdio + Streamable HTTP, **같은 앱** |
 | Service 주소 | `http://127.0.0.1:8080` |
 | 인증 | 로컬 무인증(루프백 `Host`·`Origin`·교차 사이트 게이트, D67·D77). 외부 노출 시에만 `Authorization: Bearer` |
 | 배포 | Docker Compose (db + api 2개). `api` 는 비루트·읽기 전용 루트 — `docker cp` 불가, 파일은 표준입력 (D18). 이벤트 덤프는 저장소 밖 (D37). 요청은 원장을 못 고치는 `sillok_api` 로, 러너만 주인으로 붙는다 (D80) |
 | 런타임 | CPython 3.12, uv, pytest (D18) |
-| 환경변수 | `DATABASE_URL` + `SILLOK_HOST`·`SILLOK_PORT`·`SILLOK_WORKSPACE`·`SILLOK_BEARER_TOKEN`·`SILLOK_MIGRATION_DATABASE_URL` + `OPENAI_API_KEY` (D16·D80) |
+| 환경변수 | `DATABASE_URL` + `SILLOK_HOST`·`SILLOK_PORT`·`SILLOK_WORKSPACE`·`SILLOK_BEARER_TOKEN`·`SILLOK_MIGRATION_DATABASE_URL` (D16·D80 — `OPENAI_API_KEY` 는 D86 이 뺐다) |
 | 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전 멱등 적용 (D17). 인덱스·컬럼 추가는 카탈로그를 보는 DO 블록 안에만 (D81, `tests/test_schema_contract.py`) |
 | CLI | `sillok ingest`, `sillok serve` (+ 러너 `sillok migrate`, stdio `sillok mcp`) |
 | ingest 경로 | CLI가 Service 함수를 인프로세스 호출. CLI는 자기 SQL을 갖지 않는다 (D19) |
 | 색인 경로 | `docs/**`, 루트 `README*`, `adr/**` — 이 셋만 |
 | 사람 UI | JSON 현황 API만. **웹 페이지는 v1 비범위** |
-| 비밀키 | `OPENAI_API_KEY`는 env. 레포에 넣지 않음 |
+| 비밀키 | `SILLOK_BEARER_TOKEN`은 env. 레포에 넣지 않음 |
 
-임베딩 모델을 바꾸면 스키마 변경 + 전체 재색인이 따라온다 (차원이 DDL에 박혀 있음).
+임베딩을 다시 들이려면 새 결정이 필요하다 — 제공자·차원·재색인이 따라온다 (D86).
 
 ## 아키텍처
 
@@ -154,10 +152,10 @@ MCP에 노출하지 않는 HTTP: `POST /v1/ingest` 하나다 (D64).
 
 ## 검색 규칙
 
-- 문서: 벡터 유사도 + `tsv` 키워드를 RRF(`k=60`)로 병합 (정의는 D33)
+- 문서: `tsv` 키워드 팔 하나, `score` 는 그 목록 위의 RRF(`k=60`) (정의는 D33 · D86)
 - 이벤트: **필터(project, kind, module, 기간)를 먼저** 걸고 남은 집합에 키워드만 (D34)
 - 식별자·에러코드·날짜·건수는 벡터로 풀지 않는다 (필터/SQL)
-- 이벤트 임베딩은 `summary`만 — 다만 **v1 은 이벤트를 임베딩하지 않는다** (D34)
+- 임베딩은 없다 — 문서도 이벤트도 벡터로 찾지 않는다 (D34 · D86)
 - 재색인은 `(project, repo, path)` 단위로 청크 삭제 후 insert
 - 검색 0건도 `kb_query_logs`에 `hit_count=0`으로 남긴다 (`plan.md` §9 의 마지막 완료 조건)
 

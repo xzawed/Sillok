@@ -451,8 +451,6 @@ def test_status_counts_and_nulls(clean_project):
     assert status["chunks"] == 0
     assert status["last_ingest_at"] is None
     assert status["zero_hit_queries"] == 0
-    # D31. 청크가 없으면 0 이다. 이 값이 chunks 와 같아지는 것이 "키 없이 색인했다" 는 신호다.
-    assert status["chunks_without_embedding"] == 0
 
 
 @needs_db
@@ -465,7 +463,7 @@ def test_status_keys_are_the_whole_contract(clean_project):
         "last_ingest_at",
         "zero_hit_queries",
         "zero_hit_window_days",  # D83
-        "chunks_without_embedding",
+        # `chunks_without_embedding` 은 D86 이 뺐다 — 채우는 길이 없는 수다.
     }
 
 
@@ -483,14 +481,14 @@ def test_status_ignores_failed_ingest_runs(db, clean_project):
     """D32. 실패한 run 을 세면 실패가 마지막 색인으로 보고된다."""
     _add_run(db, clean_project, "failed")
     assert service.kb_status(DSN, clean_project)["last_ingest_at"] is None
-    # partial 은 텍스트 색인이 끝까지 간 run 이다. 세지 않으면 그것도 거짓말이 된다.
+    # partial 은 D86 이전 run 의 행이다 — 텍스트 색인이 끝까지 갔다. 세지 않으면 그것도 거짓말이 된다.
     _add_run(db, clean_project, "partial")
     assert service.kb_status(DSN, clean_project)["last_ingest_at"] is not None
 
 
 @needs_db
-def test_status_counts_chunks_without_embedding(db, clean_project):
-    """D31. 빈 project 의 0 은 SQL 을 증명하지 못한다 — 틀린 FROM 도 0 을 준다."""
+def test_status_counts_the_chunks_of_the_project(db, clean_project):
+    """빈 project 의 0 은 SQL 을 증명하지 못한다 — 틀린 FROM 도 0 을 준다."""
     doc = db.execute(
         "INSERT INTO kb_documents (project, path, content_hash)"
         " VALUES (%s, %s, %s) RETURNING id",
@@ -504,17 +502,6 @@ def test_status_counts_chunks_without_embedding(db, clean_project):
 
     status = service.kb_status(DSN, clean_project)
     assert status["chunks"] == 2
-    assert status["chunks_without_embedding"] == 2
-
-    db.execute(
-        "UPDATE kb_chunks SET embedding = %s WHERE document_id = %s AND chunk_idx = 0",
-        ("[" + ",".join(["0"] * 1536) + "]", doc),
-    )
-    db.commit()
-
-    status = service.kb_status(DSN, clean_project)
-    assert status["chunks"] == 2
-    assert status["chunks_without_embedding"] == 1
 
 
 @needs_db
@@ -639,37 +626,3 @@ def test_a_run_error_is_never_empty(exc):
     # 상수를 넣어도 통과하지 않게 값을 본다 — 클래스 이름이다 (리뷰 지적)
     assert text == type(exc).__name__
     assert "본문" not in text  # 세정은 그대로다 (D31)
-
-
-def test_the_embedding_client_has_explicit_bounds(monkeypatch):
-    """SDK 기본값(읽기 600초·재시도 2)이면 search_docs 요청 하나가 작업 스레드를 30분 넘게 잡았다 (감사 F013).
-    값은 구현이다 (D31) — 여기서는 **기본값에 맡기지 않는다**는 것을 잠근다. 네트워크는 쓰지 않는다.
-
-    **진짜 클라이언트를 만든다** — 생성자를 가짜로 바꾸면 인자의 타입이 런타임 이미지에 있는지를 못 본다.
-    첫 판은 `httpx.Timeout` 을 넘겼고 가짜 생성자 검사는 통과했지만, httpx 는 dev 의존성이라 이미지에서는
-    키가 있는 모든 임베딩이 ModuleNotFoundError 였다 (2026-09-27 리뷰). 그래서 httpx 를 막고 돈다.
-    """
-    import sys
-    import types
-
-    import openai
-
-    monkeypatch.setitem(sys.modules, "httpx", None)
-    built = []
-
-    class Spy(openai.OpenAI):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            built.append(self)
-            self.embeddings = types.SimpleNamespace(
-                create=lambda model, input: types.SimpleNamespace(
-                    data=[types.SimpleNamespace(embedding=[0.0] * 3) for _ in input]
-                )
-            )
-
-    monkeypatch.setattr(openai, "OpenAI", Spy)
-    assert service._embed(["가"], "not-a-real-key") == [[0.0, 0.0, 0.0]]
-    (client,) = built
-    assert client.max_retries == service.EMBED_MAX_RETRIES == 0
-    assert client.timeout.read == client.timeout.write == client.timeout.pool == service.EMBED_TIMEOUT_SECONDS == 10.0
-    assert client.timeout.connect == service.EMBED_CONNECT_SECONDS == 3.0

@@ -119,7 +119,6 @@ def _ingest(args: argparse.Namespace) -> int:
             cfg.database_url,
             args.project,
             service.resolve_workspace(args.workspace, cfg.workspace),
-            cfg.openai_api_key,
         )
     except service.IngestLocked as exc:
         print(str(exc), file=sys.stderr)
@@ -132,8 +131,7 @@ def _ingest(args: argparse.Namespace) -> int:
     print(
         f"run {run['run_id']} {run['status']}: "
         f"본 {run['files_seen']} · 바뀐 {run['files_changed']} · 지운 {run['files_deleted']} · "
-        f"청크 {run['chunks_upserted']} · 임베딩 {run['chunks_embedded']} · "
-        f"남은 벡터 {run['chunks_pending']}"
+        f"청크 {run['chunks_upserted']}"
     )
     # 파일 이름은 운영자 터미널에 닿는다 — 표시형으로 싣는다 (D32). ESC 가 그대로 닿았다.
     for item in run["skipped"]:
@@ -148,7 +146,7 @@ def _ingest(args: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001 - 운영자에게 보이는 문구 하나를 위한 자리다
             reason = None
         print(printable(reason) if reason else run["status"], file=sys.stderr)
-    # ok 에만 0 이다. partial·failed·락 거절은 1 이고, 셋의 구분은
+    # ok 에만 0 이다. failed·락 거절(D86 전의 partial 도)은 1 이고, 그 구분은
     # 종료 코드가 아니라 stderr 문구와 run 행이 한다 (D32).
     return 0 if run["status"] == "ok" else 1
 

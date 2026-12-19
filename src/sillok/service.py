@@ -640,10 +640,7 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
               -- 인덱스가 범위로 걷는다. 창 밖의 행은 남아 있지만 세지 않는다.
               (SELECT count(*) FROM kb_query_logs
                  WHERE project = %(p)s AND hit_count = 0
-                   AND created_at >= now() - make_interval(days => %(window)s)) AS zero_hit_queries,
-              -- D31. 키 없이 색인한 상태가 오류가 아니라 정상이므로 현황에 드러낸다.
-              (SELECT count(*) FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
-                 WHERE d.project = %(p)s AND c.embedding IS NULL) AS chunks_without_embedding
+                   AND created_at >= now() - make_interval(days => %(window)s)) AS zero_hit_queries
             """,
             {"p": project, "counted": sorted(INGEST_COUNTED_STATUSES), "window": ZERO_HIT_WINDOW_DAYS},
         )
@@ -657,37 +654,27 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
         "last_ingest_at": last.isoformat() if last is not None else None,
         "zero_hit_queries": row["zero_hit_queries"],
         "zero_hit_window_days": ZERO_HIT_WINDOW_DAYS,
-        "chunks_without_embedding": row["chunks_without_embedding"],
     }
 
 
-# --- 5단계 ingest (D30 · D31 · D32) -----------------------------------------
+# --- 5단계 ingest (D30 · D32 · D86) -----------------------------------------
 
+# 컬럼의 값 집합이다. `partial` 은 백필 실패만 냈다 — D86 이 백필을 걷어내 새 run 은 그 값을 쓰지 않지만,
+# 옛 행이 그 값을 들고 있으므로 집합에서 빼지 않는다 (DDL 주석과 같은 집합이다 — test_schema_contract).
 INGEST_STATUSES = frozenset({"running", "ok", "partial", "failed"})
 # kb_status 의 last_ingest_at 이 세는 것 (D32). 실패한 run 을 세면 실패가
 # 마지막 색인으로 보고된다. 아무도 읽지 않는 값 집합은 틀려도 드러나지 않으므로
 # 이 둘이 kb_status 의 SQL 과 _finish 의 가드에서 실제로 쓰인다.
+# `partial` 은 D86 이전 run 의 행이다 — 텍스트 색인은 끝까지 갔으므로 그대로 센다 (D86).
 INGEST_COUNTED_STATUSES = frozenset({"ok", "partial"})
 LOCK_NAMESPACE = "sillok:ingest"
 # 고정 문구다. project 값을 넣지 않는다 — 고정이어야 검사가 잠글 수 있다 (D32).
 LOCKED_MESSAGE = "ingest already running for this project"
 INTERRUPTED = "interrupted"
 ERROR_MAX = 500
-EMBED_MODEL = "text-embedding-3-small"
-# D2 의 차원. DDL 이 이미 막지만 검사가 이름으로 부를 수 있어야 한다.
-EMBED_DIM = 1536
-# 백필의 입력식. tsv 생성식과 **같은 식**이어야 벡터와 키워드가 같은 것을 본다 (D31).
+# 청크의 검색 글. tsv 생성식과 **같은 식**이어야 발췌(`ts_headline`)가 키워드가 본 것을 본다.
 # 파이썬에서 이어 붙이지 않는다 — 그러면 같은 규칙의 세 번째 사본이 생겨 검사가 물지 않는다.
-EMBED_INPUT_SQL = "coalesce(heading_path, '') || ' ' || content"
-
-
-def vector_literal(values: list[float]) -> str:
-    """pgvector 의 텍스트 형식. 어댑터를 쓰지 않는다 (D31 개정).
-
-    손으로 만든 형식은 아무도 검사하지 않는 두 번째 직렬화가 될 수 있다 —
-    그래서 DB 검사가 알려진 벡터를 넣고 다시 읽어 값이 보존되는지 단언한다.
-    """
-    return "[" + ",".join(repr(float(v)) for v in values) + "]"
+CHUNK_TEXT_SQL = "coalesce(heading_path, '') || ' ' || content"
 
 
 class IngestLocked(Exception):
@@ -702,39 +689,10 @@ class IngestFailed(Exception):
     """run 을 끝까지 가지 못하게 하는 것. 이 예외가 status='failed' 를 만든다."""
 
 
-# 임베딩 요청 하나의 한계 (D31 이 구현으로 둔 값). SDK 기본값이면 search_docs 요청 하나가 HTTP·MCP 가 나눠 쓰는
-# 작업 스레드를 30분 넘게 잡았고 ingest 는 그동안 프로젝트 락을 쥐었다 (감사 F013). healthcheck 는 3초를 기다린다.
-# **벽시계 상한은 아니다** — 시간은 연결 3초, 그 밖의 읽기·쓰기·풀은 각각 10초의 무응답이다. 바이트를 조금씩
-# 계속 보내는 서버는 막지 못한다. 재시도는 두지 않는다 — SDK 의 재시도는 Retry-After 를 120초까지 기다린다
-# (openai 3.6 `MAX_RETRY_AFTER_DELAY`).
-# 백필도 같은 값이다 — 첫 실패에서 멈추고 다음 run 이 잇는다 (D31).
-EMBED_TIMEOUT_SECONDS = 10.0
-EMBED_CONNECT_SECONDS = 3.0
-EMBED_MAX_RETRIES = 0
-
-
-def _embed(texts: list[str], api_key: str) -> list[list[float]]:
-    """임베딩 클라이언트는 여기서만 부른다. import 도 여기서 한다.
-
-    키가 없으면 이 함수가 아예 불리지 않으므로(D2·D31) 커밋된 구성에서
-    의존성이 없어도 검사가 돈다. 키가 있는 상태의 검사 경로는 D31 이 남긴 자리다.
-    """
-    # `Timeout` 은 SDK 가 다시 내보내는 것을 쓴다. `httpx` 는 dev 의존성이라 런타임 이미지에 없다 (SDK 는 httpx2 를 쓴다).
-    from openai import OpenAI, Timeout
-
-    # 한계를 명시한다 — SDK 기본값(읽기 600초·재시도 2)에 맡기지 않는다 (D31, 2026-09-27 감사 F013).
-    client = OpenAI(
-        api_key=api_key,
-        timeout=Timeout(EMBED_TIMEOUT_SECONDS, connect=EMBED_CONNECT_SECONDS),
-        max_retries=EMBED_MAX_RETRIES,
-    )
-    result = client.embeddings.create(model=EMBED_MODEL, input=texts)
-    return [item.embedding for item in result.data]
-
-
 # 게이트의 키 모양을 그대로 쓴다 (D56, `scripts/check-layout.mjs` 의 SECRETS 첫 줄).
 # 새 모양을 발명하지 않는다 — `sk-proj-`·PEM·`ghp-` 는 이 컬럼으로 오는 길을 재지 않았다.
-_OPENAI_KEY = re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}")
+# 임베딩 제공자가 없어진 뒤에도(D86) 남긴다 — 예외 문구에 비밀이 실려 오는 길은 제공자 하나가 아니다.
+_KEY_SHAPE = re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}")
 
 # 직렬화가 **시작되는** 자리다 — 여는 중괄호 뒤에 바로 따옴표가 오는 모양.
 # dict repr(`{'error': …`)과 JSON(`{"error": …`) 둘 다이고, 그 둘이 제공자가 보내는 것이다.
@@ -764,13 +722,13 @@ def _clip(text: object) -> str:
     payload = _PAYLOAD_START.search(body)
     if payload:
         body = body[: payload.start()].rstrip()
-    body = _OPENAI_KEY.sub("***", migrations.redact_dsn(body))
+    body = _KEY_SHAPE.sub("***", migrations.redact_dsn(body))
     lines = body.splitlines()
     return (lines[0] if lines else "")[:ERROR_MAX]
 
 
 def _run_error(exc: BaseException) -> str:
-    """run 행의 `error` — **비지 않는다** (D32 `partial`·`failed` 에서 반드시 있다).
+    """run 행의 `error` — **비지 않는다** (D32 `failed` 에서 반드시 있다).
 
     `_clip` 은 메시지가 없거나, 직렬화로 시작하거나, 첫 줄이 빈 예외에 빈 문자열을 낸다.
     그때는 예외 클래스 이름이다 — 본문을 싣지 않는 세정(D31)은 그대로다.
@@ -832,40 +790,8 @@ def _write_document(conn: psycopg.Connection, project: str, doc: dict[str, Any])
     return document_id
 
 
-def _backfill(conn: psycopg.Connection, project: str, api_key: str) -> tuple[int, str | None]:
-    """벡터가 빈 청크를 채운다. ingest 의 마지막 패스이고 경로는 이것 하나뿐이다 (D31).
-
-    첫 실패에서 멈춘다. 인증·한도 같은 실패는 남은 청크에서도 똑같이 실패하고,
-    계속하면 실패 호출만 수백 번 더 만든다. 정렬이 완결돼 있으므로 다시 돌리면 멈춘 자리부터다.
-    """
-    with conn.cursor() as cur:
-        rows = cur.execute(
-            "SELECT c.id, " + EMBED_INPUT_SQL + " AS text"
-            " FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
-            " WHERE d.project = %s AND c.embedding IS NULL"
-            " ORDER BY c.document_id, c.chunk_idx",
-            (project,),
-        ).fetchall()
-    if not rows:
-        return 0, None
-
-    done = 0
-    for row in rows:
-        try:
-            vector = _embed([row["text"]], api_key)[0]
-        except Exception as exc:
-            return done, _run_error(exc)
-        with conn.transaction(), conn.cursor() as cur:
-            cur.execute(
-                "UPDATE kb_chunks SET embedding = %s::vector WHERE id = %s",
-                (vector_literal(vector), row["id"]),
-            )
-        done += 1
-    return done, None
-
-
-def ingest(dsn: str, project: object, workspace: str, api_key: str = "") -> dict[str, Any]:
-    """5단계. 전체 스캔이 곧 삭제 판정이고 임베딩은 마지막 패스다 (D30·D31·D32).
+def ingest(dsn: str, project: object, workspace: str) -> dict[str, Any]:
+    """5단계. 전체 스캔이 곧 삭제 판정이다 (D30·D32). 임베딩 패스는 없다 (D86).
 
     연결은 autocommit 으로 연다. 켜지 않으면 블록 밖 문장 하나가 암묵 트랜잭션을 열어
     이후 conn.transaction() 이 전부 세이브포인트가 되고 run 전체가 한 트랜잭션이 된다 —
@@ -883,7 +809,7 @@ def ingest(dsn: str, project: object, workspace: str, api_key: str = "") -> dict
         if not got:
             raise IngestLocked(LOCKED_MESSAGE)
         try:
-            return _run(conn, project, root, api_key)
+            return _run(conn, project, root)
         finally:
             # run 이 끝나면 명시적으로 푼다. serve 는 장수 프로세스라
             # 연결이 재사용되면 세션 락이 남는다 (D32).
@@ -976,7 +902,7 @@ def _index_file(
     counters["chunks_upserted"] += len(pieces)
 
 
-def _run(conn: psycopg.Connection, project: str, root: Path, api_key: str) -> dict[str, Any]:
+def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
     with conn.cursor() as cur:
         # 락이 그 행들이 죽었다는 증거다 — 살아 있는 run 이 있었다면 락을 못 얻었다.
         # finished_at 은 NULL 로 둔다. 언제 죽었는지 모르는데 지금 시각을 넣으면 새 거짓말이다.
@@ -991,7 +917,6 @@ def _run(conn: psycopg.Connection, project: str, root: Path, api_key: str) -> di
         ).fetchone()["id"]
 
     counters = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0}
-    embedded = 0
     status = "ok"
     error: str | None = None
     skipped: list[dict[str, str]] = []
@@ -1036,8 +961,6 @@ def _run(conn: psycopg.Connection, project: str, root: Path, api_key: str) -> di
                 log.error("ingest run %s failed on %s", run_id, shown, exc_info=exc)
                 raise IngestFailed(f"{shown}: {_run_error(exc)}") from exc
 
-        # 삭제는 백필 앞이다. 뒤에 두면 백필 첫 실패에서 멈추는 run 이
-        # 삭제를 영구히 건너뛴다 — 텍스트 색인의 일부인데 벡터 때문에 빠지는 것이다.
         # 제외(skip)는 삭제 후보가 아니다 (D30 §1). 빼면 파일 하나를 심볼릭 링크로
         # 바꾸는 것만으로 그 문서가 인덱스에서 지워진다. **링크 아래**도 같다 — 디렉터리를 링크로
         # 바꾸면 그 아래가 지워졌다. 접두는 `링크 + '/'` 다 — 없으면 `docs/a` 가 `docs/ab.md` 를 살린다.
@@ -1054,11 +977,6 @@ def _run(conn: psycopg.Connection, project: str, root: Path, api_key: str) -> di
                 (project, keep, links),
             ).fetchall()
             counters["files_deleted"] = len(gone)
-
-        if api_key:
-            embedded, failure = _backfill(conn, project, api_key)
-            if failure is not None:
-                status, error = "partial", failure
     except Exception as exc:
         # **run 행이 생긴 뒤의 실패는 한 길이다** (D32) — failed 로 적고 정상 반환한다.
         # 예전에는 IngestFailed·DecodeFailed 밖의 예외(파일 읽기 OSError, 문장 수준 DataError)를
@@ -1070,16 +988,10 @@ def _run(conn: psycopg.Connection, project: str, root: Path, api_key: str) -> di
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
         status, error = "failed", _run_error(exc)
 
-    # **연결이 끊기면** 여기부터 예외가 그대로 올라간다 — 종료 UPDATE, 아래 남은 벡터 조회,
-    # `ingest()` 의 락 해제 모두 (D32). 종료 UPDATE 전이면 행은 running 으로 남고 다음 run 이 회수한다.
+    # **연결이 끊기면** 여기부터 예외가 그대로 올라간다 — 종료 UPDATE 와 `ingest()` 의 락 해제 모두 (D32).
+    # 종료 UPDATE 전이면 행은 running 으로 남고 다음 run 이 회수한다.
     # 응답을 만들 수 없는 경우이고, run 행이 생긴 뒤의 INTERNAL 은 이것뿐이다.
     _finish(conn, run_id, status, error, counters)
-    with conn.cursor() as cur:
-        pending = cur.execute(
-            "SELECT count(*) AS n FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
-            " WHERE d.project = %s AND c.embedding IS NULL",
-            (project,),
-        ).fetchone()["n"]
 
     return {
         "run_id": run_id,
@@ -1088,8 +1000,6 @@ def _run(conn: psycopg.Connection, project: str, root: Path, api_key: str) -> di
         # v1 은 채우지 않는다 (D30). 필드는 계약이고 값이 생기면 채우는 자리다.
         "commit_sha": "",
         **counters,
-        "chunks_embedded": embedded,
-        "chunks_pending": pending,
         "skipped": skipped,
     }
 
@@ -1148,7 +1058,7 @@ def _enum_filter(value: str | None, field: str, allowed: frozenset[str] | None) 
 
 
 def _doc_filters(body: dict[str, Any], project: str) -> tuple[str, dict[str, Any]]:
-    """필터는 **두 팔의 WHERE** 에 건다. 병합 뒤에 거르면 걸러질 행이 후보 칸을 먹는다."""
+    """필터는 **키워드 팔의 WHERE** 에 건다(D86 전에는 두 팔). 병합 뒤에 거르면 걸러질 행이 후보 칸을 먹는다."""
     where = ["d.project = %(project)s"]
     params: dict[str, Any] = {"project": project}
     for field in ("module", "doc_type", "status"):
@@ -1177,30 +1087,6 @@ def _keyword_arm(cur, where: str, params: dict[str, Any], query: str) -> list[se
         LIMIT {search.CANDIDATE_POOL}
         """,
         {**params, "query": query},
-    ).fetchall()
-    return [
-        search.Ranked((r["repo"], r["path"], r["chunk_idx"]), r["document_id"], r["rk"], dict(r))
-        for r in rows
-    ]
-
-
-def _vector_arm(cur, where: str, params: dict[str, Any], vector: str) -> list[search.Ranked]:
-    """`IS NOT NULL` 을 **먼저** 건다 (D33 §2).
-
-    최적화가 아니라 정확성이다 — 안 걸면 벡터가 하나도 없는 색인에서도 상위 행이 나온다.
-    부분 임베딩은 정상 상태이므로(D31) 이것은 임시 방편이 아니라 영구 규칙이다.
-    """
-    rows = cur.execute(
-        f"""
-        SELECT c.id, d.repo, d.path, c.chunk_idx, d.id AS document_id,
-               rank() OVER (ORDER BY c.embedding <=> %(v)s::vector ASC) AS rk
-        FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
-        WHERE {where} AND c.embedding IS NOT NULL
-        ORDER BY c.embedding <=> %(v)s::vector ASC,
-                 d.repo COLLATE "C", d.path COLLATE "C", c.chunk_idx
-        LIMIT {search.CANDIDATE_POOL}
-        """,
-        {**params, "v": vector},
     ).fetchall()
     return [
         search.Ranked((r["repo"], r["path"], r["chunk_idx"]), r["document_id"], r["rk"], dict(r))
@@ -1290,7 +1176,7 @@ def _log_query(
 
 
 def _bounded_query(query: str) -> str:
-    """벗긴 질의의 길이를 본다 (D68). 임베딩·SQL·원장 기록보다 앞선다.
+    """벗긴 질의의 길이를 본다 (D68). SQL·원장 기록보다 앞선다.
 
     `websearch_to_tsquery` 는 약 2만 낱말에서 `StatementTooComplex` 로 500 이었고(2026-09-26 감사),
     통과한 긴 질의는 `kb_query_logs` 에 영구히 남았다. 넘어진 지점을 상수로 베끼지 않는다 —
@@ -1301,13 +1187,12 @@ def _bounded_query(query: str) -> str:
     return query
 
 
-def search_docs(
-    dsn: str, body: dict[str, Any], api_key: str = "", *, client: str = "http"
-) -> dict[str, Any]:
-    """문서 검색 (D33). 빈 결과는 오류가 아니다 — 200 에 `{"results": []}` 다 (D21).
+def search_docs(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict[str, Any]:
+    """문서 검색 (D33 · D86). 빈 결과는 오류가 아니다 — 200 에 `{"results": []}` 다 (D21).
 
-    `client` 는 **키워드 전용**이다 (D49). `api_key` 뒤에 위치 인자로 두면 HTTP 얼굴이
-    실수로 넘길 수 있다. 값은 `http`·`mcp` 둘뿐이고 검증하지 않는다 —
+    **키워드 팔 하나다 (D86).** 벡터 팔은 없다 — 점수는 한 목록 위의 RRF 라 키 없던 설치의 값 그대로다.
+
+    `client` 는 **키워드 전용**이다 (D49). 값은 `http`·`mcp` 둘뿐이고 검증하지 않는다 —
     클라이언트 입력이 아니라 호출자가 자기를 밝히는 값이다.
     """
     started = time.perf_counter()
@@ -1324,15 +1209,10 @@ def search_docs(
     top_k = _top_k(body.get("top_k"))
     where, params = _doc_filters(body, project)
 
-    # 질의 임베딩 실패는 INTERNAL 이다. 키워드 결과로 갈음하지 않는다 —
-    # 갈음하면 고장이 D2 의 정상 상태와 같은 모양으로 200 에 나간다 (D33 §4).
-    vector = vector_literal(_embed([query], api_key)[0]) if api_key else None
-
     with connect(dsn) as conn, conn.cursor() as cur:
         keyword = _keyword_arm(cur, where, params, query)
-        vectors = _vector_arm(cur, where, params, vector) if vector is not None else []
-        # 키워드 항을 먼저 더한다 (D33 §5).
-        picked = search.order_and_cut(search.rrf(keyword, vectors), top_k)
+        # 목록 하나 위의 RRF 는 그 순위의 단조 재표기다 (D33 §7 · D86).
+        picked = search.order_and_cut(search.rrf(keyword), top_k)
         matched = {r.key for r in keyword}
         results = _decorate(cur, picked, query, matched)
 
@@ -1366,6 +1246,7 @@ def _decorate(cur, picked: list[dict], query: str, matched: set) -> list[dict[st
     ids = [row["id"] for row in picked]
     # 키워드로 걸리지 않은 행에는 ts_headline 을 쓰지 않는다 — 매칭이 없으면
     # 출력 길이가 통제되지 않는다 (실측: 2자짜리 발췌). 그 행은 앞머리를 쓴다.
+    # 벡터 팔이 없는 지금(D86) 모든 행이 키워드 행이지만, 갈래는 D33 §8 의 규칙이라 남긴다.
     keyword_ids = [
         row["id"] for row in picked if (row["repo"], row["path"], row["chunk_idx"]) in matched
     ]
@@ -1373,7 +1254,7 @@ def _decorate(cur, picked: list[dict], query: str, matched: set) -> list[dict[st
         f"""
         SELECT c.id, c.heading_path, d.commit_sha, d.status,
                CASE WHEN c.id = ANY(%(hit)s)
-                    THEN ts_headline('{TS_CONFIG}', {EMBED_INPUT_SQL},
+                    THEN ts_headline('{TS_CONFIG}', {CHUNK_TEXT_SQL},
                            plainto_tsquery('{TS_CONFIG}', %(query)s), %(opts)s)
                     -- 상한보다 한 글자 더 가져온다. 그래야 clip_excerpt 가 잘렸는지 알고
                     -- 말줄임표를 붙인다 — left(…, 800) 이면 절단과 짧은 청크가 같아 보인다.
@@ -1538,7 +1419,7 @@ def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> di
 
 # --- 7단계 단건·제안 (D35–D41) ----------------------------------------------
 
-# D39. 행이 가진 사실을 전부 주되 파생 컬럼(`tsv`)과 v1 이 채우지 않는 벡터(`embedding`, D34)는 뺀다.
+# D39. 행이 가진 사실을 전부 주되 파생 컬럼(`tsv`)과 채우는 코드가 없는 벡터(`embedding`, D34 · D86)는 뺀다.
 EVENT_FIELDS = (
     "id",
     "project",

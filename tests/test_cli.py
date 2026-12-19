@@ -90,7 +90,7 @@ def test_ingest_prints_paths_and_the_reason_in_display_form(capsys, monkeypatch,
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
     failed = {
         "run_id": 1, "status": "failed", "files_seen": 1, "files_changed": 0, "files_deleted": 0,
-        "chunks_upserted": 0, "chunks_embedded": 0, "chunks_pending": 0,
+        "chunks_upserted": 0,
         "skipped": [{"path": "docs/\x1b[2Jwipe.json", "reason": "not-md"}],
     }
     monkeypatch.setattr(service, "ingest", lambda *a, **k: failed)

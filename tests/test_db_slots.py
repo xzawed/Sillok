@@ -102,7 +102,7 @@ def test_the_query_log_asks_for_an_uncounted_connection(monkeypatch):
 def _app(tmp_path) -> TestClient:
     cfg = Config(
         database_url=DEAD_DSN, host="127.0.0.1", port=8080, workspace=str(tmp_path),
-        bearer_token="", openai_api_key="",
+        bearer_token="",
     )
     return TestClient(api.create_app(cfg), base_url="http://127.0.0.1:8080", raise_server_exceptions=False)
 

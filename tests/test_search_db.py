@@ -106,38 +106,30 @@ def test_a_query_with_no_lexemes_returns_nothing(indexed):
     assert docs({"query": "???"}) == []
 
 
-def test_a_key_without_vectors_still_returns_nothing(indexed, db, monkeypatch):
-    """**D65 의 조건은 키가 아니라 문서 벡터다.**
+def test_stored_vectors_are_never_read_by_search_docs(indexed, db, monkeypatch):
+    """**D86 — 문서 검색은 키워드 팔 하나다.** 컬럼에 값이 있어도 검색은 그것을 보지 않는다.
 
-    키만 있고 `embedding` 이 NULL 이면 벡터 팔이 `IS NOT NULL` 에 걸려 비므로
-    필터 없는 0건이 그대로 난다. 문서가 `키가 있으면 0건이 안 난다` 로 적었던 자리이고,
-    실제로 그 상태의 원장에 필터 없는 `hit_count=0` 행이 남아 있다.
-
-    실제 키를 쓰지 않는다 — `_embed` 를 갈아끼워 질의 벡터만 만든다.
+    벡터 팔이 살아 있으면 거리 임계값이 없어 필터 없는 0건이 사라졌다 (D65). 스키마의 `embedding` 은
+    남아 있으므로(D86 ④) 값을 넣어 두고 잰다 — ① 맞지 않는 질의는 여전히 0건이다 ② Postgres 로 간
+    질의문 어디에도 벡터 기전(`<=>` 등 · `embedding`)이 없다. ② 가 없으면 `ORDER BY embedding <=> …` 를
+    키워드 결과 뒤에 붙인 구현이 ① 만으로는 초록이다.
     """
-    # 영벡터를 쓰지 않는다 — 코사인 거리가 `0/0` 이라 NaN 이고(실측), 그러면 이 검사가
-    # `팔이 찬다` 가 아니라 `NaN 이 정렬된다` 를 잠근다. 거리가 정의되는 값을 쓴다.
-    KNOWN = [0.5, -0.25, 0.125] + [0.0] * 1533
-    monkeypatch.setattr(service, "_embed", lambda texts, api_key: [KNOWN])
-
-    null_chunks = db.execute(
-        "SELECT count(*) AS n FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
-        " WHERE d.project = %s AND c.embedding IS NULL",
-        (PROJECT,),
-    ).fetchone()["n"]
-    assert null_chunks > 0, "이 fixture 는 키 없이 색인한다"
-
-    body = {"project": PROJECT, "query": "이런낱말은없다xyz"}
-    assert service.search_docs(DSN, body, "sk-not-real")["results"] == []
-
-    # **대조군.** 이것이 없으면 `언제나 빈 배열` 버그도 초록이다.
+    known = "[" + ",".join(["0.5", "-0.25", "0.125"] + ["0"] * 1533) + "]"
     db.execute(
-        "UPDATE kb_chunks SET embedding = %s::vector WHERE id = ("
-        "  SELECT c.id FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
-        "  WHERE d.project = %s ORDER BY c.id LIMIT 1)",
-        (str(KNOWN), PROJECT),
+        "UPDATE kb_chunks SET embedding = %s::vector WHERE document_id IN"
+        " (SELECT id FROM kb_documents WHERE project = %s)",
+        (known, PROJECT),
     )
-    assert len(service.search_docs(DSN, body, "sk-not-real")["results"]) >= 1
+    db.commit()
+
+    assert docs({"query": "이런낱말은없다xyz"}) == []
+    # **대조군.** 이것이 없으면 `언제나 빈 배열` 버그도 초록이다.
+    assert docs({"query": "검색"}), "키워드로 맞는 질의가 0건이다"
+
+    seen = _captured_sql(monkeypatch, lambda: docs({"query": "검색"}))
+    assert seen, "질의를 하나도 잡지 못했다 — 캡처가 비면 이 검사는 공허하다"
+    offenders = {sql: found for sql in seen if (found := vector_mechanism_in(sql))}
+    assert offenders == {}, f"search_docs 가 벡터 기전을 썼다: {offenders}"
 
 
 # --- 필터 (D33 §1) ----------------------------------------------------------
@@ -310,107 +302,44 @@ def test_the_candidate_pool_boundary_uses_c_collation(indexed, tmp_path, db):
     assert paths[0] == "docs/_x.md", f"풀이 C 순서로 잘리지 않았다: {paths[:3]}"
 
 
-def test_the_candidate_pool_is_sixty_per_arm_whatever_top_k(clean, tmp_path, db, monkeypatch):
-    """D33 §2 — **후보 풀은 팔마다 60행이고 `top_k` 와 무관하다.** 두 팔이 다 차야 보인다.
+def test_the_candidate_pool_is_sixty_whatever_top_k(clean, tmp_path):
+    """D33 §2 — **후보 풀은 60행이고 `top_k` 와 무관하다.** 팔은 하나다 (D86).
 
-    팔이 하나면 풀이 몇이든 앞 열둘이 같다 — 순위가 그대로 점수라서다. 두 팔이 모두 60행을 넘게
-    차 있고, **각 팔의 60번째와 61번째 행이 다른 팔의 풀 안에** 서야 팔마다의 경계가 결과를 가른다.
-    두 팔에 든 행은 `1/61 + 1/(60+r)` 로 한 팔에만 든 어느 행(`≤ 1/61`)보다 앞선다.
+    팔이 하나면 순위가 그대로 점수라 풀이 몇이든 앞 열둘이 같다 — 풀의 경계가 보이려면
+    **문서당 상한(2)이 풀 안의 행을 걷어내야 한다.** 모든 청크가 동점이고 순서는 경로·청크 번호다:
 
-        행     키워드 팔  벡터 팔
-        k057     58        60      ← 벡터 풀이 59 면 빠진다
-        k058     59        61      ← 벡터 풀이 61 이면 들어와 셋째가 된다
-        k059     60        58      ← 키워드 풀이 59 면 빠진다
-        k060     61        59      ← 키워드 풀이 61 이면 들어와 둘째가 된다
+        docs/a.md  30청크   1–30위   → 둘만 남는다
+        docs/b.md  29청크   31–59위  → 둘만 남는다
+        docs/c.md   1청크   60위     ← 풀이 59 면 빠진다
+        docs/d.md   1청크   61위     ← 풀이 61 이면 들어온다
+        docs/e*.md  10개    62위–    ← 풀이 61 을 넘으면 들어온다
 
-    풀이 `top_k` 에 비례하면(`top_k × 5`) 12 에서는 둘이 들고 8 에서는 빠진다 —
-    `top_k=8` 의 결과가 `top_k=12` 의 앞 여덟이 아니게 된다.
-
-    **옛 구성은 두 팔에 같은 자리를 줬다** — 60번째와 61번째가 두 팔 모두 같은 행이라, 한 팔만
-    풀이 61 이 되면 그 행이 한 팔에만 들어 `1/61` 동점 무리에 묻혔다. 리뷰가 한 팔짜리 주입
-    넷(`+1`·`×2`, 팔마다)이 초록인 것을 실측으로 보였다 (2026-12-08). 그래서 자리를 엇갈려 놓는다.
-
-    키워드 팔은 동점이라 풀의 경계를 경로가 정한다(`COLLATE "C"`). 벡터 팔은 거리가 정한다 —
-    질의 벡터에서 각이 점점 벌어지게 놓는다. 키는 쓰지 않는다. `_embed` 를 갈아끼워 질의 벡터만
-    만들고 청크 벡터는 직접 넣는다 (`test_a_key_without_vectors_still_returns_nothing` 과 같은 길).
-    ADR D33 의 검사표가 이 행을 `없다` 로 적었던 자리다 (감사 F075).
+    그래서 결과는 `a a b b c` 다섯 행이어야 하고, `top_k` 를 줄이면 그 앞자리다.
+    2026-12-20 전에는 두 팔의 경계를 엇갈려 쟀다 — 벡터 팔이 없어진 뒤 같은 규칙을 이 모양으로 잰다.
     """
-    # 상수를 읽지 않는다 — 읽으면 상수를 바꿔도 이 검사가 따라 움직여 아무것도 잠그지 않는다.
-    pool = 60
-    query_vector = [1.0] + [0.0] * 1535
-
-    def angled(t: float) -> str:
-        return str([1.0, t] + [0.0] * 1534)  # 질의와의 코사인 거리가 t 와 함께 커진다
-
-    def k(i: int) -> str:
-        return f"docs/k{i:03d}.md"
-
-    def v(i: int) -> str:
-        return f"docs/v{i:03d}.md"
-
+    pool = 60  # 상수를 읽지 않는다 — 읽으면 상수를 바꿔도 이 검사가 따라 움직인다
     docs_dir = tmp_path / "docs"
     docs_dir.mkdir()
-    keyword_body = FM + "# 키워드\n\n풀고정낱말 본문\n"
-    vector_body = FM + "# 벡터\n\n벡터전용 본문\n"
-    for i in range(pool + 10):  # k000..k069 — 키워드 팔 70행, 전부 동점
-        (tmp_path / k(i)).write_text(keyword_body, encoding="utf-8")
-    for i in range(pool + 9):  # v000..v068 — 낱말이 없다. 벡터 팔에만 든다
-        (tmp_path / v(i)).write_text(vector_body, encoding="utf-8")
+
+    def sections(n: int) -> str:
+        # 절마다 청크 하나다. 제목 낱말의 길이를 같게 두어 `ts_rank` 가 전부 동점이 되게 한다.
+        return FM + "\n\n".join(f"# 절{i:03d}\n\n풀고정낱말 본문" for i in range(n)) + "\n"
+
+    (docs_dir / "a.md").write_text(sections(30), encoding="utf-8")
+    (docs_dir / "b.md").write_text(sections(pool - 31), encoding="utf-8")
+    (docs_dir / "c.md").write_text(sections(1), encoding="utf-8")
+    (docs_dir / "d.md").write_text(sections(1), encoding="utf-8")
+    for i in range(10):
+        (docs_dir / f"e{i}.md").write_text(sections(1), encoding="utf-8")
     service.ingest(DSN, PROJECT, str(tmp_path))
 
-    # 벡터 팔의 순서: v000..v056 (57행) → k059 → k060 → k057 → k058 → v057..v068.
-    near = pool - 3
-    angles = {v(i): 0.1 * (i + 1) for i in range(near)}
-    angles[k(pool - 1)] = 0.1 * near + 0.05  # 58번째
-    angles[k(pool)] = 0.1 * near + 0.07  # 59번째
-    angles[k(pool - 3)] = 0.1 * near + 0.09  # 60번째
-    angles[k(pool - 2)] = 0.1 * near + 0.11  # 61번째
-    angles.update({v(i): 0.1 * (i + 1) + 0.2 for i in range(near, pool + 9)})
-    for path, t in angles.items():
-        db.execute(
-            "UPDATE kb_chunks SET embedding = %s::vector WHERE document_id ="
-            " (SELECT id FROM kb_documents WHERE project = %s AND path = %s)",
-            (angled(t), PROJECT, path),
-        )
-
-    # **전제를 먼저 본다.** 두 팔이 풀보다 많이 차 있지 않으면 아래 단언은 공허하다.
-    counts = db.execute(
-        """
-        SELECT count(*) FILTER (WHERE c.embedding IS NOT NULL) AS embedded,
-               count(*) FILTER (WHERE c.tsv @@ plainto_tsquery('simple', '풀고정낱말')) AS matched,
-               count(*) AS chunks
-        FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
-        WHERE d.project = %s
-        """,
-        (PROJECT,),
-    ).fetchone()
-    assert counts["chunks"] == 2 * pool + 19, "문서 하나가 청크 하나여야 순위를 셀 수 있다"
-    assert counts["embedded"] == pool + 13 and counts["matched"] == pool + 10
-    # 벡터 팔의 자리가 표대로인지 SQL 로 직접 본다 — 각도 계산이 틀리면 아래 단언이 엉뚱한 것을 잠근다.
-    ranked = [
-        r["path"]
-        for r in db.execute(
-            """
-            SELECT d.path FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
-            WHERE d.project = %s AND c.embedding IS NOT NULL
-            ORDER BY c.embedding <=> %s::vector, d.path COLLATE "C"
-            """,
-            (PROJECT, str(query_vector)),
-        )
-    ]
-    assert ranked[near : near + 4] == [k(pool - 1), k(pool), k(pool - 3), k(pool - 2)], ranked[near - 1 : near + 5]
-
-    monkeypatch.setattr(service, "_embed", lambda texts, api_key: [query_vector])
-
-    def paths(top_k: int) -> list[str]:
-        body = {"project": PROJECT, "query": "풀고정낱말", "top_k": top_k}
-        return [r["path"] for r in service.search_docs(DSN, body, "sk-not-real")["results"]]
-
-    full = paths(12)
-    # 두 팔에 든 둘(k059·k057)이 앞이고, 한 팔의 61번째(k060·k058)는 없다. 나머지는 1/61 동점이라 키 순서다.
-    assert full == [k(pool - 1), k(pool - 3)] + [k(i) for i in range(10)], full
+    full = docs({"query": "풀고정낱말", "top_k": 12})
+    # **전제를 먼저 본다** — 동점이 아니면 경계를 경로가 정하지 않아 아래 단언이 엉뚱한 것을 잠근다.
+    assert len({r["score"] for r in full}) == 1, full
+    paths = [r["path"] for r in full]
+    assert paths == ["docs/a.md", "docs/a.md", "docs/b.md", "docs/b.md", "docs/c.md"], paths
     for top_k in range(1, 12):
-        assert paths(top_k) == full[:top_k], f"top_k={top_k} 가 결과의 내용을 바꿨다"
+        assert [r["path"] for r in docs({"query": "풀고정낱말", "top_k": top_k})] == paths[:top_k], top_k
 
 
 def test_the_same_query_returns_the_same_rows(indexed):
@@ -616,7 +545,7 @@ def test_the_event_tsv_expression_matches_the_module_constant(clean, db):
     """D34 §2. 파일과 DB 가 갈라져도 러너는 성공을 보고한다 (ADD COLUMN IF NOT EXISTS).
 
     상수가 아무 데도 쓰이지 않으면 그것은 죽은 코드이고, 갈라짐을 아무도 못 본다.
-    이 검사가 그 상수를 살아 있게 만든다 — D31 이 EMBED_INPUT_SQL 에 한 것과 같다.
+    이 검사가 그 상수를 살아 있게 만든다 — `CHUNK_TEXT_SQL` 에 한 것과 같다 (test_ingest_db).
     """
     import re
 
@@ -692,54 +621,11 @@ def _client():
                 port=8080,
                 workspace=".",
                 bearer_token="",
-                openai_api_key="",
             )
         ),
         base_url="http://127.0.0.1:8080",  # D67: 토큰 없는 앱은 루프백 Host 만 받는다
         raise_server_exceptions=False,
     )
-
-
-@pytest.mark.parametrize(
-    ("method", "path", "kwargs"),
-    [
-        ("get", "/v1/status", {"params": {"project": PROJECT}}),
-        ("get", "/v1/stats/events", {"params": {"project": PROJECT}}),
-        ("post", "/v1/search/events", {"json": {"project": PROJECT, "query": "검색"}}),
-    ],
-)
-def test_a_dead_key_leaves_status_and_event_routes_green(indexed, monkeypatch, method, path, kwargs):
-    """런북의 `키가 죽어도 헬스체크는 초록이다` 를 DB 끝까지 잰다 (감사 F002).
-
-    호스트 검사(`test_api.py`)는 지뢰선으로 **연결 앞**의 임베딩 호출만 잡는다 — DB 를 읽은 **뒤**에 부르게 바꿔도
-    초록이었다 (2026-12-09 리뷰 주입). 여기는 키를 주고 임베딩을 터뜨린 채 라우트가 끝까지 200 인지 본다.
-    """
-    from fastapi.testclient import TestClient
-
-    from sillok import api
-    from sillok.config import Config
-
-    def boom(texts, api_key):  # noqa: ARG001 - 서명만 같으면 된다
-        raise RuntimeError("embedder down")
-
-    monkeypatch.setattr(service, "_embed", boom)
-    client = TestClient(
-        api.create_app(
-            Config(
-                database_url=DSN,
-                host="127.0.0.1",
-                port=8080,
-                workspace=".",
-                bearer_token="",
-                openai_api_key="sk-dead",
-            )
-        ),
-        base_url="http://127.0.0.1:8080",
-        raise_server_exceptions=False,
-    )
-    r = getattr(client, method)(path, **kwargs)
-    assert r.status_code == 200, r.text
-    assert r.json()["ok"] is True
 
 
 def test_http_search_docs_returns_the_envelope(indexed):

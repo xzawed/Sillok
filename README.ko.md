@@ -47,7 +47,7 @@
 - [사용법](#사용법) — 호출 셋과 도구마다의 약속
 - [동작 방식](#동작-방식) — 구조, 배포, 요청 경로, 색인, 검색, 데이터 모델
 - [API 레퍼런스](#api-레퍼런스) — 라우트, 봉투, 에러 코드, 응답 한도
-- [설정](#설정) — 환경변수, 벡터 검색
+- [설정](#설정) — 환경변수
 - [보안](#보안) — 무엇이 열려 있고, 무엇이 막히고, 무엇이 새지 않는가
 - [운영](#운영) — 백업, 두 번째 저장소, 문제 해결
 - [개발](#개발) — 증거 명령과 그 뒤의 검사
@@ -84,7 +84,7 @@ RAG 플랫폼이 **아닙니다.**
 | **DB의 문은 하나** | 질의는 Service에서만 돈다. 마이그레이션 러너는 스키마만 만든다. HTTP·MCP·CLI가 같은 함수를 부른다 |
 | **채우지 않고 거절** | 필수 필드가 빠진 요청은 거절하고 **저장하지 않는다** |
 | **세는 것은 SQL** | 통계는 필터와 `COUNT` / `AVG` 다. 세는 데 벡터를 쓰지 않는다 |
-| **키 없이도 돈다** | `OPENAI_API_KEY`가 없으면 키워드 검색만 한다. 그것이 설계상 정상 상태다 |
+| **밖으로 부르지 않는다** | 검색은 키워드만이다. 임베딩 제공자에게 아무것도 보내지 않는다 (D86) |
 | **커밋이 아니라 제안** | `save_doc`은 diff를 돌려준다. Git에 쓰는 것은 없다 |
 | **문서가 코드를 이긴다** | 동작이 계약과 어긋나면 코드가 틀린 것이다 |
 
@@ -138,7 +138,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 게시되는 포트는 `8080` 하나입니다.
@@ -150,7 +150,7 @@ Postgres는 Compose 내부 네트워크에 남으므로 그 바깥에서는 DB�
 docker compose exec api sillok ingest --project sillok
 ```
 
-요약 한 줄을 찍습니다 — run id, 상태(`ok`·`partial`·`failed`), 본·바뀐·지운 파일 수입니다.
+요약 한 줄을 찍습니다 — run id, 상태(`ok`·`failed`), 본·바뀐·지운 파일 수입니다.
 run이 `ok`일 때만 종료 코드 `0`으로 끝납니다.
 `--project`는 디렉터리가 아니라 **원장의 라벨**입니다.
 색인하는 경로는 언제나 셋입니다: `docs/**`, 루트 `README*`, `adr/**`.
@@ -346,8 +346,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 }
 ```
 
-`OPENAI_API_KEY`가 없는 설치는 키워드로 순위를 매깁니다 — 이 예제가 그렇습니다.
-`score`는 유사도가 아니며 이 응답 안에서만 비교되고, 문서 벡터가 있으면 달라집니다.
+검색은 키워드로만 순위를 매깁니다.
+`score`는 유사도가 아니며 이 응답 안에서만 비교됩니다.
 `excerpt`는 페이지 폭 때문에 여기서 줄인 것이고 `…`도 서비스가 아니라 이 페이지가 붙였습니다.
 키워드 인덱스가 보는 텍스트에서 잘라 내는데, 그 텍스트는 heading 경로로 시작합니다.
 서비스는 800자에서 자릅니다. `commit_sha`는 v1 내내 빈 문자열입니다.
@@ -366,8 +366,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   동점은 `occurred_at`이 늦은 쪽, 다음은 id가 큰 쪽입니다. `summary`는 800자에서 자릅니다.
 - **`get_event`** — 행 하나를 통째로 돌려줍니다. `project`는 필수이고,
   없는 id와 다른 project의 id는 똑같이 `NOT_FOUND`입니다.
-- **`search_docs`** — `query`가 필수입니다. `score`는 한 응답 안에서만 비교되고,
-  문서 벡터가 있으면 값이 바뀝니다. 한 문서에서는 두 행까지만 나옵니다.
+- **`search_docs`** — `query`가 필수입니다. `score`는 한 응답 안에서만 비교됩니다.
+  한 문서에서는 두 행까지만 나옵니다.
 - **`get_file`** — 색인된 경로 하나의 4000자 창을 파일의 원래 바이트 그대로 돌려줍니다.
   `offset`·`next_offset`·`total_bytes`는 바이트를 셉니다.
   이어 읽으려면 `next_offset`을 `offset=`에 넘깁니다.
@@ -399,9 +399,8 @@ flowchart LR
     svc[["Service 함수<br/>모든 질의"]]
     mig["마이그레이션 러너<br/>serve·mcp 기동 때,<br/>또는 sillok migrate"]
   end
-  db[("PostgreSQL 16 + pgvector<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
+  db[("PostgreSQL 16<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
   tree[/"Git 작업 나무<br/>/workspace에 읽기 전용"/]
-  openai["OpenAI 임베딩<br/>키가 있을 때만"]
   agent -- "도구 8" --> mcp
   agent -- "도구 8" --> stdio
   person -- "JSON" --> http
@@ -414,7 +413,6 @@ flowchart LR
   svc -- "SQL" --> db
   mig -- "DDL" --> db
   svc -. "docs/** · adr/** · README* 읽기" .-> tree
-  svc -. "선택" .-> openai
 ```
 
 - **DB에 질의하는 코드는 Service뿐입니다.**
@@ -445,8 +443,7 @@ stdio는 게이트를 건너뜁니다 — 부모 프로세스의 파이프라서
 `tsv`는 Postgres가 만듭니다.
 전체 스캔이 곧 삭제 판정입니다: 걸음에 더는 보이지 않는 것은 인덱스에서 지웁니다.
 
-`OPENAI_API_KEY`가 없으면 청크의 임베딩은 NULL로 남습니다.
-키가 있으면 벡터가 비어 있는 청크를 전부 임베딩합니다.
+청크는 임베딩하지 않습니다 — `embedding` 컬럼은 쓰지 않은 채 스키마에 남습니다 (D86).
 같은 라벨의 ingest가 도는 중에 하나 더 오면 거절합니다 —
 HTTP에서는 `CONFLICT`, CLI에서는 종료 코드 `1`입니다.
 HTTP 얼굴 `POST /v1/ingest`는 같은 함수를 부릅니다. MCP에는 노출하지 않습니다.
@@ -454,15 +451,14 @@ HTTP 얼굴 `POST /v1/ingest`는 같은 함수를 부릅니다. MCP에는 노출
 ### 검색 순위
 
 `search_docs`에는 질의가 필수입니다. `project`·`module`·`doc_type`·`status`로 거른 뒤
-키워드 팔(`tsv`, `simple` 구성)과 벡터 팔을 RRF(`k = 60`)로 합칩니다.
-벡터 팔은 벡터가 있을 때만 돕니다.
+키워드 팔(`tsv`, `simple` 구성) 하나로 순위를 매기고, `score`는 그 위의 RRF(`k = 60`)입니다.
 한 문서에서는 두 행까지만 나옵니다 — 기본 8행, 최대 12행입니다.
 
 `search_events`는 필터를 먼저 겁니다 — `project`, `kind`, `module`, `since`, `until`.
 `title`·`summary`·`root_cause`·`resolution`에 거는 키워드는 남은 집합을 좁힐 뿐입니다.
 
-식별자·에러 코드·날짜·건수는 벡터로 풀지 않습니다 — 필터와 SQL입니다.
-v1은 이벤트를 아예 임베딩하지 않습니다.
+식별자·에러 코드·날짜·건수는 필터와 SQL로 풉니다.
+문서도 이벤트도 임베딩하지 않습니다 (D86).
 
 ### 데이터 모델
 
@@ -538,27 +534,12 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다 |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 로컬 무인증 모드. 값을 두면 `Authorization: Bearer`를 요구한다 |
-| `OPENAI_API_KEY` | 빈 값 | 빈 값이면 `embedding`은 NULL이고 키워드 검색만 한다 |
 
 > 정본은 ADR [D16](adr/0001-v1-stack-decisions.md)입니다 — 값이 다르면 ADR이 이깁니다.
 
-Compose에서 `.env`가 바꾸는 것은 `SILLOK_BEARER_TOKEN`·`OPENAI_API_KEY`·`POSTGRES_*`뿐이고,
-나머지 넷은 `docker-compose.yml`이 직접 정합니다.
+Compose에서 `.env`가 바꾸는 것은 `SILLOK_BEARER_TOKEN`·`POSTGRES_*`뿐이고,
+나머지 다섯은 `docker-compose.yml`이 직접 정합니다.
 비밀은 환경변수로만 옵니다 — [.env.example](.env.example)을 보십시오.
-
-### 벡터 검색 켜기
-
-임베딩은 설계상 선택입니다.
-이벤트 검색은 어느 쪽이든 키워드만입니다 — v1은 이벤트를 임베딩하지 않습니다.
-
-```bash
-[ -f .env ] || cp .env.example .env   # 그다음 .env 의 OPENAI_API_KEY 에 키를 넣는다
-docker compose up -d --wait
-docker compose exec api sillok ingest --project sillok
-```
-
-`up`이 api 컨테이너를 다시 만들어야 키가 보입니다.
-이미 색인된 청크는 ingest가 백필할 때까지 NULL로 남으므로, 마지막 줄이 색인을 한 번 더 돌립니다.
 
 ## 보안
 
@@ -594,7 +575,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 healthcheck가 토큰을 스스로 보내므로 `up --wait`은 그대로 통과합니다.
@@ -722,9 +703,9 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 |---|---|
 | Compose · 마이그레이션 · FastAPI 골격 | 된다 |
 | `POST /v1/events` · `GET /v1/stats/events` · `GET /v1/status` | 된다 |
-| 검색 — `POST /v1/search/docs`와 `/v1/search/events` | 된다. 키가 없으면 벡터 검색이 비는데 그것이 설계상 정상이다 |
+| 검색 — `POST /v1/search/docs`와 `/v1/search/events` | 된다. 키워드만이다 (D86) |
 | `get_event` · `get_file` · `save_doc` | 된다. `get_file`은 색인된 행만 열고 4000자 창으로 답하며, `save_doc`은 제안만 돌려주고 Git을 건드리지 않는다 |
-| 색인 — `sillok ingest`와 `POST /v1/ingest` | 된다. 임베딩은 키가 있어야 하고, 없으면 벡터가 NULL로 남는다 |
+| 색인 — `sillok ingest`와 `POST /v1/ingest` | 된다. 임베딩 패스는 없다 (D86) |
 | MCP 도구 | 된다. `POST /mcp`와 stdio(`sillok mcp`)로 여덟 개. 각 도구는 HTTP 얼굴과 같은 봉투로 답한다 |
 | 검색 로그 — `kb_query_logs` | 된다. 검색 도구 둘이 질의마다 한 행을 남기고, `kb_status`가 0건 질의를 그 표에서 센다 |
 

@@ -47,7 +47,7 @@ The agent gets a few rows, not a pile of files.
 - [Usage](#usage) — three calls, and what each tool promises
 - [How it works](#how-it-works) — architecture, deployment, requests, indexing, search, data model
 - [API reference](#api-reference) — routes, envelope, error codes, response limits
-- [Configuration](#configuration) — environment variables, vector search
+- [Configuration](#configuration) — environment variables
 - [Security](#security) — what is open, what is gated, what never leaves
 - [Operations](#operations) — backup, a second repository, troubleshooting
 - [Development](#development) — the evidence command and the checks behind it
@@ -84,7 +84,7 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 | **One door to the database** | Only the Service queries the database; the migration runner only builds the schema. HTTP, MCP and the CLI call the same functions |
 | **Refuse, don't fill in** | A request missing a required field is rejected and **not stored** |
 | **Counting is SQL** | Statistics are filters plus `COUNT` / `AVG`. Vectors are never used to count |
-| **Works without a key** | No `OPENAI_API_KEY` means keyword search only. That is the designed normal state |
+| **No outside calls** | Search is keyword only. Nothing is sent to an embedding provider (D86) |
 | **Proposals, not commits** | `save_doc` returns a diff. Nothing writes to Git |
 | **Documents beat code** | If behaviour and the contract disagree, the code is wrong |
 
@@ -138,7 +138,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 Only `8080` is published.
@@ -150,7 +150,7 @@ Postgres stays on the internal Compose network, so nothing outside it reaches th
 docker compose exec api sillok ingest --project sillok
 ```
 
-It prints one summary line — the run id, the status (`ok`, `partial` or `failed`)
+It prints one summary line — the run id, the status (`ok` or `failed`)
 and how many files it saw, changed and deleted — and exits `0` only when the run is `ok`.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
@@ -346,9 +346,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 }
 ```
 
-An install without `OPENAI_API_KEY` — this example — ranks by keyword.
-`score` is not a similarity; it is only comparable inside this response,
-and document vectors change it.
+Search ranks by keyword only.
+`score` is not a similarity; it is only comparable inside this response.
 `excerpt` is shortened here for page width — that `…` is the page's, not the service's.
 It is cut from the text the keyword index sees, which starts with the heading path,
 and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
@@ -367,8 +366,8 @@ and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
   A tie goes to the newer `occurred_at`, then the higher id. `summary` is clipped at 800 characters.
 - **`get_event`** — one whole row. `project` is required,
   and an unknown id and another project's id get the same `NOT_FOUND`.
-- **`search_docs`** — `query` is required. `score` compares rows inside one response only,
-  and document vectors change it. At most two rows come from one document.
+- **`search_docs`** — `query` is required. `score` compares rows inside one response only.
+  At most two rows come from one document.
 - **`get_file`** — a 4000-character window of an indexed path, in the file's raw bytes.
   `offset`, `next_offset` and `total_bytes` count bytes.
   Pass `next_offset` as `offset=` to read on.
@@ -400,9 +399,8 @@ flowchart LR
     svc[["Service functions<br/>every query"]]
     mig["Migration runner<br/>at serve and mcp start,<br/>or sillok migrate"]
   end
-  db[("PostgreSQL 16 + pgvector<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
+  db[("PostgreSQL 16<br/>kb_documents · kb_chunks<br/>kb_events · kb_ingest_runs<br/>kb_query_logs")]
   tree[/"Git working tree<br/>read-only at /workspace"/]
-  openai["OpenAI embeddings<br/>only when a key is set"]
   agent -- "8 tools" --> mcp
   agent -- "8 tools" --> stdio
   person -- "JSON" --> http
@@ -415,7 +413,6 @@ flowchart LR
   svc -- "SQL" --> db
   mig -- "DDL" --> db
   svc -. "reads docs/** · adr/** · README*" .-> tree
-  svc -. "optional" .-> openai
 ```
 
 - **Only the Service queries the database.**
@@ -448,8 +445,7 @@ When its text or the derivation rules change, its chunks are deleted and it is s
 at headings; Postgres generates `tsv`.
 A full scan is the delete decision: whatever the walk no longer sees is removed from the index.
 
-Without `OPENAI_API_KEY` the chunk embeddings stay NULL.
-With one, every chunk whose vector is empty is embedded.
+No chunk is embedded — the `embedding` columns stay in the schema unused (D86).
 A second ingest of the same label while one runs is refused —
 `CONFLICT` over HTTP, exit `1` from the CLI.
 The HTTP face `POST /v1/ingest` runs the same function; it is not exposed over MCP.
@@ -457,15 +453,14 @@ The HTTP face `POST /v1/ingest` runs the same function; it is not exposed over M
 ### Search ranking
 
 `search_docs` needs a query. It filters by `project`, `module`, `doc_type` and `status`,
-then merges a keyword arm (`tsv`, `simple` configuration) and a vector arm with RRF (`k = 60`).
-The vector arm runs only if vectors exist.
+then ranks one keyword arm (`tsv`, `simple` configuration); `score` is RRF (`k = 60`) over it.
 At most two rows come from one document — 8 rows by default and 12 at most.
 
 `search_events` applies its filters first — `project`, `kind`, `module`, `since` and `until` —
 and the keyword over `title`, `summary`, `root_cause` and `resolution` only narrows what is left.
 
-Identifiers, error codes, dates and counts are never solved with vectors — they are filters and SQL.
-v1 does not embed events at all.
+Identifiers, error codes, dates and counts are filters and SQL.
+Neither documents nor events are embedded (D86).
 
 ### Data model
 
@@ -542,28 +537,12 @@ model to fill in.
 | `SILLOK_PORT` | `8080` | Bind port |
 | `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace |
 | `SILLOK_BEARER_TOKEN` | empty | Empty means local, unauthenticated mode. Set it to require `Authorization: Bearer` |
-| `OPENAI_API_KEY` | empty | Empty means `embedding` stays NULL and search is keyword only |
 
 > The source of truth is ADR [D16](adr/0001-v1-stack-decisions.md) — if values differ, the ADR wins.
 
-Under Compose, `.env` changes only `SILLOK_BEARER_TOKEN`, `OPENAI_API_KEY` and `POSTGRES_*`;
-the other four are set by `docker-compose.yml` itself.
+Under Compose, `.env` changes only `SILLOK_BEARER_TOKEN` and `POSTGRES_*`;
+the other five are set by `docker-compose.yml` itself.
 Secrets come from the environment only — see [.env.example](.env.example).
-
-### Turn on vector search
-
-Embeddings are optional by design.
-Event search is keywords only either way — v1 does not embed events.
-
-```bash
-[ -f .env ] || cp .env.example .env   # then set OPENAI_API_KEY in .env
-docker compose up -d --wait
-docker compose exec api sillok ingest --project sillok
-```
-
-`up` recreates the api container so it sees the key.
-Chunks already indexed keep their NULL embeddings until an ingest run backfills them,
-which is why the last line indexes again.
 
 ## Security
 
@@ -599,7 +578,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30,"chunks_without_embedding":0}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.
@@ -726,9 +705,9 @@ This table only says what each one is for.
 |---|---|
 | Compose, migrations, FastAPI skeleton | Working |
 | `POST /v1/events`, `GET /v1/stats/events`, `GET /v1/status` | Working |
-| Search — `POST /v1/search/docs` and `/v1/search/events` | Working. Without a key vector search is empty, which is the designed normal state |
+| Search — `POST /v1/search/docs` and `/v1/search/events` | Working. Keyword only (D86) |
 | `get_event`, `get_file`, `save_doc` | Working. `get_file` opens indexed rows only and answers with a 4000-character window; `save_doc` returns a proposal and never writes Git |
-| Indexing — `sillok ingest` and `POST /v1/ingest` | Working. Embeddings need a key; without one the vectors stay NULL |
+| Indexing — `sillok ingest` and `POST /v1/ingest` | Working. No embedding pass (D86) |
 | MCP tools | Working. Eight tools over `POST /mcp` and stdio (`sillok mcp`); each answers with the same envelope as its HTTP face |
 | Search log — `kb_query_logs` | Working. The two search tools write one row per query; `kb_status` counts the zero-hit ones from it |
 

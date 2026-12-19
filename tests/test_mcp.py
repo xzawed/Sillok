@@ -59,7 +59,6 @@ def _config(**overrides) -> Config:
         port=8080,
         workspace=".",
         bearer_token="",
-        openai_api_key="",
     )
     base.update(overrides)
     return Config(**base)
@@ -391,45 +390,36 @@ def test_a_control_character_project_is_validation_on_every_tool(client, tool, a
     }
 
 
-# --- 질의 임베딩 실패, MCP 얼굴 (D33 §4 · D44 · D46) --------------------------
+# --- Service 의 처리되지 않은 예외, MCP 얼굴 (D21 · D44 · D46) -----------------------
+#
+# 2026-12-20 까지는 질의 임베딩을 터뜨려 이 길을 쟀다. 임베딩이 없어진 뒤(D86)에도 길은 그대로라
+# Service 함수 자체를 터뜨려 같은 세 주장을 잰다 — 고정 봉투, 로그 줄, 전문에 비밀이 없다.
 
 # `sk-` 뒤를 16자 이상으로 늘리지 않는다 — 게이트의 키 모양 검사가 `tests/` 도 본다 (D56).
-EMBED_SECRET = "key=sk-live-hunter2 dsn=postgresql://u:pw@h/db"
-
-# `connect` 에 닿았다는 구별되는 신호다. 이 파일의 기본 DSN 은 죽은 것이라
-# 지뢰선이 없으면 연결 실패가 같은 INTERNAL 을 내고 갈음 구현이 초록으로 지나간다.
-DB_REACHED = "DB WAS REACHED"
+SERVICE_SECRET = "key=sk-live-hunter2 dsn=postgresql://u:pw@h/db"
 
 
-def _embed_boom(texts, api_key):  # noqa: ARG001 - 서명만 같으면 된다
-    raise RuntimeError(EMBED_SECRET)
+def _break_search_docs(monkeypatch):
+    def boom(*args, **kwargs):  # noqa: ARG001 - 서명만 같으면 된다
+        raise RuntimeError(SERVICE_SECRET)
+
+    monkeypatch.setattr(service, "search_docs", boom)
 
 
-def _connect_tripwire(dsn, **kwargs):  # noqa: ARG001
-    raise service.ValidationFailed(DB_REACHED)
-
-
-def _break_the_embedder(monkeypatch):
-    monkeypatch.setattr(service, "_embed", _embed_boom)
-    monkeypatch.setattr(service, "connect", _connect_tripwire)
-
-
-@pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
-def test_query_embedding_failure_is_a_normal_result_with_the_fixed_message(client, monkeypatch):
+def test_an_unhandled_service_failure_is_a_normal_result_with_the_fixed_message(client, monkeypatch):
     """HTTP 얼굴과 **같은 봉투다** (D46). 프로토콜 오류로 접지 않는다 (D44).
 
     `_text` 가 `api.classify` 를 타므로 매핑은 한 벌이어야 한다. 도구 실패가
     JSON-RPC `error` 로 나가면 모델은 코드를 못 보고 같은 인자로 재시도한다.
     """
-    _break_the_embedder(monkeypatch)
+    _break_search_docs(monkeypatch)
     body = call(client, "search_docs", {"project": "t_sillok", "query": "검색"})
     assert body == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
 
 
-@pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
-def test_query_embedding_failure_is_logged_on_the_mcp_face(client, monkeypatch, caplog):
+def test_an_unhandled_service_failure_is_logged_on_the_mcp_face(client, monkeypatch, caplog):
     """런북(`docs/operations.md`)이 MCP 로 부른 실패를 이 로그 줄로 찾게 한다 (감사 F002). 원래 예외가 실려야 한다."""
-    _break_the_embedder(monkeypatch)
+    _break_search_docs(monkeypatch)
     with caplog.at_level(logging.ERROR, logger="sillok.mcp_server"):
         call(client, "search_docs", {"project": "t_sillok", "query": "검색"})
     hits = [rec for rec in caplog.records if rec.getMessage() == "MCP 도구에서 처리되지 않은 예외"]
@@ -437,29 +427,17 @@ def test_query_embedding_failure_is_logged_on_the_mcp_face(client, monkeypatch, 
     assert hits[0].exc_info is not None and hits[0].exc_info[0] is RuntimeError
 
 
-@pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
-def test_kb_status_never_calls_the_embedder_on_the_mcp_face(client, monkeypatch):
-    """런북의 `키가 죽어도 헬스체크는 초록이다` 의 MCP 쪽이다 (감사 F002). HTTP 쪽은 `test_search_db.py` 가 잰다.
-
-    도구가 임베딩을 부르게 바꿔도 test_api·test_mcp 가 초록이었다 (2026-12-10 리뷰 주입).
-    """
-    monkeypatch.setattr(service, "_embed", _embed_boom)
-    monkeypatch.setattr(service, "kb_status", lambda dsn, project: {"documents": 1})  # noqa: ARG005
-    assert call(client, "kb_status", {"project": "t_sillok"}) == {"ok": True, "data": {"documents": 1}}
-
-
 @pytest.mark.parametrize("era", ERAS)
-@pytest.mark.parametrize("client", [{"openai_api_key": "sk-live-hunter2"}], indirect=True)
-def test_query_embedding_failure_leaks_nothing_on_the_mcp_face(client, monkeypatch, era):
+def test_an_unhandled_service_failure_leaks_nothing_on_the_mcp_face(client, monkeypatch, era):
     """**전문 전체를 본다.** 위 검사의 `call()` 은 `result.content[0].text` 만 펼친다 —
     `isError`·프로토콜 `error`·둘째 `content`·`structuredContent` 는 안 본다.
     안쪽 봉투가 고정 문구인 채로 바깥이 비밀을 실을 수 있고, 그것이 다른 주장이다.
 
-    먼저 **고정 봉투가 실제로 들어 있는지** 못 박는다. 그러지 않으면 지뢰선의
-    422 본문에도 이 훑기가 통과한다 — 훑는 대상이 정해지지 않는다 (Grok 지적).
+    먼저 **고정 봉투가 실제로 들어 있는지** 못 박는다. 그러지 않으면 다른 본문에도
+    이 훑기가 통과한다 — 훑는 대상이 정해지지 않는다 (Grok 지적).
     2026-07-28 결과는 `_meta` 를 더 싣는다 — 그 껍데기도 같이 훑는다 (D73).
     """
-    _break_the_embedder(monkeypatch)
+    _break_search_docs(monkeypatch)
     params = {"name": "search_docs", "arguments": {"project": "t_sillok", "query": "검색"}}
     response = mcpwire.post(client, "tools/call", params, era)
     mcpwire.assert_era(response.json()["result"], era)
@@ -833,7 +811,7 @@ _STDIO_CHILD = (
     "from sillok import mcp_server\n"
     "from sillok.config import Config\n"
     "cfg = Config(database_url='postgresql://sillok:x@127.0.0.1:1/sillok', host='127.0.0.1',"
-    " port=8080, workspace='.', bearer_token='', openai_api_key='')\n"
+    " port=8080, workspace='.', bearer_token='')\n"
     "anyio.run(mcp_server.build(cfg).run_stdio_async)\n"
 )
 

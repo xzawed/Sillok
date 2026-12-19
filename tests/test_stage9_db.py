@@ -209,7 +209,6 @@ def test_mcp_face_records_itself(ws, db):
         port=8080,
         workspace=str(ws),
         bearer_token="",
-        openai_api_key="",
     )
     with TestClient(api.create_app(cfg)) as client:
         response = client.post(
@@ -244,7 +243,6 @@ def test_the_two_faces_leave_the_same_filters(ws, db):
         port=8080,
         workspace=str(ws),
         bearer_token="",
-        openai_api_key="",
     )
     with TestClient(api.create_app(cfg)) as client:
         client.post(

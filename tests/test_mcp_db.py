@@ -82,7 +82,6 @@ def client(request, ws):
         port=8080,
         workspace=str(ws),
         bearer_token="",
-        openai_api_key="",
     )
     with TestClient(api.create_app(cfg)) as c:
         c.mcp_era = request.param  # call() 이 읽는다
@@ -154,7 +153,6 @@ def test_search_docs_matches(client):
         service.search_docs,
         DSN,
         {"project": PROJECT, "query": "가나다"},
-        "",
     )
     assert body["data"]["results"], "검색이 비면 이 대조가 아무것도 보지 않는다"
 
@@ -317,7 +315,7 @@ CASES = (
     Case(
         "search_docs", "VALIDATION",
         lambda c: {"project": PROJECT},
-        service.search_docs, lambda dsn, c: (dsn, {"project": PROJECT}, ""),
+        service.search_docs, lambda dsn, c: (dsn, {"project": PROJECT}),
     ),
     Case(
         "search_events", "VALIDATION",
@@ -407,7 +405,7 @@ CASES = (
     Case(
         "search_docs", "INTERNAL",
         lambda c: {"project": PROJECT, "query": "가나다"},
-        service.search_docs, lambda dsn, c: (dsn, {"project": PROJECT, "query": "가나다"}, ""),
+        service.search_docs, lambda dsn, c: (dsn, {"project": PROJECT, "query": "가나다"}),
     ),
     Case(
         "search_events", "INTERNAL",
@@ -459,7 +457,6 @@ def _dead_twin(era: str, ws):
         port=8080,
         workspace=str(ws),
         bearer_token="",
-        openai_api_key="",
     )
     with TestClient(api.create_app(cfg)) as c:
         c.mcp_era = era

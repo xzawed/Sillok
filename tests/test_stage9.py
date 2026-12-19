@@ -48,7 +48,7 @@ def test_log_filters_keeps_only_what_the_builders_returned():
 
 
 def test_client_is_keyword_only():
-    """`api_key` 뒤에 위치 인자로 두면 HTTP 얼굴이 실수로 넘길 수 있다 (D49)."""
+    """위치 인자로 두면 HTTP 얼굴이 실수로 넘길 수 있다 (D49)."""
     for fn in (service.search_docs, service.search_events):
         param = inspect.signature(fn).parameters["client"]
         assert param.kind is inspect.Parameter.KEYWORD_ONLY, fn.__name__
