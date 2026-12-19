@@ -10163,6 +10163,10 @@ const CASES = [
     ['156c', '코드 스팬', '### `문서` 검색'],
     ['156h', '`_` 강조', '### _문서_ 검색'],
     ['156i', '`~~` 취소선', '### ~~문서~~ 검색'],
+    // Cf 가 아닌 보이지 않는 글자(Default_Ignorable_Code_Point) — 26d8ab6 에서 통과했다(H2)
+    ['156n', '이체 선택자(U+FE0F)', '### 문서 검색' + String.fromCodePoint(0xfe0f)],
+    ['156o', '한글 채움(U+3164)', '### 문서 검색' + String.fromCodePoint(0x3164)],
+    ['156p', '결합 자소 잇기(U+034F)', '### 문서' + String.fromCodePoint(0x034f) + ' 검색'],
   ].map(([id, what, other]) => ({
     id: `${id} ${what}만 다른 같은 이름의 절도 모호성으로 센다 (F4)`,
     expect: 'fail',
@@ -10610,6 +10614,11 @@ const META = [
     id: 'M174 키 후보를 원문 길이로 고르면 강조해 쓴 § 뒤 이름이 같은 이름의 두 절에 모호성 없이 통과한다',
     disable: (s) => s.replace("op.keyLine.startsWith(h.key, op.keyFrom)), 'key')", 'op.keyLine.startsWith(h.key, op.keyFrom)))'),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §*문서* 검색 을 본다.' + NL + NL + '### *문서* 검색' + NL + NL + '### 문서 검색' + NL),
+  },
+  {
+    id: 'M175 sectionKey 가 Default_Ignorable_Code_Point 를 빼지 않으면 이체 선택자만 다른 같은 이름의 절이 모호성 없이 통과한다',
+    disable: (s) => s.replace('const SECTION_KEY_DROP = /[\\p{Cf}\\p{Default_Ignorable_Code_Point}*~_`]/u', 'const SECTION_KEY_DROP = /[\\p{Cf}*~_`]/u'),
+    inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCodePoint(0xfe0f) + NL),
   },
   {
     id: 'M170 검사 29 를 끄면 .md 줄 가운데 낱 CR 이 통과한다',

@@ -4528,7 +4528,9 @@ const githubAnchor = (text) =>
 // **키는 경보만 더하고 절을 찾지 않는다** — 표지를 빼는 것은 렌더의 흉내라 글자로 남는 `~` · `*` 도 뺀다. 키로 찾던 판은
 // `## 1~3장` 을 `§13장` 에, `## \*9. x` 를 `§9` 에 맞췄다(#155 1차 Grok Q2 · Q3). 그래서 절은 원문으로 찾고(번호 · 결정 번호도),
 // 원문으로 하나가 맞을 때 키로 가장 길게 맞는 절 가운데 그 절이 아닌 것이 있으면 여럿으로 센다. 키로만 맞는 이름은 예전처럼 `그런 절이 없다` 다(헛경보 쪽).
-const SECTION_KEY_DROP = /[\p{Cf}*~_`]/u
+// Cf 가 아닌 보이지 않는 글자(이체 선택자 U+FE0F · 한글 채움 U+3164 · CGJ U+034F 따위)도 뺀다 — 목록을 손으로 고르지 않고 Unicode 의
+// Default_Ignorable_Code_Point 를 통째로 쓴다(F4 가 남긴 틈 H2). 키는 경보만 더하므로 더 접어도 main 이 실패시키는 § 를 통과시키지 않는다.
+const SECTION_KEY_DROP = /[\p{Cf}\p{Default_Ignorable_Code_Point}*~_`]/u
 const SECTION_KEY_DROP_ALL = new RegExp(SECTION_KEY_DROP.source, 'gu')
 const sectionKey = (text) => text.replace(SECTION_KEY_DROP_ALL, '')
 // § 뒤 글은 줄마다 한 번 접고 원문 자리 → 접은 자리 표를 둔다 — § 마다 줄 나머지를 접던 동안 한 줄의 많은 § 에서 제곱 시간이었다(하네스 154x).
