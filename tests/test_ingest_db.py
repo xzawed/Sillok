@@ -108,7 +108,7 @@ def test_chunks_carry_the_heading_path(db, clean, workspace):
 
 
 def test_tsv_is_generated_from_heading_and_content(db, clean, workspace):
-    """발췌 입력식(`ts_headline`)과 tsv 생성식이 같은 것을 보는지 잠근다 (D33 §9 · D86).
+    """발췌 입력식(`ts_headline`)과 tsv 생성식이 같은 것을 보는지 잠근다 (D33 §8 · D86).
 
     파이썬에서 이어 붙이면 같은 규칙의 세 번째 사본이 생겨 이 검사가 물지 않는다.
     """

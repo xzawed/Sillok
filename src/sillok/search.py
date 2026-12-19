@@ -16,7 +16,7 @@ from dataclasses import dataclass
 # 정본은 adr/0001-v1-stack-decisions.md §D33 이다. 여기서 바꾸지 않는다.
 
 RRF_K = 60
-CANDIDATE_POOL = 60          # 팔마다 고정. top_k 에 비례시키지 않는다
+CANDIDATE_POOL = 60          # 고정(D86 뒤 팔은 하나). top_k 에 비례시키지 않는다
 PER_DOCUMENT_CAP = 2
 TOP_K_DEFAULT = 8
 TOP_K_MAX = 12

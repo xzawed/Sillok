@@ -1058,7 +1058,7 @@ def _enum_filter(value: str | None, field: str, allowed: frozenset[str] | None) 
 
 
 def _doc_filters(body: dict[str, Any], project: str) -> tuple[str, dict[str, Any]]:
-    """필터는 **두 팔의 WHERE** 에 건다. 병합 뒤에 거르면 걸러질 행이 후보 칸을 먹는다."""
+    """필터는 **키워드 팔의 WHERE** 에 건다(D86 전에는 두 팔). 병합 뒤에 거르면 걸러질 행이 후보 칸을 먹는다."""
     where = ["d.project = %(project)s"]
     params: dict[str, Any] = {"project": project}
     for field in ("module", "doc_type", "status"):
@@ -1176,7 +1176,7 @@ def _log_query(
 
 
 def _bounded_query(query: str) -> str:
-    """벗긴 질의의 길이를 본다 (D68). 임베딩·SQL·원장 기록보다 앞선다.
+    """벗긴 질의의 길이를 본다 (D68). SQL·원장 기록보다 앞선다.
 
     `websearch_to_tsquery` 는 약 2만 낱말에서 `StatementTooComplex` 로 500 이었고(2026-09-26 감사),
     통과한 긴 질의는 `kb_query_logs` 에 영구히 남았다. 넘어진 지점을 상수로 베끼지 않는다 —
@@ -1246,7 +1246,7 @@ def _decorate(cur, picked: list[dict], query: str, matched: set) -> list[dict[st
     ids = [row["id"] for row in picked]
     # 키워드로 걸리지 않은 행에는 ts_headline 을 쓰지 않는다 — 매칭이 없으면
     # 출력 길이가 통제되지 않는다 (실측: 2자짜리 발췌). 그 행은 앞머리를 쓴다.
-    # 벡터 팔이 없는 지금(D86) 모든 행이 키워드 행이지만, 갈래는 D33 §9 의 규칙이라 남긴다.
+    # 벡터 팔이 없는 지금(D86) 모든 행이 키워드 행이지만, 갈래는 D33 §8 의 규칙이라 남긴다.
     keyword_ids = [
         row["id"] for row in picked if (row["repo"], row["path"], row["chunk_idx"]) in matched
     ]

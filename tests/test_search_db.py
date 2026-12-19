@@ -312,7 +312,7 @@ def test_the_candidate_pool_is_sixty_whatever_top_k(clean, tmp_path):
         docs/b.md  29청크   31–59위  → 둘만 남는다
         docs/c.md   1청크   60위     ← 풀이 59 면 빠진다
         docs/d.md   1청크   61위     ← 풀이 61 이면 들어온다
-        docs/e*.md  10개    62위–    ← 풀이 70 을 넘으면 들어온다
+        docs/e*.md  10개    62위–    ← 풀이 61 을 넘으면 들어온다
 
     그래서 결과는 `a a b b c` 다섯 행이어야 하고, `top_k` 를 줄이면 그 앞자리다.
     2026-12-20 전에는 두 팔의 경계를 엇갈려 쟀다 — 벡터 팔이 없어진 뒤 같은 규칙을 이 모양으로 잰다.

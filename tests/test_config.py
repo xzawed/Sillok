@@ -82,7 +82,7 @@ def _env_example() -> dict[str, str]:
 
 
 def test_env_example_holds_exactly_the_six_names():
-    """D16 이 이름 여섯을 못 박았고 D80 이 하나(`SILLOK_MIGRATION_DATABASE_URL`)를 더했다. `.env.example` 은 그 사본이다.
+    """D16 이 이름 여섯을 못 박았고 D80 이 하나(`SILLOK_MIGRATION_DATABASE_URL`)를 더했고 D86 이 `OPENAI_API_KEY` 를 뺐다. `.env.example` 은 그 사본이다.
 
     `POSTGRES_*` 셋은 compose 가 소유한다 — D16 의 이름이 아니므로 여기서 뺀다.
     지금까지 이 대조를 하는 검사가 없었고, 실제로 그 파일의 한 대목이 낡아 있었다.

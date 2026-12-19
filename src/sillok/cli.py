@@ -146,7 +146,7 @@ def _ingest(args: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001 - 운영자에게 보이는 문구 하나를 위한 자리다
             reason = None
         print(printable(reason) if reason else run["status"], file=sys.stderr)
-    # ok 에만 0 이다. partial·failed·락 거절은 1 이고, 셋의 구분은
+    # ok 에만 0 이다. failed·락 거절(D86 전의 partial 도)은 1 이고, 그 구분은
     # 종료 코드가 아니라 stderr 문구와 run 행이 한다 (D32).
     return 0 if run["status"] == "ok" else 1
 
