@@ -10163,7 +10163,8 @@ const CASES = [
     ['156c', '코드 스팬', '### `문서` 검색'],
     ['156h', '`_` 강조', '### _문서_ 검색'],
     ['156i', '`~~` 취소선', '### ~~문서~~ 검색'],
-    // Cf 가 아닌 무시 가능 글자(Default_Ignorable_Code_Point, 넓은 키) — 26d8ab6 에서 통과했다(H2). 156s 는 보조 평면 글자다(자리 표의 서러게이트 짝)
+    // Cf 가 아닌 무시 가능 글자(Default_Ignorable_Code_Point, 넓은 키) — 26d8ab6 에서 통과했다(H2). 156s 는 헤딩 쪽 보조 평면 글자다
+    // (§ 줄 쪽 자리 표의 서러게이트 짝은 아래 156w)
     ['156n', '이체 선택자(U+FE0F)', '### 문서 검색' + String.fromCodePoint(0xfe0f), 'H2'],
     ['156o', '한글 채움(U+3164)', '### 문서 검색' + String.fromCodePoint(0x3164), 'H2'],
     ['156p', '결합 자소 잇기(U+034F)', '### 문서' + String.fromCodePoint(0x034f) + ' 검색', 'H2'],
@@ -10193,6 +10194,34 @@ const CASES = [
     expect: 'fail',
     mentions: ['여럿이다 (2개)'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §' + String.fromCodePoint(0x200b) + ' 문서 검색 을 본다.' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' 문서 검색' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' *문서* 검색' + NL),
+  },
+  // 넓은 키는 좁은 키가 빼는 글자를 다 빼므로 좁은 키의 고장을 가린다 — 좁은 키만 우는 꼴을 둔다(#156 2차 Claude MINOR-1). 156u 는 넓은 키가
+  // 둘 다 비고, 156v 는 넓은 키가 앞 공백을 남겨 맞지 않는다. 둘 다 main 26d8ab6 에서 실패한다(좁은 키는 main 그대로).
+  {
+    id: '156u 넓은 키가 빈 두 절도 좁은 키로 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §*' + String.fromCodePoint(0x3164) + '* 을 본다.' + NL + NL + '### ' + String.fromCodePoint(0x3164) + NL + NL + '### *' + String.fromCodePoint(0x3164) + '*' + NL),
+  },
+  {
+    id: '156v 앞 ZWSP 뒤 공백인 절도 좁은 키로 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 을 본다.' + NL + NL + '### 문서' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' 문서' + NL),
+  },
+  // 넓은 키의 § 줄 자리 표 — 156w 는 § 뒤 글의 보조 평면 글자(서러게이트 짝을 한 글자로 읽는다), 156x 는 줄 머리의 무시 가능 글자
+  // (좁은 키의 자리 표로 넓은 줄을 읽으면 빗나간다). #156 2차 Claude NIT-1 · NIT-2.
+  {
+    id: '156w § 뒤 글의 보조 평면 글자도 넓은 키로 접는다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서' + String.fromCodePoint(0xe0100) + ' 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서' + String.fromCodePoint(0xe0100) + ' 검색' + NL),
+  },
+  {
+    id: '156x 줄 머리에 무시 가능 글자가 있어도 넓은 키의 § 자리를 맞게 읽는다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + String.fromCodePoint(0xfe0f) + String.fromCodePoint(0xfe0f) + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCodePoint(0xfe0f) + NL),
   },
   {
     // 키는 절을 찾지 않는다 — 강조한 이름 하나를 맨 글로 가리키면 main 처럼 `그런 절이 없다` 다(알려진 헛경보, 실패 쪽).
