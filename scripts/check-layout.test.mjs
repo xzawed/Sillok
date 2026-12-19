@@ -10155,12 +10155,14 @@ const CASES = [
     mentions: ['그 이름으로 시작하는 절이 여럿이다 (2개)'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색\u00a0' + NL),
   },
-  // F4 — 절 이름은 눈에 보이는 글로 맞춘다(sectionKey). 원문으로 견주던 동안 GitHub 에서 같은 이름인 두 절이 하나에만 맞아
+  // F4 — 절 이름의 모호성은 눈에 보이는 글로도 본다(sectionKey). 원문으로만 견주던 동안 GitHub 에서 같은 이름인 두 절이 하나에만 맞아
   // 모호성이 울지 않았다. 156a–156c 는 main(190ee2f)에서 통과했다 — 실측.
   ...[
     ['156a', '폭 없는 공백(ZWSP)', '### 문서 검색' + String.fromCharCode(0x200b)],
     ['156b', '`*` 강조', '### *문서* 검색'],
     ['156c', '코드 스팬', '### `문서` 검색'],
+    ['156h', '`_` 강조', '### _문서_ 검색'],
+    ['156i', '`~~` 취소선', '### ~~문서~~ 검색'],
   ].map(([id, what, other]) => ({
     id: `${id} ${what}만 다른 같은 이름의 절도 모호성으로 센다 (F4)`,
     expect: 'fail',
@@ -10168,16 +10170,32 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + other + NL),
   })),
   {
-    // 대조군 — 강조한 이름 하나뿐이면 그 절이다. main 에서는 `그런 절이 없다` 로 울었다(헛경보) — 실측.
-    id: '156d 강조한 절 이름 하나는 맨 글로 가리킬 수 있다 (F4)',
-    expect: 'pass',
+    // 키는 절을 찾지 않는다 — 강조한 이름 하나를 맨 글로 가리키면 main 처럼 `그런 절이 없다` 다(알려진 헛경보, 실패 쪽).
+    // 키로 찾던 707d5ea 는 통과시켰다 — 같은 길이 아래 156f · 156g 의 거짓 초록을 냈다(#155 1차 Grok).
+    id: '156d 강조한 절 이름을 맨 글로 가리키면 키로 찾지 않는다 (F4)',
+    expect: 'fail',
+    mentions: ['그런 절이 없다'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### *문서* 검색' + NL),
   },
   {
-    // 대조군 — § 뒤 글도 같은 키로 접는다: 강조해 쓴 이름도 그 절을 가리킨다. main 에서는 `그런 절이 없다` 로 울었다 — 실측.
-    id: '156e 강조해 쓴 § 뒤 이름도 그 절을 가리킨다 (F4)',
-    expect: 'pass',
+    // 156d 의 § 쪽 — 강조해 쓴 § 뒤 이름도 키로 찾지 않는다(main 과 같다).
+    id: '156e 강조해 쓴 § 뒤 이름은 키로 찾지 않는다 (F4)',
+    expect: 'fail',
+    mentions: ['그런 절이 없다'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §*문서* 검색 을 본다.' + NL + NL + '### 문서 검색' + NL),
+  },
+  // 키가 절을 찾던 707d5ea 의 거짓 초록 — 글자로 남는 표지를 키가 뺐다(#155 1차 Grok Q2 · Q3). 707d5ea 에서 통과했다 — 실측.
+  {
+    id: '156f `가~나 절` 은 `§가나 절` 이 아니다 (F4)',
+    expect: 'fail',
+    mentions: ['그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §가나 절 을 본다.' + NL + NL + '### 가~나 절' + NL),
+  },
+  {
+    id: '156g `\\*9.` 절은 `§9` 가 아니다 (F4)',
+    expect: 'fail',
+    mentions: ['그런 절이 없다'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §9 를 본다.' + NL + NL + '### \\*9. 가' + NL),
   },
   {
     // § 를 쓴 파일의 첫 낱 CR 부터는 펜스 판정을 믿지 않는다 — GitHub 은 `\`\`\`` CR 뒤를 펜스 밖 문단으로 그리는데 게이트는 펜스 안으로
@@ -10557,13 +10575,18 @@ const META = [
   },
   {
     id: 'M171 헤딩 이름을 sectionKey 로 접지 않으면 ZWSP 만 다른 같은 이름의 절이 모호성 없이 통과한다',
-    disable: (s) => s.replace('name: sectionKey(raw).trim()', 'name: raw.trim()'),
+    disable: (s) => s.replace('key: sectionKey(raw).trim()', 'key: raw.trim()'),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCharCode(0x200b) + NL),
   },
   {
     id: 'M172 sectionKey 가 표지를 빼지 않으면 강조만 다른 같은 이름의 절이 모호성 없이 통과한다',
     disable: (s) => s.replace('const sectionKey = (text) => text.replace(', 'const sectionKey = (text) => text || text.replace('),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### *문서* 검색' + NL),
+  },
+  {
+    id: 'M173 키로 더 맞은 절을 모호성에 더하지 않으면 ZWSP 만 다른 같은 이름의 절이 통과한다',
+    disable: (s) => s.replace('return keyed.some((h) => h !== raw[0]) ? [...new Set([...raw, ...keyed])] : raw', 'return raw'),
+    inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCharCode(0x200b) + NL),
   },
   {
     id: 'M170 검사 29 를 끄면 .md 줄 가운데 낱 CR 이 통과한다',
