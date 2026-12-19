@@ -4521,6 +4521,29 @@ if (existsSync(join(ROOT, skillPath)) && READMES.every((p) => existsSync(join(RO
 // UNMODELED 가 잡는다.
 const githubAnchor = (text) =>
   text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}\- ]/gu, '').replace(/ /g, '-')
+// 절 이름은 **눈에 보이는 글**로 맞춘다 — 헤딩 이름과 § 뒤 글을 같은 키로 접는다: 서식 글자(Cf — ZWSP · ZWJ · 소프트 하이픈 · BOM 따위)와
+// 강조 · 코드 · 이스케이프 표지(`*` `~` `_` 백틱 역슬래시)를 뺀다. 원문으로 견주던 동안 `### 문서 검색` 과 `### 문서 검색<ZWSP>` ·
+// `### *문서* 검색` 은 GitHub 에서 같은 이름인데 하나에만 맞아 `§문서 검색` 의 모호성이 울지 않았다(#149 4차 리뷰가 남긴 후보 F4).
+// 두 쪽을 같은 키로 접으므로 표지를 빼는 것은 대칭이다 — 더 많이 겹치게 할 뿐(모호성 경보 쪽) 갈라 놓지 않는다.
+const sectionKey = (text) => text.replace(/[\p{Cf}*~_`\\]/gu, '')
+// § 뒤 글은 줄마다 한 번 접고 원문 자리 → 접은 자리 표를 둔다 — § 마다 줄 나머지를 접던 동안 한 줄의 많은 § 에서 제곱 시간이었다(하네스 154x).
+const SECTION_KEY_DROP = /[\p{Cf}*~_`\\]/u
+function keyedLine(line) {
+  const at = new Int32Array(line.length + 1)
+  const parts = []
+  let k = 0
+  for (let i = 0; i < line.length; ) {
+    const ch = String.fromCodePoint(line.codePointAt(i))
+    for (let j = 0; j < ch.length; j++) at[i + j] = k
+    if (!SECTION_KEY_DROP.test(ch)) {
+      parts.push(ch)
+      k += ch.length
+    }
+    i += ch.length
+  }
+  at[line.length] = k
+  return { text: parts.join(''), at }
+}
 function headingText(raw) {
   let out = ''
   let from = 0
@@ -4626,7 +4649,8 @@ function headingsOf(p) {
       used.add(anchor)
       // 절 이름(name)은 앞뒤 공백을 다 깎는다 — 눈에 같은 `문서 검색` 과 `문서 검색<NBSP>` 를 같은 이름으로 세야 `§문서` 의 모호성이 운다.
       // 깎지 않은 raw 로 대조하던 동안 NBSP 끝 헤딩이 후보에서 빠져 둘 중 하나에만 맞았다(#149 3차 Claude 리뷰 MAJOR-1, 하네스 154zp)
-      list.push({ level: h[1].length, raw, name: raw.trim(), line: i + 1, anchor })
+      // 이름은 sectionKey 로 접은 글이다 — 위 sectionKey.
+      list.push({ level: h[1].length, raw, name: sectionKey(raw).trim(), line: i + 1, anchor })
     } else if (CONTAINED_HEADING.test(line)) {
       unknown.push(line.trim())
     } else if (setext[i]) {
@@ -4684,6 +4708,7 @@ for (const p of md) {
 //       아래 §X(이 줄 뒤의 형제 절과 이 줄이 든 절 자신의 하위 절 — 형제의 하위 절은 남의 절이다, 하네스 137b)
 //     바로 앞의 참조에 `·`·`,`·`과`·`와`·`및`·`and` 로 이어 쓴 § 는 앞의 대상을 물려받는다 (`§7·§9`).
 //     X 는 절 번호(`N.` 으로 시작하는 헤딩) · 결정 번호(`Dnn` 으로 시작하는 헤딩) · 절 이름(그 제목으로 시작하는 글)이다.
+//     셋 다 sectionKey 로 접은 헤딩 글(눈에 보이는 글)에서 찾는다 — 위 sectionKey.
 //     파일로 밝힌 **절 번호**는 그 파일의 `##` 이하 수준에서만 찾는다 — ADR 의 `### 9.` 는 D33 의 하위 절이라,
 //     거기 맞으면 맨 §9 의 모호함이 그대로 돌아온다 (하네스 139). 하위 절은 `Dnn §N` 으로 밝힌다.
 //     절 이름은 **앞머리만** 본다 — 조사가 붙어(`§색인의`) 낱말 끝을 가를 수 없다.
@@ -4700,7 +4725,7 @@ const longest = (hits) => hits.filter((h) => h.name.length === Math.max(...hits.
 const sectionMatches = (heads, op) =>
   op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.name))
     : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.name))
-      : longest(heads.filter((h) => h.name && op.rest.startsWith(h.name)))
+      : longest(heads.filter((h) => h.name && op.keyLine.startsWith(h.name, op.keyFrom)))
 // § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
 // 역슬래시로 이스케이프한 엔티티는 글자다 (138d).
 const SECTION_MARK = /§|&(?:sect|#0*167|#[xX]0*[aA]7);/g
@@ -4817,6 +4842,7 @@ for (const p of md) {
     if ((fenced[i] && fencedB[i]) || !line.match(SECTION_MARK)) return
     let prev = null
     const nameEnd = nameEnds(line)
+    let keyed = null
     for (const { index: at, 0: mark } of line.matchAll(SECTION_MARK)) {
       // 개체 참조는 앞 백슬래시가 홀수 개일 때만 글자 그대로다 — `\\&sect;` 는 백슬래시 하나와 § 로 그려진다 (GitHub 렌더)
       // 백슬래시는 뒤에서 센다 — 정규식 `\\*$` 는 줄기의 자리마다 끝까지 다시 훑어 긴 백슬래시 줄기에서 제곱 시간이었다(하네스 154c)
@@ -4839,9 +4865,17 @@ for (const p of md) {
       const innermost = innermostAt(pos)
       const inLinkText = innermost && innermost.sure ? innermost : null
       const num = /^(D?)(\d+)/.exec(rest)
+      if (!num && !keyed) keyed = keyedLine(line)
       const op = num
         ? { kind: num[1] ? 'dec' : 'num', n: num[2], text: num[0], end: at + mark.length + num[0].length }
-        : { kind: 'name', rest, text: rest.slice(0, nameEnd(at + mark.length) - (at + mark.length)) || rest.slice(0, 12), end: null }
+        : {
+            kind: 'name',
+            rest,
+            keyLine: keyed.text,
+            keyFrom: keyed.at[at + mark.length],
+            text: rest.slice(0, nameEnd(at + mark.length) - (at + mark.length)) || rest.slice(0, 12),
+            end: null,
+          }
       let m
       let qual = null
       const linkQual = (target) => {
