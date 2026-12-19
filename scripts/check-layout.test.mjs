@@ -10163,16 +10163,37 @@ const CASES = [
     ['156c', '코드 스팬', '### `문서` 검색'],
     ['156h', '`_` 강조', '### _문서_ 검색'],
     ['156i', '`~~` 취소선', '### ~~문서~~ 검색'],
-    // Cf 가 아닌 보이지 않는 글자(Default_Ignorable_Code_Point) — 26d8ab6 에서 통과했다(H2)
-    ['156n', '이체 선택자(U+FE0F)', '### 문서 검색' + String.fromCodePoint(0xfe0f)],
-    ['156o', '한글 채움(U+3164)', '### 문서 검색' + String.fromCodePoint(0x3164)],
-    ['156p', '결합 자소 잇기(U+034F)', '### 문서' + String.fromCodePoint(0x034f) + ' 검색'],
-  ].map(([id, what, other]) => ({
-    id: `${id} ${what}만 다른 같은 이름의 절도 모호성으로 센다 (F4)`,
+    // Cf 가 아닌 무시 가능 글자(Default_Ignorable_Code_Point, 넓은 키) — 26d8ab6 에서 통과했다(H2). 156s 는 보조 평면 글자다(자리 표의 서러게이트 짝)
+    ['156n', '이체 선택자(U+FE0F)', '### 문서 검색' + String.fromCodePoint(0xfe0f), 'H2'],
+    ['156o', '한글 채움(U+3164)', '### 문서 검색' + String.fromCodePoint(0x3164), 'H2'],
+    ['156p', '결합 자소 잇기(U+034F)', '### 문서' + String.fromCodePoint(0x034f) + ' 검색', 'H2'],
+    ['156s', '이체 선택자 보충(U+E0100)', '### 문서' + String.fromCodePoint(0xe0100) + ' 검색', 'H2'],
+  ].map(([id, what, other, tag = 'F4']) => ({
+    id: `${id} ${what}만 다른 같은 이름의 절도 모호성으로 센다 (${tag})`,
     expect: 'fail',
     mentions: ['그 이름으로 시작하는 절이 여럿이다 (2개)'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + other + NL),
   })),
+  // 키를 넓히던 d6def7a 가 통과시킨 main 의 실패 — 헤딩이 무시 가능 글자뿐이면 키가 비고(156q), 그 글자 뒤 공백은 trim 에 깎였다(156r)
+  // (#156 1차 Grok Q1 · Claude BLOCKER-1, d6def7a 에서 통과 · main 26d8ab6 에서 실패 — 실측). 156t 는 앞 ZWSP 뒤 공백 — main 부터 통과했다(1차 Claude NIT).
+  {
+    id: '156q 무시 가능 글자뿐인 같은 이름의 절도 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['그 이름으로 시작하는 절이 여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §' + String.fromCodePoint(0x3164) + ' 을 본다.' + NL + NL + '### ' + String.fromCodePoint(0x3164) + NL + NL + '### *' + String.fromCodePoint(0x3164) + '*' + NL),
+  },
+  {
+    id: '156r 무시 가능 글자 뒤 공백으로 시작하는 같은 이름의 절도 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §' + String.fromCodePoint(0x3164) + ' 문서 검색 을 본다.' + NL + NL + '### ' + String.fromCodePoint(0x3164) + ' 문서 검색' + NL + NL + '### ' + String.fromCodePoint(0x3164) + ' *문서* 검색' + NL),
+  },
+  {
+    id: '156t ZWSP 뒤 공백으로 시작하는 같은 이름의 절도 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §' + String.fromCodePoint(0x200b) + ' 문서 검색 을 본다.' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' 문서 검색' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' *문서* 검색' + NL),
+  },
   {
     // 키는 절을 찾지 않는다 — 강조한 이름 하나를 맨 글로 가리키면 main 처럼 `그런 절이 없다` 다(알려진 헛경보, 실패 쪽).
     // 키로 찾던 707d5ea 는 통과시켰다 — 같은 길이 아래 156f · 156g 의 거짓 초록을 냈다(#155 1차 Grok).
@@ -10597,12 +10618,13 @@ const META = [
   },
   {
     id: 'M171 헤딩 이름을 sectionKey 로 접지 않으면 ZWSP 만 다른 같은 이름의 절이 모호성 없이 통과한다',
-    disable: (s) => s.replace('key: sectionKey(raw).trim()', 'key: raw.trim()'),
+    // 넓은 키도 ZWSP 를 접으므로 둘 다 끈다
+    disable: (s) => s.replace('key: sectionKey(raw).trim()', 'key: raw.trim()').replace('const wide = sectionKey(raw.trim(), SECTION_WIDE_DROP_ALL).trimEnd()', 'const wide = raw.trim()'),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCharCode(0x200b) + NL),
   },
   {
     id: 'M172 sectionKey 가 표지를 빼지 않으면 강조만 다른 같은 이름의 절이 모호성 없이 통과한다',
-    disable: (s) => s.replace('const sectionKey = (text) => text.replace(', 'const sectionKey = (text) => text || text.replace('),
+    disable: (s) => s.replace('const sectionKey = (text, drop = SECTION_KEY_DROP_ALL) => text.replace(', 'const sectionKey = (text, drop = SECTION_KEY_DROP_ALL) => text || text.replace('),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### *문서* 검색' + NL),
   },
   {
@@ -10612,13 +10634,23 @@ const META = [
   },
   {
     id: 'M174 키 후보를 원문 길이로 고르면 강조해 쓴 § 뒤 이름이 같은 이름의 두 절에 모호성 없이 통과한다',
-    disable: (s) => s.replace("op.keyLine.startsWith(h.key, op.keyFrom)), 'key')", 'op.keyLine.startsWith(h.key, op.keyFrom)))'),
+    disable: (s) => s.replace('line.startsWith(h[key], from)), key)', 'line.startsWith(h[key], from)))'),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §*문서* 검색 을 본다.' + NL + NL + '### *문서* 검색' + NL + NL + '### 문서 검색' + NL),
   },
   {
-    id: 'M175 sectionKey 가 Default_Ignorable_Code_Point 를 빼지 않으면 이체 선택자만 다른 같은 이름의 절이 모호성 없이 통과한다',
-    disable: (s) => s.replace('const SECTION_KEY_DROP = /[\\p{Cf}\\p{Default_Ignorable_Code_Point}*~_`]/u', 'const SECTION_KEY_DROP = /[\\p{Cf}*~_`]/u'),
+    id: 'M175 넓은 키를 견주지 않으면 이체 선택자만 다른 같은 이름의 절이 모호성 없이 통과한다',
+    disable: (s) => s.replace(", ...keyedBy('wide', op.wideLine, op.wideFrom)]", ']'),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCodePoint(0xfe0f) + NL),
+  },
+  {
+    id: 'M176 넓은 키가 Default_Ignorable_Code_Point 를 빼지 않으면 이체 선택자만 다른 같은 이름의 절이 모호성 없이 통과한다',
+    disable: (s) => s.replace('const SECTION_WIDE_DROP = /[\\p{Cf}\\p{Default_Ignorable_Code_Point}*~_`]/u', 'const SECTION_WIDE_DROP = /[\\p{Cf}*~_`]/u'),
+    inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCodePoint(0xfe0f) + NL),
+  },
+  {
+    id: 'M177 넓은 키의 앞을 깎으면 ZWSP 뒤 공백으로 시작하는 같은 이름의 절이 모호성 없이 통과한다',
+    disable: (s) => s.replace('const wide = sectionKey(raw.trim(), SECTION_WIDE_DROP_ALL).trimEnd()', 'const wide = sectionKey(raw.trim(), SECTION_WIDE_DROP_ALL).trim()'),
+    inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §' + String.fromCodePoint(0x200b) + ' 문서 검색 을 본다.' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' 문서 검색' + NL + NL + '### ' + String.fromCodePoint(0x200b) + ' *문서* 검색' + NL),
   },
   {
     id: 'M170 검사 29 를 끄면 .md 줄 가운데 낱 CR 이 통과한다',
