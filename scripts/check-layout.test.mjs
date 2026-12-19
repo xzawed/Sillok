@@ -2323,7 +2323,7 @@ const CASES = [
       }),
   },
   // D85 ④ — 사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다. 58i · 58j 는 ff22294(첫 일치만 읽음)에서,
-  // 58k–58v 는 497099e(줄머리만 봄)에서, 58w–58za 는 9e52510(헤더 인용만 봄)에서, 58zd–58zf 는 4a8f725 에서 통과했다 — 실측.
+  // 58k–58v 는 497099e(줄머리만 봄)에서, 58w–58za 는 9e52510(헤더 인용만 봄)에서, 58zd–58zf 는 4a8f725 에서, 58zh 는 c94fb65 에서 통과했다 — 실측.
   {
     // 본문 끝에 둘째 해시 줄을 두고 헤더 해시를 새 파일로 다시 찍는다 — 값은 맞으니 우는 것은 '둘 이상' 뿐이다.
     id: '58i SKILL 에 해시 줄이 둘이면 운다 (D85)',
@@ -2431,7 +2431,8 @@ const CASES = [
   },
   // 4차 리뷰 실측 — 허용 글자만으로 헤더의 해시 줄을 삼키던 꼴과 H1 · front matter 의 흉내. 모두 9e52510 에서 통과했다.
   ...[
-    ['58w', '링크 참조 정의의 title', (t, l) => t.replace(l, '> [x]: https://example.invalid/ "' + NL + l + NL + '> "' + NL + '>')],
+    // 참조 정의는 문단을 끊지 못한다 — 앞에 빈 인용 줄을 둔다. 괄호 title 은 `(` `)` 를 품지 못해 해시 줄의 뒤 글은 뺀다(6차 리뷰가 렌더로 확인).
+    ['58w', '링크 참조 정의의 title', (t, l) => t.replace(l, () => '>' + NL + '> [x]: https://example.invalid/ (' + NL + l.slice(0, '> 본문 해시: sha256:'.length + 12) + NL + '> )' + NL + '>')],
     ['58x', '각주 정의', (t, l) => t.replace(l, '> [^h]: 주' + NL + l)],
   ].map(([id, what, hide]) => ({
     id: `${id} SKILL 헤더의 해시 줄을 ${what}로 삼키면 운다 (D85)`,
@@ -2485,13 +2486,14 @@ const CASES = [
       }),
   },
   {
+    // `해 ` 끝의 공백 — 수식은 공백을 그리지 않아 `해시` 로 붙지만, 줄을 넘는 `해시` 판정(58zh)은 공백 때문에 보지 않는다. 펜스 판정만 문다.
     id: '58ze SKILL 머리에 math 펜스로 줄을 나눈 흉내 해시가 있으면 운다 (D85)',
     expect: 'fail',
     mentions: ['펜스(백틱 셋)를 연다'],
     absent: ['쓸 수 없는 글자'],
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) =>
-        restampSkill(anchored(t, '> 사본을 고치지', '> ```math' + NL + '> 본문 해' + NL + '> 시: sha256:123456789abc' + NL + '> ```' + NL + '> 사본을 고치지'))),
+        restampSkill(anchored(t, '> 사본을 고치지', '> ```math' + NL + '> 본문 해 ' + NL + '> 시: sha256:123456789abc' + NL + '> ```' + NL + '> 사본을 고치지'))),
   },
   {
     id: '58zf SKILL front matter 에 YAML 태그가 있으면 운다 (D85)',
@@ -2507,6 +2509,16 @@ const CASES = [
     expect: 'pass',
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(anchored(t, '> 사본을 고치지', '> 이해 시점을 적는다.' + NL + '> 사본을 고치지'))),
+  },
+  {
+    // 6차 리뷰(Grok) — 줄을 넘는 이중 백틱 코드 스팬이 `해` / `시` 를 붙여 그린다(렌더 실측). c94fb65 에서 통과했다.
+    id: '58zh SKILL 머리에 줄을 넘는 코드 스팬으로 붙인 흉내 해시가 있으면 운다 (D85)',
+    expect: 'fail',
+    mentions: ["머리가 줄을 넘어 '해시' 를 적는다"],
+    absent: ["해시 값 밖에서 '해시' 를 적는다", '쓸 수 없는 글자'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) =>
+        restampSkill(anchored(t, '> 사본을 고치지', '> `` 본문 해' + NL + '> ``시: sha256:123456789abc' + NL + '> 사본을 고치지'))),
   },
   {
     id: '59 SKILL 헤더에 해시가 없으면 운다',
@@ -10463,11 +10475,11 @@ const META = [
   },
   {
     id: 'M173 검사 20 의 허용 목록에 대괄호를 넣으면 참조 정의 title 에 삼킨 해시 줄이 통과한다',
-    disable: (s) => s.replace('const SKILL_HEADER_CHAR = /^[ #()*,', 'const SKILL_HEADER_CHAR = /^[\\[\\]"$%! #()*,'),
+    disable: (s) => s.replace('const SKILL_HEADER_CHAR = /^[ #()*,', 'const SKILL_HEADER_CHAR = /^[\\[\\] #()*,'),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
         const line = /^> 본문 해시: sha256:[0-9a-f]{12}[^\n]*$/m.exec(t)[0]
-        return restampSkill(t.replace(line, '> [x]: https://example.invalid/ "' + NL + line + NL + '> "' + NL + '>'))
+        return restampSkill(t.replace(line, () => '>' + NL + '> [x]: https://example.invalid/ (' + NL + line.slice(0, '> 본문 해시: sha256:'.length + 12) + NL + '> )' + NL + '>'))
       }),
   },
   {
@@ -10475,11 +10487,21 @@ const META = [
     disable: (s) => s.replace('      if (SKILL_HEADER_FENCE.test(line)) {', '      if (false) {'),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) =>
-        restampSkill(anchored(t, '> 사본을 고치지', '> ```math' + NL + '> 본문 해' + NL + '> 시: sha256:123456789abc' + NL + '> ```' + NL + '> 사본을 고치지'))),
+        restampSkill(anchored(t, '> 사본을 고치지', '> ```math' + NL + '> 본문 해 ' + NL + '> 시: sha256:123456789abc' + NL + '> ```' + NL + '> 사본을 고치지'))),
+  },
+  {
+    id: "M175 검사 20 의 줄을 넘는 '해시' 판정을 끄면 코드 스팬으로 붙인 흉내가 통과한다",
+    disable: (s) => s.replace("    if (!hashHit && rests.join('')", "    if (false && rests.join('')"),
+    inject: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) =>
+        restampSkill(anchored(t, '> 사본을 고치지', '> `` 본문 해' + NL + '> ``시: sha256:123456789abc' + NL + '> 사본을 고치지'))),
   },
   {
     id: "M170 검사 20 의 '해시' 판정을 끄면 해시를 적는 다른 헤더 줄이 통과한다",
-    disable: (s) => s.replace("if (rest.replace(/[!-\\/:-@\\[-`{-~]/g, '').includes('해시')) {", 'if (false) {'),
+    // 줄을 넘는 판정(M175)도 함께 끈다 — 그것만 남기면 같은 주입을 그 판정이 잡는다.
+    disable: (s) =>
+      s.replace("if (rest.replace(/[!-\\/:-@\\[-`{-~]/g, '').includes('해시')) {", 'if (false) {')
+        .replace("    if (!hashHit && rests.join('')", "    if (false && rests.join('')"),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(anchored(t, '> 사본을 고치지', '> **해시**는 사람이 대조한다.' + NL + '> 사본을 고치지'))),
   },

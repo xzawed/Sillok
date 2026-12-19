@@ -4396,6 +4396,8 @@ if (existsSync(join(ROOT, skillPath))) {
   if (h.why) {
     fail(`${skillPath} : ${h.why} — 해시 줄은 H1 바로 아래 헤더 인용에 둔다 (D85)`)
   } else {
+    const rests = []
+    let hashHit = false
     for (let k = 0; k < h.end; k++) {
       const line = h.lines[k]
       const bad = [...line].find((ch) => !SKILL_HEADER_CHAR.test(ch))
@@ -4409,9 +4411,18 @@ if (existsSync(join(ROOT, skillPath))) {
       // 해시 값 밖의 글은 ASCII 문장부호를 지우고 `해시` 를 찾는다 — 강조 · 코드 표지(`**해**시`)로 끊어도 그려지는 글은 이어진다.
       // 공백과 영숫자는 남긴다 — 허용 글자에는 그것을 숨기는 길이 없어 `해x시` · `이해 시점` 은 `해시` 로 그려지지 않는다.
       const rest = k >= h.start && SKILL_STAMP_LINE.test(line) ? line.slice(SKILL_STAMP_HEAD.length + 12) : line
+      // 이을 때는 인용 표지(`> `)를 뗀다 — 그려지는 글에 없고, 남기면 그 뒤 공백이 `해` 와 `시` 사이에 낀다.
+      rests.push(k >= h.start ? rest.replace(/^(?:> ?)+/, '') : rest)
       if (rest.replace(/[!-\/:-@\[-`{-~]/g, '').includes('해시')) {
+        hashHit = true
         fail(`${skillPath} : 머리 ${k + 1}행이 해시 값 밖에서 '해시' 를 적는다 — 대조할 줄은 하나다 (D85)`)
       }
+    }
+    // 줄을 넘는 코드 스팬은 줄바꿈을 공백으로 바꾼 뒤 앞뒤 공백을 하나씩 지워, 한 줄 끝의 `해` 와 다음 줄 첫 `시` 를 붙여 그린다
+    // (`` `` 본문 해 `` / `` ``시: … `` → `<code>본문 해</code>시: …`, #153 6차 리뷰 렌더 실측). 그래서 머리를 줄바꿈 없이 이어 한 번 더 본다.
+    // 한 줄이 `해` 로 끝나고 다음 줄이 `시` 로 시작하는 정상 글도 울린다 — 머리에서는 받아들인 비용이다.
+    if (!hashHit && rests.join('').replace(/[!-\/:-@\[-`{-~]/g, '').includes('해시')) {
+      fail(`${skillPath} : 머리가 줄을 넘어 '해시' 를 적는다 — 줄을 넘는 코드 스팬이 두 줄을 붙여 그린다 (D85)`)
     }
     const stampAt = h.lines.findIndex((l, k) => k >= h.start && k < h.end && SKILL_STAMP_LINE.test(l))
     if (stampAt < 0) {
