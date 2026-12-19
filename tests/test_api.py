@@ -1307,56 +1307,97 @@ def test_mcp_is_not_checked_by_the_v1_rule(content_type):
 
 # --- 계약 예외의 목록은 하나다 (2026-12-19 코드 품질 검토 C3) ------------------------
 #
-# `classify` 와 HTTP 핸들러 등록이 `api.CONTRACT_FAILURES` 하나를 읽는다. 목록이 둘이던 때는 한쪽에만 더한 예외가
-# HTTP 에서는 포괄 핸들러의 INTERNAL 500, MCP 에서는 제 코드였다 — 두 얼굴의 봉투가 갈리는 길이다 (D46).
+# HTTP 는 `service.ContractFailure` 하나에 핸들러를 걸고(Starlette 는 MRO 로 찾는다) 코드와 문구는 `classify` 가 정한다.
+# 핸들러 튜플과 isinstance 사슬이 같은 다섯을 따로 적던 때는 한쪽에만 더한 예외가 HTTP 에서는 INTERNAL 500,
+# MCP 에서는 제 코드였다 — 두 얼굴의 봉투가 갈리는 길이다 (D46). 표 하나를 두 곳이 읽는 판(#159 앞 커밋들)은
+# MCP 정적 유도기(test_mcp_db)에 잡는 표 예외를 요구했고 그 예외가 리뷰마다 새 우회로를 냈다 — 부모 클래스로 바꿨다.
 
-# service 의 예외 중 **계약 코드로 접지 않는 것**. 새 예외를 service 에 더하면 여기나 표 중 하나에 넣어야 운다.
+# service 의 예외 중 **계약 코드로 접지 않는 것**. 새 예외를 service 에 더하면 부모를 잇거나 여기 이유와 함께 넣어야 운다.
 NOT_CONTRACT_FAILURES = {
     # run 안에서만 돈다 — `_run` 이 잡아 `status: failed` 로 적는다(D32). 요청 밖으로 새면 INTERNAL 이 맞다.
     service.IngestFailed,
 }
 
 
-def _service_exceptions() -> set[type]:
-    return {
-        obj for obj in vars(service).values()
-        if isinstance(obj, type) and issubclass(obj, Exception) and obj.__module__ == service.__name__
-    }
+def _subclasses(cls: type) -> set[type]:
+    out = set()
+    for sub in cls.__subclasses__():
+        out |= {sub} | _subclasses(sub)
+    return out
 
 
-def test_every_service_exception_is_folded_or_named_internal():
-    """service 의 예외는 표에 있거나 `NOT_CONTRACT_FAILURES` 에 이유와 함께 있다 — 어느 쪽인지 정하지 않은 예외가 없다."""
-    table = {kind for kind, _fold in api.CONTRACT_FAILURES}
-    assert not table & NOT_CONTRACT_FAILURES
-    assert _service_exceptions() == table | NOT_CONTRACT_FAILURES
+def _sillok_exceptions() -> set[type]:
+    """`sillok` 이 정의한 예외 클래스 전부 — 모듈을 다 import 해서 모은다."""
+    import importlib
+    import pkgutil
+
+    import sillok
+
+    out = set()
+    for info in pkgutil.iter_modules(sillok.__path__):
+        module = importlib.import_module(f"sillok.{info.name}")
+        out |= {
+            obj for obj in vars(module).values()
+            if isinstance(obj, type) and issubclass(obj, BaseException) and obj.__module__ == module.__name__
+        }
+    return out
 
 
-def test_no_table_entry_is_shadowed_by_an_earlier_one():
-    """`classify` 는 앞에서부터 고른다. 하위 클래스가 부모 뒤에 오면 죽은 칸이 되고, 두 얼굴은 같은 틀린 접기를 한다."""
-    kinds = [kind for kind, _fold in api.CONTRACT_FAILURES]
-    for i, earlier in enumerate(kinds):
-        for later in kinds[i + 1:]:
-            assert not issubclass(later, earlier), (later, earlier)
+def _instance(kind: type) -> BaseException:
+    # 생성자 인자를 모르는 예외도 있다. classify 는 isinstance 와 str 만 본다.
+    try:
+        return kind("x")
+    except TypeError:
+        return kind.__new__(kind)
 
 
-def test_http_handlers_are_exactly_the_contract_table():
-    """HTTP 핸들러가 건 service 예외 = 표. 등록을 따로 적던 판으로 돌아가 하나를 빼면 여기서 운다."""
+CONTRACT_KINDS = sorted(_subclasses(service.ContractFailure), key=lambda k: k.__name__)
+
+
+def test_every_service_exception_is_a_contract_failure_or_named_internal():
+    """service 의 예외는 계약 예외이거나 `NOT_CONTRACT_FAILURES` 에 이유와 함께 있다 — 정하지 않은 예외가 없다."""
+    service_exceptions = {k for k in _sillok_exceptions() if k.__module__ == service.__name__} - {service.ContractFailure}
+    contract = set(CONTRACT_KINDS)
+    assert not contract & NOT_CONTRACT_FAILURES
+    assert service_exceptions == contract | NOT_CONTRACT_FAILURES
+
+
+def test_only_contract_failures_fold_off_internal():
+    """classify 가 INTERNAL 이 아닌 코드로 접는 예외는 **전부** `ContractFailure` 의 하위 클래스다 (Grok 지적).
+
+    HTTP 핸들러는 그 부모에만 걸려 있다 — 부모를 잇지 않은 예외(`IngestFailed` 등)에 classify 분기만 더하면
+    MCP 는 그 코드, HTTP 는 포괄 핸들러의 INTERNAL 500 이다.
+    """
+    strays = sorted(
+        k.__qualname__ for k in _sillok_exceptions()
+        if api.classify(_instance(k))[0] != api.ErrorCode.INTERNAL and not issubclass(k, service.ContractFailure)
+    )
+    assert strays == []
+
+
+@pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)
+def test_every_contract_failure_folds_off_internal(kind):
+    """부모를 이었는데 classify 에 분기가 없으면 두 얼굴 다 INTERNAL 이다 — 계약 예외라 해 놓고 500 을 낸다."""
+    assert api.classify(_instance(kind))[0] != api.ErrorCode.INTERNAL
+
+
+def test_http_has_one_handler_for_contract_failures():
+    """HTTP 핸들러는 부모 하나다. 하위 클래스를 따로 걸면 목록이 다시 둘이 된다."""
     app = api.create_app(_config())
-    handled = {k for k in app.exception_handlers if isinstance(k, type) and k.__module__ == service.__name__}
-    assert handled == {kind for kind, _fold in api.CONTRACT_FAILURES}
+    handled = {k for k in app.exception_handlers if isinstance(k, type) and k.__module__.startswith("sillok.")}
+    assert handled == {service.ContractFailure}
 
 
-@pytest.mark.parametrize("kind", [kind for kind, _fold in api.CONTRACT_FAILURES], ids=lambda k: k.__name__)
-def test_each_contract_failure_folds_off_internal_on_both_faces(kind):
-    """표의 각 예외가 **HTTP 응답으로도** 제 코드다 — `classify` 만 보면 핸들러가 빠져도 초록이다."""
+@pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)
+def test_each_contract_failure_answers_its_code_over_http(kind):
+    """하위 클래스가 **HTTP 응답으로도** 제 코드다 — 핸들러를 MRO 로 찾는지까지 본다."""
     app = api.create_app(_config())
 
     @app.get("/v1/_c3_probe")
     def probe() -> None:
-        raise kind("x")
+        raise _instance(kind)
 
-    code, message = api.classify(kind("x"))
-    assert code != api.ErrorCode.INTERNAL
+    code, message = api.classify(_instance(kind))
     r = TestClient(app, raise_server_exceptions=False).get("/v1/_c3_probe", headers={"host": "127.0.0.1:8080"})
     # 문구까지 본다 — 코드만 보면 라우트에 닿지 못한 404(`Not Found`)·게이트의 422 가 NOT_FOUND·VALIDATION 칸을 채운다 (리뷰 실측).
     assert r.json()["error"] == {"code": code, "message": message}, r.text

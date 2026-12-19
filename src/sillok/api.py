@@ -20,7 +20,7 @@ import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
@@ -104,43 +104,35 @@ def envelope_error(code: str, message: str) -> tuple[dict[str, Any], int]:
     return {"ok": False, "error": {"code": code, "message": message}}, status
 
 
-def _fold_not_found(exc: BaseException) -> tuple[str, str]:
-    # D35: 없는 id 와 남의 id 는 같은 응답이다. 문구는 service 의 세 상수뿐이고,
-    # **그 목록 밖이면 버린다** — 이 분기만 예외 문구를 그대로 흘리므로 나중에
-    # NotFound(f"...{exc}") 가 하나 들어오면 경로나 DSN 이 그 길로 샌다.
-    # **없는 경로**의 404 는 여기로 오지 않는다 (그쪽은 StarletteHTTPException 이다).
-    message = str(exc)
-    if message not in NOT_FOUND_MESSAGES:
-        log.error("계약에 없는 NOT_FOUND 문구를 버렸다: %r", message)
-        message = NOT_FOUND_FALLBACK
-    return ErrorCode.NOT_FOUND, message
-
-
-# 계약 예외와 그 접기. **목록은 이것 하나다** — `classify` 가 이 순서로 고르고, `create_app` 이 같은 표에서
-# HTTP 핸들러를 건다. 둘이 목록을 따로 가지면 한쪽에만 더한 예외가 HTTP 에서는 500, MCP 에서는 제 코드가 된다
-# (2026-12-19 코드 품질 검토 C3). 순서가 뜻을 가진다 — 하위 클래스를 넣으면 부모보다 앞에 둔다.
-CONTRACT_FAILURES: tuple[tuple[type[Exception], Callable[[BaseException], tuple[str, str]]], ...] = (
-    # D21: VALIDATION 만 메시지를 그대로 돌려준다. 클라이언트가 고쳐야 하는 것이라서다.
-    (service.ValidationFailed, lambda exc: (ErrorCode.VALIDATION, str(exc))),
-    (service.NotFound, _fold_not_found),
-    # CONFLICT 의 둘째 발신자다 (D38). D32 의 문구를 쓰지 않는다 — 원인이 다르다.
-    (service.BaseHashMismatch, lambda _exc: (ErrorCode.CONFLICT, service.BASE_HASH_MESSAGE)),
-    # D32 가 만든 첫 발신자. 이 줄이 없으면 락 거절이 409 가 아니라 500 이 된다.
-    (service.IngestLocked, lambda _exc: (ErrorCode.CONFLICT, service.LOCKED_MESSAGE)),
-    # D82. 포괄 예외 핸들러에 걸리면 붐빔이 서버 결함(500)으로 보고된다.
-    (service.Busy, lambda _exc: (ErrorCode.BUSY, service.BUSY_MESSAGE)),
-)
-
-
 def classify(exc: BaseException) -> tuple[str, str]:
-    """예외를 계약의 코드와 문구로 접는다. 표(`CONTRACT_FAILURES`) 밖이면 INTERNAL 이다.
+    """예외를 계약의 코드와 문구로 접는다.
 
     **HTTP 핸들러와 MCP 도구가 같은 이것을 쓴다** (D46). 두 얼굴이 매핑을 따로 가지면
     한쪽만 고쳐지는 날이 온다 — 이 저장소의 재발 1위 부류다.
+    INTERNAL 이 아닌 분기는 `service.ContractFailure` 의 하위 클래스만 받는다 — HTTP 핸들러가 그 부모에만 걸려 있다.
     """
-    for kind, fold in CONTRACT_FAILURES:
-        if isinstance(exc, kind):
-            return fold(exc)
+    if isinstance(exc, service.ValidationFailed):
+        # D21: VALIDATION 만 메시지를 그대로 돌려준다. 클라이언트가 고쳐야 하는 것이라서다.
+        return ErrorCode.VALIDATION, str(exc)
+    if isinstance(exc, service.NotFound):
+        # D35: 없는 id 와 남의 id 는 같은 응답이다. 문구는 service 의 세 상수뿐이고,
+        # **그 목록 밖이면 버린다** — 이 분기만 예외 문구를 그대로 흘리므로 나중에
+        # NotFound(f"...{exc}") 가 하나 들어오면 경로나 DSN 이 그 길로 샌다.
+        # **없는 경로**의 404 는 여기로 오지 않는다 (그쪽은 StarletteHTTPException 이다).
+        message = str(exc)
+        if message not in NOT_FOUND_MESSAGES:
+            log.error("계약에 없는 NOT_FOUND 문구를 버렸다: %r", message)
+            message = NOT_FOUND_FALLBACK
+        return ErrorCode.NOT_FOUND, message
+    if isinstance(exc, service.BaseHashMismatch):
+        # CONFLICT 의 둘째 발신자다 (D38). D32 의 문구를 쓰지 않는다 — 원인이 다르다.
+        return ErrorCode.CONFLICT, service.BASE_HASH_MESSAGE
+    if isinstance(exc, service.IngestLocked):
+        # D32 가 만든 첫 발신자. 이 분기가 없으면 락 거절이 409 가 아니라 500 이 된다.
+        return ErrorCode.CONFLICT, service.LOCKED_MESSAGE
+    if isinstance(exc, service.Busy):
+        # D82. 포괄 예외 핸들러에 걸리면 붐빔이 서버 결함(500)으로 보고된다.
+        return ErrorCode.BUSY, service.BUSY_MESSAGE
     return ErrorCode.INTERNAL, INTERNAL_MESSAGE
 
 
@@ -546,8 +538,9 @@ def create_app(cfg: Config) -> FastAPI:
         # 매핑은 classify 하나뿐이다 — MCP 도구가 같은 것을 쓴다 (D46).
         return error(*classify(exc))
 
-    for failure, _fold in CONTRACT_FAILURES:  # classify 와 같은 표다 (C3)
-        app.add_exception_handler(failure, _service_failure)
+    # 계약 예외의 부모 하나에 건다 — Starlette 가 MRO 로 찾으므로 하위 클래스가 다 여기로 온다.
+    # 목록은 classify 하나뿐이다 (C3). 하위 클래스를 따로 걸지 않는다.
+    app.add_exception_handler(service.ContractFailure, _service_failure)
 
     _mount_v1(app, cfg)
     _mount_mcp(app, mcp_transport)
