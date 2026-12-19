@@ -644,7 +644,8 @@ _API_KEYS = frozenset(
 
 
 def _api_build(text: str, service: str = "api") -> dict[str, str] | None:
-    """services.<service>.build 의 키 · 값(들여쓰기 6). `build: .` 처럼 한 줄 꼴이면 빈 dict, build 가 없으면 None."""
+    """services.<service>.build 의 키 · 값(들여쓰기 6). 한 줄 꼴(`build: .`)이면 `{"(한 줄 꼴)": 값}`, 블록인데 들여쓰기 6 의 키가
+    없으면 빈 dict, build 가 없으면 None."""
     inside = api = build = False
     found: dict[str, str] | None = None
     for line in text.splitlines():
@@ -713,8 +714,19 @@ def compose_problems(text: str) -> list[str]:
         if other != "api" and "build" in conf and conf.get("image"):
             problems.append(f"{other} 가 구운 이미지에 이름을 붙인다 — api 와 겹칠 수 있다: {conf['image']}")
         # build.tags 도 이름을 붙인다 — test 가 `sillok-api` 로 구워지면 api 가 그것을 쓴다 (13차 Grok)
+        # 들여쓰기를 달리 쓰면 키를 하나도 못 읽는다 — 읽지 못한 것은 실패로 본다 (15차 Claude). 서비스 키가 비거나 build 블록이 비면 붉다
+        if other != "api" and not conf:
+            problems.append(f"{other} 서비스의 키를 읽지 못했다 — 들여쓰기 4 의 키로 쓴다")
+    # 서비스 머리(들여쓰기 2) 다음 줄은 들여쓰기 4 다 — 다르게 쓰면 위의 읽기가 그 서비스의 키를 놓친다 (15차 Claude)
+    lines = [line for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    in_services = False
+    for line, after in zip(lines, lines[1:]):
+        if not line[0].isspace():
+            in_services = _key(line.partition(":")[0]) == "services"
+        elif in_services and len(line) - len(line.lstrip(" ")) == 2 and len(after) - len(after.lstrip(" ")) not in (0, 2, 4):
+            problems.append(f"서비스 {_key(line.partition(':')[0])} 의 키가 들여쓰기 4 가 아니다: {after.strip()}")
         other_build = _api_build(text, other) or {}
-        if other != "api" and "build" in conf and ("tags" in other_build or "(한 줄 꼴)" in other_build):
+        if other != "api" and "build" in conf and (not other_build or "tags" in other_build or "(한 줄 꼴)" in other_build):
             problems.append(f"{other} 의 build 가 tags 로 이름을 붙이거나 한 줄 꼴이라 읽을 수 없다 — api 와 겹칠 수 있다: {other_build}")
     # 흐름 모양(`["sillok", "serve"]`)도 목록 모양(`- sillok`)도 같은 command 다
     raw = api.get("command", [])
@@ -747,6 +759,14 @@ _OTHER_COMPOSE = ("compose.yaml", "compose.yml", "docker-compose.yaml", "compose
 def test_no_other_compose_file_is_picked_up():
     present = [name for name in _OTHER_COMPOSE if (ROOT / name).exists()]
     assert present == [], f"검사하지 않는 compose 파일이 있다: {present}"
+    # compose.override.yml 은 로컬에 있어도 되지만 추적되면 안 된다 — gitignore 는 `git add -f` 를 막지 못하고, Compose 는 덮어쓰기
+    # 파일 가운데 이것을 가장 먼저 병합한다 (15차 Claude)
+    import shutil
+    import subprocess
+
+    if shutil.which("git") and (ROOT / ".git").exists():
+        tracked = subprocess.run(["git", "ls-files", "--", "compose.override.yml", "compose.override.yaml"], cwd=ROOT, capture_output=True, text=True, check=True)
+        assert tracked.stdout.strip() == "", f"로컬 전용 compose 덮어쓰기 파일이 추적된다: {tracked.stdout.split()}"
 
 
 @needs_compose
@@ -796,6 +816,9 @@ def test_compose_pins_images_and_runs_api_unprivileged():
         ("      target: test\n", "      target: test\n      tags:\n        - sillok-api\n"),  # 13차 Grok
         ("    build:\n      context: .\n      target: test\n", "    build: {context: ., target: test, tags: [sillok-api]}\n"),  # 14차 Claude
         ("services:\n", "include:\n  - compose.uv.yml\nservices:\n"),  # 14차 Grok — 다른 파일을 병합한다
+        # 15차 Claude — 들여쓰기를 달리 써서 검사를 비켜 가는 꼴
+        ("    build:\n      context: .\n      target: test\n", "    build:\n        context: .\n        target: test\n        tags:\n          - sillok-api\n"),
+        ('  test:\n    profiles: ["test"]\n', '  test:\n      profiles: ["test"]\n      image: sillok-api\n'),
         (_API_BUILD_BLOCK, ""),  # api 는 저장소의 runtime 을 굽는다 — build 가 없으면 그 보장이 없다(image: 와 함께면 남의 이미지, 위의 대조군)
     ],
 )
