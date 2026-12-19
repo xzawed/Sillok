@@ -13,7 +13,8 @@ module: null
 > `vector(1536)`·모델 ID·확장 목록의 정본은 [adr/0001-v1-stack-decisions.md](../adr/0001-v1-stack-decisions.md)다.
 
 PostgreSQL 16+ , 확장: `vector`, `pg_trgm`.  
-임베딩: OpenAI `text-embedding-3-small`, **`vector(1536)` 확정**. 키 없으면 해당 행의 `embedding`은 NULL이고 키워드(`tsv`)만 검색한다.
+임베딩: **채우는 코드가 없다 (D86).** `embedding vector(1536)` 두 컬럼은 스키마에 남고 서비스가 읽거나 쓰지 않는다 — 검색은 키워드(`tsv`)만이다.
+D86 이전에 채운 값이 있으면 그대로 남는다. 컬럼과 확장을 지울지는 다음 결정이다.
 
 문자셋: UTF-8. 검색 구성: 우선 `simple` (한국어·식별자 혼용).
 
@@ -168,7 +169,7 @@ CREATE INDEX kb_events_hnsw
 CREATE INDEX kb_query_logs_project_time ON kb_query_logs (project, created_at DESC);
 ```
 
-**v1 은 HNSW 를 만들지 않는다 (D33).** `kb_chunks_hnsw` 는 *행이 적어서* 미룬 것이고,
+**v1 은 HNSW 를 만들지 않는다 (D33).** D86 이후로는 둘 다 쓸 길이 없다. 원래 `kb_chunks_hnsw` 는 *행이 적어서* 미룬 것이고,
 `kb_events_hnsw` 는 **채울 값이 없어서**다 — v1 은 이벤트를 임베딩하지 않는다 (D34).
 이유가 다르므로 다르게 적는다. 빈 컬럼에 인덱스가 있으면 벡터 갈래가 있다는 증거로 읽힌다.
 
@@ -210,11 +211,11 @@ GRANT USAGE ON SEQUENCE kb_chunks_id_seq TO sillok_service;
 
 ## 검색
 
-문서: 벡터 유사도 + `tsv` 키워드를 **RRF(`k=60`)로 합친다.** 정의는 D33 이 소유한다.  
+문서: `tsv` 키워드 팔 하나이고 `score` 는 그 목록 위의 **RRF(`k=60`)** 다. 정의는 D33 · D86 이 소유한다.  
 이벤트: 필터(project, kind, module, 기간)를 먼저 걸고, 남은 집합에 **키워드만** 건다 —
 v1 은 이벤트를 임베딩하지 않는다 (D34).
 
-식별자·에러코드·날짜·건수는 벡터만으로 풀지 않는다.
+식별자·에러코드·날짜·건수는 필터와 SQL 로 푼다.
 
 ## 삭제·갱신
 

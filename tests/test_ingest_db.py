@@ -16,8 +16,6 @@ from psycopg.rows import dict_row
 
 from sillok import service
 
-from test_service import MEASURED_OPENAI_FAILURE
-
 from dbcheck import DSN, needs_db, needs_walk
 
 PROJECT = "t_step5"
@@ -58,8 +56,8 @@ def workspace(tmp_path, write):
     return tmp_path
 
 
-def run(workspace, project=PROJECT, key=""):
-    return service.ingest(DSN, project, str(workspace), key)
+def run(workspace, project=PROJECT):
+    return service.ingest(DSN, project, str(workspace))
 
 
 def docs(db, project=PROJECT):
@@ -110,7 +108,7 @@ def test_chunks_carry_the_heading_path(db, clean, workspace):
 
 
 def test_tsv_is_generated_from_heading_and_content(db, clean, workspace):
-    """백필 입력식과 tsv 생성식이 같은 것을 보는지 잠근다 (D31).
+    """발췌 입력식(`ts_headline`)과 tsv 생성식이 같은 것을 보는지 잠근다 (D33 §9 · D86).
 
     파이썬에서 이어 붙이면 같은 규칙의 세 번째 사본이 생겨 이 검사가 물지 않는다.
     """
@@ -118,7 +116,7 @@ def test_tsv_is_generated_from_heading_and_content(db, clean, workspace):
     bad = db.execute(
         "SELECT count(*) AS n FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
         " WHERE d.project = %s"
-        " AND to_tsvector('simple', " + service.EMBED_INPUT_SQL + ") IS DISTINCT FROM c.tsv",
+        " AND to_tsvector('simple', " + service.CHUNK_TEXT_SQL + ") IS DISTINCT FROM c.tsv",
         (PROJECT,),
     ).fetchone()["n"]
     assert bad == 0
@@ -510,101 +508,30 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
     assert "바뀐 본문" in next(c["content"] for c in chunks(db) if c["path"] == "docs/a.md")
 
 
-# --- 백필 (D31) -------------------------------------------------------------
+# --- 임베딩 패스가 없다 (D86) --------------------------------------------
 
 
-def test_without_a_key_the_run_is_ok_and_vectors_stay_null(db, clean, workspace):
-    """키가 없는 것은 오류가 아니라 정상 상태다 (D2). partial 로 부르면 정상이 경보가 된다."""
-    got = run(workspace, key="")
+def test_the_run_has_no_embedding_pass_and_leaves_vectors_alone(db, clean, workspace):
+    """D86. 백필이 없다 — 응답에 임베딩 필드가 없고, 상태는 `ok` 이며, 컬럼은 손대지 않는다.
+
+    **값이 있는 벡터도 그대로다.** 바뀌지 않은 문서는 다시 쓰지 않으므로(D30) 넣어 둔 값이 남아야 한다 —
+    run 이 그 컬럼을 지우거나 채우는 길이 생기면 이 검사가 문다.
+    """
+    got = run(workspace)
     assert got["status"] == "ok"
-    assert got["chunks_embedded"] == 0
-    assert got["chunks_pending"] == 3
+    assert not {k for k in got if "embed" in k or k == "chunks_pending"}, sorted(got)
     assert all(r["embedding"] is None for r in chunks(db))
-    assert service.kb_status(DSN, PROJECT)["chunks_without_embedding"] == 3
 
-
-def test_backfill_stops_at_the_first_failure(db, clean, workspace, monkeypatch):
-    """인증·한도 실패는 남은 청크에서도 똑같이 실패한다. 계속하면 실패 호출만 는다.
-
-    **던지는 문자열은 실측한 그것이다.** 전에는 `RuntimeError("401 Unauthorized")` 라는
-    장난감이었고, 본문도 키도 없으니 `"401" in error` 가 늘 통과했다 — 그래서
-    이 컬럼이 제공자 응답 본문을 통째로 들고 있는 것을 2026-09-16 까지 아무도 못 봤다.
-    약한 도구가 만든 0 위반이다 (D31 은 `키·DSN·응답 본문을 싣지 않는다` 고 적혀 있었다).
-    """
-    calls: list[int] = []
-
-    def boom(texts, api_key):
-        calls.append(1)
-        raise RuntimeError(MEASURED_OPENAI_FAILURE)
-
-    monkeypatch.setattr(service, "_embed", boom)
-    got = run(workspace, key="sk-not-real")
-    assert got["status"] == "partial"
-    assert got["chunks_embedded"] == 0
-    assert len(calls) == 1
-    row = db.execute("SELECT * FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
-    assert row["status"] == "partial"
-    # 상태는 요약이라 남는다. D31 이 버리라고 한 것은 본문이다.
-    assert "401" in row["error"]
-    assert "{" not in row["error"]
-    assert "Incorrect API key" not in row["error"]
-    assert "invalid_api_key" not in row["error"]
-    assert "sk-" not in row["error"]
-    # 텍스트 색인 결과는 백필 실패로 되돌아가지 않는다 (D31 이 D32 에 건 제약).
-    assert len(docs(db)) == 3
-
-
-def test_backfill_fills_null_vectors_only(db, clean, workspace, monkeypatch):
-    monkeypatch.setattr(service, "_embed", lambda texts, key: [[0.0] * 1536 for _ in texts])
-    got = run(workspace, key="sk-not-real")
-    assert got["status"] == "ok"
-    assert got["chunks_embedded"] == 3
-    assert got["chunks_pending"] == 0
-    assert service.kb_status(DSN, PROJECT)["chunks_without_embedding"] == 0
-
-    # 이미 값이 있는 벡터는 다시 계산하지 않는다.
-    again = run(workspace, key="sk-not-real")
-    assert again["chunks_embedded"] == 0
-
-
-def test_partial_run_still_applies_deletions(db, clean, workspace, monkeypatch):
-    """D32 가 삭제를 백필 앞에 둔 이유가 이 결과다 — partial 이어도 삭제는 반영된다.
-
-    **이 검사가 잠그는 것은 순서가 아니라 결과다.** 지금 구현은 백필 실패에서
-    파이프라인을 끊지 않으므로 두 순서가 관측상 같다 — 실제로 삭제 블록을 백필 뒤로
-    옮겨 보니 이 검사가 그대로 통과했다. 순서를 어겨도 삭제를 건너뛰게 되는 것은
-    누군가 백필 실패에서 일찍 빠져나가게 고칠 때이고, 그때 이 검사가 문다.
-    """
-    run(workspace)
-    (workspace / "docs" / "a.md").unlink()
-    monkeypatch.setattr(service, "_embed", lambda t, k: (_ for _ in ()).throw(RuntimeError("nope")))
-    got = run(workspace, key="sk-not-real")
-    assert got["status"] == "partial"
-    assert got["files_deleted"] == 1
-    assert "docs/a.md" not in [r["path"] for r in docs(db)]
-
-
-def test_vector_literal_round_trips(db, clean, workspace, monkeypatch):
-    """D31 개정. 어댑터를 버린 대가를 이 검사가 갚는다.
-
-    손으로 만든 텍스트 형식은 아무도 검사하지 않는 두 번째 직렬화가 될 수 있다.
-    알려진 벡터를 넣고 다시 읽어 값이 보존되는지 본다.
-    """
-    known = [0.5, -0.25, 0.125] + [0.0] * 1533
-    monkeypatch.setattr(service, "_embed", lambda texts, key: [list(known) for _ in texts])
-    run(workspace, key="sk-not-real")
-
-    raw = db.execute(
-        "SELECT c.embedding::text AS v FROM kb_chunks c"
-        " JOIN kb_documents d ON d.id = c.document_id"
-        " WHERE d.project = %s ORDER BY c.id LIMIT 1",
-        (PROJECT,),
-    ).fetchone()["v"]
-    got = [float(x) for x in raw.strip("[]").split(",")]
-    assert len(got) == service.EMBED_DIM
-    # 컬럼이 float4 라 서버가 정밀도를 자르는 것은 어댑터를 써도 같다.
-    assert got[:3] == [0.5, -0.25, 0.125]
-    assert all(v == 0.0 for v in got[3:])
+    known = "[" + ",".join(["0.5"] + ["0"] * 1535) + "]"
+    db.execute(
+        "UPDATE kb_chunks SET embedding = %s::vector WHERE document_id IN"
+        " (SELECT id FROM kb_documents WHERE project = %s)",
+        (known, PROJECT),
+    )
+    db.commit()
+    again = run(workspace)
+    assert again["status"] == "ok" and again["files_changed"] == 0
+    assert all(r["embedding"] is not None for r in chunks(db))
 
 
 # --- HTTP 얼굴 (D32) --------------------------------------------------------
@@ -624,7 +551,6 @@ def _client(workspace):
                 port=8080,
                 workspace=str(workspace),
                 bearer_token="",
-                openai_api_key="",
             )
         ),
         base_url="http://127.0.0.1:8080",  # D67: 토큰 없는 앱은 루프백 Host 만 받는다
@@ -698,6 +624,7 @@ def test_kb_status_counts_exactly_the_declared_statuses(db, clean, workspace):
     상수와 대조하면 상수를 바꿀 때 기대값도 같이 바뀌어 자기 자신과 비교하게 된다 —
     주입으로 확인했다: COUNTED 에 failed 를 더해도 그런 검사는 그대로 통과한다.
     """
+    # D86. 새 run 은 `partial` 을 쓰지 않지만 옛 행이 그 값을 든다 — 값 집합과 `last_ingest_at` 이 센다.
     assert service.INGEST_STATUSES == {"running", "ok", "partial", "failed"}
     assert service.INGEST_COUNTED_STATUSES == {"ok", "partial"}
     for status, counted in (("ok", True), ("partial", True), ("failed", False)):
@@ -763,19 +690,6 @@ def test_an_expected_failure_leaves_no_traceback(db, clean, workspace, caplog):
     assert not [r for r in caplog.records if r.name == "sillok.service" and r.levelno >= logging.ERROR]
 
 
-def test_a_backfill_failure_with_an_empty_summary_still_records_a_reason(db, clean, workspace, monkeypatch):
-    """`_clip` 이 직렬화에서 끊어 빈 문자열이 되는 모양이다 — partial 의 error 도 비지 않는다 (D32)."""
-
-    def boom(texts, api_key):
-        raise RuntimeError('{"error": {"message": "본문"}}')
-
-    monkeypatch.setattr(service, "_embed", boom)
-    got = run(workspace, key="sk-not-real")
-    assert got["status"] == "partial"
-    row = db.execute("SELECT error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
-    assert row["error"] == "RuntimeError"
-
-
 def test_a_nul_document_fails_the_run_with_its_path(db, clean, workspace):
     run(workspace)
     (workspace / "docs" / "nul.md").write_bytes(b"# N\n\na\x00b\n")
@@ -807,7 +721,6 @@ def test_the_cli_prints_the_failure_reason(db, clean, workspace, monkeypatch, ca
     (workspace / "docs" / "nul.md").write_bytes(b"# N\n\na\x00b\n")
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
-    monkeypatch.setenv("OPENAI_API_KEY", "")
     assert cli.main(["ingest", "--project", PROJECT]) == 1
     assert "docs/nul.md" in capsys.readouterr().err
 
@@ -1135,7 +1048,6 @@ def test_the_cli_escapes_what_it_prints(db, clean, workspace, write, monkeypatch
     (workspace / "docs" / "bad\x07.md").write_bytes(b"\xff\xfe")
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
-    monkeypatch.setenv("OPENAI_API_KEY", "")
     assert cli.main(["ingest", "--project", PROJECT]) == 1
     err = capsys.readouterr().err
     assert "\x1b" not in err

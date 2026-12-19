@@ -34,7 +34,6 @@ def _config(**overrides) -> Config:
         port=8080,
         workspace=".",
         bearer_token="",
-        openai_api_key="",
     )
     base.update(overrides)
     return Config(**base)
@@ -215,15 +214,12 @@ def test_required_text_is_stored_as_sent():
 # --- 질의 길이 -----------------------------------------------------------------------
 
 
-def test_search_docs_rejects_a_long_query_before_embedding(monkeypatch):
-    """임베딩 호출 전이다 — 긴 질의가 제공자로 가거나 원장에 남지 않는다."""
-    embedded = []
-    monkeypatch.setattr(service, "_embed", lambda *a, **k: embedded.append(a) or [[0.0] * 1536])
+def test_search_docs_rejects_a_long_query_before_sql():
+    """SQL 전이다 — 긴 질의가 DB 에 가거나 원장에 남지 않는다. 죽은 DSN 이 그 순서를 잰다 (연결 실패가 아니라 VALIDATION)."""
     body = {"project": "t_bounds", "query": "가" * (service.QUERY_MAX + 1)}
     with pytest.raises(service.ValidationFailed) as exc:
-        service.search_docs(DEAD_DSN, body, "sk-test", client="http")
+        service.search_docs(DEAD_DSN, body, client="http")
     assert str(exc.value) == f"query longer than {service.QUERY_MAX}"
-    assert embedded == []
 
 
 def test_search_events_rejects_a_long_query_before_sql():
@@ -240,7 +236,7 @@ def test_the_query_cap_counts_the_stripped_query():
     """
     blank = " " * (service.QUERY_MAX * 3)
     with pytest.raises(service.ValidationFailed) as exc:
-        service.search_docs(DEAD_DSN, {"project": "t_bounds", "query": blank}, "", client="http")
+        service.search_docs(DEAD_DSN, {"project": "t_bounds", "query": blank}, client="http")
     assert "longer" not in str(exc.value)
     with pytest.raises(psycopg.OperationalError) as exc:  # 죽은 DSN 까지 내려간다 — 길이로 거절되지 않았다
         service.search_events(DEAD_DSN, {"project": "t_bounds", "query": blank}, client="http")
@@ -255,7 +251,7 @@ def test_padding_does_not_count_toward_the_query_cap(tool):
     """
     body = {"project": "t_bounds", "query": "  a" + " " * (service.QUERY_MAX + 10)}
     call = (
-        (lambda: service.search_docs(DEAD_DSN, body, "", client="http"))
+        (lambda: service.search_docs(DEAD_DSN, body, client="http"))
         if tool == "search_docs"
         else (lambda: service.search_events(DEAD_DSN, body, client="http"))
     )

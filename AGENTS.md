@@ -152,14 +152,14 @@ node scripts/evidence.mjs
 
 ```text
 DECIDED: Python FastAPI
-DECIDED: embedding = text-embedding-3-small (1536); no key -> keyword only
+DECIDED: no embedding provider (D86); search is keyword only; vector(1536) columns stay unused
 DECIDED: save_doc = proposal only
 DECIDED: get_file = workspace path
 DECIDED: MCP = stdio + HTTP, same Service functions (HTTP in the serve process; stdio = `sillok mcp`, D45)
 DECIDED: ingest CLI; docs/** + root README* + adr/**
 DECIDED: no web UI in v1 (JSON status API only)
 DECIDED: python 3.12 + uv + pytest
-DECIDED: env = DATABASE_URL + SILLOK_{HOST,PORT,WORKSPACE,BEARER_TOKEN,MIGRATION_DATABASE_URL} + OPENAI_API_KEY (D16, D80)
+DECIDED: env = DATABASE_URL + SILLOK_{HOST,PORT,WORKSPACE,BEARER_TOKEN,MIGRATION_DATABASE_URL} (D16, D80, D86)
 DECIDED: api serves requests as a non-owner role that can only SELECT/INSERT kb_events; only the migration runner
          connects as the table owner, and it refuses to start if the service role belongs to any other role, owns
          anything (large objects, its default privileges and temp objects aside), has CREATE on the database or any

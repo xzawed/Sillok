@@ -594,12 +594,11 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
         _query(request)  # D69
         # 빈 결과는 오류가 아니다 — 200 에 {"results": []} 다 (D21).
         # 모델이 채울 문장을 여기서 넣지 않는다.
-        return ok(service.search_docs(cfg.database_url, body, cfg.openai_api_key))
+        return ok(service.search_docs(cfg.database_url, body))
 
     @app.post("/v1/search/events")
     def search_events(request: Request, body: dict[str, Any]) -> JSONResponse:
         _query(request)  # D69
-        # v1 은 이벤트를 임베딩하지 않는다 (D34) — 키가 필요 없다.
         return ok(service.search_events(cfg.database_url, body))
 
     @app.post("/v1/ingest")
@@ -617,7 +616,6 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
                 cfg.database_url,
                 body.get("project"),
                 service.resolve_workspace(body.get("workspace"), cfg.workspace),
-                cfg.openai_api_key,
             )
         )
 

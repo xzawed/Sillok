@@ -119,7 +119,6 @@ def _ingest(args: argparse.Namespace) -> int:
             cfg.database_url,
             args.project,
             service.resolve_workspace(args.workspace, cfg.workspace),
-            cfg.openai_api_key,
         )
     except service.IngestLocked as exc:
         print(str(exc), file=sys.stderr)
@@ -132,8 +131,7 @@ def _ingest(args: argparse.Namespace) -> int:
     print(
         f"run {run['run_id']} {run['status']}: "
         f"본 {run['files_seen']} · 바뀐 {run['files_changed']} · 지운 {run['files_deleted']} · "
-        f"청크 {run['chunks_upserted']} · 임베딩 {run['chunks_embedded']} · "
-        f"남은 벡터 {run['chunks_pending']}"
+        f"청크 {run['chunks_upserted']}"
     )
     # 파일 이름은 운영자 터미널에 닿는다 — 표시형으로 싣는다 (D32). ESC 가 그대로 닿았다.
     for item in run["skipped"]:

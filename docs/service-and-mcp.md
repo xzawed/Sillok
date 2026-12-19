@@ -61,7 +61,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 | `INTERNAL` | 500 | 서버 결함. `message`는 고정 문자열 `internal error` |
 | `BUSY` | 503 | 요청의 DB 연결 자리가 다 찼다 — 기다리지 않고 바로 거절한다. `message`는 고정 문자열 `server busy`. 자리 수의 정본은 `src/sillok/service.py` 의 `DB_SLOTS` (D82) |
 
-`INTERNAL`에 예외 문구·트레이스백·경로를 싣지 않는다. DSN·`SILLOK_BEARER_TOKEN`·`OPENAI_API_KEY`가 새는 길이다.
+`INTERNAL`에 예외 문구·트레이스백·경로를 싣지 않는다. DSN·`SILLOK_BEARER_TOKEN`이 새는 길이다.
 `에러 메시지를 그대로 돌려준다`는 규칙은 `VALIDATION`에만 해당한다.
 
 **`INTERNAL`은 서버 결함 전용이다.** 클라이언트가 보낸 값 때문에 나는 실패는 `VALIDATION`이다 —
@@ -124,7 +124,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 응답 `data.results[]`: `path`, `heading_path`, `excerpt`, `commit_sha`, `status`, `score`
 
-**`query`는 벗긴 길이 2000자까지다** (D68) — 넘으면 임베딩·SQL 전에 `VALIDATION` `query longer than 2000`이다.
+**`query`는 벗긴 길이 2000자까지다** (D68) — 넘으면 SQL 전에 `VALIDATION` `query longer than 2000`이다.
 빈 질의 판정이 먼저이고, 앞뒤 공백은 길이에 세지 않는다. `search_events`도 같다.
 
 **`query`는 필수다.** 없거나 공백뿐이면 `VALIDATION`이다 (D33) — 문서 검색에는 질의 말고 신호가 없어
@@ -134,14 +134,12 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 첫 제목 앞 서두는 `null`이고, 레벨을 건너뛴 문서는 빈 칸을 채우지 않는다. 길이 상한은 없다.
 `commit_sha`는 D30에 따라 **v1 내내 빈 문자열**이다 — 필드는 계약이고 값이 생기면 채우는 자리다.
 
-`score`는 두 순위를 RRF(`k=60`)로 합친 값이고 **이 응답 안에서만** 비교된다 (D33).
+`score`는 키워드 순위 위의 RRF(`k=60`) 값 `1/(60+rank)` 이고 **이 응답 안에서만** 비교된다 (D33 · D86 — 벡터 팔은 없다).
 질의 사이에도 project 사이에도 비교되지 않는다 — `results`가 이미 그 순서로 정렬돼 있다.
-`excerpt`는 **키워드로 걸린 행에만** `tsv` 생성식과 같은 텍스트에 `ts_headline`을 걸어 만든다 (D33).
-걸리지 않은 행 — 벡터 팔로만 올라온 행 — 은 `content` 의 앞머리를 쓴다.
-매칭이 없으면 `ts_headline` 의 출력 길이가 통제되지 않기 때문이다.
-둘 다 800자에서 자르고, 잘렸으면 끝에 `…` 한 글자가 붙는다.
+`excerpt`는 `tsv` 생성식과 같은 텍스트에 `ts_headline`을 걸어 만든다 (D33). 모든 행이 키워드로 걸린 행이다 (D86).
+800자에서 자르고, 잘렸으면 끝에 `…` 한 글자가 붙는다.
 
-**검색 한 번의 문장들(키워드 팔·벡터 팔·발췌)은 각자의 스냅숏이다.** 그 사이에 동시 ingest 가 같은 문서의 청크를 갈아 커밋하면 그 행은 결과에서 조용히 빠진다 —
+**검색 한 번의 문장들(키워드 팔·발췌)은 각자의 스냅숏이다.** 그 사이에 동시 ingest 가 같은 문서의 청크를 갈아 커밋하면 그 행은 결과에서 조용히 빠진다 —
 남은 행의 순서와 `score` 는 그대로이고, 결과가 순위에 든 행보다 적을 수 있다 (D33).
 
 **한 문서는 최대 2행을 차지하므로 `top_k`보다 적게 올 수 있다** (D33).
@@ -179,7 +177,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 500 이 아니고 원장에도 남지 않는다. 문서 검색은 연산자를 읽지 않으므로 같은 입력이 200 이다.
 **기간은 `[since, until)`이다** — `since`는 포함, `until`은 배제. `since >= until`이면 `VALIDATION` `since is not before until` (D69).
 **필터 값은 벗긴 뒤 본다** (D69) — 비면 거르지 않고, `kind`가 허용 값이 아니면 `kind must be one of [...]` 다.
-`search_docs`의 `doc_type`·`status`도 같다(taxonomy 밖이면 거절, 임베딩 전). `module`은 열린 값이라 벗기기만 한다.
+`search_docs`의 `doc_type`·`status`도 같다(taxonomy 밖이면 거절, SQL 전). `module`은 열린 값이라 벗기기만 한다.
 
 ### 단건
 
@@ -202,7 +200,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 ```
 
 `save_event`가 받는 필드에 `id`와 `created_at`을 더한 것이다.
-`tsv`는 생성 컬럼이라, `embedding`은 v1이 채우지 않으므로(D34) 싣지 않는다.
+`tsv`는 생성 컬럼이라, `embedding`은 채우는 코드가 없으므로(D34 · D86) 싣지 않는다.
 시각은 ISO-8601 문자열이다.
 
 `get_file`의 응답 `data`도 평평하다 (D39).
@@ -323,7 +321,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 `GET /v1/status?project=`
 
-문서 수, 청크 수, 이벤트 수, 마지막 ingest, 최근 창의 hit_count=0 질의 수와 그 창의 길이(일), 벡터가 빈 청크 수.
+문서 수, 청크 수, 이벤트 수, 마지막 ingest, 최근 창의 hit_count=0 질의 수와 그 창의 길이(일).
 
 ```json
 {
@@ -332,27 +330,21 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
   "events": 0,
   "last_ingest_at": null,
   "zero_hit_queries": 0,
-  "zero_hit_window_days": 30,
-  "chunks_without_embedding": 0
+  "zero_hit_window_days": 30
 }
 ```
 
-`last_ingest_at`은 `status`가 `ok`나 `partial`인 run 의 마지막 `finished_at`이다 (D32).
+`last_ingest_at`은 `status`가 `ok`나 `partial`인 run 의 마지막 `finished_at`이다 (D32). `partial` 은 D86 이전 run 의 행에만 있다.
 실패한 run 은 세지 않는다 — 세면 실패가 마지막 색인으로 보고된다.
 성공한 run 이 한 번도 없는 project 는 `null`이다.
 `zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
 창의 정본은 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 이고 응답이 그 값을 싣는다. 창 밖의 행은 지우지 않고 세지만 않는다 (D51).
 그래서 이 수는 줄 수 있다 — 0건 질의가 창 밖으로 나가거나 검색이 뜸해도 준다. 줄었다고 문서가 나아진 것은 아니다.
 그 행을 쓰는 것은 검색 둘뿐이다 — **`kb_status` 자신은 쓰지 않는다** (D48).
-**문서 벡터가 있으면 이 수의 뜻이 좁아진다** (D65): 벡터 팔에 거리 임계값이 없어
-`search_docs`는 필터가 집합을 비울 때만 0건이다. 벡터가 없을 때만 `찾지 못한 질의`에 가깝다 —
-키만 있고 `embedding` 이 NULL 인 창도 그쪽이다.
-`search_events`는 키워드 전용이라(D34) 양쪽 다 그대로다.
+두 검색 다 키워드 전용이라(D34 · D86) 이 수는 `키워드가 찾지 못한 질의`다 — 벡터 팔이 있던 동안 좁아졌던 뜻(D65)은 D86 이 되돌렸다.
 현황을 묻는 질의가 자기가 보고할 수를 늘리면 그 지표가 자기 자신을 센다.
-`chunks_without_embedding`은 `embedding IS NULL`인 청크 수다 (D31). 이벤트는 세지 않는다.
-`chunks`와 같으면 키 없이 색인했다는 뜻이고, 0이 아닌데 키가 있으면 임베딩이 실패했다는 뜻이다 —
-**둘을 이 응답만으로 구분하지 못한다.** 그 구분은 `kb_ingest_runs.status`·`error`가 한다.
-**둘 다 빈 값이 정상이지 스텁이 아니다.**
+`chunks_without_embedding` 은 D86 이 뺐다 — 채우는 길이 없어 늘 `chunks` 와 같은 수였다.
+**`last_ingest_at` 의 `null` 은 정상이지 스텁이 아니다.**
 
 모르는 `project`도 같은 0을 돌려준다. `NOT_FOUND`가 아니다 — 통계는 집합을 묻는 질의이고,
 집합을 물으면 빈 집합이 답이다 (D35). 지목한 조회만 404를 낸다.
@@ -371,18 +363,17 @@ UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자
 { "project": "sillok", "workspace": "/workspace" }
 ```
 
-해시 비교 후 변경분만 다시 쪼개고, **벡터가 빈 청크를 임베딩한다** (D31).
+해시 비교 후 변경분만 다시 쪼갠다. 임베딩 패스는 없다 (D86).
 
 ```json
 { "ok": true, "data": {
   "run_id": 7, "project": "sillok", "status": "ok", "commit_sha": "",
   "files_seen": 10, "files_changed": 3, "files_deleted": 0, "chunks_upserted": 41,
-  "chunks_embedded": 0, "chunks_pending": 151,
   "skipped": [{ "path": "docs/skills/sillok-storage/example.json", "reason": "not-md" }]
 } }
 ```
 
-`status`는 `ok` | `partial` | `failed` 중 하나다 (D32). **`partial`·`failed`도 봉투는 `ok: true`다** —
+`status`는 `ok` | `failed` 중 하나다 (D32 · D86 — `partial` 은 백필 실패만 냈다). **`failed`도 봉투는 `ok: true`다** —
 run 이 시작됐으면 결과가 무엇이든 처리된 것이다. `status`를 안 읽는 클라이언트는 그것을 놓친다.
 run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL` 하나다 (D32).
 실패 사유(`kb_ingest_runs.error`)는 이 응답에 싣지 않는다 — CLI 가 stderr 에 싣는다 (D32).

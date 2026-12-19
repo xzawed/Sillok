@@ -16,7 +16,6 @@ def test_defaults_match_the_adr():
     assert cfg.port == 8080
     assert cfg.workspace == "."
     assert cfg.bearer_token == ""
-    assert cfg.openai_api_key == ""
     assert cfg.migration_database_url == ""
 
 
@@ -26,15 +25,13 @@ def test_the_runner_dsn_is_read_as_given():
     assert (two.database_url, two.migration_database_url) == ("postgresql://a@h/d", "postgresql://o@h/d")
 
 
-def test_the_key_is_read_as_given():
-    """D2 의 판정(빈 키 = 키워드만)은 키를 받는 Service 가 한다 — 여기는 값을 옮기기만 한다.
+def test_an_embedding_key_is_not_read():
+    """D86. 임베딩 제공자를 부르지 않으므로 키를 받는 자리도 없다 — 셸에 남은 `OPENAI_API_KEY` 는 무시된다."""
+    import dataclasses
 
-    예전 검사는 운영 코드가 읽지 않는 속성 `embeddings_enabled` 를 잠갔다 (감사 F021).
-    D2 의 실제 자리는 검색 쪽을 `tests/test_api.py` 의 `test_an_empty_key_never_calls_the_embedder` 가,
-    ingest 쪽을 `tests/test_ingest_db.py` 의 `test_without_a_key_the_run_is_ok_and_vectors_stay_null` 이 본다.
-    """
-    assert config.load({}).openai_api_key == ""
-    assert config.load({"OPENAI_API_KEY": "sk-test"}).openai_api_key == "sk-test"
+    fields = {f.name for f in dataclasses.fields(config.Config)}
+    assert not {name for name in fields if "openai" in name or "api_key" in name}, fields
+    assert config.load({"OPENAI_API_KEY": "sk-test"}) == config.load({})
 
 
 def test_empty_bearer_means_local_no_auth():
@@ -84,7 +81,7 @@ def _env_example() -> dict[str, str]:
     return out
 
 
-def test_env_example_holds_exactly_the_seven_names():
+def test_env_example_holds_exactly_the_six_names():
     """D16 이 이름 여섯을 못 박았고 D80 이 하나(`SILLOK_MIGRATION_DATABASE_URL`)를 더했다. `.env.example` 은 그 사본이다.
 
     `POSTGRES_*` 셋은 compose 가 소유한다 — D16 의 이름이 아니므로 여기서 뺀다.
@@ -97,7 +94,6 @@ def test_env_example_holds_exactly_the_seven_names():
         "SILLOK_PORT",
         "SILLOK_WORKSPACE",
         "SILLOK_BEARER_TOKEN",
-        "OPENAI_API_KEY",
         "SILLOK_MIGRATION_DATABASE_URL",
     }
 
@@ -118,7 +114,7 @@ def _api_block() -> list[str]:
 
 
 @pytest.mark.skipif(not COMPOSE.exists(), reason="test 컨테이너에는 docker-compose.yml 이 없다 — 호스트에서 돈다")
-def test_api_takes_exactly_the_seven_names_and_no_env_file():
+def test_api_takes_exactly_the_six_names_and_no_env_file():
     """D16. 표 밖의 변수(`PGHOSTADDR`·`OPENAI_BASE_URL` …)를 api 에서 막는 것은 `environment:` 목록이다.
     `env_file` 을 붙이면 `.env` 의 모든 이름이 들어와도 검사는 초록이었다 (2026-09-27 리뷰)."""
     block = _api_block()
@@ -142,9 +138,8 @@ def test_env_example_defaults_match_config():
     assert env["SILLOK_HOST"] == config.DEFAULT_HOST
     assert env["SILLOK_PORT"] == str(config.DEFAULT_PORT)
     assert env["SILLOK_WORKSPACE"] == config.DEFAULT_WORKSPACE
-    # 비밀은 기본값이 없다 — 비어 있는 것이 계약이다 (D7·D2).
+    # 비밀은 기본값이 없다 — 비어 있는 것이 계약이다 (D7).
     assert env["SILLOK_BEARER_TOKEN"] == ""
-    assert env["OPENAI_API_KEY"] == ""
     # D80. 비어 있는 것이 기본이다 — 역할 하나로 돈다. compose 의 `api` 만 둘로 나눈다.
     assert env["SILLOK_MIGRATION_DATABASE_URL"] == ""
 

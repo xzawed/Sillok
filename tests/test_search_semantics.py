@@ -28,7 +28,7 @@ MCP_HEADERS = {
 def _config(**overrides) -> Config:
     base = dict(
         database_url=DEAD_DSN, host="127.0.0.1", port=8080, workspace=".",
-        bearer_token="", openai_api_key="",
+        bearer_token="",
     )
     base.update(overrides)
     return Config(**base)
@@ -160,13 +160,11 @@ def test_an_unknown_kind_filter_is_refused_not_logged_as_a_zero_hit():
 
 
 @pytest.mark.parametrize(("field", "bad"), [("doc_type", "bogus"), ("status", "live")])
-def test_an_unknown_doc_filter_is_refused_before_embedding(monkeypatch, field, bad):
-    embedded = []
-    monkeypatch.setattr(service, "_embed", lambda *a, **k: embedded.append(a) or [[0.0] * 1536])
+def test_an_unknown_doc_filter_is_refused_before_sql(field, bad):
+    """죽은 DSN 이 순서를 잰다 — 연결 실패가 아니라 VALIDATION 이면 DB 에 닿기 전에 거절했다."""
     with pytest.raises(service.ValidationFailed) as exc:
-        service.search_docs(DEAD_DSN, {"project": "t_semantics", "query": "q", field: bad}, "sk-test")
+        service.search_docs(DEAD_DSN, {"project": "t_semantics", "query": "q", field: bad})
     assert str(exc.value).startswith(f"{field} must be one of")
-    assert embedded == []
 
 
 @pytest.mark.parametrize("value", ["  failure  ", "   "])

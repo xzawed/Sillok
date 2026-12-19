@@ -43,7 +43,6 @@ def _config(**overrides) -> Config:
         port=8080,
         workspace=".",
         bearer_token="",
-        openai_api_key="",
     )
     base.update(overrides)
     return Config(**base)
@@ -320,7 +319,7 @@ def test_mcp_transport_rejects_a_lone_surrogate_before_the_service_sees_it(clien
 # --- CLI: ok 가 아닌 run 이 KeyError 로 죽지 않는다 -----------------------------
 
 
-@pytest.mark.parametrize("status", ["failed", "partial"])
+@pytest.mark.parametrize("status", ["failed"])
 def test_ingest_cli_prints_a_non_ok_run_without_crashing(capsys, monkeypatch, status):
     """`service.ingest` 가 돌려주는 dict 에는 **`error` 키가 없다** (D32 — HTTP 에 싣지 않는다).
 
@@ -338,8 +337,6 @@ def test_ingest_cli_prints_a_non_ok_run_without_crashing(capsys, monkeypatch, st
         "files_changed": 0,
         "files_deleted": 0,
         "chunks_upserted": 0,
-        "chunks_embedded": 0,
-        "chunks_pending": 0,
         "skipped": [],
     }
     # `cli` 는 `service` 를 함수 안에서 늦게 import 한다 (D19 의 이유). 모듈 속성을 민다.

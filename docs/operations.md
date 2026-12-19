@@ -120,7 +120,7 @@ docker compose exec -T api sillok ingest --project "$PROJECT"   # 문서 인덱�
 ```bash
 git clone https://github.com/xzawed/Sillok.git
 cd Sillok
-cp .env.example .env          # 키가 있으면 OPENAI_API_KEY 를 채운다. 비우면 키워드 검색만 돈다 (D2)
+cp .env.example .env          # 토큰을 쓰면 SILLOK_BEARER_TOKEN 을 채운다. 비우면 로컬 무인증이다 (D7)
 docker compose up -d --wait   # 마이그레이션이 bind 전에 적용된다 (D17)
 DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 가져온 덤프를 여기에 둔다
 mkdir -p "$(dirname "$DUMP")"
@@ -143,7 +143,6 @@ curl -s "http://127.0.0.1:8080/v1/status?project=sillok"
 `events` 가 덤프의 **그 project 행 수**와 같고 `documents`·`chunks` 가 차 있으면 같은 상태다.
 **복원 절의 `count(*)` 와 다른 수일 수 있다** — 그쪽은 테이블 전체이고 여기는 project 필터라,
 검사가 남긴 `t_` 행이 덤프에 들어 있으면 갈라진다. 둘이 다르다고 복원이 실패한 것은 아니다.
-키를 넣었으면 `chunks_without_embedding` 이 `0` 이다 (D31).
 
 **증거 스크립트는 이 판정이 아니다.** `node scripts/evidence.mjs` 는 **PR 한 장의 증거**이고
 ([AGENTS.md](../AGENTS.md) 가 소유한다) 원장이 비어도 초록일 수 있다.
@@ -260,23 +259,14 @@ docker compose exec api sillok ingest --project <name>
 
 ## `search_docs` 가 `INTERNAL` 일 때
 
-키가 있으면 `search_docs` 는 질의마다 임베딩 제공자를 부르고, 그 호출이 실패하면 **키워드로 갈음하지 않고** `INTERNAL` 이다
-(D33). 응답은 고정 문구뿐이라 원인은 로그에만 있다. **헬스체크는 그 고장을 보지 못한다** —
-`/v1/status` 는 제공자를 부르지 않으므로 키가 죽어도 초록이다. 현황에 드러나는 것은 ingest 가 새 청크를 넣고
-그 백필이 실패한 뒤 `chunks_without_embedding` 이 0 이 아니게 되는 것 하나다.
+D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INTERNAL` 은 DB 쪽 고장이나 예상 밖 예외다 (D21).
+응답은 고정 문구뿐이라 원인은 로그에만 있다.
 
 - HTTP 로 부른 것은 `docker compose logs api` 에서 `처리되지 않은 예외: POST /v1/search/docs` 줄과 그 아래 예외를 찾는다.
   `POST /mcp` 로 부른 것은 같은 자리의 `MCP 도구에서 처리되지 않은 예외` 줄이다
 - stdio(`sillok mcp`)는 별도 프로세스라 그 줄이 `api` 로그가 아니라 그 프로세스의 stderr,
   곧 MCP 클라이언트가 보여 주는 서버 로그로 간다
-- 같은 키로 도는 ingest 는 **벡터가 빈 청크가 있을 때만** 제공자를 부르고, 그 백필이 실패하면 run 이 `partial` 이다 (D31) —
-  `sillok ingest` 의 stderr 마지막 줄과 종료 코드 1, 또는 `kb_ingest_runs.error`.
-  **바뀐 문서도 빈 벡터도 없으면 제공자를 부르지 않으므로 `ok` 는 키가 살아 있다는 증거가 아니다**
-- 키를 고치거나 비운 뒤 `docker compose up -d --wait` 로 `api` 를 다시 만든다 — `docker compose restart api` 는
-  컨테이너를 다시 만들지 않아 만들 때의 환경, 곧 옛 키로 돈다. 셸에 `OPENAI_API_KEY` 를 내보내 두었으면
-  `.env` 보다 그 값이 이긴다 (compose 의 치환 순서). stdio 세션도 다시 연다.
-  빈 키는 D2 의 키워드 모드이고 `search_docs` 가 키워드 팔로만 돈다
-- `search_events` 와 `event_stats` 는 이 고장과 무관하다 — 이벤트는 임베딩하지 않는다 (D34)
+- 자리가 없어 거절된 것은 `INTERNAL` 이 아니라 `BUSY` 503 이다 (D82)
 
 ## 마이그레이션이 실패할 때
 
