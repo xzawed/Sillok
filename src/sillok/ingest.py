@@ -84,7 +84,9 @@ _HTML_BLOCK_TAGS = frozenset(
     " hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param"
     " section source summary table tbody td tfoot th thead title tr track ul".split()
 )
-_HTML_BLOCK_START = re.compile(r" {0,3}</?([A-Za-z][A-Za-z0-9]*)(?:[ \t>]|/>|$)")
+# 태그 이름 뒤 글자도 게이트의 6형 꼴과 같다 — 스페이스 · 탭 · `\v` · `\f` · `\r`(cmark-gfm 의 spacechar). 스페이스 · 탭만 받던 동안
+# `<div` `\v` `x>` 를 블록으로 보지 않아 그 안의 `# ` 를 제목으로 잡았다 (#152 1차 Claude 리뷰 MINOR, GitHub 렌더로 잼)
+_HTML_BLOCK_START = re.compile(r" {0,3}</?([A-Za-z][A-Za-z0-9]*)(?:[ \t\v\f\r>]|/>|$)")
 
 
 class DecodeFailed(Exception):
@@ -624,17 +626,6 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
 
 
 # --- 청크 ------------------------------------------------------------------
-
-
-def _outside_fences(text: str):
-    """코드 펜스 안을 건너뛰며 줄을 돌려준다. 게이트의 stripCode 와 같은 규칙이다."""
-    fence: _Fence = None
-    for line in text.split("\n"):
-        fence, mark = _fence_step(fence, line)
-        if mark:
-            continue
-        if fence is None:
-            yield line
 
 
 def chunk(body: str) -> list[Chunk]:
