@@ -1331,6 +1331,14 @@ def test_every_service_exception_is_folded_or_named_internal():
     assert _service_exceptions() == table | NOT_CONTRACT_FAILURES
 
 
+def test_no_table_entry_is_shadowed_by_an_earlier_one():
+    """`classify` 는 앞에서부터 고른다. 하위 클래스가 부모 뒤에 오면 죽은 칸이 되고, 두 얼굴은 같은 틀린 접기를 한다."""
+    kinds = [kind for kind, _fold in api.CONTRACT_FAILURES]
+    for i, earlier in enumerate(kinds):
+        for later in kinds[i + 1:]:
+            assert not issubclass(later, earlier), (later, earlier)
+
+
 def test_http_handlers_are_exactly_the_contract_table():
     """HTTP 핸들러가 건 service 예외 = 표. 등록을 따로 적던 판으로 돌아가 하나를 빼면 여기서 운다."""
     app = api.create_app(_config())
@@ -1347,10 +1355,11 @@ def test_each_contract_failure_folds_off_internal_on_both_faces(kind):
     def probe() -> None:
         raise kind("x")
 
-    code, _message = api.classify(kind("x"))
+    code, message = api.classify(kind("x"))
     assert code != api.ErrorCode.INTERNAL
     r = TestClient(app, raise_server_exceptions=False).get("/v1/_c3_probe", headers={"host": "127.0.0.1:8080"})
-    assert r.json()["error"]["code"] == code, r.text
+    # 문구까지 본다 — 코드만 보면 라우트에 닿지 못한 404(`Not Found`)·게이트의 422 가 NOT_FOUND·VALIDATION 칸을 채운다 (리뷰 실측).
+    assert r.json()["error"] == {"code": code, "message": message}, r.text
 
 
 # --- GET 라우트의 서명은 service 의 *_KEYS 다 (2026-12-19 코드 품질 검토 C4) --------------
@@ -1376,5 +1385,6 @@ def test_get_route_query_parameters_are_the_service_keys():
     }
     assert set(gets) == set(GET_ROUTE_KEYS)
     for path, route in gets.items():
-        declared = {param.name for param in route.dependant.query_params}
+        # 질의 키는 `alias` 다 — `name` 은 파이썬 인자 이름이라 `alias="projct"` 같은 어긋남을 못 본다 (리뷰 실측).
+        declared = {param.alias for param in route.dependant.query_params}
         assert declared == GET_ROUTE_KEYS[path], path

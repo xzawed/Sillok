@@ -625,8 +625,8 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
     @app.get("/v1/events/{event_id}")
     def get_event(request: Request, event_id: int, project: str | None = None) -> JSONResponse:
         _query(request, service.GET_EVENT_KEYS)  # D69 — 필수는 Service 가 본다
-        # project 는 필수다 (D35). 없으면 FastAPI 요청 검증이 VALIDATION 으로 접는다.
-        # 정수가 아닌 {id} 도 같은 자리에서 걸린다.
+        # project 는 필수다 (D35) — 없으면 Service 가 VALIDATION 으로 거절한다(서명에서 필수로 두지 않는다, D42).
+        # 정수가 아닌 {id} 는 FastAPI 요청 검증이 VALIDATION 으로 접는다.
         return ok(service.get_event(cfg.database_url, event_id, project))
 
     @app.get("/v1/files")
