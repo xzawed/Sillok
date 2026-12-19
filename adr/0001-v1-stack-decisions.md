@@ -760,6 +760,8 @@ gh api repos/xzawed/Sillok/readme -H "Accept: application/vnd.github.html+json"
   → **2026-09-26**: 코드가 이 줄을 지키지 않았다 — 빈 줄 없이 HTML 블록 안에 든 `# ` 를 제목으로 잡았다(감사 F020).
   **6형만** 건너뛴다 — 6형 태그로 시작하는 줄부터 빈 줄까지다. 주석·`<pre>` 같은 1–5형과 7형은 보지 않는다.
   청크는 D30 §5 그대로 HTML 블록을 보지 않는다
+  → **2026-12-19**: 블록 안의 펜스 줄도 건너뛰는 줄이다 — 펜스를 열지 않는다. 펜스를 먼저 걷던 코드가 `<div>` 뒤의
+  펜스 줄로 닫히지 않는 펜스를 열어 제목이 NULL 이었다(2026-12-18 감사 P13, GitHub 렌더로 잼). 판은 D71 대로 올렸다
 - `kb_documents.title` 에 길이 상한을 두지 않는다. D25 의 `title` 200자는 `kb_events` 의 것이지 여기가 아니다
 - **`doc_type` enum 에서 `readme` 를 빼지 않는다.** enum 은 [data-model.md](../docs/data-model.md) 가 소유하고,
   ingest 가 루트 README 에 경로 기준으로 그 값을 부여한다. 선언하는 파일이 없어졌을 뿐 값은 살아 있다

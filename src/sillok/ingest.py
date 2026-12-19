@@ -73,7 +73,7 @@ def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
 
 # 유도 규칙(청크·`heading_path`·메타)의 판 (D71). 규칙이 바뀌면 올린다 — 본문이 같은 문서도 한 번 다시 만든다.
 # 올리지 않고 바꾸면 tests/test_ingest.py 의 digest 검사가 운다.
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 # CommonMark 6형 HTML 블록을 여는 태그 (D29 — 빈 줄에서 끝난다). 제목 찾기만 쓴다; 청크는 보지 않는다 (D30 §5).
 # 목록은 GitHub(cmark-gfm)을 따른다 — 게이트의 HTML_BLOCK_TAGS 와 같고, CommonMark 최신판과 달리 `search` 가 없다
@@ -84,7 +84,9 @@ _HTML_BLOCK_TAGS = frozenset(
     " hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param"
     " section source summary table tbody td tfoot th thead title tr track ul".split()
 )
-_HTML_BLOCK_START = re.compile(r" {0,3}</?([A-Za-z][A-Za-z0-9]*)(?:[ \t>]|/>|$)")
+# 태그 이름 뒤 글자도 게이트의 6형 꼴과 같다 — 스페이스 · 탭 · `\v` · `\f` · `\r`(cmark-gfm 의 spacechar). 스페이스 · 탭만 받던 동안
+# `<div` `\v` `x>` 를 블록으로 보지 않아 그 안의 `# ` 를 제목으로 잡았다 (#152 1차 Claude 리뷰 MINOR, GitHub 렌더로 잼)
+_HTML_BLOCK_START = re.compile(r" {0,3}</?([A-Za-z][A-Za-z0-9]*)(?:[ \t\v\f\r>]|/>|$)")
 
 
 class DecodeFailed(Exception):
@@ -571,11 +573,17 @@ def first_h1(text: str) -> str | None:
     HTML 블록은 CommonMark 6형이라 **빈 줄에서 끝난다** — `</div>` 를 기다리지 않는다.
     그래서 `<div align="center">` · 빈 줄 · H1 이면 그 H1 이 잡힌다. 빈 줄 없이 블록 **안에** 든 `# ` 는
     제목이 아니다 — 예전에는 그것을 잡았다 (2026-09-26 감사 F020). 청크는 HTML 블록을 보지 않는다 (D30 §5).
+    HTML 블록 안의 줄은 펜스를 열지 않는다 — 블록과 펜스를 한 걸음에 본다. 펜스를 먼저 걷던 동안 `<div>` 바로 뒤의
+    ```` ``` ```` 줄이 닫히지 않는 펜스를 열어 뒤의 제목이 전부 사라졌다(README 제목 NULL, 2026-12-18 감사 P13 · GitHub 렌더로 잼).
     """
     in_html = False
-    for line in _outside_fences(text):
+    fence: _Fence = None
+    for line in text.split("\n"):
         if in_html:
             in_html = bool(line.strip(" \t"))
+            continue
+        fence, mark = _fence_step(fence, line)
+        if mark or fence is not None:
             continue
         start = _HTML_BLOCK_START.match(line)
         if start and start.group(1).lower() in _HTML_BLOCK_TAGS:
@@ -618,17 +626,6 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
 
 
 # --- 청크 ------------------------------------------------------------------
-
-
-def _outside_fences(text: str):
-    """코드 펜스 안을 건너뛰며 줄을 돌려준다. 게이트의 stripCode 와 같은 규칙이다."""
-    fence: _Fence = None
-    for line in text.split("\n"):
-        fence, mark = _fence_step(fence, line)
-        if mark:
-            continue
-        if fence is None:
-            yield line
 
 
 def chunk(body: str) -> list[Chunk]:
