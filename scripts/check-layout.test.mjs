@@ -9832,6 +9832,32 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '```' + NL + 'x' + NL + '```\r[plan](plan.md) §999' + NL + '```' + NL),
   },
   {
+    // 정의 머리의 이름 읽기는 루프다 — 정규식 `(?:[^[\]\\]|\\[^])+` 로 두던 동안 아주 긴 이름에서 V8 의 되추적 스택이 넘쳐 게이트가
+    // 판정 대신 RangeError 로 죽었다 (2026-12-18 감사 P9, main 부터). 판정이 나오는지만 본다
+    id: '154zr 아주 긴 이름의 참조 정의도 판정한다 — 스택이 넘치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    absent: ['RangeError'],
+    mutate: append('docs/spec.md', NL + '[' + 'a'.repeat(9e6) + ']: nope.md' + NL),
+  },
+  {
+    // 여러 줄 이름의 끝 줄(`…]: 대상`)도 같은 루프다 (P9)
+    id: '154zs 아주 긴 여러 줄 이름의 끝 줄도 판정한다 — 스택이 넘치지 않는다',
+    expect: 'fail',
+    mentions: ['여러 줄에 걸친 참조 정의'],
+    absent: ['RangeError'],
+    mutate: append('docs/spec.md', NL + '[x' + NL + 'a'.repeat(9e6) + ']: nope.md' + NL),
+  },
+  {
+    // 참조 정의만으로 된 문단인지 보는 scanBlocks 의 LINK_REF_DEF 도 같은 꼴이었다 — 정의 줄 뒤에 `===` 가 오면 그 정규식이 넘쳤다
+    // (#151 1차 Claude 리뷰 MINOR, main 부터)
+    id: '154zt 아주 긴 이름의 정의 뒤 === 도 판정한다 — 스택이 넘치지 않는다',
+    expect: 'fail',
+    mentions: ['docs/spec.md : 끊긴 링크 -> nope.md'],
+    absent: ['RangeError'],
+    mutate: append('docs/spec.md', NL + '[' + 'a'.repeat(9e6) + ']: nope.md' + NL + '===' + NL),
+  },
+  {
     // 게으른 줄과 바깥 인용의 줄은 표의 행이 아니다 — GitHub 은 문단으로 그려 링크가 남는다 (2차 리뷰 MINOR-2, GitHub 렌더)
     id: '153f 두 겹 컨테이너 안 표의 칸 안 링크와 표 뒤 게으른 줄 · 바깥 인용 줄의 링크는 § 를 그대로 밝힌다',
     expect: 'pass',
@@ -10363,7 +10389,7 @@ const META = [
   {
     // scanBlocks 가 각주 이름이 아닌 `[^ x]:` 를 정의로 받으면 뒤 `===` 가 글이 되어 정의 줄이 뒷줄과 한 영역이 된다 (147zzu)
     id: 'M75 scanBlocks 가 ^ 정의로 문단을 이으면 정의 줄과 짝 맺은 끊긴 링크·맨 § 가 통과한다',
-    disable: (s) => s.replace('const LINK_REF_DEF = /^[ \\t]*\\[(?!\\^)', 'const LINK_REF_DEF = /^[ \\t]*\\[(?!\\^[^\\] \\t\\r\\n]+\\]:)').replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {').replace('holes: holes.filter(([a, b]) => bHoles.has(`${a}|${b}`))', 'holes'),
+    disable: (s) => s.replace("  if (s[i + 1] === '^') return false", "  if (/^\\^[^\\] \\t\\r\\n]+\\]:/.test(s.slice(i + 1))) return false").replace('for (const dest of [...linkTargets(s), ...extra, ...defs]) {', 'for (const dest of [...linkTargets(s), ...defs]) {').replace('holes: holes.filter(([a, b]) => bHoles.has(`${a}|${b}`))', 'holes'),
     inject: append('docs/spec.md', NL + '[^ x]: plan.md "[a"' + NL + '===' + NL + '](http:[b](nope.md) 를 본다.' + NL + NL + '[^ x]: plan.md "`"' + NL + '===' + NL + '가 ` 나 ` 다 §1 ` 라' + NL),
   },
   // ---- 읽기 B 의 메타 — 둘째 걸음의 규칙과 소비자마다 합치는 자리를 하나씩 끈다 (148 계열) ----
@@ -10839,6 +10865,12 @@ const META = [
     id: 'M164 표의 행으로 적은 줄을 펜스로 보면 인용 안 각주 이음 줄 표의 칸을 건너는 링크 글의 § 를 건너뛴다',
     disable: (s) => s.replace('return b.fence.map((f, k) => f && !b.row[k])', 'return b.fence'),
     inject: append('docs/spec.md', NL + '본문[^pa].' + NL + NL + '> [^pa]: 글' + NL + '>     | x | y |' + NL + '>     |---|---|' + NL + '>     | [가 §1 | 나](plan.md) |' + NL),
+  },
+  {
+    // 정의 이름의 `\` 는 뒤 한 글자를 묶는다 — 한 글자씩 넘기면 `\]` 에서 이름이 끝나 그 정의의 끊긴 대상을 놓친다 (P9 루프)
+    id: 'M165 이름 읽기가 \\ 뒤 글자를 묶지 않으면 \\] 가 든 이름의 끊긴 정의가 통과한다',
+    disable: (s) => s.replace("      if (i + 1 >= s.length) return -1\n      i += 2", "      if (i + 1 >= s.length) return -1\n      i += 1"),
+    inject: append('docs/spec.md', NL + '[a\\]b]: nope.md' + NL),
   },
   {
     id: 'M45 검사 23(끊긴 조각)을 끄면 배지 링크의 없는 앵커가 통과한다',
