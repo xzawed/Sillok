@@ -4094,51 +4094,42 @@ function frontMatterOf(p) {
 // 포함) · H1 · 헤더 · 해시 줄의 나머지 글과 자리 · 본문이 모두 대상이다. 해시가 품을 수 없는 것은 제 값뿐이다.
 // D63 의 처음 범위(헤더 인용 블록 다음부터)는 `description` 을 뜻이 반대인 문장으로 바꿔도, 기준일을 바꿔도 통과했다 (Q48).
 // 해시 줄을 통째로 빼던 첫 판은 그 줄을 `description` 줄 끝으로 옮긴 뒤 description 을 바꿔도 통과했다 (#153 1차 리뷰).
-// 자리표시자를 넣을 곳은 검사 20 이 헤더에서 읽은 해시 줄의 값이다.
+// 자리표시자를 넣을 곳은 검사 20 이 틀의 해시 줄에서 읽은 값이다.
 // D30 의 정규화를 쓴다 — 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
 // **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
 // 여기서는 다르다고 했다 (감사 F081).
 const SKILL_STAMP_HEAD = '> 본문 해시: sha256:'
-const SKILL_STAMP_LINE = /^> 본문 해시: sha256:([0-9a-f]{12})(?: .*)?$/
 const skillNormal = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
 function skillBodyDigest(all, lineAt) {
   const at = lineAt + SKILL_STAMP_HEAD.length
   const body = all.slice(0, at) + '0'.repeat(12) + all.slice(at + 12)
   return createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
 }
-// D85 ④ 의 머리 — 정규화한 줄로 읽는다. front matter(첫 줄 `---` 부터 다음 `---` 줄까지) · 빈 줄 · H1(`# `) · 빈 줄 다음의
-// `>` 로 시작하는 줄의 가장 긴 연속이 헤더다. 헤더 다음 줄은 빈 줄(또는 파일 끝)이다 — 아니면 그 줄이 인용의 게으른 이음 줄로
-// 헤더 안에 그려지는데 이 검사는 그 글자를 보지 않는다. 그 밖의 꼴이면 까닭을 돌려준다.
-function skillHeader(all) {
-  const lines = all.split('\n')
-  const blank = (l) => l !== undefined && /^[ \t]*$/.test(l)
-  if (lines[0] !== '---') return { why: '첫 줄이 front matter 의 `---` 가 아니다' }
-  let i = lines.indexOf('---', 1)
-  if (i < 0) return { why: 'front matter 가 닫히지 않는다' }
-  // front matter 를 닫을 수 있는 다른 줄(`...` · 끝 공백 붙은 `---`)이 먼저 오면 렌더러마다 닫는 자리가 갈린다 (#153 7차 리뷰).
-  if (lines.findIndex((l, k) => k > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)) !== i) {
-    return { why: 'front matter 를 닫는 줄이 `---` 하나가 아니다' }
-  }
-  i += 1
-  while (blank(lines[i])) i += 1
-  if (!/^# /.test(lines[i] ?? '')) return { why: 'front matter 다음 첫 글 줄이 H1(`# `)이 아니다' }
-  i += 1
-  while (blank(lines[i])) i += 1
-  const start = i
-  while (i < lines.length && lines[i].startsWith('>')) i += 1
-  if (i === start) return { why: 'H1 다음에 헤더 인용(`>`)이 없다' }
-  if (i < lines.length && !blank(lines[i])) return { why: '헤더 인용 다음 줄이 빈 줄이 아니다' }
-  return { lines, start, end: i }
-}
-// 머리(front matter · H1 · 헤더 인용) 줄에 쓸 수 있는 글자 — 허용 목록이고, 지금 머리가 쓰는 글자만 둔다: 영숫자 · 공백 ·
-// `#` `(` `)` `*` `,` `-` `.` `/` `:` `>` `_` `` ` `` · 완성형 한글 · `·` `—` `§`. 글을 숨기거나 다른 글로 그리는 길은 모두 다른
-// 글자가 연다 — `<`(HTML · 주석) · `&`(참조) · `\`(이스케이프) · `[` `]`(참조 정의 title · 각주) · `$` `%`(수식과 TeX 주석) ·
-// `!`(YAML 태그) · NBSP · 폭 없는 공백 · 풀어 쓴 한글. 금지 목록으로 쫓으면 리뷰마다 새 꼴이 나왔다 (#153 3 · 4 · 5차 리뷰).
-const SKILL_HEADER_CHAR = /^[ #()*,\-./0-9:>A-Z_`a-z\uac00-\ud7a3\u00b7\u2014\u00a7]$/u
-// 머리의 백틱은 한 줄 안에서 짝을 이루는 한 개짜리만 — 펜스(```math 는 줄을 나눈 `해` / `시` 를 한 수식으로 그린다, 5차 리뷰)와
-// 줄을 넘는 코드 스팬(앞뒤 공백을 지워 `해` 와 `시` 를 붙이고, 해시 값 뒤 공백을 삼킨다, 6 · 7차 리뷰 렌더 실측)을 열지 않는다.
-// 한 줄에 한 개짜리 백틱이 짝수면 CommonMark 는 그 줄 안에서 짝을 짓는다 — 백틱을 먹는 다른 구조(`\` · `<`)는 허용 목록 밖이다.
-const skillTicksOk = (line) => !line.includes('``') && (line.split('`').length - 1) % 2 === 0
+// D85 ④ — 사본을 든 사람이 대조하는 그 한 줄이 게이트가 검사한 줄이어야 한다. 그래서 머리(front matter · H1 · 헤더 인용)는
+// **정해진 틀**이고, 바뀌는 자리는 `description`(아래 글자만, `해시` 없이) · 기준일 · 해시 값 12자리뿐이다.
+// 글자 허용 목록 · 백틱 · `해시` · 구조 판정으로 렌더 술수를 하나씩 막던 동안 리뷰마다 새 꼴이 나왔다 — HTML 주석 · 펜스 ·
+// 참조 정의 title · 각주 · 수식과 TeX 주석 · 줄을 넘는 코드 스팬 · 백틱을 먹는 자동 링크 (#153 3–8차 리뷰 렌더 실측).
+// 머리는 배포용 고정 글이라 틀로 맞춘다 (Grok 판정 T). **머리의 글을 고치려면 이 틀을 같은 커밋에서 고친다.**
+const SKILL_HEAD = [
+  /^---$/,
+  /^name: sillok-storage$/,
+  /^description: (?!.*해시)[\uac00-\ud7a3A-Za-z0-9 ,.()_\u00b7\u2014]+$/u,
+  /^title: Sillok Skill — 저장 위치 규칙$/,
+  /^doc_type: other$/,
+  /^status: current$/,
+  /^module: null$/,
+  /^---$/,
+  /^$/,
+  /^# Sillok Skill — 저장 위치 규칙$/,
+  /^$/,
+  /^> \*\*배포용 산출물\.\*\* 이 폴더를 대상 프로젝트로 복사해서 쓴다\.$/,
+  /^> 원본: `Sillok:docs\/skills\/sillok-storage\/SKILL\.md` · 기준일 \d{4}-\d{2}-\d{2}$/,
+  /^> 본문 해시: sha256:[0-9a-f]{12} \(게이트가 지킨다, D63\)$/,
+  /^> 사본을 고치지 말고 원본을 고친 뒤 다시 복사한다\.$/,
+  /^> 상위 계약: `Sillok:docs\/plan\.md` §4$/,
+  /^$/,
+]
+const SKILL_STAMP_ROW = 13
 
 // 18. `status` 의 생애가 증거를 갖는가 (D61).
 //     `superseded` 와 `stale` 은 **왜 그런지**를 front matter 로 남긴다.
@@ -4386,49 +4377,29 @@ if (existsSync(join(ROOT, adrPath))) {
 // 20. 배포되는 SKILL 의 헤더 해시가 본문과 맞는가 (D63).
 //     사본은 이 한 줄을 공개 저장소와 대조한다. **원본이 낡은 해시를 들고 나갈 수 없어야**
 //     그 대조에 뜻이 있다. 대상은 해시 값 12자리만 자리표시자로 바꾼 파일 전체다 (D85).
-//     사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다 (D85 ④). 그래서 해시 줄은 H1 바로 아래 헤더 인용 안에서만 읽고,
-//     머리(front matter · H1 · 헤더 인용)는 허용한 글자만 쓰며 해시 값 밖에서 `해시` 를 적지 않고, `본문 해시: sha256:` 은
-//     파일에 한 번만 나온다.
-//     첫 일치만 읽던 동안 해시를 description 줄 끝에 두거나, 펜스 · 주석 · 파일 끝 줄에 두고 헤더에는 같은 글자로 그려지는
-//     흉내 줄(`해시\:` · NBSP · 풀어 쓴 한글 · `&#58;`)을 두어도, 헤더 안 해시 줄을 링크 title · 참조 정의 · 각주로 삼키고
-//     H1 에 흉내 줄을 두어도 통과했다 (#153 2 · 3 · 4차 리뷰 실측).
+//     사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다 (D85 ④) — 머리는 `SKILL_HEAD` 의 틀과 줄마다 맞아야 하고,
+//     해시는 틀의 해시 줄에서만 읽으며, `본문 해시: sha256:` 은 파일에 한 번만 나온다.
 const skillPath = 'docs/skills/sillok-storage/SKILL.md'
 if (existsSync(join(ROOT, skillPath))) {
   const all = skillNormal(readFileSync(join(ROOT, skillPath), 'utf8'))
   if (all.split('본문 해시: sha256:').length > 2) {
     fail(`${skillPath} : 해시 줄이 둘 이상이다 — \`본문 해시: sha256:\` 은 헤더 인용 한 줄에만 둔다 (D85)`)
   }
-  const h = skillHeader(all)
-  if (h.why) {
-    fail(`${skillPath} : ${h.why} — 해시 줄은 H1 바로 아래 헤더 인용에 둔다 (D85)`)
-  } else {
-    for (let k = 0; k < h.end; k++) {
-      const line = h.lines[k]
-      const bad = [...line].find((ch) => !SKILL_HEADER_CHAR.test(ch))
-      if (!skillTicksOk(line)) {
-        fail(`${skillPath} : 머리 ${k + 1}행의 백틱이 한 줄 안에서 짝을 이루는 한 개짜리가 아니다 — 펜스 · 줄을 넘는 코드 스팬을 열지 않는다 (D85)`)
-      }
-      if (bad !== undefined) {
-        const cp = bad.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
-        fail(`${skillPath} : 머리 ${k + 1}행에 쓸 수 없는 글자 U+${cp} 가 있다 — front matter · H1 · 헤더 인용은 허용한 글자만 쓴다 (D85)`)
-      }
-      // 해시 값 밖의 글은 ASCII 문장부호를 지우고 `해시` 를 찾는다 — 강조 · 코드 표지(`**해**시`)로 끊어도 그려지는 글은 이어진다.
-      // 공백과 영숫자는 남긴다 — 허용 글자에는 그것을 숨기는 길이 없어 `해x시` · `이해 시점` 은 `해시` 로 그려지지 않는다.
-      const rest = k >= h.start && SKILL_STAMP_LINE.test(line) ? line.slice(SKILL_STAMP_HEAD.length + 12) : line
-      if (rest.replace(/[!-\/:-@\[-`{-~]/g, '').includes('해시')) {
-        fail(`${skillPath} : 머리 ${k + 1}행이 해시 값 밖에서 '해시' 를 적는다 — 대조할 줄은 하나다 (D85)`)
-      }
+  const lines = all.split('\n')
+  SKILL_HEAD.forEach((row, k) => {
+    if (!row.test(lines[k] ?? '')) {
+      fail(`${skillPath} : 머리 ${k + 1}행이 틀과 다르다 — 머리는 정해진 글이고 description · 기준일 · 해시 값만 바뀐다 (D85, 검사 20 의 SKILL_HEAD)`)
     }
-    const stampAt = h.lines.findIndex((l, k) => k >= h.start && k < h.end && SKILL_STAMP_LINE.test(l))
-    if (stampAt < 0) {
-      fail(`${skillPath} : 헤더에 본문 해시가 없다 (D63)`)
-    } else {
-      const lineAt = h.lines.slice(0, stampAt).reduce((n, l) => n + l.length + 1, 0)
-      const value = SKILL_STAMP_LINE.exec(h.lines[stampAt])[1]
-      const digest = skillBodyDigest(all, lineAt)
-      if (digest !== value) {
-        fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${value} vs 파일 전체 ${digest} (D63 · D85)`)
-      }
+  })
+  const stamp = /^> 본문 해시: sha256:([0-9a-f]{12})/.exec(lines[SKILL_STAMP_ROW] ?? '')
+  if (!stamp) {
+    fail(`${skillPath} : 헤더에 본문 해시가 없다 — ${SKILL_STAMP_ROW + 1}행 (D63)`)
+  } else {
+    const lineAt = lines.slice(0, SKILL_STAMP_ROW).reduce((n, l) => n + l.length + 1, 0)
+    const value = stamp[1]
+    const digest = skillBodyDigest(all, lineAt)
+    if (digest !== value) {
+      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${value} vs 파일 전체 ${digest} (D63 · D85)`)
     }
   }
 }
