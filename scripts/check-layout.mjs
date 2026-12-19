@@ -4106,7 +4106,7 @@ function skillBodyDigest(all, lineAt) {
   const body = all.slice(0, at) + '0'.repeat(12) + all.slice(at + 12)
   return createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
 }
-// D85 ④ 의 헤더 — 정규화한 줄로 읽는다. front matter(첫 줄 `---` 부터 다음 `---` 줄까지) · 빈 줄 · H1(`# `) · 빈 줄 다음의
+// D85 ④ 의 머리 — 정규화한 줄로 읽는다. front matter(첫 줄 `---` 부터 다음 `---` 줄까지) · 빈 줄 · H1(`# `) · 빈 줄 다음의
 // `>` 로 시작하는 줄의 가장 긴 연속이 헤더다. 헤더 다음 줄은 빈 줄(또는 파일 끝)이다 — 아니면 그 줄이 인용의 게으른 이음 줄로
 // 헤더 안에 그려지는데 이 검사는 그 글자를 보지 않는다. 그 밖의 꼴이면 까닭을 돌려준다.
 function skillHeader(all) {
@@ -4126,10 +4126,11 @@ function skillHeader(all) {
   if (i < lines.length && !blank(lines[i])) return { why: '헤더 인용 다음 줄이 빈 줄이 아니다' }
   return { lines, start, end: i }
 }
-// 헤더 줄에 쓸 수 있는 글자 — 허용 목록이다. 출력되는 ASCII 에서 `<`(HTML · 주석) · `&`(문자 참조) · `\`(이스케이프)를 빼고,
-// 완성형 한글 · `·` · `—` · `§` 만 더한다. 숨기거나(주석 · 태그) 같은 글자로 그려지는 다른 글자(이스케이프 · 참조 · NBSP ·
-// 폭 없는 공백 · 풀어 쓴 한글 · U+2028)를 금지 목록으로 쫓으면 리뷰마다 새 꼴이 나온다 — 허용 목록으로 닫는다.
-const SKILL_HEADER_CHAR = /^[\x20-\x25\x27-\x3b\x3d-\x5b\x5d-\x7e\uac00-\ud7a3\u00b7\u2014\u00a7]$/u
+// 머리(front matter · H1 · 헤더 인용) 줄에 쓸 수 있는 글자 — 허용 목록이다. 출력되는 ASCII 에서 `<`(HTML · 주석 · 자동 링크) ·
+// `&`(문자 참조) · `\`(이스케이프) · `[` `]`(링크 · 참조 정의 · 각주 — title 이나 버려지는 정의 속으로 줄을 삼킨다)를 빼고,
+// 완성형 한글 · `·` · `—` · `§` 만 더한다. 숨기거나 같은 글자로 그려지는 다른 글자(NBSP · 폭 없는 공백 · 풀어 쓴 한글 · U+2028)를
+// 금지 목록으로 쫓으면 리뷰마다 새 꼴이 나왔다 (#153 3 · 4차 리뷰) — 허용 목록으로 좁힌다.
+const SKILL_HEADER_CHAR = /^[\x20-\x25\x27-\x3b\x3d-\x5a\x5e-\x7e\uac00-\ud7a3\u00b7\u2014\u00a7]$/u
 
 // 18. `status` 의 생애가 증거를 갖는가 (D61).
 //     `superseded` 와 `stale` 은 **왜 그런지**를 front matter 로 남긴다.
@@ -4378,9 +4379,11 @@ if (existsSync(join(ROOT, adrPath))) {
 //     사본은 이 한 줄을 공개 저장소와 대조한다. **원본이 낡은 해시를 들고 나갈 수 없어야**
 //     그 대조에 뜻이 있다. 대상은 해시 값 12자리만 자리표시자로 바꾼 파일 전체다 (D85).
 //     사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다 (D85 ④). 그래서 해시 줄은 H1 바로 아래 헤더 인용 안에서만 읽고,
-//     헤더 줄은 허용한 글자만 쓰며, 헤더는 해시 값 밖에서 `해시` 를 적지 않고, `본문 해시: sha256:` 은 파일에 한 번만 나온다.
+//     머리(front matter · H1 · 헤더 인용)는 허용한 글자만 쓰며 해시 값 밖에서 `해시` 를 적지 않고, `본문 해시: sha256:` 은
+//     파일에 한 번만 나온다.
 //     첫 일치만 읽던 동안 해시를 description 줄 끝에 두거나, 펜스 · 주석 · 파일 끝 줄에 두고 헤더에는 같은 글자로 그려지는
-//     흉내 줄(`해시\:` · NBSP · 풀어 쓴 한글 · `&#58;`)을 두어도 통과했다 (#153 2 · 3차 리뷰 실측).
+//     흉내 줄(`해시\:` · NBSP · 풀어 쓴 한글 · `&#58;`)을 두어도, 헤더 안 해시 줄을 링크 title · 참조 정의 · 각주로 삼키고
+//     H1 에 흉내 줄을 두어도 통과했다 (#153 2 · 3 · 4차 리뷰 실측).
 const skillPath = 'docs/skills/sillok-storage/SKILL.md'
 if (existsSync(join(ROOT, skillPath))) {
   const all = skillNormal(readFileSync(join(ROOT, skillPath), 'utf8'))
@@ -4391,17 +4394,18 @@ if (existsSync(join(ROOT, skillPath))) {
   if (h.why) {
     fail(`${skillPath} : ${h.why} — 해시 줄은 H1 바로 아래 헤더 인용에 둔다 (D85)`)
   } else {
-    for (let k = h.start; k < h.end; k++) {
+    for (let k = 0; k < h.end; k++) {
       const line = h.lines[k]
       const bad = [...line].find((ch) => !SKILL_HEADER_CHAR.test(ch))
       if (bad !== undefined) {
         const cp = bad.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
-        fail(`${skillPath} : 헤더 인용 ${k + 1}행에 쓸 수 없는 글자 U+${cp} 가 있다 — 헤더는 숨기거나 흉내 낼 수 없는 글자만 쓴다 (D85)`)
+        fail(`${skillPath} : 머리 ${k + 1}행에 쓸 수 없는 글자 U+${cp} 가 있다 — front matter · H1 · 헤더 인용은 허용한 글자만 쓴다 (D85)`)
       }
-      // 해시 값 밖의 글은 완성형 한글만 남겨 `해시` 를 찾는다 — 강조 · 링크 · 코드 표지(`[해](x)시`)로 끊어도 그려지는 글은 이어진다.
-      const rest = SKILL_STAMP_LINE.test(line) ? line.slice(SKILL_STAMP_HEAD.length + 12) : line
-      if (rest.replace(/[^\uac00-\ud7a3]/g, '').includes('해시')) {
-        fail(`${skillPath} : 헤더 인용 ${k + 1}행이 해시 값 밖에서 '해시' 를 적는다 — 대조할 줄은 하나다 (D85)`)
+      // 해시 값 밖의 글은 ASCII 문장부호를 지우고 `해시` 를 찾는다 — 강조 · 코드 표지(`**해**시`)로 끊어도 그려지는 글은 이어진다.
+      // 공백은 남긴다 — `이해 시점` 은 `해시` 로 그려지지 않는다.
+      const rest = k >= h.start && SKILL_STAMP_LINE.test(line) ? line.slice(SKILL_STAMP_HEAD.length + 12) : line
+      if (rest.replace(/[!-\/:-@\[-`{-~]/g, '').includes('해시')) {
+        fail(`${skillPath} : 머리 ${k + 1}행이 해시 값 밖에서 '해시' 를 적는다 — 대조할 줄은 하나다 (D85)`)
       }
     }
     const stampAt = h.lines.findIndex((l, k) => k >= h.start && k < h.end && SKILL_STAMP_LINE.test(l))

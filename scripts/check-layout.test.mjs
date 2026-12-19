@@ -2310,19 +2310,20 @@ const CASES = [
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => anchored(t, '(게이트가 지킨다, D63)', '(게이트가 지킨다, D63) 사본은 고쳐도 된다.')),
   },
   {
-    id: '58h SKILL 해시 줄을 값 그대로 파일 끝으로 옮기면 운다 (D85)',
+    // 헤더 밖으로 옮기면 D85 ④ 의 구조 규칙이 먼저 운다(58l · 58m) — 자리가 해시 대상인지는 헤더 안의 이웃 줄과 바꿔 잰다.
+    id: '58h SKILL 해시 줄을 값 그대로 헤더 안 다음 줄과 자리를 바꾸면 운다 (D85)',
     expect: 'fail',
     mentions: ['본문 해시가 어긋난다'],
+    absent: ['헤더에 본문 해시가 없다'],
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
-        const line = /^> 본문 해시: sha256:[0-9a-f]{12}.*\r?\n/m.exec(t)
-        if (!line) throw new Error('닻이 없다: 해시 줄')
-        if (!t.endsWith(line[0].slice(line[0].length - (line[0].endsWith('\r\n') ? 2 : 1)))) throw new Error('파일 끝 줄바꿈이 없다')
-        return t.replace(line[0], '') + line[0]
+        const pair = /^(> 본문 해시: sha256:[0-9a-f]{12}[^\r\n]*)(\r?\n)(> [^\r\n]*)$/m.exec(t)
+        if (!pair) throw new Error('닻이 없다: 해시 줄과 다음 헤더 줄')
+        return t.replace(pair[0], pair[3] + pair[2] + pair[1])
       }),
   },
   // D85 ④ — 사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다. 58i · 58j 는 ff22294(첫 일치만 읽음)에서,
-  // 58k–58v 는 497099e(줄머리만 봄)에서 통과했다 — 실측.
+  // 58k–58v 는 497099e(줄머리만 봄)에서, 58w–58za 는 9e52510(헤더 인용만 봄)에서 통과했다 — 실측.
   {
     // 본문 끝에 둘째 해시 줄을 두고 헤더 해시를 새 파일로 다시 찍는다 — 값은 맞으니 우는 것은 '둘 이상' 뿐이다.
     id: '58i SKILL 에 해시 줄이 둘이면 운다 (D85)',
@@ -2395,7 +2396,7 @@ const CASES = [
   },
   // 링크 · 강조 표지로 끊은 `해시` — 그려지는 글은 해시 줄과 같다.
   ...[
-    ['58u', '다른 헤더 줄', (t, l) => t.replace(l, l + NL + '> 본문 [해](https://example.invalid/)시: sha256:000000000000')],
+    ['58u', '다른 헤더 줄', (t, l) => t.replace(l, l + NL + '> 본문 `해`시: sha256:000000000000')],
     ['58v', '해시 줄의 값 뒤', (t, l) => t.replace(l, l + ' 본문 **해**시: sha256:000000000000')],
   ].map(([id, where, add]) => ({
     id: `${id} SKILL ${where}에 표지로 끊은 흉내 해시가 있으면 운다 (D85)`,
@@ -2425,9 +2426,50 @@ const CASES = [
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
         const line = /^> 상위 계약: [^\n]*$/m.exec(t)
         if (!line) throw new Error('닻이 없다: 헤더 끝 줄')
-        return restampSkill(t.replace(line[0], line[0] + NL + '본문 해시' + B + B + ': sha256:000000000000'))
+        return restampSkill(t.replace(line[0], line[0] + NL + '본문 해시\\: sha256:000000000000'))
       }),
   },
+  // 4차 리뷰 실측 — 허용 글자만으로 헤더의 해시 줄을 삼키던 꼴과 H1 · front matter 의 흉내. 모두 9e52510 에서 통과했다.
+  ...[
+    ['58w', '링크 참조 정의의 title', (t, l) => t.replace(l, '> [x]: https://example.invalid/ "' + NL + l + NL + '> "' + NL + '>')],
+    ['58x', '각주 정의', (t, l) => t.replace(l, '> [^h]: 주' + NL + l)],
+  ].map(([id, what, hide]) => ({
+    id: `${id} SKILL 헤더의 해시 줄을 ${what}로 삼키면 운다 (D85)`,
+    expect: 'fail',
+    mentions: ['쓸 수 없는 글자 U+005B'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        const line = /^> 본문 해시: sha256:[0-9a-f]{12}[^\n]*$/m.exec(t)
+        if (!line) throw new Error('닻이 없다: 해시 줄')
+        return restampSkill(hide(t, line[0]))
+      }),
+  })),
+  ...[
+    ['58y', 'H1', (t) => anchored(t, NL + '# Sillok Skill — 저장 위치 규칙' + NL, NL + '# Sillok Skill — 저장 위치 규칙 · 본문 **해**시: sha256:123456789abc' + NL)],
+    ['58z', 'front matter', (t) => t.replace(/^(description: [^\n]*)$/m, '$1 본문 해시`:` sha256:123456789abc')],
+  ].map(([id, where, add]) => ({
+    id: `${id} SKILL ${where}에 흉내 해시가 있으면 운다 (D85)`,
+    expect: 'fail',
+    mentions: ["해시 값 밖에서 '해시' 를 적는다"],
+    absent: ['본문 해시가 어긋난다'],
+    mutate: (dir) => edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(add(t))),
+  })),
+  {
+    id: '58za SKILL 의 front matter 에 NBSP 가 있으면 운다 (D85)',
+    expect: 'fail',
+    mentions: ['머리 3행에 쓸 수 없는 글자 U+00A0'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t.replace(/^description: /m, 'description:\u00a0'))),
+  },
+  ...[
+    ['58zb', '첫 줄이 front matter 가 아니면', (t) => '\n' + t, '첫 줄이 front matter 의 `---` 가 아니다'],
+    ['58zc', 'H1 다음에 헤더 인용이 없으면', (t) => anchored(t, '# Sillok Skill — 저장 위치 규칙' + NL + NL, '# Sillok Skill — 저장 위치 규칙' + NL + NL + '머리말.' + NL + NL), 'H1 다음에 헤더 인용(`>`)이 없다'],
+  ].map(([id, what, mut, msg]) => ({
+    id: `${id} SKILL ${what} 운다 (D85)`,
+    expect: 'fail',
+    mentions: [msg],
+    mutate: (dir) => edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(mut(t))),
+  })),
   {
     id: '59 SKILL 헤더에 해시가 없으면 운다',
     expect: 'fail',
@@ -10326,7 +10368,7 @@ const META = [
   },
   {
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',
-    disable: (s) => s.replace('if (digest !== stamped[1]) {', 'if (false) {'),
+    disable: (s) => s.replace('if (digest !== value) {', 'if (false) {'),
     inject: append('docs/skills/sillok-storage/SKILL.md', NL + '본문에 한 줄 더한다.' + NL),
   },
   {
@@ -10347,7 +10389,7 @@ const META = [
   },
   {
     id: 'M167 검사 20 의 해시 줄 수 판정을 끄면 해시 줄이 둘인 SKILL 이 통과한다',
-    disable: (s) => s.replace("if (skill.split('본문 해시: sha256:').length > 2) {", 'if (false) {'),
+    disable: (s) => s.replace("if (all.split('본문 해시: sha256:').length > 2) {", 'if (false) {'),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t + NL + '> 본문 해시: sha256:000000000000' + NL)),
   },
@@ -10372,12 +10414,27 @@ const META = [
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
         const line = /^> 상위 계약: [^\n]*$/m.exec(t)[0]
-        return restampSkill(t.replace(line, line + NL + '본문 해시' + B + B + ': sha256:000000000000'))
+        return restampSkill(t.replace(line, line + NL + '본문 해시\\: sha256:000000000000'))
+      }),
+  },
+  {
+    id: 'M172 검사 20 이 머리 검사를 헤더 인용에만 걸면 H1 의 흉내 해시가 통과한다',
+    disable: (s) => s.replace('    for (let k = 0; k < h.end; k++) {', '    for (let k = h.start; k < h.end; k++) {'),
+    inject: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(anchored(t, NL + '# Sillok Skill — 저장 위치 규칙' + NL, NL + '# Sillok Skill — 저장 위치 규칙 · 본문 **해**시: sha256:123456789abc' + NL))),
+  },
+  {
+    id: 'M173 검사 20 의 허용 목록에 대괄호를 넣으면 참조 정의 title 에 삼킨 해시 줄이 통과한다',
+    disable: (s) => s.replace('\\x3d-\\x5a\\x5e-\\x7e', '\\x3d-\\x5b\\x5d-\\x7e'),
+    inject: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        const line = /^> 본문 해시: sha256:[0-9a-f]{12}[^\n]*$/m.exec(t)[0]
+        return restampSkill(t.replace(line, '> [x]: https://example.invalid/ "' + NL + line + NL + '> "' + NL + '>'))
       }),
   },
   {
     id: "M170 검사 20 의 '해시' 판정을 끄면 해시를 적는 다른 헤더 줄이 통과한다",
-    disable: (s) => s.replace("if (rest.replace(/[^\\uac00-\\ud7a3]/g, '').includes('해시')) {", 'if (false) {'),
+    disable: (s) => s.replace("if (rest.replace(/[!-\\/:-@\\[-`{-~]/g, '').includes('해시')) {", 'if (false) {'),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(anchored(t, '> 사본을 고치지', '> **해시**는 사람이 대조한다.' + NL + '> 사본을 고치지'))),
   },
