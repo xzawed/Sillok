@@ -2,7 +2,7 @@
 #
 # D18: CPython 3.12, uv. 이미지도 로컬도 3.12 다.
 
-# 다단계다. runtime 이 제품 이미지이고 test 는 거기에 tests/ 와 dev 의존성을 더한 것이다.
+# 다단계다. runtime 이 제품 이미지이고 test 는 거기에 uv · tests/ · dev 의존성을 더한 것이다.
 # **compose 의 api 는 target: runtime 을 명시해야 한다** (D22) — build 는 마지막 스테이지를 기본으로 쓴다.
 # 맨 아래 default 가 runtime 을 그대로 이어 지금은 빠뜨려도 안전하지만, 그 안전은 스테이지 순서 하나에 기댄다.
 # D18 (2026-09-27): 입력은 digest 로 고정한다. 태그는 사람이 읽으라고 남긴다 — 받는 것은 digest 가 정한다.
@@ -11,8 +11,8 @@ FROM python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4d
 
 # PYTHONUTF8: cli 가 stdout 을 UTF-8 로 고정하지만 그 전에 죽는 경우까지 덮는다.
 # PATH: plan.md §9 의 판정 명령이 `compose exec api sillok ingest` 다. 이것이 없으면
-# 그 줄이 `executable file not found` 로 죽는다 (2026-09-02 실측). uv run 은 그대로 돈다.
-# UV_NO_CACHE: 캐시가 runtime 이미지에 66 MB 로 구워지고 있었다. 읽기 전용 루트에서 `uv run` 을 불러도 캐시를 만들지 않는다.
+# 그 줄이 `executable file not found` 로 죽는다 (2026-09-02 실측). runtime 에는 uv 가 없다 — `uv run` 은 test 스테이지에서만 돈다.
+# UV_NO_CACHE: 굽는 때의 uv 캐시가 runtime 이미지에 66 MB 로 구워지고 있었다.
 # UV_COMPILE_BYTECODE: compose 의 api 는 읽기 전용 루트라 .pyc 를 쓰지 못한다 — 굽는 때 미리 만든다 (D18).
 ENV PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \
@@ -23,12 +23,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6 /uv /uvx /bin/
-
 # 의존성 레이어를 소스와 분리한다. src 는 패키지 빌드에 필요해서 함께 온다.
 COPY pyproject.toml uv.lock ./
 COPY src ./src
-RUN uv sync --frozen --no-dev
+# uv 는 굽는 때만 마운트로 빌려 쓴다 — 제품 이미지에 남기지 않는다. 복사해 두던 동안 runtime 이 아무도 부르지 않는 uv · uvx 를
+# 실었다(2026-12-18 감사 P3). test 스테이지는 아래에서 같은 digest 를 복사해 온다 (D18).
+RUN --mount=type=bind,from=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6,source=/uv,target=/bin/uv \
+    uv sync --frozen --no-dev
 # 앱 자신은 편집 설치라 UV_COMPILE_BYTECODE 가 닿지 않는다 — /app/src 의 .pyc 도 여기서 굽는다 (D18).
 RUN python -m compileall -q src
 
@@ -45,6 +46,8 @@ CMD ["sillok", "serve"]
 # 내부 네트워크로 db:5432 에 붙으므로 5432 를 호스트에 게시할 필요가 없다.
 FROM runtime AS test
 
+# runtime 에는 uv 가 없다 — 테스트가 쓰는 uv 는 여기서 같은 digest 로 복사해 온다 (D18).
+COPY --from=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6 /uv /uvx /bin/
 COPY tests ./tests
 RUN uv sync --frozen
 

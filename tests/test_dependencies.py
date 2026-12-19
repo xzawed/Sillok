@@ -119,6 +119,16 @@ def _dev_only_modules() -> set[str]:
     }
 
 
+def test_the_lock_has_no_uv_package():
+    """런타임 이미지에는 uv 가 없다 (D18, 2026-12-18 감사 P3). Dockerfile 판정(`tests/test_image.py`)은 이미지를 굽는 줄만 본다 —
+    잠금 파일이 PyPI 의 `uv` 휠을 담으면 어느 길로든(런타임 의존성 · 기본 그룹 · 워크스페이스 멤버) `uv sync` 가 `.venv/bin/uv` 를
+    싣는다. 닫힘을 루트에서 따라가던 판은 멤버 · 그룹을 놓쳤다 (#150 6–8차 Claude). test 스테이지는 uv 를 이미지에서 복사해 오므로
+    휠이 필요 없다 — 그래서 잠금 파일에 아예 없다."""
+    names = {_canon(p["name"]) for p in tomllib.loads(LOCK.read_text(encoding="utf-8"))["package"]}
+    assert {"fastapi", "psycopg", "mcp"} <= names, sorted(names)  # 대조군 — 읽기가 비면 아래는 언제나 통과한다
+    assert "uv" not in names
+
+
 def test_the_app_imports_nothing_that_only_the_dev_group_installs():
     """런타임 이미지는 `--no-dev` 로 굽는다. dev 그룹으로만 설치되는 것을 `src/` 가 import 하면 호스트 검사는 초록이고
     이미지에서만 죽는다 — `_embed` 가 `httpx.Timeout` 을 쓴 첫 판이 그랬다 (2026-09-27 리뷰, 키가 있는 모든 임베딩).
