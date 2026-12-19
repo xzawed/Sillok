@@ -20,6 +20,7 @@ import { join, dirname, resolve, basename } from 'node:path'
 import { availableParallelism, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { execFile, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SKIP = new Set(['.git', '.venv', 'venv', 'node_modules', '__pycache__', '.pytest_cache'])
@@ -220,9 +221,9 @@ const anchored = (t, now, after) => {
 const dropBoth = (dir) =>
   edit(dir, 'CLAUDE.md', (t) =>
     anchored(
-      anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**U절의 Q48 이 남아 있다**'),
-      '**지금 열린 질문은 U절의 Q48 하나다**',
-      '**U절의 Q48 이 남아 있다**',
+      anchored(t, '**열린 Q 는 없다**', '**남은 Q 가 없다**'),
+      '**지금 열린 질문은 하나도 없다**',
+      '**남은 질문이 하나도 없다**',
     ),
   )
 const prepend = (rel, text) => (dir) => edit(dir, rel, (s) => text + s)
@@ -324,8 +325,8 @@ const CASES = [
     // 예외는 다음 번호의 `이후로` 뿐이다 — 같은 번호를 다른 꼴로 가리키면 운다.
     id: '08e 다음 번호라도 이후로 가 아니면 운다',
     expect: 'fail',
-    mentions: ['존재하지 않는 D85'],
-    mutate: append('docs/spec.md', NL + '자세한 것은 D85 을 본다.' + NL),
+    mentions: ['존재하지 않는 D86'],
+    mutate: append('docs/spec.md', NL + '자세한 것은 D86 을 본다.' + NL),
   },
   {
     // 검사 21 은 사본(ADR·open-questions·CLAUDE.md)만 본다 — 그 밖에서 **없는 번호**의 `Dnn 이후로` 는 이 검사만 잡는다.
@@ -354,36 +355,36 @@ const CASES = [
     // 온 표의 행을 세던 초안은 이 트리를 통과시켰다 (2026-12-11 실측, Grok 설계 판정).
     id: '08i 선택지 표의 행은 결정을 만들지 않는다',
     expect: 'fail',
-    mentions: ['docs/spec.md : 존재하지 않는 D85'],
+    mentions: ['docs/spec.md : 존재하지 않는 D86'],
     mutate: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('| D16 | 단일 `DATABASE_URL`', '| D85 | 시험 |' + NL + '| D16 | 단일 `DATABASE_URL`'),
+        t.replace('| D16 | 단일 `DATABASE_URL`', '| D86 | 시험 |' + NL + '| D16 | 단일 `DATABASE_URL`'),
       )
-      append('docs/spec.md', NL + '결정 (D85) 를 따른다.' + NL)(dir)
+      append('docs/spec.md', NL + '결정 (D86) 를 따른다.' + NL)(dir)
     },
   },
   {
     // 결정 표는 제목 없는 결정만 든다 — 거기 다음 번호의 행을 더하면 없는 결정의 인용이 통과했다 (2026-12-11 리뷰 실측 — 그때 다음 번호는 D81).
     id: '08k 결정 표의 행이 제목 번호대에 들면 운다',
     expect: 'fail',
-    mentions: ['결정 표의 D85 은 제목이 맡는 번호(D16 부터)다'],
+    mentions: ['결정 표의 D86 은 제목이 맡는 번호(D16 부터)다'],
     mutate: (dir) =>
-      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D85 | A | 시험 결정 |' + NL + '| D15 | A |')),
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D86 | A | 시험 결정 |' + NL + '| D15 | A |')),
   },
   {
     // 렌더되지 않는 제목은 결정이 아니다 — 펜스 속 다음 번호의 제목에 사본을 맞추면 날 글을 보는 검사 21 은 초록이었다 (같은 실측).
     id: '08l 펜스 속 ## Dnn 은 결정을 만들지 않는다',
     expect: 'fail',
-    mentions: ['"## D85" 이 렌더되지 않는다', 'docs/spec.md : 존재하지 않는 D85'],
+    mentions: ['"## D86" 이 렌더되지 않는다', 'docs/spec.md : 존재하지 않는 D86'],
     mutate: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
         t
-          .replace('## 나중에 바꿔도 되는 것', F3 + 'text' + NL + '## D85 — 예시 제목' + NL + F3 + NL + NL + '## 나중에 바꿔도 되는 것')
-          .replaceAll('D85 이후로', 'D86 이후로'),
+          .replace('## 나중에 바꿔도 되는 것', F3 + 'text' + NL + '## D86 — 예시 제목' + NL + F3 + NL + NL + '## 나중에 바꿔도 되는 것')
+          .replaceAll('D86 이후로', 'D87 이후로'),
       )
-      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D85 이후로', 'D86 이후로'))
-      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D85 이후로', 'D86 이후로').replace('D1–D84 까지 확정', 'D1–D85 까지 확정'))
-      append('docs/spec.md', NL + '결정 (D85) 를 따른다.' + NL)(dir)
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D86 이후로', 'D87 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D86 이후로', 'D87 이후로').replace('D1–D85 까지 확정', 'D1–D86 까지 확정'))
+      append('docs/spec.md', NL + '결정 (D86) 를 따른다.' + NL)(dir)
     },
   },
   {
@@ -401,12 +402,12 @@ const CASES = [
     // 줄 머리가 된다. 대조가 한쪽만 볼 때 없는 다음 번호가 결정이 되어 사본의 `Dnn 이후로` 가 낡은 채 초록이었다 (리뷰 실측).
     id: '08n 날 글에서 제목이 아닌 줄은 결정을 만들지 않는다',
     expect: 'fail',
-    mentions: ['"## D85" 은 날 글에서 제목이 아니다'],
+    mentions: ['"## D86" 은 날 글에서 제목이 아니다'],
     mutate: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D85 — 가짜' + NL + NL + '### D85 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D86 — 가짜' + NL + NL + '### D86 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
       )
-      append('docs/spec.md', NL + '결정 (D85) 를 따른다.' + NL)(dir)
+      append('docs/spec.md', NL + '결정 (D86) 를 따른다.' + NL)(dir)
     },
   },
   {
@@ -427,17 +428,17 @@ const CASES = [
       ),
   },
   {
-    // 번호 뒤 낱말 경계 — `## D85a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 85 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
+    // 번호 뒤 낱말 경계 — `## D86a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 85 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
     id: '08p 번호에 글자가 붙은 제목은 결정이 아니다',
     expect: 'fail',
-    mentions: ['docs/spec.md : 존재하지 않는 D85'],
+    mentions: ['docs/spec.md : 존재하지 않는 D86'],
     mutate: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것', '## D85a — 초안' + NL + NL + '### D85a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D85 이후로', 'D86 이후로'),
+        t.replace('## 나중에 바꿔도 되는 것', '## D86a — 초안' + NL + NL + '### D86a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D86 이후로', 'D87 이후로'),
       )
-      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D85 이후로', 'D86 이후로'))
-      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D85 이후로', 'D86 이후로').replace('D1–D84 까지 확정', 'D1–D85 까지 확정'))
-      append('docs/spec.md', NL + '결정 (D85) 를 따른다.' + NL)(dir)
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D86 이후로', 'D87 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D86 이후로', 'D87 이후로').replace('D1–D85 까지 확정', 'D1–D86 까지 확정'))
+      append('docs/spec.md', NL + '결정 (D86) 를 따른다.' + NL)(dir)
     },
   },
   {
@@ -846,54 +847,45 @@ const CASES = [
     mutate: (dir) => edit(dir, rel, (t) => t.replace(now, before)),
   })),
   // 2026-12-10 T절(Q44–Q47)을 열면서 둔 현재형 셋(25y·25z·25za)은 같은 날 D80 이 Q47 을 닫아 다시 참이 됐다 — 등록과 함께 뺐다.
-  // 같은 날 U절(Q48)이 열려 그 셋이 다시 거짓이 됐다 — 같은 모양으로 다시 둔다. 고친 자리에 옛 문장을 그대로 되돌린다.
-  // 2026-12-16 부터는 폐기 문구가 아니라 검사 26 이 운다 — 그 문장을 열린 집합과 맞춰 본다(폐기 문구 등록은 뺐다).
-  ...[
-    ['25zb', 'CLAUDE.md', '**열린 Q 는 U절의 Q48 하나다**(D63 해시 범위) — 단계를 막지 않는다.', '**열린 Q 는 없다** — Q47 까지 D80 이 닫았다.', '**열린 Q 는 없다**'],
-    ['25zc', 'CLAUDE.md', '**지금 열린 질문은 U절의 Q48 하나다**(D63 해시 범위) —', '**지금 열린 질문은 하나도 없다** —', '지금 열린 질문은 하나도 없다'],
-    ['25zd', 'docs/open-questions.md', '> D80 이 Q47 을 닫은 뒤 이 파일에 열린 항목은 다시 하나도 없었다.', '> **이 파일에 열린 항목은 다시 하나도 없다.**', '열린 항목은 다시 하나도 없다'],
-  ].map(([id, rel, now, before, needle]) => ({
-    id: `${id} U절이 열리면서 낡은 ${rel} 의 현재형이 되살아나면 운다`,
-    expect: 'fail',
-    mentions: ['열린 Q 가 없다는데', 'docs/open-questions.md 의 열린 Q: Q48', needle.replaceAll('*', '').replace(/^지금 /, '')],
-    mutate: (dir) => edit(dir, rel, (t) => {
-      if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
-      return t.replace(now, before)
-    }),
-  })),
+  // 같은 날 U절(Q48)이 열려 그 셋을 25zb–25zd 로 다시 뒀고, 2026-12-16 부터는 검사 26 이 그 자리를 운다.
+  // 2026-12-19 D85 가 Q48 을 닫아 그 옛 문장이 다시 참이 됐다 — 25zb–25zd 를 뺐다. 닫힌 Q 를 열렸다고 하는 쪽은 149a 가 운다.
   // 검사 26 — `열린 Q 는 …` 현재형이 open-questions.md 의 열린 집합과 맞는가 (2026-12-16, Grok 설계 판정).
   // 정해진 두 꼴(빈 꼴 · 목록 꼴)만 본다. CLAUDE.md 의 두 현재형 문장이 닻이다 — 문장이 바뀌면 닻이 없다고 운다.
   // 접기(강조 · 링크 글 · 방아쇠 안 줄 나눔 · NBSP)는 케이스마다 다른 번호를 적어 메시지가 갈리게 한다 — 한 케이스에 섞으면
   // 접은 뒤 같은 메시지라 접기 하나가 죽어도 초록이었다 (#125 2차 리뷰 실측).
   ...[
     {
+      // D85 가 Q48 을 닫기 전(2026-12-19 앞)의 두 문장을 되살린다.
       id: '149a Q48 이 닫혔는데 CLAUDE.md 가 Q48 하나가 열려 있다고 하면 운다',
       mentions: ['"열린 Q 는 U절의 Q48 하나다"', '열린 Q: 없다', '"열린 질문은 U절의 Q48 하나다"'],
-      // Q48 의 덩어리 안에 닫는 줄을 둔다 — 파일 끝에 붙이면 V절(2026-12-18)부터는 그 절의 닫힌 Q 덩어리에 들어가 Q48 은 그대로 열려 있다.
       mutate: (dir) =>
-        edit(dir, 'docs/open-questions.md', (t) =>
-          anchored(t, '## V. 2026-12-18 전체 감사가 드러낸 것', '— **해결 → D80** (시험)' + NL + NL + '## V. 2026-12-18 전체 감사가 드러낸 것'),
+        edit(dir, 'CLAUDE.md', (t) =>
+          anchored(
+            anchored(t, '**열린 Q 는 없다**', '**열린 Q 는 U절의 Q48 하나다**'),
+            '**지금 열린 질문은 하나도 없다**',
+            '**지금 열린 질문은 U절의 Q48 하나다**',
+          ),
         ),
     },
     {
-      id: '149b 새 Q 가 열렸는데 CLAUDE.md 가 Q48 하나라고 하면 운다',
-      mentions: ['"열린 Q 는 U절의 Q48 하나다"', '열린 Q: Q48·Q53'],
+      id: '149b 새 Q 가 열렸는데 CLAUDE.md 가 열린 Q 가 없다고 하면 운다',
+      mentions: ['"열린 Q 는 없다" — 열린 Q 가 없다는데 docs/open-questions.md 의 열린 Q: Q53', '"열린 질문은 하나도 없다" — 열린 Q 가 없다는데'],
       mutate: append('docs/open-questions.md', NL + '**Q53. 시험 항목.**' + NL),
     },
     {
       id: '149c 적은 번호와 센 수가 다르면 운다',
       mentions: ['적은 Q 는 1개, 센 수는 "둘"'],
-      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**열린 Q 는 U절의 Q48 둘이다**')),
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 없다**', '**열린 Q 는 U절의 Q48 둘이다**')),
     },
     {
       id: '149i 같은 Q 를 두 번 적어 수를 맞추면 운다',
       mentions: ['"열린 Q 는 U절의 Q48·Q48 둘이다" — 같은 Q 를 두 번 적었다'],
-      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**열린 Q 는 U절의 Q48·Q48 둘이다**')),
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 없다**', '**열린 Q 는 U절의 Q48·Q48 둘이다**')),
     },
     {
       id: '149e 두 문장 중 하나만 낡아도 운다 — 닫힌 Q47 을 열렸다고 하면',
-      mentions: ['"열린 질문은 U절의 Q47 하나다"', '열린 Q: Q48'],
-      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은 U절의 Q47 하나다**')),
+      mentions: ['"열린 질문은 U절의 Q47 하나다"', '열린 Q: 없다'],
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 하나도 없다**', '**지금 열린 질문은 U절의 Q47 하나다**')),
     },
     {
       // 닻 — 두 문장이 모두 사라지면 검사 26 이 볼 문장이 없어 조용히 빈다(검사 9 의 `0 === 0` 과 같은 자리).
@@ -905,14 +897,14 @@ const CASES = [
       // `하나 이상` 만 보던 판은 둘째 문장이 꼴 밖의 거짓으로 바뀌어도 통과했다 (#125 3차 리뷰).
       id: '149o CLAUDE.md 의 현재형 하나가 정해진 꼴을 벗어나면 운다',
       mentions: ['CLAUDE.md : "열린 질문은 T절의 Q47 하나뿐이다" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴'],
-      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은 T절의 Q47 하나뿐이다**')),
+      mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 하나도 없다**', '**지금 열린 질문은 T절의 Q47 하나뿐이다**')),
     },
     {
       // 149o 는 꼴 밖 갈래만 친다. 끝(…다)을 찾지 못하는 갈래는 다른 문장이 닻을 채워 주면 조용히 지나갔다 (#125 4차 리뷰).
       id: '149r CLAUDE.md 의 현재형이 빈 줄로 끊겨 끝을 찾지 못해도 운다',
       mentions: ['CLAUDE.md : "열린 질문은" — CLAUDE.md 의 열린 Q 현재형은 정해진 꼴'],
       mutate: (dir) =>
-        edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 U절의 Q48 하나다**', '**지금 열린 질문은**' + NL + NL + '**U절의 Q47 하나다**')),
+        edit(dir, 'CLAUDE.md', (t) => anchored(t, '**지금 열린 질문은 하나도 없다**', '**지금 열린 질문은**' + NL + NL + '**U절의 Q47 하나다**')),
     },
     {
       id: '149p HTML 주석 속 문장은 닻을 채우지 못한다',
@@ -924,22 +916,22 @@ const CASES = [
     },
     {
       id: '149k 강조 표시를 걷고 읽는다',
-      mentions: ['"열린 Q 는 Q1 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mentions: ['"열린 Q 는 Q1 하나다" — docs/open-questions.md 의 열린 Q: 없다'],
       mutate: append('docs/spec.md', NL + '**열린 Q** 는 Q1 하나다.' + NL),
     },
     {
       id: '149l 링크는 글만 읽는다',
-      mentions: ['"열린 Q 는 Q2 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mentions: ['"열린 Q 는 Q2 하나다" — docs/open-questions.md 의 열린 Q: 없다'],
       mutate: append('docs/spec.md', NL + '[열린 Q](open-questions.md) 는 [Q2](open-questions.md) 하나다.' + NL),
     },
     {
       id: '149m 방아쇠 안의 줄 나눔(인용 표지 포함)을 공백으로 읽는다',
-      mentions: ['"열린 Q 는 Q3 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mentions: ['"열린 Q 는 Q3 하나다" — docs/open-questions.md 의 열린 Q: 없다'],
       mutate: append('docs/spec.md', NL + '> 지금 열린' + NL + '> Q 는 Q3 하나다.' + NL),
     },
     {
       id: '149n 겹친 공백과 NBSP 를 공백 하나로 읽는다',
-      mentions: ['"열린 Q 는 Q4 하나다" — docs/open-questions.md 의 열린 Q: Q48'],
+      mentions: ['"열린 Q 는 Q4 하나다" — docs/open-questions.md 의 열린 Q: 없다'],
       mutate: append('docs/spec.md', NL + '열린  Q' + String.fromCharCode(0xa0) + '는 Q4 하나다.' + NL),
     },
   ].map((c) => ({ ...c, expect: 'fail' })),
@@ -951,19 +943,19 @@ const CASES = [
     mutate: append(
       'docs/spec.md',
       NL + '> 그날 이 파일에 열린 항목은 다시 하나도 없었다.' + NL +
-        NL + '그 뒤 열린 질문은 U절의' + NL + '**Q48** 하나다.' + NL +
-        NL + '> 열린 Q 는 U절의 Q48 하나다.' + NL +
-        NL + '`열린 Q 는 없다`' + NL +
+        NL + '그 뒤 열린 질문은' + NL + '**하나도** 없다.' + NL +
+        NL + '> 열린 Q 는 지금 없다.' + NL +
+        NL + '`열린 Q 는 Q47 하나다`' + NL +
         NL + '그때 열린 질문은 D80 으로 모두 닫혔다.' + NL +
         NL + '그날 열린 Q 는 D80 이 다 닫았다.' + NL +
         NL + '열린 질문은 어디에 적나? open-questions.md 에 적는다.' + NL +
         NL + '열린 질문은 Q48밖에 없습니다.' + NL +
         NL + '열린 Q가 막는 단계는 하나도 없다.' + NL +
         NL + '열린 질문이 없으면 다음 단계로 넘어간다.' + NL +
-        NL + '열린 질문은 Q48 하나입니다.' + NL +
-        NL + '열린 Q 는 [U절의 Q48](open-questions.md) 하나다.' + NL +
-        NL + '<!-- 열린 Q 는 없다 -->' + NL +
-        NL + '```text' + NL + '열린 Q 는 없다' + NL + '```' + NL
+        NL + '열린 질문은 없습니다.' + NL +
+        NL + '열린 Q 는 [하나도](open-questions.md) 없다.' + NL +
+        NL + '<!-- 열린 Q 는 Q47 하나다 -->' + NL +
+        NL + '```text' + NL + '열린 Q 는 Q47 하나다' + NL + '```' + NL
     ),
   },
   {
@@ -971,11 +963,16 @@ const CASES = [
     id: '149q 열린 Q 가 둘일 때 띄운 가운뎃점 목록은 참으로 읽고, 과 · 범위 꼴은 물지 않는다',
     expect: 'pass',
     mutate: (dir) => {
-      edit(dir, 'docs/open-questions.md', (t) => anchored(t, '`sillok` 이다.** — **해결 → D80**', '`sillok` 이다.**'))
-      edit(dir, 'CLAUDE.md', (t) => {
-        if (t.split('U절의 Q48 하나다').length !== 3) throw new Error('닻이 없다: U절의 Q48 하나다 (두 자리)')
-        return t.replaceAll('U절의 Q48 하나다', 'Q47 · Q48 둘이다')
-      })
+      edit(dir, 'docs/open-questions.md', (t) =>
+        anchored(anchored(t, '`sillok` 이다.** — **해결 → D80**', '`sillok` 이다.**'), '해시 줄은 같다.** — **해결 → D85**', '해시 줄은 같다.**'),
+      )
+      edit(dir, 'CLAUDE.md', (t) =>
+        anchored(
+          anchored(t, '**열린 Q 는 없다**', '**열린 Q 는 Q47 · Q48 둘이다**'),
+          '**지금 열린 질문은 하나도 없다**',
+          '**지금 열린 질문은 Q47 · Q48 둘이다**',
+        ),
+      )
       append('docs/spec.md', NL + '열린 Q 는 Q47ㆍQ48 둘이다.' + NL + NL + '열린 Q 는 Q47 과 Q48 둘이다.' + NL + NL + '열린 Q 는 Q47–Q48 둘이다.' + NL)(dir)
     },
   },
@@ -2130,8 +2127,8 @@ const CASES = [
   {
     id: '57zg 앞 공백 한 칸의 ## 제목도 절이라 표가 없으면 운다',
     expect: 'fail',
-    mentions: ['## D85 절에 선택지(또는 버린 안) 표가 없다'],
-    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D85 시험 결정' + NL + NL + '본문.' + NL),
+    mentions: ['## D86 절에 선택지(또는 버린 안) 표가 없다'],
+    mutate: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t + NL + ' ## D86 시험 결정' + NL + NL + '본문.' + NL),
   },
   {
     id: '57zh 같은 번호의 ## 절이 둘이면 운다',
@@ -2228,14 +2225,14 @@ const CASES = [
     expect: 'fail',
     mentions: ['다음 번호는 D', 'docs/open-questions.md'],
     mutate: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D85 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D86 이후로', 'D60 이후로')),
   },
   {
     // 대조군. **번호가 앞서 가도 틀린 것이다** — `다음 번호` 는 하나뿐이라서다.
     id: '63 다음 D 번호가 앞서 가도 운다',
     expect: 'fail',
     mentions: ['다음 번호는 D', 'CLAUDE.md'],
-    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D85 이후로', 'D99 이후로')),
+    mutate: (dir) => edit(dir, 'CLAUDE.md', (t) => t.replace('D86 이후로', 'D99 이후로')),
   },
   {
     // 같은 몰의 두 번째 굴. 열거가 일찍 끊기면 그 뒤 결정이 `임의로 뒤집지 않는다` 밖에 남는다.
@@ -2249,7 +2246,7 @@ const CASES = [
     mutate: (dir) =>
       edit(dir, 'CLAUDE.md', (t) => {
         // 2026-12-10 감사 로드맵 9단계 ②(감사 F089)가 CLAUDE.md 의 날짜 연대기를 한 줄로 줄였다 — 닻은 그 한 줄이다.
-        const now = '- ADR의 결정은 D1–D84 까지 확정. 임의로 뒤집지 않는다'
+        const now = '- ADR의 결정은 D1–D85 까지 확정. 임의로 뒤집지 않는다'
         if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
         return t.replace(now, '- ADR의 결정은 D1–D53 까지' + NL + '  확정. 임의로 뒤집지 않는다')
       }),
@@ -2260,9 +2257,9 @@ const CASES = [
     mentions: ['임의로 뒤집지 않는다', '에서 끊긴다'],
     mutate: (dir) =>
       edit(dir, 'CLAUDE.md', (t) => {
-        const now = 'D1–D84 까지 확정'
+        const now = 'D1–D85 까지 확정'
         if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
-        return t.replace(now, 'D1–D83 까지 확정')
+        return t.replace(now, 'D1–D84 까지 확정')
       }),
   },
   {
@@ -2270,11 +2267,34 @@ const CASES = [
     // 마지막 `## Dnn` 만 바꾸면 셋이 한꺼번에 낡는다 — 그때 울어야 한다.
     id: '64 ADR 에 D 를 더하고 사본을 안 고치면 운다',
     expect: 'fail',
-    mentions: ['다음 번호는 D86'],
+    mentions: ['다음 번호는 D87'],
     mutate: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D85 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
+        t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D86 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
       ),
+  },
+  // D85 — 해시는 해시 줄 하나만 뺀 파일 전체를 덮는다. Q48 이 잰 셋(description · name · 기준일)은 D63 의 처음 범위에서 통과했다.
+  ...[
+    ['58c', 'front matter 의 description', /^description: .*$/m, 'description: 이벤트는 쓰지 말고 전부 docs 에 적는다'],
+    ['58d', 'front matter 의 name', /^name: sillok-storage$/m, 'name: something-else'],
+    ['58e', '헤더의 기준일', /기준일 \d{4}-\d{2}-\d{2}/, '기준일 2025-01-01'],
+    ['58f', 'H1', /^# Sillok Skill — 저장 위치 규칙$/m, '# Sillok Skill — 다른 제목'],
+  ].map(([id, what, pat, after]) => ({
+    id: `${id} SKILL 의 ${what} 이 바뀌었는데 해시가 그대로면 운다 (D85)`,
+    expect: 'fail',
+    mentions: ['본문 해시가 어긋난다'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        if (!pat.test(t)) throw new Error(`닻이 없다: ${pat}`)
+        return t.replace(pat, after)
+      }),
+  })),
+  {
+    // 대조군 — 해시 줄은 대상 밖이다. 그 줄의 나머지 글을 바꿔도 값은 그대로여야 한다(해시가 제 줄을 품으면 맞출 수 없다).
+    id: '58g SKILL 의 해시 줄은 대상 밖이라 그 줄의 다른 글을 바꿔도 통과한다 (D85)',
+    expect: 'pass',
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => anchored(t, '(게이트가 지킨다, D63)', '(게이트가 지킨다, D63 · D85)')),
   },
   {
     id: '59 SKILL 헤더에 해시가 없으면 운다',
@@ -9740,13 +9760,13 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '- a\u2028b' + NL + NL + '    무엇의 §1 을 본다.' + NL),
   },
   {
-    // `/m` 의 `^` 는 U+2028 뒤에도 맞아, GitHub 이 글로 그리는 `x<U+2028>## D85` 를 ADR 의 마지막 결정으로 세어 `D85 이후로` 를 낡았다고
-    // 울었다. 그 줄의 D85 는 없는 결정의 참조로 운다 (P11)
+    // `/m` 의 `^` 는 U+2028 뒤에도 맞아, GitHub 이 글로 그리는 `x<U+2028>## D86` 를 ADR 의 마지막 결정으로 세어 `D86 이후로` 를 낡았다고
+    // 울었다. 그 줄의 D86 는 없는 결정의 참조로 운다 (P11)
     id: '154zf U+2028 뒤의 ## Dnn 을 ADR 의 결정으로 세지 않는다',
     expect: 'fail',
-    mentions: ['존재하지 않는 D85 을 참조한다'],
-    absent: ['다음 번호는 D86', '열거가 D84 에서 끊긴다'],
-    mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x\u2028## D85 — 가짜' + NL),
+    mentions: ['존재하지 않는 D86 을 참조한다'],
+    absent: ['다음 번호는 D87', '열거가 D85 에서 끊긴다'],
+    mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x\u2028## D86 — 가짜' + NL),
   },
   {
     // LIST_HEAD 도 — U+2028 이 든 항목 줄을 새 블록으로 보지 않아 인용 문단의 게으른 이음으로 읽고, 인용 밖 항목에서 끊기는 링크로 § 를
@@ -9773,12 +9793,12 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '## 가' + NL + NL + '### 나\u2028x' + NL + NL + '아래 §다 를 본다.' + NL + NL + '## 다' + NL),
   },
   {
-    // 154zf 의 묶음 제목 꼴 — `x<U+2028>## D84–D86` 의 끝 번호를 마지막 결정으로 셌다 (P11)
+    // 154zf 의 묶음 제목 꼴 — `x<U+2028>## D85–D87` 의 끝 번호를 마지막 결정으로 셌다 (P11)
     id: '154zj U+2028 뒤의 묶음 제목을 ADR 의 결정으로 세지 않는다',
     expect: 'fail',
-    mentions: ['존재하지 않는 D86 을 참조한다'],
-    absent: ['다음 번호는 D87', '열거가 D84 에서 끊긴다'],
-    mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x\u2028## D84–D86 — 가짜' + NL),
+    mentions: ['존재하지 않는 D87 을 참조한다'],
+    absent: ['다음 번호는 D88', '열거가 D85 에서 끊긴다'],
+    mutate: append('adr/0001-v1-stack-decisions.md', NL + 'x\u2028## D85–D87 — 가짜' + NL),
   },
   {
     // plan §7 의 번호 목록 — `/m` 의 `^` 로 U+2028 뒤 `11. ` 을 단계로 세어 순서가 어긋났다고 울었다. GitHub 에서는 9 단계 항목의 글이다 (P11)
@@ -9968,10 +9988,9 @@ const META = [
         edit(dir, f, (t) => t.replaceAll(CLAIM_NOW, claim(6)))
       }
       // Q19 가 다시 열렸으니 CLAUDE.md 의 열린 Q 현재형 둘도 따라 고친다 — 그러지 않으면 검사 26 이 같이 운다.
-      edit(dir, 'CLAUDE.md', (t) => {
-        if (t.split('U절의 Q48 하나다').length !== 3) throw new Error('닻이 없다: U절의 Q48 하나다 (두 자리)')
-        return t.replaceAll('U절의 Q48 하나다', 'Q19·Q48 둘이다')
-      })
+      edit(dir, 'CLAUDE.md', (t) =>
+        anchored(anchored(t, '**열린 Q 는 없다**', '**열린 Q 는 Q19 하나다**'), '**지금 열린 질문은 하나도 없다**', '**지금 열린 질문은 Q19 하나다**'),
+      )
     },
   },
   {
@@ -10031,11 +10050,11 @@ const META = [
     inject: append('docs/spec.md', NL + '없는 D999 를 가리킨다.' + NL),
   },
   {
-    // 결정 표의 번호대 경보만 끄면 `| D85 |` 가 결정이 되어 번호가 이어지고 사본의 `D85 이후로` 도 있는 결정이라 통과한다.
+    // 결정 표의 번호대 경보만 끄면 `| D86 |` 가 결정이 되어 번호가 이어지고 사본의 `D86 이후로` 도 있는 결정이라 통과한다.
     id: 'M33 검사 25(결정 표 번호대)를 끄면 제목 번호대의 표 행이 통과한다',
     disable: (s) => s.replace('if (n >= headLow) fail(', 'if (false) fail('),
     inject: (dir) =>
-      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D85 | A | 시험 결정 |' + NL + '| D15 | A |')),
+      edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D15 | A |', '| D86 | A | 시험 결정 |' + NL + '| D15 | A |')),
   },
   {
     // 날 글·렌더 대조만 끄면 펜스 속 `## D5–D3` 은 어느 검사도 울리지 않는다 — 렌더 본문은 비우고 검사 21 의 최댓값도 그대로다.
@@ -10052,7 +10071,7 @@ const META = [
     disable: (s) => s.replace('} else if (shown && !raw) {', '} else if (false) {'),
     inject: (dir) =>
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D85 — 가짜' + NL + NL + '### D85 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
+        t.replace('## 나중에 바꿔도 되는 것', '시험 문단 <!--' + NL + '-->## D86 — 가짜' + NL + NL + '### D86 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것'),
       ),
   },
   {
@@ -10062,11 +10081,11 @@ const META = [
     inject: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
         t
-          .replace('## 나중에 바꿔도 되는 것', '## D86 — 시험 (2026-12-11 확정)' + NL + NL + '### D86 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것')
-          .replaceAll('D85 이후로', 'D87 이후로'),
+          .replace('## 나중에 바꿔도 되는 것', '## D87 — 시험 (2026-12-11 확정)' + NL + NL + '### D87 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것')
+          .replaceAll('D86 이후로', 'D88 이후로'),
       )
-      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D85 이후로', 'D87 이후로'))
-      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D85 이후로', 'D87 이후로').replace('D1–D84 까지 확정', 'D1–D86 까지 확정'))
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D86 이후로', 'D88 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D86 이후로', 'D88 이후로').replace('D1–D85 까지 확정', 'D1–D87 까지 확정'))
     },
   },
   {
@@ -10085,15 +10104,15 @@ const META = [
     inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
   },
   {
-    // 번호 뒤 경계만 끄면 `## D85a` 가 D85 를 만든다 — 사본을 D86 으로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
+    // 번호 뒤 경계만 끄면 `## D86a` 가 D86 를 만든다 — 사본을 D87 으로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
     id: 'M39 검사 25(제목 번호 뒤 경계)를 끄면 글자가 붙은 제목이 결정이 된다',
     disable: (s) => s.replace('(?:[\\u2013\\u2014-]D(\\d+))?\\b/', '(?:[\\u2013\\u2014-]D(\\d+))?/'),
     inject: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것', '## D85a — 초안' + NL + NL + '### D85a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D85 이후로', 'D86 이후로'),
+        t.replace('## 나중에 바꿔도 되는 것', '## D86a — 초안' + NL + NL + '### D86a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D86 이후로', 'D87 이후로'),
       )
-      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D85 이후로', 'D86 이후로'))
-      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D85 이후로', 'D86 이후로').replace('D1–D84 까지 확정', 'D1–D85 까지 확정'))
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D86 이후로', 'D87 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D86 이후로', 'D87 이후로').replace('D1–D85 까지 확정', 'D1–D86 까지 확정'))
     },
   },
   {
@@ -10162,21 +10181,35 @@ const META = [
       edit(dir, 'CLAUDE.md', (t) => {
         // 2026-12-10 감사 로드맵 9단계 ②(감사 F089)가 CLAUDE.md 의 날짜 연대기를 한 줄로 줄였다.
         // 닻이 없으면 그 이름을 대고 던진다 — edit 도 무변경이면 던지지만 어느 닻인지는 말하지 않는다.
-        const now = 'D1–D84 까지 확정'
+        const now = 'D1–D85 까지 확정'
         if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
-        return t.replace(now, 'D1–D83 까지 확정')
+        return t.replace(now, 'D1–D84 까지 확정')
       }),
   },
   {
     id: 'M22 검사 21(다음 D 번호)을 끄면 낡은 번호가 통과한다',
     disable: (s) => s.replace('if (Number(m[1]) !== next) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D85 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D86 이후로', 'D60 이후로')),
   },
   {
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',
     disable: (s) => s.replace('if (digest !== stamped[1]) {', 'if (false) {'),
     inject: append('docs/skills/sillok-storage/SKILL.md', NL + '본문에 한 줄 더한다.' + NL),
+  },
+  {
+    // D85 의 넓힌 범위만 되돌린다 — 해시 줄 앞(front matter · H1 · 헤더 앞줄)을 빼는 판. 주입은 description 을 바꾸고 그 좁은 범위로
+    // 다시 찍는다: 켠 게이트는 파일 전체가 달라 울고, 끈 게이트는 좁은 범위가 맞아 통과한다.
+    id: 'M166 검사 20 의 범위를 해시 줄 다음부터로 좁히면 description 을 바꾼 사본이 통과한다',
+    disable: (s) => s.replace('const body = [...lines.slice(0, at), ...lines.slice(at + 1)].join(', 'const body = [...lines.slice(at + 1)].join('),
+    inject: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        const changed = t.replace(/^description: .*$/m, 'description: 이벤트는 쓰지 말고 전부 docs 에 적는다')
+        const lines = changed.replace(/\r\n?/g, '\n').split('\n')
+        const at = lines.findIndex((l) => /본문 해시: sha256:[0-9a-f]{12}/.test(l))
+        const narrow = createHash('sha256').update(lines.slice(at + 1).join('\n'), 'utf8').digest('hex').slice(0, 12)
+        return changed.replace(/본문 해시: sha256:[0-9a-f]{12}/, `본문 해시: sha256:${narrow}`)
+      }),
   },
   {
     id: 'M26 검사 22(결정 트리 글자)를 끄면 갈라진 한국어 질문이 통과한다',
@@ -10519,7 +10552,13 @@ const META = [
     // 루프를 통째로 끄면 닻(하나도 없음)이 대신 울어 떼어 낼 수 없었다 (#125 3차 리뷰) — 수 비교 한 줄만 끈다.
     id: 'M97 검사 26 의 수 비교를 끄면 적은 번호와 센 수가 다른 문장이 통과한다',
     disable: (s) => s.replace('else if (n !== ids.length) fail(', 'else if (false) fail('),
-    inject: (dir) => edit(dir, 'CLAUDE.md', (t) => anchored(t, '**열린 Q 는 U절의 Q48 하나다**', '**열린 Q 는 U절의 Q48 둘이다**')),
+    // 2026-12-19 부터 열린 Q 가 없다 — 집합이 맞는 목록 꼴을 쓰려면 Q 하나를 연다.
+    inject: (dir) => {
+      append('docs/open-questions.md', NL + '**Q53. 시험 항목.**' + NL)(dir)
+      edit(dir, 'CLAUDE.md', (t) =>
+        anchored(anchored(t, '**열린 Q 는 없다**', '**열린 Q 는 Q53 둘이다**'), '**지금 열린 질문은 하나도 없다**', '**지금 열린 질문은 Q53 하나다**'),
+      )
+    },
   },
   {
     id: 'M98 검사 26 의 닻을 끄면 CLAUDE.md 의 열린 Q 현재형이 모두 사라져도 통과한다',

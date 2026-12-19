@@ -4090,17 +4090,19 @@ function frontMatterOf(p) {
   )
 }
 
-// D63. 대상은 **헤더 인용 블록 다음부터 끝까지**이고 D30 의 정규화를 쓴다 —
-// 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
+// D63 · D85. 대상은 **해시 줄 하나만 뺀 파일 전체**다 — front matter(`name`·`description` 포함) · H1 · 헤더의 나머지 줄
+// (원본 · 기준일 · 복사 규칙) · 본문. 해시가 제 줄을 품을 수는 없어서 그 줄만 뺀다. D63 의 처음 범위(헤더 인용 블록 다음부터)는
+// `description` 을 뜻이 반대인 문장으로 바꿔도, 기준일을 바꿔도 통과했다 (Q48).
+// 해시 줄은 검사 20 이 읽는 것과 같다 — 같은 정규식의 첫 일치가 든 줄이다.
+// D30 의 정규화를 쓴다 — 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
 // **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
 // 여기서는 다르다고 했다 (감사 F081).
+const SKILL_STAMP = /본문 해시: sha256:([0-9a-f]{12})/
 function skillBodyDigest(text) {
   const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
-  // 시작과 이어짐을 같은 기준으로 본다. `>` 만 있는 줄로 시작해도 헤더는 헤더다.
-  let i = lines.findIndex((l) => l.startsWith('>'))
-  if (i < 0) return ''
-  while (i < lines.length && lines[i].startsWith('>')) i += 1
-  const body = lines.slice(i).join('\n')
+  const at = lines.findIndex((l) => SKILL_STAMP.test(l))
+  if (at < 0) return ''
+  const body = [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n')
   return createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
 }
 
@@ -4349,17 +4351,17 @@ if (existsSync(join(ROOT, adrPath))) {
 
 // 20. 배포되는 SKILL 의 헤더 해시가 본문과 맞는가 (D63).
 //     사본은 이 한 줄을 공개 저장소와 대조한다. **원본이 낡은 해시를 들고 나갈 수 없어야**
-//     그 대조에 뜻이 있다. 대상은 헤더 인용 블록 다음부터 파일 끝까지다.
+//     그 대조에 뜻이 있다. 대상은 해시 줄 하나만 뺀 파일 전체다 (D85).
 const skillPath = 'docs/skills/sillok-storage/SKILL.md'
 if (existsSync(join(ROOT, skillPath))) {
   const skill = readFileSync(join(ROOT, skillPath), 'utf8')
-  const stamped = /본문 해시: sha256:([0-9a-f]{12})/.exec(skill)
+  const stamped = SKILL_STAMP.exec(skill)
   if (!stamped) {
     fail(`${skillPath} : 헤더에 본문 해시가 없다 (D63)`)
   } else {
     const digest = skillBodyDigest(skill)
     if (digest !== stamped[1]) {
-      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${stamped[1]} vs 본문 ${digest} (D63)`)
+      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${stamped[1]} vs 해시 줄 말고 파일 전체 ${digest} (D63 · D85)`)
     }
   }
 }
