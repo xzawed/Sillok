@@ -717,7 +717,11 @@ def compose_problems(text: str) -> list[str]:
         # 들여쓰기를 달리 쓰면 키를 하나도 못 읽는다 — 읽지 못한 것은 실패로 본다 (15차 Claude). 서비스 키가 비거나 build 블록이 비면 붉다
         if other != "api" and not conf:
             problems.append(f"{other} 서비스의 키를 읽지 못했다 — 들여쓰기 4 의 키로 쓴다")
-    # 서비스 머리(들여쓰기 2) 다음 줄은 들여쓰기 4 다 — 다르게 쓰면 위의 읽기가 그 서비스의 키를 놓친다 (15차 Claude)
+        other_build = _api_build(text, other) or {}
+        if other != "api" and "build" in conf and (not other_build or "tags" in other_build or "(한 줄 꼴)" in other_build):
+            problems.append(f"{other} 의 build 가 tags 로 이름을 붙이거나 한 줄 꼴이라 읽을 수 없다 — api 와 겹칠 수 있다: {other_build}")
+    # 서비스 머리(들여쓰기 2) 다음 줄은 들여쓰기 4 다 — 다르게 쓰면 위의 읽기가 그 서비스의 키를 놓친다 (15차 Claude).
+    # 서비스 루프 밖이다 — 안에 끼워 넣은 판은 위 검사가 마지막 서비스에만 걸렸다 (16차 Claude)
     lines = [line for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
     in_services = False
     for line, after in zip(lines, lines[1:]):
@@ -725,9 +729,6 @@ def compose_problems(text: str) -> list[str]:
             in_services = _key(line.partition(":")[0]) == "services"
         elif in_services and len(line) - len(line.lstrip(" ")) == 2 and len(after) - len(after.lstrip(" ")) not in (0, 2, 4):
             problems.append(f"서비스 {_key(line.partition(':')[0])} 의 키가 들여쓰기 4 가 아니다: {after.strip()}")
-        other_build = _api_build(text, other) or {}
-        if other != "api" and "build" in conf and (not other_build or "tags" in other_build or "(한 줄 꼴)" in other_build):
-            problems.append(f"{other} 의 build 가 tags 로 이름을 붙이거나 한 줄 꼴이라 읽을 수 없다 — api 와 겹칠 수 있다: {other_build}")
     # 흐름 모양(`["sillok", "serve"]`)도 목록 모양(`- sillok`)도 같은 command 다
     raw = api.get("command", [])
     command = json.loads(raw[0]) if len(raw) == 1 and raw[0].startswith("[") else raw
@@ -816,6 +817,9 @@ def test_compose_pins_images_and_runs_api_unprivileged():
         ("      target: test\n", "      target: test\n      tags:\n        - sillok-api\n"),  # 13차 Grok
         ("    build:\n      context: .\n      target: test\n", "    build: {context: ., target: test, tags: [sillok-api]}\n"),  # 14차 Claude
         ("services:\n", "include:\n  - compose.uv.yml\nservices:\n"),  # 14차 Grok — 다른 파일을 병합한다
+        # 16차 Claude — test 가 마지막 서비스가 아닐 때도 문다(서비스 루프 밖으로 새던 검사)
+        ("      target: test\n", "      target: test\n      tags:\n        - sillok-api\n"
+         "  adminer:\n    image: adminer:5@sha256:" + "0" * 64 + "\n"),
         # 15차 Claude — 들여쓰기를 달리 써서 검사를 비켜 가는 꼴
         ("    build:\n      context: .\n      target: test\n", "    build:\n        context: .\n        target: test\n        tags:\n          - sillok-api\n"),
         ('  test:\n    profiles: ["test"]\n', '  test:\n      profiles: ["test"]\n      image: sillok-api\n'),
