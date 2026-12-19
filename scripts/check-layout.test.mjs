@@ -10156,7 +10156,7 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색\u00a0' + NL),
   },
   // F4 — 절 이름의 모호성은 눈에 보이는 글로도 본다(sectionKey). 원문으로만 견주던 동안 GitHub 에서 같은 이름인 두 절이 하나에만 맞아
-  // 모호성이 울지 않았다. 156a–156c 는 main(190ee2f)에서 통과했다 — 실측.
+  // 모호성이 울지 않았다. 156a–156c · 156h · 156i 는 main(190ee2f)에서 통과했다 — 실측.
   ...[
     ['156a', '폭 없는 공백(ZWSP)', '### 문서 검색' + String.fromCharCode(0x200b)],
     ['156b', '`*` 강조', '### *문서* 검색'],
@@ -10196,6 +10196,24 @@ const CASES = [
     expect: 'fail',
     mentions: ['그런 절이 없다'],
     mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §9 를 본다.' + NL + NL + '### \\*9. 가' + NL),
+  },
+  // 키 후보는 키 길이로 고른다(#155 2차 Claude MINOR-1) — 4bdb627 은 156k 를 헛경보로, 156l · 156m 을 통과로 냈다 — 실측.
+  {
+    id: '156k 강조만 한 짧은 이름은 더 긴 이름의 절과 겹치지 않는다 (F4)',
+    expect: 'pass',
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §API 키 를 본다.' + NL + NL + '### **API**' + NL + NL + '### API 키' + NL),
+  },
+  {
+    id: '156l 강조해 쓴 § 뒤 이름도 같은 이름의 두 절이면 모호성으로 센다 (F4)',
+    expect: 'fail',
+    mentions: ['그 이름으로 시작하는 절이 여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §*문서* 검색 을 본다.' + NL + NL + '### *문서* 검색' + NL + NL + '### 문서 검색' + NL),
+  },
+  {
+    id: '156m ZWSP 를 쓴 § 뒤 이름도 같은 이름의 두 절이면 모호성으로 센다 (F4)',
+    expect: 'fail',
+    mentions: ['그 이름으로 시작하는 절이 여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색' + String.fromCharCode(0x200b) + ' 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCharCode(0x200b) + NL),
   },
   {
     // § 를 쓴 파일의 첫 낱 CR 부터는 펜스 판정을 믿지 않는다 — GitHub 은 `\`\`\`` CR 뒤를 펜스 밖 문단으로 그리는데 게이트는 펜스 안으로
@@ -10587,6 +10605,11 @@ const META = [
     id: 'M173 키로 더 맞은 절을 모호성에 더하지 않으면 ZWSP 만 다른 같은 이름의 절이 통과한다',
     disable: (s) => s.replace('return keyed.some((h) => h !== raw[0]) ? [...new Set([...raw, ...keyed])] : raw', 'return raw'),
     inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색' + String.fromCharCode(0x200b) + NL),
+  },
+  {
+    id: 'M174 키 후보를 원문 길이로 고르면 강조해 쓴 § 뒤 이름이 같은 이름의 두 절에 모호성 없이 통과한다',
+    disable: (s) => s.replace("op.keyLine.startsWith(h.key, op.keyFrom)), 'key')", 'op.keyLine.startsWith(h.key, op.keyFrom)))'),
+    inject: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §*문서* 검색 을 본다.' + NL + NL + '### *문서* 검색' + NL + NL + '### 문서 검색' + NL),
   },
   {
     id: 'M170 검사 29 를 끄면 .md 줄 가운데 낱 CR 이 통과한다',

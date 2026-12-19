@@ -4527,7 +4527,7 @@ const githubAnchor = (text) =>
 // `### *문서* 검색` 은 GitHub 에서 같은 이름인데 하나에만 맞아 `§문서 검색` 의 모호성이 울지 않았다(#149 4차 리뷰가 남긴 후보 F4).
 // **키는 경보만 더하고 절을 찾지 않는다** — 표지를 빼는 것은 렌더의 흉내라 글자로 남는 `~` · `*` 도 뺀다. 키로 찾던 판은
 // `## 1~3장` 을 `§13장` 에, `## \*9. x` 를 `§9` 에 맞췄다(#155 1차 Grok Q2 · Q3). 그래서 절은 원문으로 찾고(번호 · 결정 번호도),
-// 원문으로 하나가 맞을 때 키로 다른 절이 더 맞으면 여럿으로 센다. 키로만 맞는 이름은 예전처럼 `그런 절이 없다` 다(헛경보 쪽).
+// 원문으로 하나가 맞을 때 키로 가장 길게 맞는 절 가운데 그 절이 아닌 것이 있으면 여럿으로 센다. 키로만 맞는 이름은 예전처럼 `그런 절이 없다` 다(헛경보 쪽).
 const SECTION_KEY_DROP = /[\p{Cf}*~_`]/u
 const SECTION_KEY_DROP_ALL = new RegExp(SECTION_KEY_DROP.source, 'gu')
 const sectionKey = (text) => text.replace(SECTION_KEY_DROP_ALL, '')
@@ -4725,7 +4725,7 @@ const NUMBER_HEAD = (n) => new RegExp(`^${n}\\.(?:\\s|$)`)
 // 그 절에 맞는 헤딩들. 이름으로 가리킨 절은 **하나에만** 맞아야 한다 — ADR 에는 `조용히 틀리는 자리` 가 `###` 로
 // 여럿이라, 하나라도 맞으면 통과시키던 판은 번호의 모호함(하네스 139)을 이름으로 다시 들였다 (2026-12-09 재리뷰, 139b).
 // 이름은 **가장 길게** 맞는 헤딩만 남긴다 — `## 문서` 가 `### 문서 검색` 의 앞머리여도 `§문서 검색` 은 뒤엣것이다(139c).
-const longest = (hits) => hits.filter((h) => h.name.length === Math.max(...hits.map((x) => x.name.length)))
+const longest = (hits, by = 'name') => hits.filter((h) => h[by].length === Math.max(...hits.map((x) => x[by].length)))
 const sectionMatches = (heads, op) =>
   op.kind === 'dec' ? heads.filter((h) => DECISION_HEAD(op.n).test(h.name))
     : op.kind === 'num' ? heads.filter((h) => NUMBER_HEAD(op.n).test(h.name))
@@ -4733,7 +4733,9 @@ const sectionMatches = (heads, op) =>
 function nameMatches(heads, op) {
   const raw = longest(heads.filter((h) => h.name && op.rest.startsWith(h.name)))
   if (raw.length !== 1) return raw
-  const keyed = longest(heads.filter((h) => h.key && op.keyLine.startsWith(h.key, op.keyFrom)))
+  // 키로 맞은 것은 **키 길이**로 가장 긴 것을 고른다 — 원문 길이로 고르던 동안 `### **API**` 가 `### API 키` 를 이겨 `§API 키` 가
+  // 헛경보였고, `§*문서* 검색` · `§문서 검색<ZWSP>` 는 경보를 놓쳤다(#155 2차 Claude MINOR-1, 156k–156m)
+  const keyed = longest(heads.filter((h) => h.key && op.keyLine.startsWith(h.key, op.keyFrom)), 'key')
   return keyed.some((h) => h !== raw[0]) ? [...new Set([...raw, ...keyed])] : raw
 }
 // § 와, GitHub 이 § 로 렌더하는 엔티티 — 숫자 엔티티는 앞의 0 과 x 의 대소문자를 가리지 않는다 (하네스 138b·138c).
