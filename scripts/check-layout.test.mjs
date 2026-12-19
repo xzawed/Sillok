@@ -227,6 +227,18 @@ const dropBoth = (dir) =>
     ),
   )
 const prepend = (rel, text) => (dir) => edit(dir, rel, (s) => text + s)
+// SKILL 의 해시를 게이트(검사 20, D85)와 같은 계산으로 다시 찍는다 — 값 12자리를 0 으로 둔 정규화한 파일 전체의 sha256 앞 12자리.
+// `stamp` 는 해시 자리를 찾는 정규식(첫 일치, 값은 끝 12자리)이다. 다른 판의 게이트를 흉내 내려면 바꿔 넘긴다(58j).
+const restampSkill = (t, stamp = /(?:^|\n)> 본문 해시: sha256:([0-9a-f]{12})/) => {
+  const all = t.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const m = stamp.exec(all)
+  if (!m) throw new Error('닻이 없다: 해시 자리')
+  const at = m.index + m[0].length - 12
+  const digest = createHash('sha256').update(all.slice(0, at) + '0'.repeat(12) + all.slice(at + 12), 'utf8').digest('hex').slice(0, 12)
+  const raw = stamp.exec(t)
+  const rat = raw.index + raw[0].length - 12
+  return t.slice(0, rat) + digest + t.slice(rat + 12)
+}
 // 파일 안의 `](#조각)` 을 바깥 주소로 돌린다 — 검사 23 이 그 파일의 헤딩을 보지 않게 (케이스 32·33).
 const outwardFragments = (rel) => (dir) => edit(dir, rel, (s) => s.split('](#').join('](https://example.invalid/#'))
 const write = (rel, text) => (dir) => writeFileSync(join(dir, rel), text, 'utf8')
@@ -2273,7 +2285,7 @@ const CASES = [
         t.replace('## 나중에 바꿔도 되는 것 (v1 비범위)', '## D86 — 자리표시자\n\n## 나중에 바꿔도 되는 것 (v1 비범위)')
       ),
   },
-  // D85 — 해시는 해시 줄 하나만 뺀 파일 전체를 덮는다. Q48 이 잰 셋(description · name · 기준일)은 D63 의 처음 범위에서 통과했다.
+  // D85 — 해시는 제 값 12자리만 빼고 파일 전체를 덮는다. Q48 이 잰 셋(description · name · 기준일)은 D63 의 처음 범위에서 통과했다.
   ...[
     ['58c', 'front matter 의 description', /^description: .*$/m, 'description: 이벤트는 쓰지 말고 전부 docs 에 적는다'],
     ['58d', 'front matter 의 name', /^name: sillok-storage$/m, 'name: something-else'],
@@ -2289,8 +2301,8 @@ const CASES = [
         return t.replace(pat, after)
       }),
   })),
-  // 해시 줄도 값 12자리 말고는 대상이다 — 그 줄을 통째로 빼던 첫 판(#153 32d1cdc)은 둘 다 통과했다(리뷰 실측). 그 판은 줄을
-  // `description` 줄 끝으로 옮겨 다시 찍은 뒤 description 을 바꿔도 통과했다 — 그 길은 이 둘(줄의 글 · 자리)이 막는다.
+  // 해시 줄도 값 12자리 말고는 대상이다 — 그 줄을 통째로 빼던 첫 판(#153 32d1cdc)은 둘 다 통과했다(리뷰 실측).
+  // 해시를 `description` 줄 끝으로 옮기는 길은 58j(해시 줄은 줄머리 `> ` 의 인용 줄)가 막는다.
   {
     id: '58g SKILL 해시 줄의 다른 글이 바뀌었는데 해시가 그대로면 운다 (D85)',
     expect: 'fail',
@@ -2308,6 +2320,29 @@ const CASES = [
         if (!line) throw new Error('닻이 없다: 해시 줄')
         if (!t.endsWith(line[0].slice(line[0].length - (line[0].endsWith('\r\n') ? 2 : 1)))) throw new Error('파일 끝 줄바꿈이 없다')
         return t.replace(line[0], '') + line[0]
+      }),
+  },
+  // D85 ④ — 사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다. 둘 다 ff22294(첫 일치만 읽음)에서는 통과했다 — 실측.
+  {
+    // 본문 끝에 둘째 해시 줄을 두고 헤더 해시를 새 파일로 다시 찍는다 — 값은 맞으니 우는 것은 '둘 이상' 뿐이다.
+    id: '58i SKILL 에 해시 줄이 둘이면 운다 (D85)',
+    expect: 'fail',
+    mentions: ['해시 줄이 둘 이상이다'],
+    absent: ['본문 해시가 어긋난다'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t + NL + '> 본문 해시: sha256:000000000000' + NL)),
+  },
+  {
+    // 해시를 description 줄 끝으로 옮기고 줄머리 없이 읽는 판의 값으로 찍는다 — 그 판은 통과했다. 헤더에는 해시가 없다.
+    id: '58j SKILL 해시가 인용 줄이 아닌 description 줄 끝에 있으면 운다 (D85)',
+    expect: 'fail',
+    mentions: ['헤더에 본문 해시가 없다'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        const line = /^> (본문 해시: sha256:[0-9a-f]{12})[^\r\n]*\r?\n/m.exec(t)
+        if (!line) throw new Error('닻이 없다: 해시 줄')
+        const moved = t.replace(line[0], '').replace(/^(description: [^\r\n]*)/m, `$1 ${line[1]}`)
+        return restampSkill(moved, /본문 해시: sha256:([0-9a-f]{12})/)
       }),
   },
   {
@@ -10215,15 +10250,31 @@ const META = [
     // D85 의 넓힌 범위만 되돌린다 — 해시 자리 앞(front matter · H1 · 헤더 앞줄)을 빼는 판. 주입은 description 을 바꾸고 그 좁은 범위로
     // 다시 찍는다: 켠 게이트는 파일 전체가 달라 울고, 끈 게이트는 좁은 범위가 맞아 통과한다.
     id: 'M166 검사 20 의 범위를 해시 자리부터로 좁히면 description 을 바꾼 사본이 통과한다',
-    disable: (s) => s.replace('const body = all.slice(0, m.index) + m[0]', 'const body = m[0]'),
+    disable: (s) => s.replace('const body = all.slice(0, at) +', 'const body = all.slice(m.index, at) +'),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
         const changed = t.replace(/^description: .*$/m, 'description: 이벤트는 쓰지 말고 전부 docs 에 적는다')
         const all = changed.replace(/\r\n?/g, '\n')
-        const m = /본문 해시: sha256:[0-9a-f]{12}/.exec(all)
-        const tail = m[0].slice(0, -12) + '0'.repeat(12) + all.slice(m.index + m[0].length)
-        const narrow = createHash('sha256').update(tail, 'utf8').digest('hex').slice(0, 12)
+        const m = /(?:^|\n)> 본문 해시: sha256:[0-9a-f]{12}/.exec(all)
+        const at = m.index + m[0].length - 12
+        const narrow = createHash('sha256').update(all.slice(m.index, at) + '0'.repeat(12) + all.slice(at + 12), 'utf8').digest('hex').slice(0, 12)
         return changed.replace(/본문 해시: sha256:[0-9a-f]{12}/, `본문 해시: sha256:${narrow}`)
+      }),
+  },
+  {
+    id: 'M167 검사 20 의 해시 줄 수 판정을 끄면 해시 줄이 둘인 SKILL 이 통과한다',
+    disable: (s) => s.replace("if (skill.split('본문 해시: sha256:').length > 2) {", 'if (false) {'),
+    inject: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t + NL + '> 본문 해시: sha256:000000000000' + NL)),
+  },
+  {
+    id: 'M168 검사 20 이 해시 줄의 줄머리를 보지 않으면 description 줄 끝의 해시가 통과한다',
+    disable: (s) => s.replace('const SKILL_STAMP = /(?:^|\\n)> 본문 해시', 'const SKILL_STAMP = /(?:)본문 해시'),
+    inject: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        const line = /^> (본문 해시: sha256:[0-9a-f]{12})[^\r\n]*\r?\n/m.exec(t)
+        const moved = t.replace(line[0], '').replace(/^(description: [^\r\n]*)/m, `$1 ${line[1]}`)
+        return restampSkill(moved, /본문 해시: sha256:([0-9a-f]{12})/)
       }),
   },
   {

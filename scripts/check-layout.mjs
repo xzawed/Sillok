@@ -4094,16 +4094,19 @@ function frontMatterOf(p) {
 // 포함) · H1 · 헤더 · 해시 줄의 나머지 글과 자리 · 본문이 모두 대상이다. 해시가 품을 수 없는 것은 제 값뿐이다.
 // D63 의 처음 범위(헤더 인용 블록 다음부터)는 `description` 을 뜻이 반대인 문장으로 바꿔도, 기준일을 바꿔도 통과했다 (Q48).
 // 해시 줄을 통째로 빼던 첫 판은 그 줄을 `description` 줄 끝으로 옮긴 뒤 description 을 바꿔도 통과했다 (#153 1차 리뷰).
-// 자리표시자를 넣을 곳은 검사 20 이 읽는 것과 같다 — 같은 정규식의 첫 일치다.
+// 해시 줄은 줄머리가 `> ` 인 인용 줄이고 파일에 하나뿐이다(검사 20) — 자리표시자를 넣을 곳은 검사 20 이 읽는 그 값이다.
+// 줄머리는 `^`+`/m` 이 아니라 앞 글자 `\n` 으로 본다 — `/m` 의 `^` 는 U+2028 뒤에도 맞아, GitHub 이 한 줄의 글로 그리는 자리를
+// 인용 줄로 읽는다.
 // D30 의 정규화를 쓴다 — 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
 // **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
 // 여기서는 다르다고 했다 (감사 F081).
-const SKILL_STAMP = /본문 해시: sha256:([0-9a-f]{12})/
-function skillBodyDigest(text) {
-  const all = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+const SKILL_STAMP = /(?:^|\n)> 본문 해시: sha256:([0-9a-f]{12})/
+const skillText = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+function skillBodyDigest(all) {
   const m = SKILL_STAMP.exec(all)
   if (!m) return ''
-  const body = all.slice(0, m.index) + m[0].slice(0, -12) + '0'.repeat(12) + all.slice(m.index + m[0].length)
+  const at = m.index + m[0].length - 12
+  const body = all.slice(0, at) + '0'.repeat(12) + all.slice(at + 12)
   return createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
 }
 
@@ -4353,10 +4356,16 @@ if (existsSync(join(ROOT, adrPath))) {
 // 20. 배포되는 SKILL 의 헤더 해시가 본문과 맞는가 (D63).
 //     사본은 이 한 줄을 공개 저장소와 대조한다. **원본이 낡은 해시를 들고 나갈 수 없어야**
 //     그 대조에 뜻이 있다. 대상은 해시 값 12자리만 자리표시자로 바꾼 파일 전체다 (D85).
+//     사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다 — 해시 줄은 줄머리 `> ` 의 인용 줄이고 `본문 해시: sha256:` 은
+//     파일에 한 번만 나온다 (D85 ④). 첫 일치만 읽던 동안 description 줄 끝에 둘째 해시를 두고 그것을 찍으면 헤더 값이
+//     무엇이든, 해시 줄을 description 줄 끝으로 옮겨 찍으면 헤더에 해시가 없어도 통과했다 (#153 2차 리뷰 실측).
 const skillPath = 'docs/skills/sillok-storage/SKILL.md'
 if (existsSync(join(ROOT, skillPath))) {
-  const skill = readFileSync(join(ROOT, skillPath), 'utf8')
+  const skill = skillText(readFileSync(join(ROOT, skillPath), 'utf8'))
   const stamped = SKILL_STAMP.exec(skill)
+  if (skill.split('본문 해시: sha256:').length > 2) {
+    fail(`${skillPath} : 해시 줄이 둘 이상이다 — \`본문 해시: sha256:\` 은 헤더 인용 한 줄에만 둔다 (D85)`)
+  }
   if (!stamped) {
     fail(`${skillPath} : 헤더에 본문 해시가 없다 (D63)`)
   } else {
