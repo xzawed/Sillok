@@ -453,14 +453,6 @@ def test_the_list_form_of_command_is_read_too():
     assert compose_problems(text) == []
 
 
-@needs_compose
-def test_the_name_of_a_built_image_is_not_a_pull():
-    """거짓 양성 대조군. `build:` 옆의 `image:` 는 구운 이미지의 이름이지 받아 오는 태그가 아니다."""
-    text = COMPOSE.read_text(encoding="utf-8").replace("    build:\n      context: .", "    image: sillok-api:local\n    build:\n      context: .", 1)
-    assert "sillok-api:local" in text
-    assert compose_problems(text) == []
-
-
 @needs_dockerfile
 @pytest.mark.parametrize(
     "addition",
@@ -646,13 +638,13 @@ def _services(text: str) -> dict[str, dict[str, list[str]]]:
 
 # api 가 가져도 되는 키. **허용 목록이다** — 금지 목록은 `volumes_from`·`cgroup_parent` 같은 새 길을 놓쳤다(리뷰 실측).
 _API_KEYS = frozenset(
-    {"build", "image", "depends_on", "command", "user", "read_only", "tmpfs", "cap_drop", "security_opt",
+    {"build", "depends_on", "command", "user", "read_only", "tmpfs", "cap_drop", "security_opt",
      "environment", "ports", "volumes", "healthcheck", "restart"}
 )
 
 
-def _api_build(text: str) -> dict[str, str] | None:
-    """services.api.build 의 키 · 값(들여쓰기 6). `build: .` 처럼 한 줄 꼴이면 빈 dict, build 가 없으면 None."""
+def _api_build(text: str, service: str = "api") -> dict[str, str] | None:
+    """services.<service>.build 의 키 · 값(들여쓰기 6). `build: .` 처럼 한 줄 꼴이면 빈 dict, build 가 없으면 None."""
     inside = api = build = False
     found: dict[str, str] | None = None
     for line in text.splitlines():
@@ -664,7 +656,7 @@ def _api_build(text: str) -> dict[str, str] | None:
         if indent == 0:
             inside = _key(key) == "services"
         elif inside and indent == 2:
-            api = _key(key) == "api"
+            api = _key(key) == service
         elif inside and api and indent == 4:
             build = _key(key) == "build"
             if build:
@@ -672,6 +664,15 @@ def _api_build(text: str) -> dict[str, str] | None:
         elif inside and api and build and indent == 6 and found is not None:
             found[_key(key)] = value.strip().strip("\"'")
     return found
+
+
+# api 의 build 블록 전체 — build 를 통째로 지우는 대조군이 쓴다
+_API_BUILD_BLOCK = (
+    "    build:\n      context: .\n"
+    + "".join(line + "\n" for line in COMPOSE.read_text(encoding="utf-8").split("      context: .\n", 1)[1].split("\n")[:3])
+    if COMPOSE.exists()
+    else ""
+)
 
 
 def compose_problems(text: str) -> list[str]:
@@ -692,18 +693,19 @@ def compose_problems(text: str) -> list[str]:
     # 운영 이미지는 compose 의 target 이 고른다 — Dockerfile 의 «제품» 규칙은 runtime 에만 걸려 있다. `target: test` 한 줄이면
     # uv · uvx · pytest 를 실은 이미지가 api 로 뜬다 (#150 11차 Claude, main 부터). 그래서 target 은 runtime 하나다
     # target 만 잠그면 dockerfile · dockerfile_inline · context 가 다른 Dockerfile 을 고른다 (12차 Claude) — build 는 정확히 이 둘이다
+    # api 는 반드시 굽는다 — `image:` 를 두면 compose 는 그 이름을 먼저 받아 오고(pull_policy 기본값, Compose 명세의 build 절),
+    # build 가 없으면 남이 구운 이미지로 뜬다 (13차 Claude). 그래서 image 는 위의 허용 목록 밖이고 build 는 있어야 한다
     build = _api_build(text)
-    if build is not None and build != {"context": ".", "target": "runtime"}:
+    if build != {"context": ".", "target": "runtime"}:
         problems.append(f"api 가 저장소의 Dockerfile 의 runtime 스테이지를 굽지 않는다: build={build}")
     # 이름이 겹치면 다른 서비스가 구운 이미지(test = runtime + uv · pytest)를 api 가 그대로 쓴다 — compose 는 있는 이름을 다시
-    # 굽지 않는다 (12차 Claude, main 부터). api 밖의 빌드 서비스는 image: 를 두지 않고, api 의 이름은 그 기본 이름과 겹치지 않는다
+    # 굽지 않는다 (12차 Claude, main 부터). api 는 image: 를 두지 않으니 남은 길은 다른 빌드 서비스가 api 의 기본 이름을 붙이는 것이다
     for other, conf in services.items():
-        if other != "api" and "build" in conf:
-            if conf.get("image"):
-                problems.append(f"{other} 가 구운 이미지에 이름을 붙인다 — api 와 겹칠 수 있다: {conf['image']}")
-            own = (api.get("image") or [""])[0].partition(":")[0]
-            if own and (own == other or own.endswith(f"-{other}") or own.endswith(f"_{other}")):
-                problems.append(f"api 의 이미지 이름이 {other} 의 기본 이름과 겹친다: {own}")
+        if other != "api" and "build" in conf and conf.get("image"):
+            problems.append(f"{other} 가 구운 이미지에 이름을 붙인다 — api 와 겹칠 수 있다: {conf['image']}")
+        # build.tags 도 이름을 붙인다 — test 가 `sillok-api` 로 구워지면 api 가 그것을 쓴다 (13차 Grok)
+        if other != "api" and "build" in conf and "tags" in (_api_build(text, other) or {}):
+            problems.append(f"{other} 의 build 가 tags 로 이름을 붙인다 — api 와 겹칠 수 있다")
     # 흐름 모양(`["sillok", "serve"]`)도 목록 모양(`- sillok`)도 같은 command 다
     raw = api.get("command", [])
     command = json.loads(raw[0]) if len(raw) == 1 and raw[0].startswith("[") else raw
@@ -767,7 +769,10 @@ def test_compose_pins_images_and_runs_api_unprivileged():
         ("      target: runtime", "      target: runtime\n      dockerfile_inline: |\n        FROM ghcr.io/astral-sh/uv:latest AS runtime"),
         ("      context: .\n      # **반드시", "      context: ./tools/api\n      # **반드시"),
         ('  test:\n    profiles: ["test"]\n', '  test:\n    profiles: ["test"]\n    image: sillok-api\n'),
-        ("    build:\n      context: .", "    image: sillok-test\n    build:\n      context: .", ),
+        # 13차 Claude — api 가 받아 온 이미지로 뜨는 길: build 옆의 image(먼저 pull 한다), build 없이 image 만
+        ("    build:\n      context: .", "    image: ghcr.io/example/sillok:latest\n    build:\n      context: .", ),
+        ("      target: test\n", "      target: test\n      tags:\n        - sillok-api\n"),  # 13차 Grok
+        (_API_BUILD_BLOCK, ""),  # build 가 없으면 남이 구운 이미지로 뜬다 — image: 는 위의 대조군이 따로 본다
     ],
 )
 def test_the_compose_check_bites(old, new):

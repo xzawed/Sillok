@@ -187,7 +187,8 @@ digest 는 `Dockerfile`·`docker-compose.yml`, 빌드 백엔드와 그 의존성
   마운트해 `uv sync` 하는 RUN 이며 그 RUN 의 단계는 허용 목록(`uv … sync` · `cd` · `set` · `python -m compileall` · `tee`)뿐이다.
   그 `uv sync` 는 `/app` 에서만 하고 `--no-dev` 를 붙이며 dev 가 아닌 그룹 · extra 를 더하지 않는다. 제품 스테이지의
   `UV_…` 설정은 허용 목록뿐이고 `SHELL` · `ONBUILD` 를 두지 않는다. compose 의 `api` 는 저장소의 `Dockerfile` 의 runtime 을 굽는다 —
-  운영 이미지는 compose 가 고르므로 `build` 는 `context: .` · `target: runtime` 둘뿐이고, 다른 빌드 서비스는 `image:` 로 이름을 붙이지 않는다. `uv.lock` 에는 `uv` 패키지가
+  운영 이미지는 compose 가 고르므로 `api` 는 반드시 굽고(`build` 는 정확히 `context: .` · `target: runtime`) `image:` 를 두지 않으며
+  (두면 compose 가 그 이름을 먼저 받아 온다), 다른 빌드 서비스도 `image:` · `build.tags` 로 이름을 붙이지 않는다. `uv.lock` 에는 `uv` 패키지가
   아예 없다 — test 스테이지는 uv 를 이미지에서 복사해 오므로 휠이 필요 없다.
   빌드 맥락에서도 이름이 uv · uvx 인 파일을 들이거나 그 이름으로 두지 않는다. uv 가 흘러드는 길을 경로로 따라가던 판정은
   리뷰마다 새 길이 나와 닫힌 규칙으로 바꿨다. 빌더 패턴 같은 다른 원천이 필요해지면 이 문장과 `tests/test_image.py` 를 함께 고친다.
