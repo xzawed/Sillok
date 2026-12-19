@@ -10169,6 +10169,12 @@ const CASES = [
     ['156o', '한글 채움(U+3164)', '### 문서 검색' + String.fromCodePoint(0x3164), 'H2'],
     ['156p', '결합 자소 잇기(U+034F)', '### 문서' + String.fromCodePoint(0x034f) + ' 검색', 'H2'],
     ['156s', '이체 선택자 보충(U+E0100)', '### 문서' + String.fromCodePoint(0xe0100) + ' 검색', 'H2'],
+    // 넓은 키만 우는 꼴 — 이체 선택자가 좁은 키를 막아 넓은 키의 표지 빼기 · Cf 빼기 · 앞 trim 을 지킨다(#156 4차 Claude MINOR)
+    ['156za', '`~~` 와 이체 선택자', '### ~~문서~~ 검색' + String.fromCodePoint(0xfe0f), 'H2'],
+    ['156zb', '`_` 와 이체 선택자', '### _문서_ 검색' + String.fromCodePoint(0xfe0f), 'H2'],
+    ['156zc', '코드 스팬과 이체 선택자', '### `문서` 검색' + String.fromCodePoint(0xfe0f), 'H2'],
+    ['156zd', 'Cf 이지만 무시 가능이 아닌 글자(U+FFF9)와 이체 선택자', '### 문서' + String.fromCodePoint(0xfff9) + ' 검색' + String.fromCodePoint(0xfe0f), 'H2'],
+    ['156zf', '앞 NBSP 와 이체 선택자', '### ' + String.fromCodePoint(0xa0) + '문서 검색' + String.fromCodePoint(0xfe0f), 'H2'],
   ].map(([id, what, other, tag = 'F4']) => ({
     id: `${id} ${what}만 다른 같은 이름의 절도 모호성으로 센다 (${tag})`,
     expect: 'fail',
@@ -10219,6 +10225,13 @@ const CASES = [
   },
   // 넓은 키의 § 줄 자리 표 — 156w 는 § 뒤 글의 보조 평면 글자(서러게이트 짝을 한 글자로 읽는다), 156x 는 줄 머리의 무시 가능 글자
   // (좁은 키의 자리 표로 넓은 줄을 읽으면 빗나간다), 156z 는 § 앞 보조 평면 글자(자리 표가 짝마다 두 칸씩 센다). #156 2·3차 Claude NIT.
+  {
+    // 넓은 키의 끝 trimEnd — 공백 뒤 이체 선택자를 접으면 끝 공백이 남는다(#156 4차 Claude MINOR)
+    id: '156ze 끝 공백 뒤 이체 선택자만 다른 같은 이름의 절도 넓은 키로 모호성으로 센다 (H2)',
+    expect: 'fail',
+    mentions: ['여럿이다 (2개)'],
+    mutate: append('docs/spec.md', NL + '## 시험' + NL + NL + '아래 §문서 검색. 을 본다.' + NL + NL + '### 문서 검색' + NL + NL + '### 문서 검색 ' + String.fromCodePoint(0xfe0f) + NL),
+  },
   {
     id: '156z § 앞에 보조 평면 글자가 있어도 § 자리를 맞게 읽는다 (H2)',
     expect: 'fail',
