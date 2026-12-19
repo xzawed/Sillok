@@ -238,7 +238,8 @@ const restampSkill = (t, stamp = /(?:^|\n)> 본문 해시: sha256:([0-9a-f]{12})
   const digest = createHash('sha256').update(t.slice(0, at) + '0'.repeat(12) + t.slice(at + 12), 'utf8').digest('hex').slice(0, 12)
   return t.slice(0, at) + digest + t.slice(at + 12)
 }
-// 검사 29(`.md` 의 낱 CR)를 끈다 — 낱 CR 을 넣어 다른 검사의 낱 CR 처리를 재는 메타는 이것을 함께 꺼야 그 처리만 떼어 본다.
+// 검사 29(`.md` 의 낱 CR)를 끈다 — 낱 CR 을 넣어 다른 검사의 낱 CR 처리를 재는 메타는 이것을 `base` 로 둔다.
+// `disable` 에 이어 붙이면 켠 쪽 실행이 검사 29 만으로 실패해 대상 처리가 빠져도 메타가 초록이다(#154 1차 Grok Q2).
 const offCheck29 = (s) => s.replace('  if (hasLoneCr(text)) {', '  if (false) {')
 // 파일 안의 `](#조각)` 을 바깥 주소로 돌린다 — 검사 23 이 그 파일의 헤딩을 보지 않게 (케이스 32·33).
 const outwardFragments = (rel) => (dir) => edit(dir, rel, (s) => s.split('](#').join('](https://example.invalid/#'))
@@ -2227,7 +2228,7 @@ const CASES = [
     // 해시의 정규화는 낱 CR 을 LF 로 본다 — 그래서 해시는 맞는다(`어긋난다` 없음). 낱 CR 자체는 검사 29 가 막는다.
     id: '58b SKILL 본문의 홀로 있는 CR 은 LF 와 같은 본문이다 — 검사 29 만 운다',
     expect: 'fail',
-    mentions: ['줄 가운데 낱 CR 이 있다'],
+    mentions: ['낱 CR(뒤에 LF 가 없는 CR)이 있다'],
     absent: ['본문 해시가 어긋난다'],
     mutate: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) =>
@@ -2377,7 +2378,7 @@ const CASES = [
         return restampSkill(move(t, line[0]))
       }),
   })),
-  // 헤더 줄의 흉내 글자 — 허용 목록 판(9e52510–b1683b9)에서 글자마다 나눈 케이스다. 지금은 머리 틀이 운다.
+  // 헤더 줄의 흉내 글자 — 허용 목록 판(#153 의 9e52510–b1683b9, squash 로 main 에는 없다)에서 글자마다 나눈 케이스다. 지금은 머리 틀이 운다.
   ...[
     ['58n', 'NBSP', '\u00a0', 'U+00A0'],
     ['58o', '폭 없는 공백', '\u200b', 'U+200B'],
@@ -9890,26 +9891,30 @@ const CASES = [
   {
     id: '155a .md 줄 가운데 낱 CR 은 운다 (검사 29)',
     expect: 'fail',
-    mentions: ['docs/spec.md : 줄 가운데 낱 CR 이 있다'],
+    mentions: ['docs/spec.md : 낱 CR(뒤에 LF 가 없는 CR)이 있다'],
     mutate: append('docs/spec.md', NL + 'a' + String.fromCharCode(13) + 'b' + NL),
   },
   {
     // AGENTS.md 는 조각 링크의 대상이라 main 에서도 검사 23 이 운다 — 대조가 안 된다. CLAUDE.md 는 main 에서 통과했다(실측).
     id: '155b 색인 밖 .md 의 낱 CR 도 운다 (검사 29)',
     expect: 'fail',
-    mentions: ['CLAUDE.md : 줄 가운데 낱 CR 이 있다'],
+    mentions: ['CLAUDE.md : 낱 CR(뒤에 LF 가 없는 CR)이 있다'],
     mutate: append('CLAUDE.md', NL + 'a' + String.fromCharCode(13) + 'b' + NL),
   },
   {
     id: '155c CRLF 줄 끝은 낱 CR 이 아니다 (검사 29)',
     expect: 'pass',
-    mutate: (dir) => edit(dir, 'docs/spec.md', (t) => t.replace(/\r?\n/g, '\r\n')),
+    // edit 를 쓰지 않는다 — CRLF 체크아웃에서는 이미 CRLF 라 바뀐 것이 없어 edit 가 주입 실패로 던진다(#154 1차 MINOR).
+    mutate: (dir) => {
+      const p = join(dir, 'docs/spec.md')
+      writeFileSync(p, readFileSync(p, 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8')
+    },
   },
   {
     // 물결 줄기 뒤 낱 CR — 펜스 여는 줄 꼴의 `.*` 가 넘지 못해 줄기를 한 칸씩 되물렸다
     id: '154i 낱 CR 앞의 긴 물결 줄기가 게이트를 멈추지 않는다 — 시간만 잰다, 낱 CR 은 검사 29 만 운다',
     expect: 'fail',
-    mentions: ['줄 가운데 낱 CR 이 있다'],
+    mentions: ['낱 CR(뒤에 LF 가 없는 CR)이 있다'],
     mutate: append('docs/spec.md', NL + '~'.repeat(150_000) + String.fromCharCode(13) + 'x' + NL),
   },
   {
@@ -10871,7 +10876,8 @@ const META = [
   },
   {
     id: 'M95 정의 줄의 빈 대상을 줄 가운데 낱 CR 앞까지만 보지 않으면 CR 뒤 NBSP 대상의 여러 줄 정의가 통과한다',
-    disable: (s) => offCheck29(s).replace("if (!/[^ \\t]/.test(rest.split('\\r')[0]))", 'if (!/[^ \\t]/.test(rest))'),
+    base: offCheck29,
+    disable: (s) => s.replace("if (!/[^ \\t]/.test(rest.split('\\r')[0]))", 'if (!/[^ \\t]/.test(rest))'),
     inject: append('docs/spec.md', NL + '[zq]:' + String.fromCharCode(13) + ' ' + String.fromCharCode(0xa0) + NL + NL + '끝 [가][zq].' + NL),
   },
   {
@@ -10916,12 +10922,14 @@ const META = [
   },
   {
     id: 'M102 검사 27 의 열린 주석 안 낱 CR 판정을 끄면 낱 CR 너머에서 닫은 주석이 통과한다',
-    disable: (s) => offCheck29(s).replace("s.indexOf('\\r', i)", '-1'),
+    base: offCheck29,
+    disable: (s) => s.replace("s.indexOf('\\r', i)", '-1'),
     inject: append('docs/spec.md', NL + '> <!-- a' + CRLF.slice(0, 1) + '[가](plan.md) -->' + NL),
   },
   {
     id: 'M103 검사 27 의 낱 CR 뒤 줄 판정을 끄면 문단 줄 안 낱 CR 뒤 인용 주석이 통과한다',
-    disable: (s) => offCheck29(s).replace('const lost = (i) => crAt >= 0 && i >= crAt', 'const lost = () => false'),
+    base: offCheck29,
+    disable: (s) => s.replace('const lost = (i) => crAt >= 0 && i >= crAt', 'const lost = () => false'),
     inject: append('docs/spec.md', NL + '글' + CRLF.slice(0, 1) + '> <!-- a' + NL),
   },
   {
@@ -10941,7 +10949,8 @@ const META = [
   },
   {
     id: 'M107 검사 27 의 낱 CR 뒤 묶기를 끄면 낱 CR 뒤 두 줄에 걸친 처리 지시 안 주석이 통과한다',
-    disable: (s) => offCheck29(s).replace('const key = far ? `c${seg}` :', 'const key = far ? `l${i}` :'),
+    base: offCheck29,
+    disable: (s) => s.replace('const key = far ? `c${seg}` :', 'const key = far ? `l${i}` :'),
     inject: append('docs/spec.md', NL + 'a' + CRLF.slice(0, 1) + 'b' + NL + NL + '글 <? a >' + NL + 'b <!-- c ?> -->' + NL),
   },
   {
@@ -10971,7 +10980,8 @@ const META = [
   },
   {
     id: 'M113 검사 27 이 낱 CR 뒤 표지를 남기면 낱 CR 로 이은 인용 줄의 tagfilter 태그 속성값 안 주석이 통과한다',
-    disable: (s) => offCheck29(s).replace('lines[i].replace(/(^|\\r)(?:', 'lines[i].replace(/(^)(?:'),
+    base: offCheck29,
+    disable: (s) => s.replace('lines[i].replace(/(^|\\r)(?:', 'lines[i].replace(/(^)(?:'),
     inject: append('docs/spec.md', NL + '> 글 <xmp' + CRLF.slice(0, 1) + '> a="<!--"> 끝 -->' + NL),
   },
   {
@@ -11011,7 +11021,8 @@ const META = [
   },
   {
     id: 'M121 검사 28 의 태그 안 낱 CR 판정을 끄면 낱 CR 너머에서 닫은 따옴표가 통과한다',
-    disable: (s) => offCheck29(s).replace("if (c === '\\r' && st !== 'data' && st !== 'comment') cr = true", ''),
+    base: offCheck29,
+    disable: (s) => s.replace("if (c === '\\r' && st !== 'data' && st !== 'comment') cr = true", ''),
     inject: append('docs/spec.md', NL + '> <div a="x' + CRLF.slice(0, 1) + '">' + NL + NL + '본문.' + NL),
   },
   {
@@ -11112,7 +11123,8 @@ const META = [
   },
   {
     id: 'M141 검사 28 의 svg 파일 규칙이 낱 CR 뒤 코드 줄을 빼면 낱 CR 로 이은 들여 쓴 코드 뒤 svg 안 원시 글 꼴이 통과한다',
-    disable: (s) => offCheck29(s).replace('(i < start || lost(i) || !(fence[i]', '(i < start || !(fence[i]'),
+    base: offCheck29,
+    disable: (s) => s.replace('(i < start || lost(i) || !(fence[i]', '(i < start || !(fence[i]'),
     inject: append('docs/spec.md', NL + '    code' + CRLF.slice(0, 1) + '<div><svg><xmp/x><i c="</xmp/x>' + NL + NL + '## 숨은 절' + NL),
   },
   {
@@ -11433,8 +11445,11 @@ async function runMeta(m) {
   const lines = []
   // **먼저 검사를 켠 채로 같은 주입이 실패하는지 본다** (감사 F114). 켜도 통과하면 `끄면 통과한다` 는 아무것도
   // 증명하지 못한다 — M1 이 그랬다. Q 가 다 닫힌 뒤로 그 주입(라우트 하나)은 검사 9 가 켜져 있어도 초록이었다.
+  // `base` 는 두 실행 모두의 게이트에 먼저 건다 — 다른 검사가 같은 주입에 먼저 우는 것을 떼고, 켠 쪽이 대상 검사만으로
+  // 실패하는지 본다(검사 29 와 낱 CR 메타, #154).
   const on = copyRepo()
   try {
+    if (m.base) edit(on, CHECKER, m.base)
     m.inject(on)
     if ((await run(on)).code === 0) {
       failures++
@@ -11451,6 +11466,7 @@ async function runMeta(m) {
   const dir = copyRepo()
   try {
     // 검사를 끄는 것 자체가 실패하면(문구가 바뀌었으면) 조용히 넘어가면 안 된다.
+    if (m.base) edit(dir, CHECKER, m.base)
     edit(dir, CHECKER, m.disable)
     m.inject(dir)
     const { code, out } = await run(dir)
