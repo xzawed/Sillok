@@ -15,7 +15,7 @@ MCP 도구 표면 · 질의 원장 기록 · CLI `migrate`/`serve`/`ingest`/`mcp
 `GET /v1/events/{id}` · `GET /v1/files` · `POST /v1/docs/proposals`.
 **MCP 는 `POST /mcp`(와 `/mcp/`) 하나이고 stdio 는 `sillok mcp` 다** (D43·D45). 두 세대를 섬기고 도구만 광고한다 (D73).
 그 아래 다른 경로는 정직하게 404다. 스텁을 만들지 않는다.
-**열린 Q 는 없다** — U절의 Q48 까지 D85 가 닫았다. `GET /v1/docs` 는 만들지 않기로 정했다 (D64).
+**열린 Q 는 없다** — 남아 있던 Q48 을 D85 가 닫았다. `GET /v1/docs` 는 만들지 않기로 정했다 (D64).
 
 저장소 지도는 [docs/conventions.md](docs/conventions.md). **시작점은 [docs/plan.md](docs/plan.md)다.**
 협업 규칙은 [AGENTS.md](AGENTS.md).

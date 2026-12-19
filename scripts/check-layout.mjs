@@ -4090,19 +4090,20 @@ function frontMatterOf(p) {
   )
 }
 
-// D63 · D85. 대상은 **해시 줄 하나만 뺀 파일 전체**다 — front matter(`name`·`description` 포함) · H1 · 헤더의 나머지 줄
-// (원본 · 기준일 · 복사 규칙) · 본문. 해시가 제 줄을 품을 수는 없어서 그 줄만 뺀다. D63 의 처음 범위(헤더 인용 블록 다음부터)는
-// `description` 을 뜻이 반대인 문장으로 바꿔도, 기준일을 바꿔도 통과했다 (Q48).
-// 해시 줄은 검사 20 이 읽는 것과 같다 — 같은 정규식의 첫 일치가 든 줄이다.
+// D63 · D85. 대상은 **파일 전체**이고 해시 값 12자리만 자리표시자 `000000000000` 으로 바꾼다 — front matter(`name`·`description`
+// 포함) · H1 · 헤더 · 해시 줄의 나머지 글과 자리 · 본문이 모두 대상이다. 해시가 품을 수 없는 것은 제 값뿐이다.
+// D63 의 처음 범위(헤더 인용 블록 다음부터)는 `description` 을 뜻이 반대인 문장으로 바꿔도, 기준일을 바꿔도 통과했다 (Q48).
+// 해시 줄을 통째로 빼던 첫 판은 그 줄을 `description` 줄 끝으로 옮긴 뒤 description 을 바꿔도 통과했다 (#153 1차 리뷰).
+// 자리표시자를 넣을 곳은 검사 20 이 읽는 것과 같다 — 같은 정규식의 첫 일치다.
 // D30 의 정규화를 쓴다 — 줄 끝을 LF 로 맞추고 BOM 을 지운다. 그래야 CRLF 작업 트리에서 값이 흔들리지 않는다.
 // **홀로 있는 CR 도 LF 다** — ingest 의 `normalize` 가 그렇다. CRLF 만 바꾸던 동안 ingest 가 같다고 보는 본문을
 // 여기서는 다르다고 했다 (감사 F081).
 const SKILL_STAMP = /본문 해시: sha256:([0-9a-f]{12})/
 function skillBodyDigest(text) {
-  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')
-  const at = lines.findIndex((l) => SKILL_STAMP.test(l))
-  if (at < 0) return ''
-  const body = [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n')
+  const all = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const m = SKILL_STAMP.exec(all)
+  if (!m) return ''
+  const body = all.slice(0, m.index) + m[0].slice(0, -12) + '0'.repeat(12) + all.slice(m.index + m[0].length)
   return createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
 }
 
@@ -4351,7 +4352,7 @@ if (existsSync(join(ROOT, adrPath))) {
 
 // 20. 배포되는 SKILL 의 헤더 해시가 본문과 맞는가 (D63).
 //     사본은 이 한 줄을 공개 저장소와 대조한다. **원본이 낡은 해시를 들고 나갈 수 없어야**
-//     그 대조에 뜻이 있다. 대상은 해시 줄 하나만 뺀 파일 전체다 (D85).
+//     그 대조에 뜻이 있다. 대상은 해시 값 12자리만 자리표시자로 바꾼 파일 전체다 (D85).
 const skillPath = 'docs/skills/sillok-storage/SKILL.md'
 if (existsSync(join(ROOT, skillPath))) {
   const skill = readFileSync(join(ROOT, skillPath), 'utf8')
@@ -4361,7 +4362,7 @@ if (existsSync(join(ROOT, skillPath))) {
   } else {
     const digest = skillBodyDigest(skill)
     if (digest !== stamped[1]) {
-      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${stamped[1]} vs 해시 줄 말고 파일 전체 ${digest} (D63 · D85)`)
+      fail(`${skillPath} : 본문 해시가 어긋난다 — 헤더 ${stamped[1]} vs 파일 전체 ${digest} (D63 · D85)`)
     }
   }
 }

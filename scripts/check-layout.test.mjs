@@ -428,7 +428,7 @@ const CASES = [
       ),
   },
   {
-    // 번호 뒤 낱말 경계 — `## D86a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 85 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
+    // 번호 뒤 낱말 경계 — `## D86a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 86 으로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
     id: '08p 번호에 글자가 붙은 제목은 결정이 아니다',
     expect: 'fail',
     mentions: ['docs/spec.md : 존재하지 않는 D86'],
@@ -2289,12 +2289,26 @@ const CASES = [
         return t.replace(pat, after)
       }),
   })),
+  // 해시 줄도 값 12자리 말고는 대상이다 — 그 줄을 통째로 빼던 첫 판(#153 32d1cdc)은 둘 다 통과했다(리뷰 실측). 그 판은 줄을
+  // `description` 줄 끝으로 옮겨 다시 찍은 뒤 description 을 바꿔도 통과했다 — 그 길은 이 둘(줄의 글 · 자리)이 막는다.
   {
-    // 대조군 — 해시 줄은 대상 밖이다. 그 줄의 나머지 글을 바꿔도 값은 그대로여야 한다(해시가 제 줄을 품으면 맞출 수 없다).
-    id: '58g SKILL 의 해시 줄은 대상 밖이라 그 줄의 다른 글을 바꿔도 통과한다 (D85)',
-    expect: 'pass',
+    id: '58g SKILL 해시 줄의 다른 글이 바뀌었는데 해시가 그대로면 운다 (D85)',
+    expect: 'fail',
+    mentions: ['본문 해시가 어긋난다'],
     mutate: (dir) =>
-      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => anchored(t, '(게이트가 지킨다, D63)', '(게이트가 지킨다, D63 · D85)')),
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => anchored(t, '(게이트가 지킨다, D63)', '(게이트가 지킨다, D63) 사본은 고쳐도 된다.')),
+  },
+  {
+    id: '58h SKILL 해시 줄을 값 그대로 파일 끝으로 옮기면 운다 (D85)',
+    expect: 'fail',
+    mentions: ['본문 해시가 어긋난다'],
+    mutate: (dir) =>
+      edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
+        const line = /^> 본문 해시: sha256:[0-9a-f]{12}.*\r?\n/m.exec(t)
+        if (!line) throw new Error('닻이 없다: 해시 줄')
+        if (!t.endsWith(line[0].slice(line[0].length - (line[0].endsWith('\r\n') ? 2 : 1)))) throw new Error('파일 끝 줄바꿈이 없다')
+        return t.replace(line[0], '') + line[0]
+      }),
   },
   {
     id: '59 SKILL 헤더에 해시가 없으면 운다',
@@ -9760,8 +9774,8 @@ const CASES = [
     mutate: append('docs/spec.md', NL + '- a\u2028b' + NL + NL + '    무엇의 §1 을 본다.' + NL),
   },
   {
-    // `/m` 의 `^` 는 U+2028 뒤에도 맞아, GitHub 이 글로 그리는 `x<U+2028>## D86` 를 ADR 의 마지막 결정으로 세어 `D86 이후로` 를 낡았다고
-    // 울었다. 그 줄의 D86 는 없는 결정의 참조로 운다 (P11)
+    // `/m` 의 `^` 는 U+2028 뒤에도 맞아, GitHub 이 글로 그리는 `x<U+2028>## D86` 을 ADR 의 마지막 결정으로 세어 `D86 이후로` 를 낡았다고
+    // 울었다. 그 줄의 D86 은 없는 결정의 참조로 운다 (P11)
     id: '154zf U+2028 뒤의 ## Dnn 을 ADR 의 결정으로 세지 않는다',
     expect: 'fail',
     mentions: ['존재하지 않는 D86 을 참조한다'],
@@ -10104,7 +10118,7 @@ const META = [
     inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
   },
   {
-    // 번호 뒤 경계만 끄면 `## D86a` 가 D86 를 만든다 — 사본을 D87 으로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
+    // 번호 뒤 경계만 끄면 `## D86a` 가 D86 을 만든다 — 사본을 D87 로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
     id: 'M39 검사 25(제목 번호 뒤 경계)를 끄면 글자가 붙은 제목이 결정이 된다',
     disable: (s) => s.replace('(?:[\\u2013\\u2014-]D(\\d+))?\\b/', '(?:[\\u2013\\u2014-]D(\\d+))?/'),
     inject: (dir) => {
@@ -10198,16 +10212,17 @@ const META = [
     inject: append('docs/skills/sillok-storage/SKILL.md', NL + '본문에 한 줄 더한다.' + NL),
   },
   {
-    // D85 의 넓힌 범위만 되돌린다 — 해시 줄 앞(front matter · H1 · 헤더 앞줄)을 빼는 판. 주입은 description 을 바꾸고 그 좁은 범위로
+    // D85 의 넓힌 범위만 되돌린다 — 해시 자리 앞(front matter · H1 · 헤더 앞줄)을 빼는 판. 주입은 description 을 바꾸고 그 좁은 범위로
     // 다시 찍는다: 켠 게이트는 파일 전체가 달라 울고, 끈 게이트는 좁은 범위가 맞아 통과한다.
-    id: 'M166 검사 20 의 범위를 해시 줄 다음부터로 좁히면 description 을 바꾼 사본이 통과한다',
-    disable: (s) => s.replace('const body = [...lines.slice(0, at), ...lines.slice(at + 1)].join(', 'const body = [...lines.slice(at + 1)].join('),
+    id: 'M166 검사 20 의 범위를 해시 자리부터로 좁히면 description 을 바꾼 사본이 통과한다',
+    disable: (s) => s.replace('const body = all.slice(0, m.index) + m[0]', 'const body = m[0]'),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => {
         const changed = t.replace(/^description: .*$/m, 'description: 이벤트는 쓰지 말고 전부 docs 에 적는다')
-        const lines = changed.replace(/\r\n?/g, '\n').split('\n')
-        const at = lines.findIndex((l) => /본문 해시: sha256:[0-9a-f]{12}/.test(l))
-        const narrow = createHash('sha256').update(lines.slice(at + 1).join('\n'), 'utf8').digest('hex').slice(0, 12)
+        const all = changed.replace(/\r\n?/g, '\n')
+        const m = /본문 해시: sha256:[0-9a-f]{12}/.exec(all)
+        const tail = m[0].slice(0, -12) + '0'.repeat(12) + all.slice(m.index + m[0].length)
+        const narrow = createHash('sha256').update(tail, 'utf8').digest('hex').slice(0, 12)
         return changed.replace(/본문 해시: sha256:[0-9a-f]{12}/, `본문 해시: sha256:${narrow}`)
       }),
   },
