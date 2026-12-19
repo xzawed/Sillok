@@ -2301,7 +2301,7 @@ const CASES = [
       }),
   })),
   // 해시 줄도 값 12자리 말고는 대상이다 — 그 줄을 통째로 빼던 첫 판(#153 32d1cdc)은 둘 다 통과했다(리뷰 실측).
-  // 해시를 `description` 줄 끝으로 옮기는 길은 58j(해시 줄은 줄머리 `> ` 의 인용 줄)가 막는다.
+  // 해시를 `description` 줄 끝으로 옮기는 길은 58j 가 막는다 — 해시는 머리 틀의 14행에서만 읽는다.
   {
     id: '58g SKILL 해시 줄의 다른 글이 바뀌었는데 해시가 그대로면 운다 (D85)',
     expect: 'fail',
@@ -2322,7 +2322,7 @@ const CASES = [
       }),
   },
   // D85 ④ — 사본을 든 사람이 대조하는 그 한 줄이 검사한 줄이어야 한다. 58i · 58j 는 ff22294(첫 일치만 읽음)에서,
-  // 58k–58v 는 497099e(줄머리만 봄)에서, 58w–58za 는 9e52510(헤더 인용만 봄)에서, 58zd–58zf 는 4a8f725 에서, 58zh 는 c94fb65 에서, 58zi · 58zj · 58zk 는 0b8c2b0 에서, 58zl 은 b1683b9 에서 통과했다 — 실측.
+  // 58k–58v 는 497099e(줄머리만 봄)에서, 58w–58za 는 9e52510(헤더 인용만 봄)에서, 58zd–58zf 는 4a8f725 에서, 58zh 는 c94fb65 에서, 58zi · 58zj · 58zk 는 0b8c2b0 에서, 58zl 은 b1683b9 에서, 58zo–58zr 은 307213e 에서 통과했다 — 실측.
   {
     // 본문 끝에 둘째 해시 줄을 두고 헤더 해시를 새 파일로 다시 찍는다 — 값은 맞으니 우는 것은 '둘 이상' 뿐이다.
     id: '58i SKILL 에 해시 줄이 둘이면 운다 (D85)',
@@ -2372,7 +2372,7 @@ const CASES = [
         return restampSkill(move(t, line[0]))
       }),
   })),
-  // 헤더 줄의 허용 목록 — 글자마다 다른 케이스(한 케이스에 섞으면 하나가 죽어도 초록이다).
+  // 헤더 줄의 흉내 글자 — 허용 목록 판(4a8f725 까지)에서 글자마다 나눈 케이스다. 지금은 머리 틀이 운다.
   ...[
     ['58n', 'NBSP', '\u00a0', 'U+00A0'],
     ['58o', '폭 없는 공백', '\u200b', 'U+200B'],
@@ -2462,12 +2462,12 @@ const CASES = [
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t.replace(/^description: /m, 'description:\u00a0'))),
   },
   ...[
-    ['58zb', '첫 줄이 front matter 가 아니면', (t) => '\n' + t, '틀과 다르다'],
-    ['58zc', 'H1 다음에 헤더 인용이 없으면', (t) => anchored(t, '# Sillok Skill — 저장 위치 규칙' + NL + NL, '# Sillok Skill — 저장 위치 규칙' + NL + NL + '머리말.' + NL + NL), '틀과 다르다'],
+    ['58zb', '첫 줄이 front matter 가 아니면', (t) => '\n' + t, '머리 1행이 틀과 다르다'],
+    ['58zc', 'H1 다음에 헤더 인용이 없으면', (t) => anchored(t, '# Sillok Skill — 저장 위치 규칙' + NL + NL, '# Sillok Skill — 저장 위치 규칙' + NL + NL + '머리말.' + NL + NL), '머리 12행이 틀과 다르다'],
   ].map(([id, what, mut, msg]) => ({
     id: `${id} SKILL ${what} 운다 (D85)`,
     expect: 'fail',
-    mentions: [],
+    mentions: [msg],
     mutate: (dir) => edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(mut(t))),
   })),
   // 5차 리뷰 실측 — 수식(`$` 와 TeX 주석 `%`) · math 펜스 · YAML 태그. 모두 4a8f725 에서 통과했다.
@@ -2565,6 +2565,18 @@ const CASES = [
     mentions: ['머리 3행이 틀과 다르다'],
     absent: ['본문 해시가 어긋난다'],
     mutate: (dir) => edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t.replace(/^(description: [^\n]*)$/m, (m) => m + add))),
+  })),
+  // 9차 리뷰 — YAML 이 문자열로 읽지 않거나 깨지는 description 값. 307213e 에서 통과했다.
+  ...[
+    ['58zo', '`true`', 'true'],
+    ['58zp', '`1_000`', '1_000'],
+    ['58zq', '앞 쉼표', ', 무엇을 어디에'],
+    ['58zr', '끝 공백', '무엇을 어디에 '],
+  ].map(([id, what, value]) => ({
+    id: `${id} SKILL description 이 ${what} 꼴이면 운다 (D85)`,
+    expect: 'fail',
+    mentions: ['머리 3행이 틀과 다르다'],
+    mutate: (dir) => edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t.replace(/^description: [^\n]*$/m, () => 'description: ' + value))),
   })),
   {
     id: '59 SKILL 헤더에 해시가 없으면 운다',
@@ -10491,7 +10503,7 @@ const META = [
   },
   {
     id: 'M169 검사 20 이 description 의 `해시` 를 보지 않으면 흉내 해시를 적은 description 이 통과한다',
-    disable: (s) => s.replace('/^description: (?!.*해시)[', '/^description: ['),
+    disable: (s) => s.replace('/^description: (?!.*해시)(?=', '/^description: (?='),
     inject: (dir) =>
       edit(dir, 'docs/skills/sillok-storage/SKILL.md', (t) => restampSkill(t.replace(/^(description: [^\n]*)$/m, (m) => m + ' 본문 해시 sha256 123456789abc'))),
   },

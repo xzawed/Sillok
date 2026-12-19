@@ -4113,7 +4113,9 @@ function skillBodyDigest(all, lineAt) {
 const SKILL_HEAD = [
   /^---$/,
   /^name: sillok-storage$/,
-  /^description: (?!.*해시)[\uac00-\ud7a3A-Za-z0-9 ,.()_\u00b7\u2014]+$/u,
+  // 한글이 든 문장이고 한글 · 영숫자로 시작해 공백 아닌 글자로 끝난다 — `true` · `1_000` · 빈 값 · 앞 쉼표는 YAML 이 문자열로
+  // 읽지 않거나 깨진다(#153 9차 리뷰). 사본을 싣는 로더가 읽는 것이 이 문자열이다.
+  /^description: (?!.*해시)(?=.*[\uac00-\ud7a3])[\uac00-\ud7a3A-Za-z0-9](?:[\uac00-\ud7a3A-Za-z0-9 ,.()_\u00b7\u2014]*[\uac00-\ud7a3A-Za-z0-9,.()_\u00b7\u2014])?$/u,
   /^title: Sillok Skill — 저장 위치 규칙$/,
   /^doc_type: other$/,
   /^status: current$/,
