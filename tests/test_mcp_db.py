@@ -579,10 +579,10 @@ def _tool_functions() -> dict[str, ast.AST]:
 # 잡는 **표** — 각 줄의 첫 칸이 예외 종류이고 `classify` 가 그것을 `isinstance` 로만 읽는다 (C3, 2026-12-19).
 # 표를 모듈 수준 대입으로 옮기자 그 참조가 `isinstance` 밖으로 나가 모든 도구가 다섯 코드를 다 낸다고 셌다(CI 실측).
 # 표가 정말 잡기에만 쓰이는지는 `test_the_catch_table_is_only_read_by_isinstance` 가 잠근다.
-_CATCH_TABLES = {"CONTRACT_FAILURES"}
+_CATCH_TABLES = {("api", "CONTRACT_FAILURES")}  # (모듈, 이름) — 다른 모듈의 같은 이름은 예외가 아니다 (리뷰 실측)
 
 
-def _catching(node: ast.AST) -> set[int]:
+def _catching(node: ast.AST, mod_name: str) -> set[int]:
     """예외를 **잡는** 자리의 노드 — `except X` 의 X, `isinstance(e, X)`·`issubclass(e, X)` 의 X,
     그리고 잡는 표(`_CATCH_TABLES`)의 각 줄 첫 칸.
 
@@ -591,7 +591,7 @@ def _catching(node: ast.AST) -> set[int]:
     out: set[int] = set()
     if (
         isinstance(node, (ast.Assign, ast.AnnAssign))
-        and any(isinstance(t, ast.Name) and t.id in _CATCH_TABLES
+        and any(isinstance(t, ast.Name) and (mod_name, t.id) in _CATCH_TABLES
                 for t in (node.targets if isinstance(node, ast.Assign) else [node.target]))
         and isinstance(node.value, ast.Tuple)
     ):
@@ -633,7 +633,7 @@ def raisable_codes(tool: str) -> set[str]:
     while stack:
         mod_name, node = stack.pop()
         mod = modules[mod_name]
-        catching = _catching(node)
+        catching = _catching(node, mod_name)
         for sub in ast.walk(node):
             ref = None
             if isinstance(sub, ast.Name):
@@ -659,33 +659,57 @@ def raisable_codes(tool: str) -> set[str]:
 
 
 def test_the_catch_table_is_only_read_by_isinstance():
-    """`_CATCH_TABLES` 가 첫 칸을 잡는 자리로 세는 근거 — 그 이름을 읽는 곳은 `for kind, fold in 표` 뿐이고,
-    `kind` 는 `isinstance` 의 둘째 인자로만 쓰인다. 다른 데서 표를 읽으면(던지기 등) 이 검사가 운다."""
-    tree = ast.parse((SRC_DIR / "api.py").read_text(encoding="utf-8"))
-    loops = [
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.For) and isinstance(node.iter, ast.Name) and node.iter.id in _CATCH_TABLES
-    ]
-    reads = [
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and node.id in _CATCH_TABLES and isinstance(node.ctx, ast.Load)
-    ]
-    assert len(loops) == len(reads) == 2, (len(loops), len(reads))  # classify 와 핸들러 등록
-    for loop in loops:
+    """`_CATCH_TABLES` 가 첫 칸을 잡는 자리로 세는 근거를 잠근다.
+
+    ① 소스 **전체**에서 표를 읽는 곳(`이름` · `모듈.이름`)은 `api` 의 `for kind, fold in 표` 루프 둘뿐이다 —
+       다른 모듈이 `api.CONTRACT_FAILURES[i][0]` 를 꺼내 던지는 길이 이 예외로 숨지 않게 (리뷰 실측).
+    ② 루프 변수(종류)는 **그 루프를 품은 함수 전체에서** 맨 이름 `isinstance` 의 둘째 인자나
+       `app.add_exception_handler` 의 첫 인자로만 쓰인다 — 루프 뒤·`else` 에서 던지는 길까지 본다 (리뷰 실측).
+    """
+    (table_mod, table_name), = _CATCH_TABLES
+    loops: list[tuple[ast.AST, ast.For]] = []
+    other_reads: list[str] = []
+    for path in sorted(SRC_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        iters: set[int] = set()
+        if path.stem == table_mod:
+            for func in ast.walk(tree):
+                if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for node in ast.walk(func):
+                        if isinstance(node, ast.For) and isinstance(node.iter, ast.Name) and node.iter.id == table_name:
+                            if id(node.iter) not in iters:
+                                iters.add(id(node.iter))
+                                loops.append((func, node))
+        for node in ast.walk(tree):
+            read = (
+                (isinstance(node, ast.Name) and node.id == table_name and isinstance(node.ctx, ast.Load))
+                or (isinstance(node, ast.Attribute) and node.attr == table_name)
+            )
+            if read and id(node) not in iters:
+                other_reads.append(f"{path.name}:{node.lineno}")
+    assert other_reads == [], other_reads
+    assert len(loops) == 2, len(loops)  # classify 와 핸들러 등록
+
+    for func, loop in loops:
         assert isinstance(loop.target, ast.Tuple) and isinstance(loop.target.elts[0], ast.Name)
         kind = loop.target.elts[0].id
-        uses = [n for stmt in loop.body for n in ast.walk(stmt) if isinstance(n, ast.Name) and n.id == kind]
-        for use in uses:
-            parents = [
-                n for stmt in loop.body for n in ast.walk(stmt)
-                if isinstance(n, ast.Call) and any(a is use for a in n.args)
-            ]
-            assert parents, f"{kind} 를 호출 인자 밖에서 쓴다"
-            for call_node in parents:
-                func = call_node.func
-                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-                # 핸들러 등록은 종류를 넘겨 그 종류를 **잡게** 한다 — 던지는 길이 아니다.
-                assert (name == "isinstance" and call_node.args[1] is use) or name == "add_exception_handler", name
+        allowed: set[int] = {id(loop.target.elts[0])}
+        for call_node in ast.walk(func):
+            if not isinstance(call_node, ast.Call):
+                continue
+            f = call_node.func
+            if isinstance(f, ast.Name) and f.id == "isinstance" and len(call_node.args) == 2:
+                allowed.add(id(call_node.args[1]))
+            elif (
+                isinstance(f, ast.Attribute) and f.attr == "add_exception_handler"
+                and isinstance(f.value, ast.Name) and f.value.id == "app" and call_node.args
+            ):
+                allowed.add(id(call_node.args[0]))  # 그 종류를 **잡게** 건다 — 던지는 길이 아니다
+        strays = [
+            n.lineno for n in ast.walk(func)
+            if isinstance(n, ast.Name) and n.id == kind and id(n) not in allowed
+        ]
+        assert strays == [], f"{func.name} 가 {kind} 를 잡기 밖에서 쓴다: 줄 {strays}"
 
 
 def test_raisable_codes_reads_the_code():
