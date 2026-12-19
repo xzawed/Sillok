@@ -1303,3 +1303,78 @@ def test_mcp_is_not_checked_by_the_v1_rule(content_type):
     r = _post("/mcp", headers, content=json.dumps(MCP_BODY).encode())
     assert r.status_code == 400
     assert CT_REJECTED["error"]["message"] not in r.text
+
+
+# --- 계약 예외의 목록은 하나다 (2026-12-19 코드 품질 검토 C3) ------------------------
+#
+# `classify` 와 HTTP 핸들러 등록이 `api.CONTRACT_FAILURES` 하나를 읽는다. 목록이 둘이던 때는 한쪽에만 더한 예외가
+# HTTP 에서는 포괄 핸들러의 INTERNAL 500, MCP 에서는 제 코드였다 — 두 얼굴의 봉투가 갈리는 길이다 (D46).
+
+# service 의 예외 중 **계약 코드로 접지 않는 것**. 새 예외를 service 에 더하면 여기나 표 중 하나에 넣어야 운다.
+NOT_CONTRACT_FAILURES = {
+    # run 안에서만 돈다 — `_run` 이 잡아 `status: failed` 로 적는다(D32). 요청 밖으로 새면 INTERNAL 이 맞다.
+    service.IngestFailed,
+}
+
+
+def _service_exceptions() -> set[type]:
+    return {
+        obj for obj in vars(service).values()
+        if isinstance(obj, type) and issubclass(obj, Exception) and obj.__module__ == service.__name__
+    }
+
+
+def test_every_service_exception_is_folded_or_named_internal():
+    """service 의 예외는 표에 있거나 `NOT_CONTRACT_FAILURES` 에 이유와 함께 있다 — 어느 쪽인지 정하지 않은 예외가 없다."""
+    table = {kind for kind, _fold in api.CONTRACT_FAILURES}
+    assert not table & NOT_CONTRACT_FAILURES
+    assert _service_exceptions() == table | NOT_CONTRACT_FAILURES
+
+
+def test_http_handlers_are_exactly_the_contract_table():
+    """HTTP 핸들러가 건 service 예외 = 표. 등록을 따로 적던 판으로 돌아가 하나를 빼면 여기서 운다."""
+    app = api.create_app(_config())
+    handled = {k for k in app.exception_handlers if isinstance(k, type) and k.__module__ == service.__name__}
+    assert handled == {kind for kind, _fold in api.CONTRACT_FAILURES}
+
+
+@pytest.mark.parametrize("kind", [kind for kind, _fold in api.CONTRACT_FAILURES], ids=lambda k: k.__name__)
+def test_each_contract_failure_folds_off_internal_on_both_faces(kind):
+    """표의 각 예외가 **HTTP 응답으로도** 제 코드다 — `classify` 만 보면 핸들러가 빠져도 초록이다."""
+    app = api.create_app(_config())
+
+    @app.get("/v1/_c3_probe")
+    def probe() -> None:
+        raise kind("x")
+
+    code, _message = api.classify(kind("x"))
+    assert code != api.ErrorCode.INTERNAL
+    r = TestClient(app, raise_server_exceptions=False).get("/v1/_c3_probe", headers={"host": "127.0.0.1:8080"})
+    assert r.json()["error"]["code"] == code, r.text
+
+
+# --- GET 라우트의 서명은 service 의 *_KEYS 다 (2026-12-19 코드 품질 검토 C4) --------------
+#
+# GET 은 질의 인자를 FastAPI 서명으로 받는다. `_query(request, KEYS)` 가 KEYS 밖을 거절하지만, **서명에서 빠진** 이름은
+# 거절되지 않고 조용히 버려진다 — `module` 을 서명에서 지운 주입에서 1450 개 중 우연히 걸린 하나만 울었다(실측).
+# 경로마다 KEYS 를 적는다. 새 GET 라우트가 이 표에 없으면 운다.
+GET_ROUTE_KEYS = {
+    "/v1/stats/events": service.EVENT_STATS_KEYS,
+    "/v1/status": service.KB_STATUS_KEYS,
+    "/v1/events/{event_id}": service.GET_EVENT_KEYS,
+    "/v1/files": service.GET_FILE_KEYS,
+}
+
+
+def test_get_route_query_parameters_are_the_service_keys():
+    from fastapi.routing import APIRoute
+
+    app = api.create_app(_config())
+    gets = {
+        route.path: route for route in app.routes
+        if isinstance(route, APIRoute) and "GET" in route.methods and route.path.startswith("/v1/")
+    }
+    assert set(gets) == set(GET_ROUTE_KEYS)
+    for path, route in gets.items():
+        declared = {param.name for param in route.dependant.query_params}
+        assert declared == GET_ROUTE_KEYS[path], path
