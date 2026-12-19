@@ -5125,6 +5125,19 @@ else {
   }
 }
 
+// 29. `.md` 에 낱 CR(뒤에 LF 가 없는 CR — 줄 가운데든 파일 끝이든)이 없는가.
+//     GitHub 은 낱 CR 에서 줄을 끊는데 게이트는 LF 로만 줄을 나눈다. 여러 검사(예컨대 8 · 10 · 11 · 14 · 20 · 23 · 24 · 26 · 27 · 28)와
+//     링크 색인이 저마다 낱 CR 을 따로 다뤄 왔고, 그중 몇 길(링크 색인 · stripCode)은 아직 낱 CR 을 줄 끝으로 보지 않는다 (#149 리뷰가 남긴 후보).
+//     파일 단위로 막으면 그 길들이 저장소의 실제 파일에서 낱 CR 을 만날 일이 없다. 다른 검사의 낱 CR 처리는 이중 방어로 둔다
+//     (Grok 판정 A). 줄 끝은 LF 나 CRLF 로 맞춘다 — CRLF 작업 트리는 이 검사에 걸리지 않는다.
+const hasLoneCr = (text) => text.replace(/\r\n/g, '').includes('\r')
+for (const p of md) {
+  const text = readFileSync(join(ROOT, p), 'utf8')
+  if (hasLoneCr(text)) {
+    fail(`${p} : 낱 CR(뒤에 LF 가 없는 CR)이 있다 — GitHub 은 거기서 줄을 끊고 게이트는 LF 로만 나눈다. 줄 끝을 LF 나 CRLF 로 맞춘다 (검사 29)`)
+  }
+}
+
 console.log(`색인 대상 ${indexed.length}개`)
 for (const p of indexed) console.log(`  ${p}`)
 console.log(`제외 확인   ${MUST_EXCLUDE.join(', ')}`)
