@@ -52,6 +52,7 @@ docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_eve
 
 `--data-only`인 이유는 스키마를 마이그레이션이 세우기 때문이다 — 정본 DDL은 [data-model.md](data-model.md)다 (D17).
 DDL을 함께 뜨면 그 사본이 정본·마이그레이션과 갈라진다.
+덤프의 `COPY` 열 목록에는 늘 NULL 인 `embedding` 이 실린다 — 스키마가 그 컬럼을 지우지 않는 까닭이 이것이다 (D87).
 
 ## 복원
 
