@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Callable
 
 import pytest
 from fastapi import FastAPI
@@ -1345,10 +1346,29 @@ def _sillok_exceptions() -> set[type]:
 
 def _instance(kind: type) -> BaseException:
     # 생성자 인자를 모르는 예외도 있다. classify 는 isinstance 와 str 만 본다.
+    # `"x"` 를 못 받는 생성자는 TypeError 말고도 던진다(HTTPException 은 ValueError) — 무엇이든 __new__ 로 넘어간다.
+    for build in _BUILDERS:
+        if issubclass(kind, build[0]):
+            return build[1](kind)
     try:
         return kind("x")
-    except TypeError:
+    except Exception:  # noqa: BLE001
         return kind.__new__(kind)
+
+
+def _builders() -> list[tuple[type, Callable[[type], BaseException]]]:
+    """`"x"` 로도 `__new__` 로도 만들 수 없는 예외의 생성법 — 건너뛰면 그 클래스의 분기가 검사 밖이다 (#159 7차 리뷰 실측)."""
+    import pydantic_core
+
+    return [
+        (BaseExceptionGroup, lambda k: k("x", [Exception("x")]) if issubclass(k, ExceptionGroup) else k("x", [KeyboardInterrupt()])),
+        (pydantic_core.ValidationError, lambda k: k.from_exception_data("x", [])),
+        (pydantic_core.PydanticCustomError, lambda k: k("x", "x")),
+        (pydantic_core.PydanticKnownError, lambda k: k("missing")),
+    ]
+
+
+_BUILDERS = _builders()
 
 
 # 모든 sillok 모듈을 **먼저** import 한 뒤에 모은다 — `__subclasses__()` 는 import 된 것만 안다.
@@ -1373,17 +1393,20 @@ def test_only_contract_failures_fold_off_internal():
     sillok 밖 예외도 본다 — classify 맨 앞의 가드 **위**에 `ValueError` 분기를 끼우면 sillok 예외만 훑는 판은
     초록이었다 (#159 6차 리뷰 실측). 프로세스에 올라온 예외 클래스 전부(수백, 수 ms)를 훑는다.
     """
-    strays = []
+    strays, unbuildable = [], []
     for kind in SILLOK_EXCEPTIONS | _subclasses(BaseException):
         if issubclass(kind, service.ContractFailure):
             continue
         try:
             instance = _instance(kind)
-        except Exception:  # noqa: BLE001 - 만들 수 없는 클래스는 classify 에 올 수도 없다
+        except Exception as exc:  # noqa: BLE001
+            # 건너뛰지 않는다 — 만들 수 없는 클래스도 제 인자로는 classify 에 온다. `_builders` 에 생성법을 더한다.
+            unbuildable.append(f"{kind.__module__}.{kind.__qualname__}: {type(exc).__name__}")
             continue
         if api.classify(instance)[0] != api.ErrorCode.INTERNAL:
             strays.append(f"{kind.__module__}.{kind.__qualname__}")
     assert sorted(strays) == []
+    assert sorted(unbuildable) == []
 
 
 @pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)
