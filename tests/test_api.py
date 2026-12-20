@@ -1370,12 +1370,20 @@ def test_only_contract_failures_fold_off_internal():
 
     HTTP 핸들러는 그 부모에만 걸려 있다 — 부모를 잇지 않은 예외(`IngestFailed` 등)에 classify 분기만 더하면
     MCP 는 그 코드, HTTP 는 포괄 핸들러의 INTERNAL 500 이다.
+    sillok 밖 예외도 본다 — classify 맨 앞의 가드 **위**에 `ValueError` 분기를 끼우면 sillok 예외만 훑는 판은
+    초록이었다 (#159 6차 리뷰 실측). 프로세스에 올라온 예외 클래스 전부(수백, 수 ms)를 훑는다.
     """
-    strays = sorted(
-        k.__qualname__ for k in SILLOK_EXCEPTIONS
-        if api.classify(_instance(k))[0] != api.ErrorCode.INTERNAL and not issubclass(k, service.ContractFailure)
-    )
-    assert strays == []
+    strays = []
+    for kind in SILLOK_EXCEPTIONS | _subclasses(BaseException):
+        if issubclass(kind, service.ContractFailure):
+            continue
+        try:
+            instance = _instance(kind)
+        except Exception:  # noqa: BLE001 - 만들 수 없는 클래스는 classify 에 올 수도 없다
+            continue
+        if api.classify(instance)[0] != api.ErrorCode.INTERNAL:
+            strays.append(f"{kind.__module__}.{kind.__qualname__}")
+    assert sorted(strays) == []
 
 
 @pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)
