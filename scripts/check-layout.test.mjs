@@ -448,7 +448,7 @@ const CASES = [
       ),
   },
   {
-    // 번호 뒤 낱말 경계 — `## D88a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 87 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
+    // 번호 뒤 낱말 경계 — `## D88a` 는 결정 제목이 아니다(검사 19 와 같다). 날 글을 보는 검사 21 은 88 로 세므로 사본을 맞추면 초록이었다 (리뷰 실측).
     id: '08p 번호에 글자가 붙은 제목은 결정이 아니다',
     expect: 'fail',
     mentions: ['docs/spec.md : 존재하지 않는 D88'],
@@ -10610,15 +10610,15 @@ const META = [
     inject: (dir) => edit(dir, 'adr/0001-v1-stack-decisions.md', (t) => t.replace('| D1 | A |', '| D0 | A | 시험 |' + NL + '| D1 | A |')),
   },
   {
-    // 번호 뒤 경계만 끄면 `## D87a` 가 D87 을 만든다 — 사본을 D88 로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
+    // 번호 뒤 경계만 끄면 `## D88a` 가 D88 을 만든다 — 사본을 D89 로 맞추면 날 글을 보는 검사 21 과 검사 19(경계가 있다)는 조용하다 (리뷰 실측).
     id: 'M39 검사 25(제목 번호 뒤 경계)를 끄면 글자가 붙은 제목이 결정이 된다',
     disable: (s) => s.replace('(?:[\\u2013\\u2014-]D(\\d+))?\\b/', '(?:[\\u2013\\u2014-]D(\\d+))?/'),
     inject: (dir) => {
       edit(dir, 'adr/0001-v1-stack-decisions.md', (t) =>
-        t.replace('## 나중에 바꿔도 되는 것', '## D87a — 초안' + NL + NL + '### D87a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D87 이후로', 'D88 이후로'),
+        t.replace('## 나중에 바꿔도 되는 것', '## D88a — 초안' + NL + NL + '### D88a 선택지' + NL + NL + '| 안 | 판정 |' + NL + '|---|---|' + NL + '| 가 | 버림 |' + NL + NL + '## 나중에 바꿔도 되는 것').replaceAll('D88 이후로', 'D89 이후로'),
       )
-      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D87 이후로', 'D88 이후로'))
-      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D87 이후로', 'D88 이후로').replace('D1–D86 까지 확정', 'D1–D87 까지 확정'))
+      edit(dir, 'docs/open-questions.md', (t) => t.replaceAll('D88 이후로', 'D89 이후로'))
+      edit(dir, 'CLAUDE.md', (t) => t.replaceAll('D88 이후로', 'D89 이후로').replace('D1–D87 까지 확정', 'D1–D88 까지 확정'))
     },
   },
   {
@@ -10687,16 +10687,16 @@ const META = [
       edit(dir, 'CLAUDE.md', (t) => {
         // 2026-12-10 감사 로드맵 9단계 ②(감사 F089)가 CLAUDE.md 의 날짜 연대기를 한 줄로 줄였다.
         // 닻이 없으면 그 이름을 대고 던진다 — edit 도 무변경이면 던지지만 어느 닻인지는 말하지 않는다.
-        const now = 'D1–D86 까지 확정'
+        const now = 'D1–D87 까지 확정'
         if (!t.includes(now)) throw new Error(`닻이 없다: ${now}`)
-        return t.replace(now, 'D1–D85 까지 확정')
+        return t.replace(now, 'D1–D86 까지 확정')
       }),
   },
   {
     id: 'M22 검사 21(다음 D 번호)을 끄면 낡은 번호가 통과한다',
     disable: (s) => s.replace('if (Number(m[1]) !== next) {', 'if (false) {'),
     inject: (dir) =>
-      edit(dir, 'docs/open-questions.md', (t) => t.replace('D87 이후로', 'D60 이후로')),
+      edit(dir, 'docs/open-questions.md', (t) => t.replace('D88 이후로', 'D60 이후로')),
   },
   {
     id: 'M21 검사 20(SKILL 해시)을 끄면 어긋난 해시가 통과한다',
