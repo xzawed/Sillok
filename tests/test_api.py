@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Callable
 
 import pytest
 from fastapi import FastAPI
@@ -1303,3 +1304,171 @@ def test_mcp_is_not_checked_by_the_v1_rule(content_type):
     r = _post("/mcp", headers, content=json.dumps(MCP_BODY).encode())
     assert r.status_code == 400
     assert CT_REJECTED["error"]["message"] not in r.text
+
+
+# --- 계약 예외의 목록은 하나다 (2026-12-19 코드 품질 검토 C3) ------------------------
+#
+# HTTP 는 `service.ContractFailure` 하나에 핸들러를 걸고(Starlette 는 MRO 로 찾는다) 코드와 문구는 `classify` 가 정한다.
+# 핸들러 튜플과 isinstance 사슬이 같은 다섯을 따로 적던 때는 한쪽에만 더한 예외가 HTTP 에서는 INTERNAL 500,
+# MCP 에서는 제 코드였다 — 두 얼굴의 봉투가 갈리는 길이다 (D46). 표 하나를 두 곳이 읽는 판(#159 앞 커밋들)은
+# MCP 정적 유도기(test_mcp_db)에 잡는 표 예외를 요구했고 그 예외가 리뷰마다 새 우회로를 냈다 — 부모 클래스로 바꿨다.
+
+# service 의 예외 중 **계약 코드로 접지 않는 것**. 새 예외를 service 에 더하면 부모를 잇거나 여기 이유와 함께 넣어야 운다.
+NOT_CONTRACT_FAILURES = {
+    # run 안에서만 돈다 — `_run` 이 잡아 `status: failed` 로 적는다(D32). 요청 밖으로 새면 INTERNAL 이 맞다.
+    service.IngestFailed,
+}
+
+
+def _subclasses(cls: type) -> set[type]:
+    out = set()
+    for sub in cls.__subclasses__():
+        out |= {sub} | _subclasses(sub)
+    return out
+
+
+def _sillok_exceptions() -> set[type]:
+    """`sillok` 이 정의한 예외 클래스 전부 — 모듈을 다 import 해서 모은다."""
+    import importlib
+    import pkgutil
+
+    import sillok
+
+    out = set()
+    for info in pkgutil.iter_modules(sillok.__path__):
+        module = importlib.import_module(f"sillok.{info.name}")
+        out |= {
+            obj for obj in vars(module).values()
+            if isinstance(obj, type) and issubclass(obj, BaseException) and obj.__module__ == module.__name__
+        }
+    return out
+
+
+def _instance(kind: type) -> BaseException:
+    # 생성자 인자를 모르는 예외도 있다. classify 는 isinstance 와 str 만 본다.
+    # `"x"` 를 못 받는 생성자는 TypeError 말고도 던진다(HTTPException 은 ValueError) — 무엇이든 __new__ 로 넘어간다.
+    for build in _BUILDERS:
+        if issubclass(kind, build[0]):
+            return build[1](kind)
+    try:
+        return kind("x")
+    except Exception:  # noqa: BLE001
+        return kind.__new__(kind)
+
+
+def _builders() -> list[tuple[type, Callable[[type], BaseException]]]:
+    """`"x"` 로도 `__new__` 로도 만들 수 없는 예외의 생성법 — 건너뛰면 그 클래스의 분기가 검사 밖이다 (#159 7차 리뷰 실측)."""
+    import pydantic_core
+
+    return [
+        (BaseExceptionGroup, lambda k: k("x", [Exception("x")]) if issubclass(k, ExceptionGroup) else k("x", [KeyboardInterrupt()])),
+        (pydantic_core.ValidationError, lambda k: k.from_exception_data("x", [])),
+        (pydantic_core.PydanticCustomError, lambda k: k("x", "x")),
+        (pydantic_core.PydanticKnownError, lambda k: k("missing")),
+    ]
+
+
+_BUILDERS = _builders()
+
+
+# 모든 sillok 모듈을 **먼저** import 한 뒤에 모은다 — `__subclasses__()` 는 import 된 것만 안다.
+# 그러지 않으면 수집 순서에 따라 다른 모듈의 하위 클래스가 보이거나 안 보인다 (#159 5차 리뷰 실측).
+SILLOK_EXCEPTIONS = _sillok_exceptions()
+CONTRACT_KINDS = sorted(_subclasses(service.ContractFailure), key=lambda k: (k.__module__, k.__qualname__))
+
+
+def test_every_service_exception_is_a_contract_failure_or_named_internal():
+    """service 의 예외는 계약 예외이거나 `NOT_CONTRACT_FAILURES` 에 이유와 함께 있다 — 정하지 않은 예외가 없다."""
+    service_exceptions = {k for k in SILLOK_EXCEPTIONS if k.__module__ == service.__name__} - {service.ContractFailure}
+    contract = {k for k in CONTRACT_KINDS if k.__module__ == service.__name__}
+    assert not contract & NOT_CONTRACT_FAILURES
+    assert service_exceptions == contract | NOT_CONTRACT_FAILURES
+
+
+def test_only_contract_failures_fold_off_internal():
+    """classify 가 INTERNAL 이 아닌 코드로 접는 예외는 **전부** `ContractFailure` 의 하위 클래스다 (Grok 지적).
+
+    HTTP 핸들러는 그 부모에만 걸려 있다 — 부모를 잇지 않은 예외(`IngestFailed` 등)에 classify 분기만 더하면
+    MCP 는 그 코드, HTTP 는 포괄 핸들러의 INTERNAL 500 이다.
+    sillok 밖 예외도 본다 — classify 맨 앞의 가드 **위**에 `ValueError` 분기를 끼우면 sillok 예외만 훑는 판은
+    초록이었다 (#159 6차 리뷰 실측). 프로세스에 올라온 예외 클래스 전부(수백, 수 ms)를 훑는다.
+    """
+    strays, unbuildable = [], []
+    for kind in SILLOK_EXCEPTIONS | _subclasses(BaseException):
+        if issubclass(kind, service.ContractFailure):
+            continue
+        try:
+            instance = _instance(kind)
+        except Exception as exc:  # noqa: BLE001
+            # 건너뛰지 않는다 — 만들 수 없는 클래스도 제 인자로는 classify 에 온다. `_builders` 에 생성법을 더한다.
+            unbuildable.append(f"{kind.__module__}.{kind.__qualname__}: {type(exc).__name__}")
+            continue
+        if api.classify(instance)[0] != api.ErrorCode.INTERNAL:
+            strays.append(f"{kind.__module__}.{kind.__qualname__}")
+    assert sorted(strays) == []
+    assert sorted(unbuildable) == []
+
+
+@pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)
+def test_every_contract_failure_folds_off_internal(kind):
+    """부모를 이었는데 classify 에 분기가 없으면 두 얼굴 다 INTERNAL 이다 — 계약 예외라 해 놓고 500 을 낸다."""
+    assert api.classify(_instance(kind))[0] != api.ErrorCode.INTERNAL
+
+
+def test_http_has_one_handler_for_contract_failures():
+    """HTTP 핸들러는 부모 하나다. 하위 클래스를 따로 걸면 목록이 다시 둘이 된다.
+
+    **키 전체를 비교한다** — sillok 예외만 거르면 `ValueError` 같은 바깥 예외에 단 핸들러가 보이지 않고,
+    그 예외는 HTTP 만 제 코드, MCP 는 INTERNAL 이다 (#159 5차 리뷰 실측). 나머지 넷은 프레임워크 기본과 포괄 핸들러다.
+    """
+    from fastapi.exceptions import RequestValidationError, WebSocketRequestValidationError
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    app = api.create_app(_config())
+    assert set(app.exception_handlers) == {
+        Exception, RequestValidationError, WebSocketRequestValidationError, StarletteHTTPException,
+        service.ContractFailure,
+    }
+
+
+@pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)
+def test_each_contract_failure_answers_its_code_over_http(kind):
+    """하위 클래스가 **HTTP 응답으로도** 제 코드다 — 핸들러를 MRO 로 찾는지까지 본다."""
+    app = api.create_app(_config())
+
+    @app.get("/v1/_c3_probe")
+    def probe() -> None:
+        raise _instance(kind)
+
+    code, message = api.classify(_instance(kind))
+    r = TestClient(app, raise_server_exceptions=False).get("/v1/_c3_probe", headers={"host": "127.0.0.1:8080"})
+    # 문구까지 본다 — 코드만 보면 라우트에 닿지 못한 404(`Not Found`)·게이트의 422 가 NOT_FOUND·VALIDATION 칸을 채운다 (리뷰 실측).
+    assert r.json()["error"] == {"code": code, "message": message}, r.text
+
+
+# --- GET 라우트의 서명은 service 의 *_KEYS 다 (2026-12-19 코드 품질 검토 C4) --------------
+#
+# GET 은 질의 인자를 FastAPI 서명으로 받는다. `_query(request, KEYS)` 가 KEYS 밖을 거절하지만, **서명에서 빠진** 이름은
+# 거절되지 않고 조용히 버려진다 — `module` 을 서명에서 지운 주입에서 1450 개 중 우연히 걸린 하나만 울었다(실측).
+# 경로마다 KEYS 를 적는다. 새 GET 라우트가 이 표에 없으면 운다.
+GET_ROUTE_KEYS = {
+    "/v1/stats/events": service.EVENT_STATS_KEYS,
+    "/v1/status": service.KB_STATUS_KEYS,
+    "/v1/events/{event_id}": service.GET_EVENT_KEYS,
+    "/v1/files": service.GET_FILE_KEYS,
+}
+
+
+def test_get_route_query_parameters_are_the_service_keys():
+    from fastapi.routing import APIRoute
+
+    app = api.create_app(_config())
+    gets = {
+        route.path: route for route in app.routes
+        if isinstance(route, APIRoute) and "GET" in route.methods and route.path.startswith("/v1/")
+    }
+    assert set(gets) == set(GET_ROUTE_KEYS)
+    for path, route in gets.items():
+        # 질의 키는 `alias` 다 — `name` 은 파이썬 인자 이름이라 `alias="projct"` 같은 어긋남을 못 본다 (리뷰 실측).
+        declared = {param.alias for param in route.dependant.query_params}
+        assert declared == GET_ROUTE_KEYS[path], path

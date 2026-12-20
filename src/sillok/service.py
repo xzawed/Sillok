@@ -145,7 +145,14 @@ PAYLOAD_MAX = 2000
 ZERO_HIT_WINDOW_DAYS = 30
 
 
-class ValidationFailed(Exception):
+class ContractFailure(Exception):
+    """계약 코드로 접히는 예외의 공통 부모. HTTP 는 이 부모 하나에 핸들러를 걸고(Starlette 는 MRO 로 찾는다)
+    `api.classify` 가 하위 클래스마다 코드와 문구를 정한다 — 목록은 classify 하나다 (2026-12-19 코드 품질 검토 C3).
+    핸들러 튜플과 isinstance 사슬이 같은 다섯을 따로 적던 때는 한쪽에만 더한 예외가 두 얼굴에서 갈렸다 (D46).
+    **하위 클래스를 더하면 classify 에 분기를 더한다** — 없으면 두 얼굴 다 INTERNAL 이고 `tests/test_api.py` 가 운다."""
+
+
+class ValidationFailed(ContractFailure):
     """클라이언트 입력이 계약을 어겼다. D21의 `VALIDATION`으로 나간다."""
 
 
@@ -180,7 +187,7 @@ BUSY_MESSAGE = "server busy"
 LOG_LOCK_TIMEOUT_MS = 200
 
 
-class Busy(Exception):
+class Busy(ContractFailure):
     """요청 연결의 자리가 다 찼다 (D82). api 가 BUSY 503 으로 접는다 — 기다리지 않고 바로 거절한다."""
 
 
@@ -677,7 +684,7 @@ ERROR_MAX = 500
 CHUNK_TEXT_SQL = "coalesce(heading_path, '') || ' ' || content"
 
 
-class IngestLocked(Exception):
+class IngestLocked(ContractFailure):
     """같은 project 의 ingest 가 이미 돌고 있다 (D32).
 
     api 가 이것을 CONFLICT 409 로 접는다. 포괄 예외 핸들러에 걸리면
@@ -1455,11 +1462,11 @@ BASE_HASH_MESSAGE = "document changed since base_hash"
 _BASE_HASH = re.compile(r"sha256:[0-9a-f]{64}")
 
 
-class NotFound(Exception):
+class NotFound(ContractFailure):
     """지목한 조회에 답이 없다 (D35). 집합 질의는 빈 결과이지 이 예외가 아니다."""
 
 
-class BaseHashMismatch(Exception):
+class BaseHashMismatch(ContractFailure):
     """`save_doc` 의 `base_hash` 가 현재 내용과 다르다. `CONFLICT` 의 둘째 발신자다 (D38)."""
 
 

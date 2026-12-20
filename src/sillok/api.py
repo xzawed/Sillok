@@ -109,7 +109,12 @@ def classify(exc: BaseException) -> tuple[str, str]:
 
     **HTTP 핸들러와 MCP 도구가 같은 이것을 쓴다** (D46). 두 얼굴이 매핑을 따로 가지면
     한쪽만 고쳐지는 날이 온다 — 이 저장소의 재발 1위 부류다.
+    INTERNAL 이 아닌 분기는 `service.ContractFailure` 의 하위 클래스만 받는다 — HTTP 핸들러가 그 부모에만 걸려 있다.
     """
+    if not isinstance(exc, service.ContractFailure):
+        # 구조로 막는다 — 아래에 sillok 밖 예외(`ValueError`·psycopg 타임아웃 …)의 분기를 더해도 두 얼굴이 같은
+        # INTERNAL 이다. 없으면 MCP 만 그 코드이고 HTTP 는 포괄 핸들러의 500 이었다 (#159 5차 리뷰 실측).
+        return ErrorCode.INTERNAL, INTERNAL_MESSAGE
     if isinstance(exc, service.ValidationFailed):
         # D21: VALIDATION 만 메시지를 그대로 돌려준다. 클라이언트가 고쳐야 하는 것이라서다.
         return ErrorCode.VALIDATION, str(exc)
@@ -537,14 +542,9 @@ def create_app(cfg: Config) -> FastAPI:
         # 매핑은 classify 하나뿐이다 — MCP 도구가 같은 것을 쓴다 (D46).
         return error(*classify(exc))
 
-    for failure in (
-        service.ValidationFailed,
-        service.NotFound,
-        service.BaseHashMismatch,
-        service.IngestLocked,
-        service.Busy,
-    ):
-        app.add_exception_handler(failure, _service_failure)
+    # 계약 예외의 부모 하나에 건다 — Starlette 가 MRO 로 찾으므로 하위 클래스가 다 여기로 온다.
+    # 목록은 classify 하나뿐이다 (C3). 하위 클래스를 따로 걸지 않는다.
+    app.add_exception_handler(service.ContractFailure, _service_failure)
 
     _mount_v1(app, cfg)
     _mount_mcp(app, mcp_transport)
@@ -622,8 +622,8 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
     @app.get("/v1/events/{event_id}")
     def get_event(request: Request, event_id: int, project: str | None = None) -> JSONResponse:
         _query(request, service.GET_EVENT_KEYS)  # D69 — 필수는 Service 가 본다
-        # project 는 필수다 (D35). 없으면 FastAPI 요청 검증이 VALIDATION 으로 접는다.
-        # 정수가 아닌 {id} 도 같은 자리에서 걸린다.
+        # project 는 필수다 (D35) — 없으면 Service 가 VALIDATION 으로 거절한다(서명에서 필수로 두지 않는다, D42).
+        # 정수가 아닌 {id} 는 FastAPI 요청 검증이 VALIDATION 으로 접는다.
         return ok(service.get_event(cfg.database_url, event_id, project))
 
     @app.get("/v1/files")
