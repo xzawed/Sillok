@@ -1351,13 +1351,16 @@ def _instance(kind: type) -> BaseException:
         return kind.__new__(kind)
 
 
-CONTRACT_KINDS = sorted(_subclasses(service.ContractFailure), key=lambda k: k.__name__)
+# 모든 sillok 모듈을 **먼저** import 한 뒤에 모은다 — `__subclasses__()` 는 import 된 것만 안다.
+# 그러지 않으면 수집 순서에 따라 다른 모듈의 하위 클래스가 보이거나 안 보인다 (#159 5차 리뷰 실측).
+SILLOK_EXCEPTIONS = _sillok_exceptions()
+CONTRACT_KINDS = sorted(_subclasses(service.ContractFailure), key=lambda k: (k.__module__, k.__qualname__))
 
 
 def test_every_service_exception_is_a_contract_failure_or_named_internal():
     """service 의 예외는 계약 예외이거나 `NOT_CONTRACT_FAILURES` 에 이유와 함께 있다 — 정하지 않은 예외가 없다."""
-    service_exceptions = {k for k in _sillok_exceptions() if k.__module__ == service.__name__} - {service.ContractFailure}
-    contract = set(CONTRACT_KINDS)
+    service_exceptions = {k for k in SILLOK_EXCEPTIONS if k.__module__ == service.__name__} - {service.ContractFailure}
+    contract = {k for k in CONTRACT_KINDS if k.__module__ == service.__name__}
     assert not contract & NOT_CONTRACT_FAILURES
     assert service_exceptions == contract | NOT_CONTRACT_FAILURES
 
@@ -1369,7 +1372,7 @@ def test_only_contract_failures_fold_off_internal():
     MCP 는 그 코드, HTTP 는 포괄 핸들러의 INTERNAL 500 이다.
     """
     strays = sorted(
-        k.__qualname__ for k in _sillok_exceptions()
+        k.__qualname__ for k in SILLOK_EXCEPTIONS
         if api.classify(_instance(k))[0] != api.ErrorCode.INTERNAL and not issubclass(k, service.ContractFailure)
     )
     assert strays == []
@@ -1382,10 +1385,19 @@ def test_every_contract_failure_folds_off_internal(kind):
 
 
 def test_http_has_one_handler_for_contract_failures():
-    """HTTP 핸들러는 부모 하나다. 하위 클래스를 따로 걸면 목록이 다시 둘이 된다."""
+    """HTTP 핸들러는 부모 하나다. 하위 클래스를 따로 걸면 목록이 다시 둘이 된다.
+
+    **키 전체를 비교한다** — sillok 예외만 거르면 `ValueError` 같은 바깥 예외에 단 핸들러가 보이지 않고,
+    그 예외는 HTTP 만 제 코드, MCP 는 INTERNAL 이다 (#159 5차 리뷰 실측). 나머지 넷은 프레임워크 기본과 포괄 핸들러다.
+    """
+    from fastapi.exceptions import RequestValidationError, WebSocketRequestValidationError
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
     app = api.create_app(_config())
-    handled = {k for k in app.exception_handlers if isinstance(k, type) and k.__module__.startswith("sillok.")}
-    assert handled == {service.ContractFailure}
+    assert set(app.exception_handlers) == {
+        Exception, RequestValidationError, WebSocketRequestValidationError, StarletteHTTPException,
+        service.ContractFailure,
+    }
 
 
 @pytest.mark.parametrize("kind", CONTRACT_KINDS, ids=lambda k: k.__name__)

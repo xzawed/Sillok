@@ -111,6 +111,10 @@ def classify(exc: BaseException) -> tuple[str, str]:
     한쪽만 고쳐지는 날이 온다 — 이 저장소의 재발 1위 부류다.
     INTERNAL 이 아닌 분기는 `service.ContractFailure` 의 하위 클래스만 받는다 — HTTP 핸들러가 그 부모에만 걸려 있다.
     """
+    if not isinstance(exc, service.ContractFailure):
+        # 구조로 막는다 — 아래에 sillok 밖 예외(`ValueError`·psycopg 타임아웃 …)의 분기를 더해도 두 얼굴이 같은
+        # INTERNAL 이다. 없으면 MCP 만 그 코드이고 HTTP 는 포괄 핸들러의 500 이었다 (#159 5차 리뷰 실측).
+        return ErrorCode.INTERNAL, INTERNAL_MESSAGE
     if isinstance(exc, service.ValidationFailed):
         # D21: VALIDATION 만 메시지를 그대로 돌려준다. 클라이언트가 고쳐야 하는 것이라서다.
         return ErrorCode.VALIDATION, str(exc)
