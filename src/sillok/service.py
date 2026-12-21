@@ -1439,7 +1439,8 @@ def _parse_event_query(cur: psycopg.Cursor, query: str) -> None:
     질의와 무관한 서버 내부 오류가 이 문장에서 나도 같이 접힌다 — D76 이 닫지 않는 것이다.
 
     **판마다 부류가 다르다.** 같은 질의를 17 은 `tsquery is too complex`(`54000`, 프로그램 한도)로 던진다
-    (2026-12-22 Windows 네이티브 실측, 17 — Supabase 의 새 프로젝트가 17 이다). 이 문장의 한도 초과도 질의의 것이다.
+    (2026-12-22 Windows 네이티브 실측, 17 — Supabase 의 새 프로젝트가 17 이다). 이 문장의 한도 초과도 질의의 것이다 (D91 ⑤).
+    `ProgramLimitExceeded` 는 `54000` 하나다 — `54001` 등 형제 부류는 그 하위 클래스가 아니라 섞이지 않는다.
     """
     try:
         cur.execute(f"SELECT websearch_to_tsquery('{TS_CONFIG}', %(query)s)", {"query": query})

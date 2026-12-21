@@ -691,6 +691,8 @@ How a change ships, and what counts as evidence, is in [AGENTS.md](AGENTS.md).
 | `src/sillok/cli.py` | `sillok migrate` · `sillok serve` · `sillok ingest` · `sillok mcp` |
 | `scripts/` | Documentation gate, its fault-injection harness, evidence collector, index-list parity check, stage-10 smoke and its fault injection |
 | `.github/workflows/evidence.yml` | CI. Runs the evidence collector and nothing else |
+| `.github/workflows/native.yml` | CI. Windows · macOS · Linux without Docker — full pytest on Postgres 17 and the native smoke (D91) |
+| `scripts/native_smoke.py` | Native smoke: temp repo → `sillok ingest` → `sillok mcp` stdio tools and the auto-ingest line |
 | `.github/assets/` | The images on this page |
 | `tests/` | pytest |
 

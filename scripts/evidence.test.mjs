@@ -316,9 +316,18 @@ const workflowFiles = (dir = WORKFLOWS_DIR) => {
 }
 const WORKFLOW_FILES = ['evidence.yml', 'native.yml']
 const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(WORKFLOW_FILES) ? [] : [`워크플로 파일이 ${WORKFLOW_FILES.join(' · ')} 둘이 아니다 — ${JSON.stringify(files)}`])
-// `native` 는 다른 일을 한다 (D91 ②). 들여쓰기 둘의 키가 `jobs:` 아래의 작업 이름이다 — 따옴표로 감싼 철자도 같은 키다.
-const nativeProblems = (text) =>
-  text === null ? ['native.yml 을 읽지 못했다'] : /^ {2}(["']?)evidence\1\s*:/m.test(text) ? ['native.yml 에 `evidence` 작업이 있다 — 필수 검사가 어느 결과를 볼지 흐려진다 (D91 ②)'] : []
+// `native` 는 다른 일을 한다 (D91 ②). YAML 의 키 꼴(들여쓰기 · 흐름식 · 따옴표 · `name:`)을 하나씩 막지 않는다 — S4 가 배운 것이다.
+// 주석이 아닌 줄에는 `evidence` 라는 낱말이 아예 없어야 하고, 파서가 줄을 달리 나눌 수 있는 글자(`\r` · NEL · U+2028 ·
+// U+2029 · 제어 문자)는 주석 안에도 없어야 한다 — 주석 안 NEL 뒤에 키를 숨기면 글자로는 주석이고 YAML 에게는 키다 (D74).
+const nativeProblems = (text) => {
+  if (text === null) return ['native.yml 을 읽지 못했다 (UTF-8 이 아니거나 없다)']
+  const out = []
+  const odd = text.match(/[\r\u0085\u2028\u2029\u0000-\u0008\u000b-\u001f\u007f]/)
+  if (odd) out.push(`native.yml 에 줄을 달리 나눌 수 있는 글자 U+${odd[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} 가 있다 (D74)`)
+  const hit = text.split('\n').find((line) => !/^\s*#/.test(line) && /evidence/i.test(line))
+  if (hit !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \`evidence\` 가 있다 — 필수 검사가 어느 결과를 볼지 흐려진다 (D91 ②): ${JSON.stringify(hit.trim())}`)
+  return out
+}
 // 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
 // BOM 도 지우지 않고 남긴다 — 숨은 글자 검사가 짚는다.
 const strictUtf8 = (buf) => {
@@ -371,6 +380,15 @@ const blobProblems = (dir) => {
 {
   const problems = blobProblems(ROOT_DIR)
   report('구조', !problems.length, 'S7 index 의 워크플로 blob 도 기대 본문과 같다 — GitHub 가 읽는 바이트 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
+}
+{
+  // S9 를 index 의 blob 에도 돌린다 — GitHub 가 읽는 바이트다 (S7 과 같은 까닭).
+  let buf = null
+  try {
+    buf = execFileSync('git', ['cat-file', 'blob', ':.github/workflows/native.yml'], { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {}
+  const nat = nativeProblems(buf && strictUtf8(buf))
+  report('구조', !nat.length, 'S10 index 의 native.yml blob 에도 `evidence` 작업이 없다 (D91 ②)', nat.length ? '  ' + nat.join(', ') : '')
 }
 // S5 와 같은 것을 index 에서 본다. 작업 트리의 목록만 보면 대소문자만 다른 `EVIDENCE.yml` 이 Windows 체크아웃에서
 // 한 파일로 겹쳐 지나갔다 (리뷰 5판 N-2, 실측). GitHub 는 커밋된 파일을 다 읽는다.
@@ -601,12 +619,20 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
 
 {
   // S9 의 반대 방향. 작업 이름 `evidence` 를 맨 철자 · 따옴표 철자로 넣으면 운다. 다른 들여쓰기의 같은 낱말은 작업 이름이 아니다.
-  const plain = nativeProblems('jobs:\n  evidence:\n    runs-on: x\n').length > 0
-  const quoted = nativeProblems("jobs:\n  'evidence':\n    runs-on: x\n").length > 0
-  const dquoted = nativeProblems('jobs:\n  "evidence" :\n    runs-on: x\n').length > 0
-  const fine = nativeProblems('jobs:\n  native:\n    steps:\n      - run: echo evidence:\n').length === 0
-  const ok = plain && quoted && dquoted && fine
-  report('메타', ok, 'M26 native.yml 에 `evidence` 작업을 넣으면 S9 가 운다 (D91 ②)', ok ? '' : `  맨 ${plain} · 홑 ${quoted} · 겹 ${dquoted} · 대조 ${fine}`)
+  // 리뷰(PR #165 1판)가 옛 정규식을 지나간 꼴 넷 — 네 칸 들여쓰기 · 흐름식 · 주석 안 NEL 뒤 키 · `name: evidence`.
+  const cry = (t) => nativeProblems(t).length > 0
+  const cases = {
+    맨: cry('jobs:\n  evidence:\n    runs-on: x\n'),
+    홑: cry("jobs:\n  'evidence':\n    runs-on: x\n"),
+    넷칸: cry('jobs:\n    evidence:\n      runs-on: x\n'),
+    흐름: cry('jobs: {native: {}, evidence: {runs-on: x}}\n'),
+    NEL: cry('jobs:\n  native: {}\n# x\u0085  evidence: {runs-on: x}\n'),
+    이름: cry('jobs:\n  native:\n    name: Evidence\n'),
+    읽기: cry(null),
+    대조: !cry('# evidence.yml 과 다른 일을 한다\njobs:\n  native:\n    runs-on: x\n'),
+  }
+  const ok = Object.values(cases).every(Boolean)
+  report('메타', ok, 'M26 native.yml 에 `evidence` 작업을 어떤 꼴로 넣어도 S9 가 운다 (D91 ②)', ok ? '' : '  ' + Object.entries(cases).map(([k, v]) => `${k} ${v}`).join(' · '))
 }
 
 console.log(

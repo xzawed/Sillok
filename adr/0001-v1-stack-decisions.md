@@ -41,7 +41,7 @@ module: null
 · D86 **2026-12-20 확정** (소유자 결정 — 임베딩 제공자를 부르는 코드를 걷어낸다. D2 · D16 · D31 · D33 · D65 의 임베딩 갈래를 개정하고 스키마는 그대로 둔다)
 · D87 **2026-12-20 확정** (D86 이 남긴 스키마의 임베딩 흔적을 지우지 않는다 — 옛 원장 덤프가 그대로 복원되어야 한다)
 · D88–D90 **2026-12-21 확정** (Q53 — 문서는 원격 기본값 브랜치의 커밋 트리에서 읽고, 한 DB 를 여러 PC 가 커밋 순서로 같이 쓰며, `sillok mcp` 가 뜨면 색인한다. D30 §3 · D36 의 걸음 · D66 · D70 ③ 을 개정한다)
-· D91 **2026-12-22 확정** (Q54 — 세 OS 에서 네이티브로 도는 작업을 CI 에 둔다. D74 ① 의 `워크플로 하나` 를 둘로 개정한다)
+· D91 **2026-12-22 확정** (Q54 — 세 OS 에서 네이티브로 도는 작업을 CI 에 둔다. D74 ① 의 `워크플로 하나` 를 둘로, D76 의 접는 부류를 `XX000`·`54000` 으로 개정한다)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -4178,6 +4178,8 @@ CI 로그에는 GitHub 가 늘 더하는 `metadata: read` 와 함께 두 줄이 
 |---|---|---|---|
 | D76 | A | `search_events` 는 `query` 가 있으면 본 질의 앞에서 `websearch_to_tsquery` 로 질의**만** 파싱한다. 그 문장에서 난 Postgres 내부 오류(SQLSTATE `XX000`)는 `VALIDATION` `query could not be parsed` 다 — 고정 문구이고 Postgres 의 문구를 싣지 않는다. 그 문장의 다른 오류(끊긴 연결 등)와 본 질의의 오류는 그대로 올라가 `INTERNAL` 이다 (D21). `VALIDATION` 이므로 원장에 남지 않는다 (D50). 모든 얼굴에 같다 — 한 함수다 | Q43 |
 
+> → **2026-12-22** D91 ⑤ 가 접는 부류에 `54000` 을 더했다 — Postgres 17 은 같은 질의를 `tsquery is too complex`(`54000`)로 던진다.
+
 ### 왜 — 교차검증이 잰 것
 
 2026-12-10 격리 스택(PostgreSQL 16)에서 `-` 서른셋은 500 이었고 서른둘은 0건이었다(부정만 있는 질의, D69 ⑤).
@@ -4802,10 +4804,11 @@ D25 는 `project` 의 대소문자를 구분한다 — 유도한 값만 접고, 
 
 [open-questions.md](../docs/open-questions.md) W절 Q54 를 닫는다. **단계를 막지 않는다.**
 **D74 ① 의 `워크플로 하나` 를 개정한다.** D74 의 나머지(증거 명령 하나 · 기대 본문 · 엄격 모드 · 필수 검사 `evidence`)는 그대로다.
+**D76 의 접는 부류(`XX000` 하나)에 `54000` 을 더한다** (⑤). D76 의 나머지(파싱 문장 하나 · 고정 문구 · 원장에 남기지 않음)는 그대로다.
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D91 | A | ① `.github/workflows/native.yml` 이 코드(`src` · `tests` · `migrations` · `pyproject.toml` · `uv.lock` · `scripts/native_smoke.py` · 그 워크플로)를 바꾼 PR 마다 Windows · macOS · Linux 러너에서 Docker 없이 돈다 — Postgres 17 과 pgvector 를 깔고 `sillok migrate` → pytest 전체(DB 검사 포함) → `scripts/native_smoke.py`(임시 저장소 → `sillok ingest` → `sillok mcp` stdio 의 `initialize` · `search_docs` · `get_file` · 자동 색인 한 줄). ② 작업 이름은 `native` 다 — `evidence` 를 쓰지 않는다. ③ 증거 명령을 나열하지 않는다. D74 의 증거는 그대로 `evidence.yml` 이 돈다. 워크플로 파일은 작업 트리에도 index 에도 그 둘뿐이다(`scripts/evidence.test.mjs` S5 · S8). ④ `native` 를 필수 상태 검사로 걸지는 소유자가 정한다 — 경로 필터 때문에 돌지 않는 PR 이 있다 | D74 ① 의 `워크플로 하나` |
+| D91 | A | ① `.github/workflows/native.yml` 이 코드(`src` · `tests` · `migrations` · `pyproject.toml` · `uv.lock` · `scripts/native_smoke.py` · 그 워크플로)를 바꾼 PR 마다 Windows · macOS · Linux 러너에서 Docker 없이 돈다 — Postgres 17 과 pgvector 를 깔고 `sillok migrate` → pytest 전체(DB 검사 포함 — DB 검사가 skip 되면 그 단계가 실패한다, Q26 과 같은 판정 문자열) → `scripts/native_smoke.py`(임시 저장소 → `sillok ingest` → `sillok mcp` stdio 의 `initialize` · `search_docs` · `get_file` · 자동 색인 한 줄). ② 작업 이름은 `native` 다 — `evidence` 를 쓰지 않는다. ③ 증거 명령을 나열하지 않는다. D74 의 증거는 그대로 `evidence.yml` 이 돈다. 워크플로 파일은 작업 트리에도 index 에도 그 둘뿐이다(`scripts/evidence.test.mjs` S5 · S8). ④ `native` 를 필수 상태 검사로 걸지는 소유자가 정한다 — 경로 필터 때문에 돌지 않는 PR 이 있다. ⑤ D76 의 파싱 문장에서 난 `54000`(`program_limit_exceeded` — psycopg 의 `ProgramLimitExceeded`, 하위 클래스가 없어 `54001` 등은 섞이지 않는다)도 `VALIDATION` `query could not be parsed` 다. 그 문장은 질의 하나만 처리하므로 그 한도 초과는 질의의 것이다 | D74 ① 의 `워크플로 하나` · D76 의 접는 부류 |
 
 ### 왜
 
@@ -4814,6 +4817,7 @@ CI(D74)는 ubuntu 에서 컨테이너 검사를 돈다. macOS 는 아무도 돌�
 처음으로 Windows 에서 DB 검사까지 네이티브로 돌리자 실패 스물셋이 나왔다(2026-12-22 실측). 대부분 검사 쪽 결함이었다 —
 Windows 의 `write_text` 가 줄 끝을 CRLF 로 바꿔 커밋했고, NTFS 가 만들 수 없는 이름(`nul` · 줄바꿈 · 제어 문자)을 파일로 만들었다.
 하나는 제품 결함이었다 — Postgres 17 은 D76 의 질의를 다른 부류(`54000`, `tsquery is too complex`)로 던져 `INTERNAL` 500 이었다.
+D76 은 접는 부류를 `XX000` 하나로 적었으므로 계약을 고친 뒤 코드를 고친다(⑤). `54001` 등 형제 부류는 그대로 `INTERNAL` 이다(단위 검사가 맞춘다).
 Supabase 의 새 프로젝트가 17 이다. 그래서 러너의 Postgres 는 17 이고, 16 은 컨테이너 증거가 계속 돈다.
 
 D74 가 워크플로를 하나로 묶은 까닭은 증거 단계가 두 벌이 되는 갈라짐이었다. `native` 는 증거 단계를 나열하지 않고 다른 일을 한다 —
