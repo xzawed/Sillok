@@ -87,16 +87,18 @@ jobs:
         env:
           DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
       # DB 에 못 붙으면 DB 검사는 skip 되고 pytest 는 0 으로 끝난다 — 그것을 통과로 적지 않는다 (Q26 과 같은 판정 문자열,
-      # tests/dbcheck.py 의 skip 사유 접두). 파이프를 쓰지 않는다 — pytest 의 종료 코드를 직접 받아 그대로 돌려준다.
-      # `pipefail` 과 `-e` 의 조합은 셸 판(macOS 의 bash 3.2)과 `shell:` 명시 여부에 기대므로 그것에 기대지 않는다 (PR #165 2판 리뷰).
+      # tests/dbcheck.py 의 skip 사유 접두). pytest 의 종료 코드는 `PIPESTATUS` 로 직접 받아 그대로 돌려준다 — `pipefail` 과 `-e` 의
+      # 조합은 셸 판(macOS 의 bash 3.2)과 `shell:` 명시 여부에 기대므로 그것에 기대지 않는다 (PR #165 2판 리뷰).
+      # `tee` 로 흘려 보낸다 — 걸린 검사가 시한에 닿아도 어디서 멈췄는지 로그에 남는다 (3판 리뷰).
       - name: pytest (DB 검사가 skip 되면 실패)
         shell: bash
         env:
           DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
         run: |
-          code=0
-          uv run --frozen pytest -q -rs -p no:cacheprovider > "$RUNNER_TEMP/pytest.txt" 2>&1 || code=$?
-          cat "$RUNNER_TEMP/pytest.txt"
+          set +e
+          uv run --frozen pytest -q -rs -p no:cacheprovider 2>&1 | tee "$RUNNER_TEMP/pytest.txt"
+          code=${PIPESTATUS[0]}
+          set -e
           # 둘째 조각은 같은 사유의 ASCII 부분이다 — 출력 인코딩이 어긋나 한글이 깨져도 놓치지 않는다 (2026-12-22 실측: cp949 에서 첫 조각만으로는 놓쳤다).
           if LC_ALL=C grep -qF -e 'Postgres 에 붙을 수 없다' -e 'compose.override.example.yml' "$RUNNER_TEMP/pytest.txt"; then
             echo "::error::DB 검사가 skip 됐다 — 이 실행은 네이티브 DB 검사의 증거가 아니다 (D91 ①)"

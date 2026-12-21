@@ -319,6 +319,13 @@ const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(WORKF
 // `native` 는 다른 일을 한다 (D91 ②). YAML 의 키 꼴(들여쓰기 · 흐름식 · 따옴표 · `name:`)을 하나씩 막지 않는다 — S4 가 배운 것이다.
 // 주석이 아닌 줄에는 `evidence` 라는 낱말이 아예 없어야 하고, 파서가 줄을 달리 나눌 수 있는 글자(`\r` · NEL · U+2028 ·
 // U+2029 · 제어 문자)는 주석 안에도 없어야 한다 — 주석 안 NEL 뒤에 키를 숨기면 글자로는 주석이고 YAML 에게는 키다 (D74).
+const NATIVE_EXPRESSIONS = [
+  'github.workflow',
+  'github.event.pull_request.number || github.sha',
+  "github.event_name == 'pull_request'",
+  'matrix.os',
+  'steps.postgres.outputs.connection-uri',
+]
 const nativeProblems = (text) => {
   if (text === null) return ['native.yml 을 읽지 못했다 (UTF-8 이 아니거나 없다)']
   const out = []
@@ -327,12 +334,21 @@ const nativeProblems = (text) => {
   const lines = text.split('\n').filter((line) => !/^\s*#/.test(line))
   const hit = lines.find((line) => /evidence/i.test(line))
   if (hit !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \`evidence\` 가 있다 — 필수 검사가 어느 결과를 볼지 흐려진다 (D91 ②): ${JSON.stringify(hit.trim())}`)
-  // 낱말을 글자 그대로 쓰지 않고 만드는 꼴 셋 (PR #165 2판 리뷰) — 겹따옴표 이스케이프(`\u0065`), 겹따옴표 줄 이음(`evi\⏎dence`),
-  // 이름 자리의 식(`name: ${{ format(…) }}`). 이 셋은 지금의 native.yml 에 필요 없으니 통째로 막는다.
+  // 낱말을 글자 그대로 쓰지 않고 만드는 꼴 (PR #165 2판 · 3판 리뷰) — 겹따옴표 이스케이프(`\u0065`), 겹따옴표 줄 이음(`evi\⏎dence`),
+  // 식(`${{ format(…) }}` — 다음 줄 · 접기 블록 · 흐름식 · 별칭 어디에 두든). 이스케이프 · 줄 이음 철자는 YAML 의 것이든 `run:`
+  // 블록 안 셸의 것이든 통째로 막는다 — 지금의 native.yml 에 필요 없고, 줄 단위로는 둘을 가르지 못한다.
   const escape = lines.find((line) => /\\[uUxN]/.test(line) || /\\\s*$/.test(line))
-  if (escape !== undefined) out.push(`native.yml 의 주석 아닌 줄에 YAML 이스케이프 · 줄 이음이 있다 — 낱말을 글자 없이 만들 수 있다 (D91 ②): ${JSON.stringify(escape.trim())}`)
-  const named = lines.find((line) => /^\s*(-\s+)?["']?name["']?\s*:.*\$\{\{/.test(line))
-  if (named !== undefined) out.push(`native.yml 의 \`name:\` 이 식(\`\${{\`)이다 — 이름을 글자 없이 만들 수 있다 (D91 ②): ${JSON.stringify(named.trim())}`)
+  if (escape !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \\u · \\U · \\x · \\N 이나 줄 끝 \\ 가 있다 — YAML 이 그것으로 낱말을 만들 수 있다. 셸 코드라도 다른 철자로 쓴다 (D91 ②): ${JSON.stringify(escape.trim())}`)
+  // 식은 아래 목록만 허용한다 — 자리를 가리지 않고. 줄을 넘는 식(`${{` 만 있는 줄)도 목록 밖이다.
+  for (const line of lines) {
+    const opens = (line.match(/\$\{\{/g) || []).length
+    const exprs = [...line.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1].trim())
+    const bad = exprs.find((e) => !NATIVE_EXPRESSIONS.includes(e))
+    if (opens !== exprs.length || bad !== undefined) {
+      out.push(`native.yml 에 허용 목록 밖의 식이 있다 — 식으로 이름을 만들 수 있다 (D91 ②): ${JSON.stringify(line.trim())}`)
+      break
+    }
+  }
   return out
 }
 // 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
@@ -628,6 +644,7 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
   // S9 의 반대 방향. 작업 이름 `evidence` 를 맨 철자 · 따옴표 철자로 넣으면 운다. 다른 들여쓰기의 같은 낱말은 작업 이름이 아니다.
   // 리뷰(PR #165 1판)가 옛 정규식을 지나간 꼴 넷 — 네 칸 들여쓰기 · 흐름식 · 주석 안 NEL 뒤 키 · `name: evidence`.
   // 2판이 새 규칙을 지나간 꼴 셋 — 겹따옴표 이스케이프 · 겹따옴표 줄 이음 · 이름 자리의 식.
+  // 3판이 같은 줄 규칙을 지나간 꼴 넷 — 식을 다음 줄 · 접기 블록 · 흐름식 · 별칭에 둔다.
   const cry = (t) => nativeProblems(t).length > 0
   const cases = {
     맨: cry('jobs:\n  evidence:\n    runs-on: x\n'),
@@ -639,6 +656,12 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
     이스케이프: cry('jobs:\n  "\\u0065vidence":\n    runs-on: x\n'),
     줄이음: cry('jobs:\n  native:\n    name: "evi\\\n      dence"\n'),
     식이름: cry("jobs:\n  native:\n    name: ${{ format('{0}vidence', 'e') }}\n"),
+    식다음줄: cry("jobs:\n  native:\n    name:\n      ${{ format('{0}vidence', 'e') }}\n"),
+    식접기: cry("jobs:\n  native:\n    name: >-\n      ${{ format('{0}vidence', 'e') }}\n"),
+    식흐름: cry("jobs:\n  native: {name: \"${{ format('{0}vidence', 'e') }}\", runs-on: x}\n"),
+    식별칭: cry("env:\n  N: &n \"${{ format('{0}vidence', 'e') }}\"\njobs:\n  native:\n    name: *n\n"),
+    식여러줄: cry("jobs:\n  native:\n    name: ${{\n      matrix.os }}\n"),
+    허용식: !cry('jobs:\n  native:\n    runs-on: ${{ matrix.os }}\n'),
     읽기: cry(null),
     대조: !cry('# evidence.yml 과 다른 일을 한다\njobs:\n  native:\n    runs-on: x\n'),
   }

@@ -4809,7 +4809,7 @@ D25 는 `project` 의 대소문자를 구분한다 — 유도한 값만 접고, 
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D91 | A | ① `.github/workflows/native.yml` 이 코드(`src` · `tests` · `migrations` · `pyproject.toml` · `uv.lock` · `.python-version` · `.gitattributes` · `scripts/native_smoke.py` · 그 워크플로)를 바꾼 PR 마다 Windows · macOS · Linux 러너에서 Docker 없이 돈다 — Postgres 17 과 pgvector 를 깔고 `sillok migrate` → pytest 전체(DB 검사 포함 — DB 검사가 skip 되면 그 단계가 실패한다, Q26 과 같은 판정 문자열) → `scripts/native_smoke.py`(임시 저장소 → `sillok ingest` → `sillok mcp` stdio 의 `initialize` · `search_docs` · `get_file` · 자동 색인 한 줄). ② 작업 이름은 `native` 다 — `evidence` 를 쓰지 않는다. ③ 증거 명령을 나열하지 않는다. D74 의 증거는 그대로 `evidence.yml` 이 돈다. 워크플로 파일은 작업 트리에도 index 에도 그 둘뿐이고(`scripts/evidence.test.mjs` S5 · S8), `native.yml` 에는 `evidence` 라는 낱말이 주석 밖에 없다(S9 · S10). ④ `native` 를 필수 상태 검사로 걸지는 소유자가 정한다 — 경로 필터 때문에 돌지 않는 PR 이 있다. ⑤ D76 의 파싱 문장에서 난 `54000`(`program_limit_exceeded` — psycopg 의 `ProgramLimitExceeded`, 하위 클래스가 없어 `54001` 등은 섞이지 않는다)도 `VALIDATION` `query could not be parsed` 다. 그 문장은 질의 하나만 처리하므로 그 한도 초과는 질의의 것이다 | D74 ① 의 `워크플로 하나` · D76 의 접는 부류 |
+| D91 | A | ① `.github/workflows/native.yml` 이 코드(`src` · `tests` · `migrations` · `pyproject.toml` · `uv.lock` · `.python-version` · `.gitattributes` · `scripts/native_smoke.py` · 그 워크플로)를 바꾼 PR 마다 Windows · macOS · Linux 러너에서 Docker 없이 돈다 — Postgres 17 과 pgvector 를 깔고 `sillok migrate` → pytest 전체(DB 검사 포함 — DB 검사가 skip 되면 그 단계가 실패한다, Q26 과 같은 판정 문자열) → `scripts/native_smoke.py`(임시 저장소 → `sillok ingest` → `sillok mcp` stdio 의 `initialize` · `search_docs` · `get_file` · 자동 색인 한 줄). ② 작업 이름은 `native` 다 — `evidence` 를 쓰지 않는다. ③ 증거 명령을 나열하지 않는다. D74 의 증거는 그대로 `evidence.yml` 이 돈다. 워크플로 파일은 작업 트리에도 index 에도 그 둘뿐이고(`scripts/evidence.test.mjs` S5 · S8), `native.yml` 에는 `evidence` 라는 낱말이 주석 밖에 없다(S9 · S10). ④ `native` 를 필수 상태 검사로 걸지는 소유자가 정한다 — 경로 필터 때문에 돌지 않는 PR 이 있다. ⑤ D76 의 파싱 문장에서 난 `54000`(`program_limit_exceeded` — psycopg 의 `ProgramLimitExceeded`, 하위 클래스가 없어 `54001` 등은 섞이지 않는다)도 `VALIDATION` `query could not be parsed` 다. 그 문장은 질의 하나만 처리하므로 그 한도 초과는 질의의 것으로 본다(D76 과 같은 입장 — 보장은 아니다, D76 이 닫지 않는 것) | D74 ① 의 `워크플로 하나` · D76 의 접는 부류 |
 
 ### 왜
 
@@ -4835,8 +4835,8 @@ D74 가 워크플로를 하나로 묶은 까닭은 증거 단계가 두 벌이 �
 
 - `native` 를 필수 검사로 거는가 (④ — 소유자의 결정)
 - 러너의 Postgres 는 17 하나다. 15 이하와 18 은 재지 않는다
-- S9 · S10 은 YAML 이 낱말을 만드는 길을 다 막지 않는다 — 주석 밖의 글자 그대로의 낱말과 리뷰가 찾은 꼴(이스케이프 · 줄 이음 ·
-  이름 자리의 식)을 막는다. D74 처럼 본문 전체를 맞추지 않는 까닭은 `native.yml` 이 OS 마다 설치 단계를 고쳐 가야 하는 파일이라서다
+- S9 · S10 은 YAML 이 낱말을 만드는 길을 다 막지 않는다 — 주석 밖의 글자 그대로의 낱말, 이스케이프 · 줄 이음 철자,
+  허용 목록 밖의 식(`${{ }}`, 자리를 가리지 않고)을 막는다. D74 처럼 본문 전체를 맞추지 않는 까닭은 `native.yml` 이 OS 마다 설치 단계를 고쳐 가야 하는 파일이라서다
 
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
