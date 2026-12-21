@@ -229,9 +229,10 @@ sillok serve [--host HOST] [--port PORT]
     기본값은 SILLOK_HOST / SILLOK_PORT
     같은 프로세스에서 FastAPI + MCP Streamable HTTP (D6)
 
-sillok ingest [--project PROJECT] [--workspace PATH]
+sillok ingest [--project PROJECT] [--workspace PATH] [--force]
     --project    빼면 인스턴스의 라벨 (D5 → D90 ⑤). 주면 라벨과 같아야 한다 (D89 ⑤)
     --workspace  기본값 SILLOK_WORKSPACE
+    --force      순서 가드를 건너뛴다 — 복구용 (D89 ④)
     색인 경로는 플래그가 아니다 — 항상 D9
 
 sillok migrate
@@ -3396,7 +3397,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
 | [docs/operations.md](../docs/operations.md) | 절차가 기대는 값 — `5432` 미게시(D16), 기동 시 마이그레이션(D17), 덤프는 저장소 밖(D37), 백업 대상은 `kb_events` 뿐(D54), 복제 단위는 스택 전체(D66 → 2026-12-21 D89), 원장의 주인 역할(D80) 등. 이 목록은 완결이 아니다 — 절차의 정본은 그 파일이다 (D54) |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
-| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기려면 스택 전체를 복제한다는 것(D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
+| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기는 두 길(DB 공유 D89 · 스택 복제 D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
 | [Dockerfile](../Dockerfile) | 파이썬 버전과 digest·uv 의 판과 digest(D18), runtime 의 PATH·CMD |
 | [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다. 패키지 메타데이터의 `license`(D72) |

@@ -619,7 +619,9 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
         # UNC·장치 경로는 무엇보다 먼저다 (D78). 그다음 라벨이 아닌 project 를 거절한다 — CLI 와 같은 함수다 (D89 ⑤ · D20).
         workspace = service.resolve_workspace(body.get("workspace"), cfg.workspace)
         project = service.require_label(body.get("project"), label)
-        return ok(service.ingest(cfg.database_url, project, workspace))
+        # `force` 는 거절의 마지막이다 (D89 ④). 이 얼굴은 자동 색인이 아니다 — `auto` 를 받지 않는다.
+        force = service.require_force(body.get("force"))
+        return ok(service.ingest(cfg.database_url, project, workspace, force=force))
 
     @app.get("/v1/events/{event_id}")
     def get_event(request: Request, event_id: int, project: str | None = None) -> JSONResponse:

@@ -87,6 +87,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # 저쪽을 색인해 두면 get_file 이 이 나무를 저쪽의 path 로 연다.
     # 값의 판정(빈 값 포함)은 Service 의 것이다 — HTTP 본문의 `workspace` 와 같은 함수를 탄다 (D20).
     ingest.add_argument("--workspace", default=None, help="기본값: SILLOK_WORKSPACE (달라선 안 된다)")
+    # D89 ④. HTTP 본문의 `force: true` 와 같은 손잡이다 (D20) — 복구용이다.
+    ingest.add_argument("--force", action="store_true", help="순서 가드(D89)를 건너뛴다 — 갈라진 기록·모르는 커밋을 사람이 보고 풀 때")
 
     # D45. 편의 플래그가 아니라 D6 이 요구한 두 전송 중 하나다.
     # serve 에 --stdio 를 붙이지 않는다 — 한 명령이 stdout 의 의미를 바꾸게 된다.
@@ -123,13 +125,19 @@ def _ingest(args: argparse.Namespace) -> int:
         if args.project is None and label is None:
             raise service.ValidationFailed(service.NO_LABEL_MESSAGE)  # 뺄 라벨이 없다 — "project required" 보다 정확하다
         project = service.require_label(args.project if args.project is not None else label, label)
-        run = service.ingest(cfg.database_url, project, workspace)
+        run = service.ingest(cfg.database_url, project, workspace, force=args.force)
     except service.IngestLocked as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except service.ValidationFailed as exc:
         print(str(exc), file=sys.stderr)
         return 1
+
+    if run["status"] == "skipped":
+        # 건너뜀은 실패가 아니다 — run 이 없으니 요약 줄도 사유 행도 없다. 사유 한 줄과 0 이다 (D89 ③).
+        hint = " · 의도한 것이면 --force" if run["skip_reason"] in ("diverged", "unknown-base") else ""
+        print(f"건너뜀 ({run['skip_reason']}): 커밋 {run['commit_sha'][:12]} 은 색인하지 않았다 (D89){hint}", file=sys.stderr)
+        return 0
 
     # 러너와 같은 어투다 — 아는 것보다 더 주장하지 않는다.
     print(
@@ -150,7 +158,7 @@ def _ingest(args: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001 - 운영자에게 보이는 문구 하나를 위한 자리다
             reason = None
         print(printable(reason) if reason else run["status"], file=sys.stderr)
-    # ok 에만 0 이다. failed·락 거절(D86 전의 partial 도)은 1 이고, 그 구분은
+    # ok(와 위의 건너뜀)에만 0 이다. failed·락 거절(D86 전의 partial 도)은 1 이고, 그 구분은
     # 종료 코드가 아니라 stderr 문구와 run 행이 한다 (D32).
     return 0 if run["status"] == "ok" else 1
 

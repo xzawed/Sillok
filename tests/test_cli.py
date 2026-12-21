@@ -398,3 +398,47 @@ def test_mcp_does_not_import_the_server_until_it_runs():
         check=True,
     ).stdout.strip()
     assert out == "0", f"cli 를 임포트하는 것만으로 MCP 쪽이 올라왔다: {out}"
+
+
+# --- 순서 가드의 CLI 얼굴 (D89 ③ · ④) ----------------------------------------
+
+
+def _ingest_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
+    monkeypatch.setenv("SILLOK_PROJECT", "t_cli")
+
+
+def test_cli_skipped_exits_zero_with_reason_line(capsys, monkeypatch, tmp_path):
+    """건너뜀은 실패가 아니다 — 사유를 stderr 한 줄에 쓰고 0 으로 끝난다. run 이 없으니 사유를 DB 에서 읽지 않는다."""
+    from sillok import service
+
+    _ingest_env(monkeypatch, tmp_path)
+    skipped = {
+        "run_id": None, "project": "t_cli", "status": "skipped", "skip_reason": "behind", "commit_sha": "a" * 40,
+        "files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0, "skipped": [],
+    }
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: skipped)
+    monkeypatch.setattr(service, "ingest_run_error", lambda *a, **k: pytest.fail("run 이 없는데 사유를 읽었다"))
+    assert cli.main(["ingest"]) == 0
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert len(err.splitlines()) == 1 and "behind" in err and "a" * 12 in err
+
+
+@pytest.mark.parametrize(("argv", "force"), [(["ingest"], False), (["ingest", "--force"], True)])
+def test_cli_force_reaches_the_service(monkeypatch, tmp_path, argv, force):
+    """`--force` 는 HTTP 의 `force: true` 와 같은 손잡이다 (D89 ④ · D20). 손으로 부른 ingest 는 자동 색인이 아니다."""
+    from sillok import service
+
+    _ingest_env(monkeypatch, tmp_path)
+    seen = {}
+
+    def fake(*args, **kwargs):
+        seen.update(kwargs)
+        return {"run_id": 1, "status": "ok", "files_seen": 1, "files_changed": 0, "files_deleted": 0,
+                "chunks_upserted": 0, "skipped": []}
+
+    monkeypatch.setattr(service, "ingest", fake)
+    assert cli.main(argv) == 0
+    assert (seen.get("force"), seen.get("auto", False)) == (force, False)

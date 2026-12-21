@@ -81,7 +81,7 @@ SAVE_EVENT_KEYS = frozenset(REQUIRED_FIELDS) | frozenset(
 SEARCH_DOCS_KEYS = frozenset({"project", "query", "top_k", "doc_type", "status", "module"})
 SEARCH_EVENTS_KEYS = frozenset({"project", "query", "top_k", "kind", "module", "since", "until"})
 SAVE_DOC_KEYS = frozenset({"project", "path", "body", "base_hash"})
-INGEST_KEYS = frozenset({"project", "workspace"})
+INGEST_KEYS = frozenset({"project", "workspace", "force"})
 EVENT_STATS_KEYS = frozenset({"project", "module", "since"})
 KB_STATUS_KEYS = frozenset({"project"})
 GET_FILE_KEYS = frozenset({"project", "path", "offset"})
@@ -923,6 +923,67 @@ def _restamp(conn: psycopg.Connection, project: str, path: str, commit: str, com
         )
 
 
+def _order_skip(conn: psycopg.Connection, project: str, root: str, commit: str, *, auto: bool) -> str | None:
+    """순서 가드 (D89 ②). 건너뛸 사유, 진행이면 None. D32 의 advisory 락 **안에서** 부른다 — 밖에서 보면
+    판정과 run 사이에 다른 run 이 S 를 옮긴다. `force` 는 부르는 쪽이 먼저 본다 (위에서 첫째 줄).
+
+    S 는 같은 project 의 `commit_sha` 가 있는 마지막 `ok` run 의 커밋, N 은 `commit` 이다.
+    """
+    with conn.cursor() as cur:
+        newest = cur.execute(
+            "SELECT max(rules_version) AS v FROM kb_documents WHERE project = %s", (project,)
+        ).fetchone()["v"]
+        # 새 판이 쓴 색인을 옛 판이 옛 규칙으로 덮지 않는다 — S 와 무관하게 먼저 본다.
+        if newest is not None and newest > ingest_rules.RULES_VERSION:
+            return "outdated-software"
+        # D88 전의 run 은 커밋이 없다 — S 가 아니다.
+        base = cur.execute(
+            "SELECT commit_sha FROM kb_ingest_runs WHERE project = %s AND status = 'ok'"
+            " AND commit_sha IS NOT NULL AND commit_sha <> '' ORDER BY id DESC LIMIT 1",
+            (project,),
+        ).fetchone()
+        if base is None:
+            return None
+        if base["commit_sha"] == commit:
+            # 빠른 끝은 자동 색인(D90)만이고, 가장 최근 run(상태 불문)이 N 에서 끝난 ok 이고 행이 전부 이 판일 때뿐이다 —
+            # 그 뒤 실패한 run 이 행을 고쳤을 수 있고, 판이 낡은 행은 다시 만들어야 한다. 손으로 부른 ingest 는 run 을 돈다.
+            if not auto:
+                return None
+            last = cur.execute(
+                "SELECT status, commit_sha FROM kb_ingest_runs WHERE project = %s ORDER BY id DESC LIMIT 1", (project,)
+            ).fetchone()
+            stale = cur.execute(
+                "SELECT EXISTS (SELECT 1 FROM kb_documents WHERE project = %s AND rules_version <> %s) AS stale",
+                (project, ingest_rules.RULES_VERSION),
+            ).fetchone()["stale"]
+            return "up-to-date" if (last["status"], last["commit_sha"]) == ("ok", commit) and not stale else None
+    base_commit = base["commit_sha"]
+    if not gitsource.has_commit(root, base_commit):
+        return "unknown-base"
+    if gitsource.is_ancestor(root, base_commit, commit):
+        return None
+    if gitsource.is_ancestor(root, commit, base_commit):
+        return "behind"
+    # 서로 조상이 아니다 — fetch 에 실패한 PC 의 낡은 `origin/main` 이 다시 쓴 기록을 되돌리지 않게 건너뛴다. 의도한 재작성은 `force` 다.
+    return "diverged"
+
+
+def _skipped(project: str, commit: str, reason: str) -> dict[str, Any]:
+    """건너뜀의 응답 (D89 ③). run 행을 만들지 않는다 — 상태 집합과 "마지막 ok run" 판정이 그대로다."""
+    return {
+        "run_id": None,
+        "project": project,
+        "status": "skipped",
+        "skip_reason": reason,
+        "commit_sha": commit,
+        "files_seen": 0,
+        "files_changed": 0,
+        "files_deleted": 0,
+        "chunks_upserted": 0,
+        "skipped": [],
+    }
+
+
 def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto: bool) -> dict[str, Any]:
     # 커밋을 먼저 정한다 — 순서 가드(D89)는 run 행을 만들기 전에 판정한다. 정하지 못한 사유는 run 의 실패로 남긴다 (D88 ⑥).
     commit: str | None = None
@@ -931,6 +992,12 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         commit = gitsource.resolve_target(root)
     except gitsource.GitFailed as exc:
         unresolved = exc
+
+    if commit is not None and not force:
+        reason = _order_skip(conn, project, root, commit, auto=auto)
+        if reason is not None:
+            log.info("ingest %s: 커밋 %s 을 건너뛴다 (%s, D89)", project, commit[:12], reason)
+            return _skipped(project, commit, reason)
 
     with conn.cursor() as cur:
         # 락이 그 행들이 죽었다는 증거다 — 살아 있는 run 이 있었다면 락을 못 얻었다.
@@ -1762,6 +1829,18 @@ def instance_label(configured: str, root: str) -> str | None:
         return normalize_project(raw)
     except ValidationFailed:
         return None
+
+
+FORCE_MESSAGE = "force must be a boolean (D89)"
+
+
+def require_force(raw: object) -> bool:
+    """ingest 의 `force` (D89 ④). `null` 은 없는 것이고, 불리언이 아닌 값은 `VALIDATION` 이다 — `1`·`"true"` 를 접지 않는다."""
+    if raw is None:
+        return False
+    if not isinstance(raw, bool):
+        raise ValidationFailed(FORCE_MESSAGE)
+    return raw
 
 
 def require_label(project: object, label: str | None) -> str:

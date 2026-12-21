@@ -171,7 +171,7 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 
 - [x] 계약 — D88–D90 · Q53
 - [x] 커밋 트리에서 읽기 (D88) · 라벨 (D89 ⑤ · D90 ③④⑤) — 두 환경변수는 `.env.example` · compose `api` 에 함께 들어왔고 README 표에는 `SILLOK_PROJECT` 만 있다
-- [ ] 순서 가드 · `force` (D89 ①–④) — D19 블록의 `--force`, README · operations 의 D66 사본(`스택 전체를 복제한다`)과 "`0` 은 `ok` 일 때만" 사본(건너뜀도 `0`)을 함께 고친다
+- [x] 순서 가드 · `force` (D89 ①–④) — D19 블록의 `--force`, README · operations 의 D66 사본과 "`0` 은 `ok` 일 때만" 사본(건너뜀도 `0`)을 함께 고쳤다
 - [ ] 세션 시작 자동 색인 (D90 ①②) — 함께 고칠 사본: README 두 개의 환경변수 표에 `SILLOK_AUTO_INGEST`
 - [ ] 세 OS 네이티브 CI
 
