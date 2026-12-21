@@ -319,12 +319,13 @@ const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(WORKF
 // `native` 는 다른 일을 한다 (D91 ②). YAML 의 키 꼴(들여쓰기 · 흐름식 · 따옴표 · `name:`)을 하나씩 막지 않는다 — S4 가 배운 것이다.
 // 주석이 아닌 줄에는 `evidence` 라는 낱말이 아예 없어야 하고, 파서가 줄을 달리 나눌 수 있는 글자(`\r` · NEL · U+2028 ·
 // U+2029 · 제어 문자)는 주석 안에도 없어야 한다 — 주석 안 NEL 뒤에 키를 숨기면 글자로는 주석이고 YAML 에게는 키다 (D74).
-const NATIVE_EXPRESSIONS = [
-  'github.workflow',
-  'github.event.pull_request.number || github.sha',
-  "github.event_name == 'pull_request'",
-  'matrix.os',
-  'steps.postgres.outputs.connection-uri',
+// 식이 든 줄은 줄 전체(앞뒤 공백을 걷은 것)로만 허용한다 — 식 단위로 허용하면 허용된 식 앞뒤에 글자를 붙여
+// 이름을 만들 수 있었다(`name: e${{ matrix.os }}`, PR #165 4판 리뷰). 지금 쓰는 줄은 넷이다.
+const NATIVE_EXPRESSION_LINES = [
+  'group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}',
+  "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+  'runs-on: ${{ matrix.os }}',
+  'DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}',
 ]
 const nativeProblems = (text) => {
   if (text === null) return ['native.yml 을 읽지 못했다 (UTF-8 이 아니거나 없다)']
@@ -339,16 +340,9 @@ const nativeProblems = (text) => {
   // 블록 안 셸의 것이든 통째로 막는다 — 지금의 native.yml 에 필요 없고, 줄 단위로는 둘을 가르지 못한다.
   const escape = lines.find((line) => /\\[uUxN]/.test(line) || /\\\s*$/.test(line))
   if (escape !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \\u · \\U · \\x · \\N 이나 줄 끝 \\ 가 있다 — YAML 이 그것으로 낱말을 만들 수 있다. 셸 코드라도 다른 철자로 쓴다 (D91 ②): ${JSON.stringify(escape.trim())}`)
-  // 식은 아래 목록만 허용한다 — 자리를 가리지 않고. 줄을 넘는 식(`${{` 만 있는 줄)도 목록 밖이다.
-  for (const line of lines) {
-    const opens = (line.match(/\$\{\{/g) || []).length
-    const exprs = [...line.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1].trim())
-    const bad = exprs.find((e) => !NATIVE_EXPRESSIONS.includes(e))
-    if (opens !== exprs.length || bad !== undefined) {
-      out.push(`native.yml 에 허용 목록 밖의 식이 있다 — 식으로 이름을 만들 수 있다 (D91 ②): ${JSON.stringify(line.trim())}`)
-      break
-    }
-  }
+  // 식이 든 줄은 위 목록의 줄이어야 한다 — 자리를 가리지 않고. 줄을 넘는 식(`${{` 만 있는 줄)도 목록 밖이다.
+  const expr = lines.find((line) => line.includes('${{') && !NATIVE_EXPRESSION_LINES.includes(line.trim()))
+  if (expr !== undefined) out.push(`native.yml 에 허용 목록 밖의 식 줄이 있다 — 식으로 이름을 만들 수 있다 (D91 ②): ${JSON.stringify(expr.trim())}`)
   return out
 }
 // 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
@@ -645,6 +639,7 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
   // 리뷰(PR #165 1판)가 옛 정규식을 지나간 꼴 넷 — 네 칸 들여쓰기 · 흐름식 · 주석 안 NEL 뒤 키 · `name: evidence`.
   // 2판이 새 규칙을 지나간 꼴 셋 — 겹따옴표 이스케이프 · 겹따옴표 줄 이음 · 이름 자리의 식.
   // 3판이 같은 줄 규칙을 지나간 꼴 넷 — 식을 다음 줄 · 접기 블록 · 흐름식 · 별칭에 둔다.
+  // 4판이 식 단위 허용을 지나간 꼴 둘 — 허용된 식 앞에 글자를 붙인다.
   const cry = (t) => nativeProblems(t).length > 0
   const cases = {
     맨: cry('jobs:\n  evidence:\n    runs-on: x\n'),
@@ -661,6 +656,8 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
     식흐름: cry("jobs:\n  native: {name: \"${{ format('{0}vidence', 'e') }}\", runs-on: x}\n"),
     식별칭: cry("env:\n  N: &n \"${{ format('{0}vidence', 'e') }}\"\njobs:\n  native:\n    name: *n\n"),
     식여러줄: cry("jobs:\n  native:\n    name: ${{\n      matrix.os }}\n"),
+    붙인식: cry("jobs:\n  native:\n    strategy:\n      matrix:\n        os: [vidence]\n    name: e${{ matrix.os }}\n"),
+    붙인식둘: cry('jobs:\n  native:\n    name: evi${{ github.workflow }}\n'),
     허용식: !cry('jobs:\n  native:\n    runs-on: ${{ matrix.os }}\n'),
     읽기: cry(null),
     대조: !cry('# evidence.yml 과 다른 일을 한다\njobs:\n  native:\n    runs-on: x\n'),
