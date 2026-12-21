@@ -925,6 +925,30 @@ def test_a_row_on_an_abandoned_commit_moves_to_the_new_one(db, clean, workspace)
     assert _chunk_ids(db) == chunk_ids
 
 
+def test_a_row_on_a_commit_this_repository_lacks_is_restamped_and_the_run_is_ok(db, clean, workspace):
+    """이 저장소에 없는 커밋도 조상이 아니다 — 다시 찍고, run 은 실패하지 않는다 (D88 ④, 1라운드 리뷰)."""
+    sha = run(workspace)["commit_sha"]
+    chunk_ids = _chunk_ids(db)
+    db.execute("UPDATE kb_documents SET commit_sha = %s WHERE project = %s", ("f" * 40, PROJECT))
+    got = service.ingest(DSN, PROJECT, str(workspace))
+    assert got["status"] == "ok" and (got["files_changed"], got["chunks_upserted"]) == (0, 0)
+    assert {row["commit_sha"] for row in _rows(db).values()} == {sha}
+    assert _chunk_ids(db) == chunk_ids
+
+
+def test_stale_rules_win_over_a_restamp(db, clean, workspace):
+    """판이 낡은 행은 커밋이 조상이 아니어도 다시 찍기가 아니라 다시 쓰기다 — 청크를 새로 만든다 (D88 ④ · D71, 1라운드 리뷰)."""
+    sha = run(workspace)["commit_sha"]
+    chunk_ids = _chunk_ids(db)
+    db.execute("UPDATE kb_documents SET rules_version = 0, commit_sha = %s WHERE project = %s", ("f" * 40, PROJECT))
+    got = service.ingest(DSN, PROJECT, str(workspace))
+    # 판만 낡은 재작성은 `files_changed` 에 세지 않는다 (D71) — 청크 수로 다시 쓴 것을 본다.
+    assert got["status"] == "ok" and got["files_changed"] == 0 and got["chunks_upserted"] == len(chunks(db))
+    rows = _rows(db)
+    assert {row["commit_sha"] for row in rows.values()} == {sha}
+    assert _chunk_ids(db).isdisjoint(chunk_ids)
+
+
 def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory):
     """저장소가 아니면 run 이 그 사유로 `failed` 다 (D88 ⑥). 트레이스백 없이 사유 한 줄이다."""
     bare_dir = tmp_path_factory.mktemp("not_a_repo")

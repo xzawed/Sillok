@@ -170,7 +170,7 @@ def _judge(rel: str, kind: str, oid: str) -> Scanned | Skipped | None:
         indexed = in_index_paths(rel) or in_index_paths(rel + "/")
         return Skipped(shown, "symlink", exact) if indexed else None
     if kind == "submodule":
-        # 다른 저장소의 커밋을 가리킬 뿐 이 트리에 내용이 없다 (D88). 링크와 달리 그 아래 행을 살리지 않는다.
+        # 다른 저장소의 커밋을 가리킬 뿐 이 트리에 내용이 없다 (D88). 링크와 같이 그 경로와 그 아래 행을 지우지 않는다 (D88 ②).
         indexed = in_index_paths(rel) or in_index_paths(rel + "/")
         return Skipped(shown, "submodule", exact) if indexed else None
     if not in_index_paths(rel):

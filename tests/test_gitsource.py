@@ -57,10 +57,13 @@ def test_read_blobs_equal_git_show(tmp_path):
         assert blobs[e.oid] == shown
 
 
-def test_read_blobs_missing_is_git_failed(tmp_path):
-    commit_all(tmp_path)
-    with pytest.raises(gitsource.GitFailed):
-        gitsource.read_blobs(str(tmp_path), ["0" * 40])
+def test_read_blobs_leaves_a_missing_blob_out(tmp_path):
+    """없는 blob 은 결과에 없다 — 실패는 그 경로의 차례에서 경로와 함께 낸다 (D88 대가 · D30 §2 의 순서, 1라운드 리뷰)."""
+    _write(tmp_path, "docs/a.md", b"x\n")
+    sha = commit_all(tmp_path)
+    oid = git(tmp_path, "rev-parse", f"{sha}:docs/a.md")
+    blobs = gitsource.read_blobs(str(tmp_path), ["0" * 40, oid])
+    assert blobs == {oid: b"x\n"}
 
 
 def test_resolve_target_prefers_origin_head(tmp_path):
@@ -97,7 +100,8 @@ def test_resolve_target_with_unfetched_origin_is_git_failed(tmp_path):
     _write(tmp_path, "docs/a.md")
     commit_all(tmp_path)
     set_origin(tmp_path, "https://127.0.0.1:9/x.git")
-    with pytest.raises(gitsource.GitFailed, match="fetch"):
+    # 사유는 고칠 길 둘을 싣는다 (D88 ①) — fetch 만으로는 `origin/HEAD` 가 생기지 않는 클론이 있다.
+    with pytest.raises(gitsource.GitFailed, match=r"git fetch origin.*git remote set-head origin -a"):
         gitsource.resolve_target(str(tmp_path))
 
 
@@ -108,7 +112,8 @@ def test_read_blob_at(tmp_path):
     assert gitsource.read_blob_at(str(tmp_path), sha, "docs/none.md") is None
     assert gitsource.read_blob_at(str(tmp_path), "1" * 40, "docs/한글 이름.md") is None
     assert gitsource.read_blob_at(str(tmp_path), "", "docs/한글 이름.md") is None
-    assert gitsource.read_blob_at(str(tmp_path), sha, "docs") is None  # 트리는 blob 이 아니다
+    with pytest.raises(gitsource.BlobUnavailable):  # 트리는 문서가 아니다 — 경로는 있으므로 부재도 아니다 (D88 ⑤)
+        gitsource.read_blob_at(str(tmp_path), sha, "docs")
 
 
 def test_read_blob_at_tells_a_missing_blob_from_a_missing_path(tmp_path):
@@ -123,6 +128,17 @@ def test_read_blob_at_tells_a_missing_blob_from_a_missing_path(tmp_path):
     # 경로는 글자 그대로다 — pathspec 의 와일드카드로 읽히면 `docs/?.md` 가 `docs/a.md` 에 걸린다.
     assert gitsource.read_blob_at(str(tmp_path), sha, "docs/b[1].md") == b"y\n"
     assert gitsource.read_blob_at(str(tmp_path), sha, "docs/?.md") is None
+
+
+def test_a_path_that_is_not_a_document_in_that_commit_is_unavailable_not_absent(tmp_path):
+    """그 커밋에서 그 경로가 링크 · 서브모듈이면 경로는 **있다** — 부재(None)가 아니다 (D88 ⑤, Grok 1라운드)."""
+    _write(tmp_path, "docs/a.md", b"x\n")
+    commit_all(tmp_path)
+    link = add_entry(tmp_path, "120000", blob(tmp_path, b"a.md"), "docs/l.md")
+    sub = add_entry(tmp_path, "160000", "1" * 40, "docs/s.md")
+    for commit, path in ((link, "docs/l.md"), (sub, "docs/s.md")):
+        with pytest.raises(gitsource.BlobUnavailable):
+            gitsource.read_blob_at(str(tmp_path), commit, path)
 
 
 def test_a_partial_clone_does_not_fetch_a_missing_blob(tmp_path):
@@ -219,6 +235,46 @@ def test_git_missing_is_git_failed(tmp_path, monkeypatch):
         gitsource.read_blob_at(str(tmp_path), "1" * 40, "docs/a.md")
     assert gitsource.toplevel(str(tmp_path)) is None
     assert gitsource.fetch(str(tmp_path)) is False
+
+
+def test_git_runs_without_prompts_or_lazy_fetch():
+    """D88 ⑥ 의 환경 집합이 자식에게 그대로 간다 — 닫힌 포트의 fetch 는 인증 단계까지 가지 않아 이것을 재지 못한다."""
+    env = gitsource._env()
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GCM_INTERACTIVE"] == "never"
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
+
+
+def test_a_git_dir_in_the_environment_does_not_redirect_the_root(tmp_path, monkeypatch):
+    """훅 · `rebase -x` 안에서 돌면 `GIT_DIR` 이 물려온다 — git 은 그것을 `-C` 보다 앞세워 남의 저장소를 읽었다 (1라운드 리뷰)."""
+    mine = tmp_path / "mine"
+    _write(mine, "docs/mine.md")
+    mine_sha = commit_all(mine)
+    other = tmp_path / "other"
+    _write(other, "docs/other.md")
+    commit_all(other)
+    for name, value in (
+        ("GIT_DIR", str(other / ".git")),
+        ("GIT_WORK_TREE", str(other)),
+        ("GIT_INDEX_FILE", str(other / ".git" / "index")),
+        ("GIT_OBJECT_DIRECTORY", str(other / ".git" / "objects")),
+        ("GIT_COMMON_DIR", str(other / ".git")),
+    ):
+        monkeypatch.setenv(name, value)
+    assert gitsource.resolve_target(str(mine)) == mine_sha
+    assert "docs/mine.md" in {e.path for e in gitsource.list_entries(str(mine), mine_sha)}
+
+
+def test_ancestors_is_the_history_of_the_commit(tmp_path):
+    """조상 판정은 프로세스 하나로 한다 — 행의 커밋마다 `merge-base` 를 띄우면 문서 수에 비례해 느렸다 (1라운드 리뷰)."""
+    _write(tmp_path, "docs/a.md", b"1\n")
+    first = commit_all(tmp_path)
+    _write(tmp_path, "docs/a.md", b"2\n")
+    second = commit_all(tmp_path)
+    got = gitsource.ancestors(str(tmp_path), second)
+    assert {first, second} <= got
+    assert "1" * 40 not in got
+    assert gitsource.ancestors(str(tmp_path), first) == {first}
 
 
 def test_fetch_never_prompts(tmp_path):

@@ -971,17 +971,22 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
                 ).fetchall()
             }
         # 행의 커밋이 N 의 조상인가 (D88 ④). 아니면(빈 값 · 버려진 기록 · force 로 되돌린 기록) 본문이 같아도 다시 찍는다 —
-        # 버려진 커밋은 새 클론에 없고 gc 가 지워 그 행을 열 수 없게 된다. 묻는 것은 서로 다른 커밋 수만큼이다.
-        fresh = {c for c in {k[2] for k in known.values()} if c and gitsource.is_ancestor(root, c, commit)}
+        # 버려진 커밋은 새 클론에 없고 gc 가 지워 그 행을 열 수 없게 된다. 이 저장소에 없는 커밋도 조상이 아니다.
+        # N 의 기록을 한 번 읽어 가른다 — 행의 커밋마다 프로세스를 띄우면 문서 수에 비례해 느렸다 (1라운드 리뷰).
+        stored = {k[2] for k in known.values() if k[2]}
+        fresh = stored & gitsource.ancestors(root, commit) if stored else set()
 
         # blob 은 한 프로세스로 한 번에 읽는다 (D88). 없는 blob 은 run 의 실패다 — 받으러 가지 않는다.
+        # 실패는 그 경로의 차례에서 경로와 함께 낸다 — 앞 파일의 실패가 먼저 보이고 앞 파일들은 색인된다 (D30 §2).
         blobs = gitsource.read_blobs(root, [f.oid for f in files if f.storable])
         source = (commit, gitsource.commit_time(root, commit))
         for item in files:
             # 사유·서버 로그에 싣는 경로는 표시형이다 (D32).
             shown = ingest_rules.printable(item.path)
+            if item.storable and item.oid not in blobs:
+                raise IngestFailed(f"{shown}: 이 저장소가 그 blob 을 갖지 않았다 — 부분 클론에서는 받으러 가지 않는다 (D88)")
             try:
-                _index_file(conn, project, item, blobs.get(item.oid, b""), source, known, fresh, counters)
+                _index_file(conn, project, item, blobs[item.oid] if item.storable else b"", source, known, fresh, counters)
             except (IngestFailed, ingest_rules.DecodeFailed):
                 raise
             except Exception as exc:
@@ -1763,9 +1768,7 @@ def require_label(project: object, label: str | None) -> str:
 
     다른 라벨로 색인해 두면 그 행은 이 인스턴스가 열지 못하고, 그 라벨의 진짜 저장소는 `unknown-base` 로 막힌다.
     """
-    if label is None and project is None:
-        raise ValidationFailed(NO_LABEL_MESSAGE)
-    project = normalize_project(project)
+    project = normalize_project(project)  # 형식이 라벨보다 먼저다 (D89 ④)
     if label is None:
         raise ValidationFailed(NO_LABEL_MESSAGE)
     if project != label:

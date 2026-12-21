@@ -61,11 +61,11 @@ def test_require_label_order_and_messages():
     with pytest.raises(service.ValidationFailed, match="project required"):
         service.require_label("", "sillok")
     with pytest.raises(service.ValidationFailed) as caught:
-        service.require_label("other", "sillok")
+        service.require_label("t_other", "sillok")
     assert str(caught.value) == service.LABEL_MISMATCH_MESSAGE
-    with pytest.raises(service.ValidationFailed) as caught:
+    # 형식이 라벨보다 먼저다 (D89 ④) — 라벨이 없는 인스턴스에 project 없이 와도 형식의 문구다 (1라운드 리뷰).
+    with pytest.raises(service.ValidationFailed, match="^project must be a string$"):
         service.require_label(None, None)
-    assert str(caught.value) == service.NO_LABEL_MESSAGE
     with pytest.raises(service.ValidationFailed) as caught:
         service.require_label("sillok", None)
     assert str(caught.value) == service.NO_LABEL_MESSAGE
@@ -99,3 +99,59 @@ def test_a_subdirectory_of_the_same_repository_is_the_same_tree(tmp_path):
     gitrepo.init(tmp_path)
     got = service.resolve_workspace(str(tmp_path / "docs"), str(tmp_path))
     assert Path(got).resolve() == tmp_path.resolve()
+
+
+def _ingest_spy(monkeypatch):
+    """색인에 닿은 project 를 적는다 — DB 에 붙지 않는다."""
+    seen: list[str] = []
+    run = {"run_id": 1, "status": "ok", "files_seen": 0, "files_changed": 0, "files_deleted": 0,
+           "chunks_upserted": 0, "skipped": []}
+    monkeypatch.setattr(service, "ingest", lambda dsn, project, workspace, **kw: seen.append(project) or run)
+    return seen
+
+
+def test_the_http_face_refuses_a_project_that_is_not_the_label(tmp_path, monkeypatch):
+    """`api.py` 의 `require_label` 줄을 빼면 이 문으로 남의 라벨이 색인된다 (D89 ⑤, 1라운드 리뷰)."""
+    from fastapi.testclient import TestClient
+
+    from sillok import api
+    from sillok.config import Config
+
+    gitrepo.init(tmp_path)
+    seen = _ingest_spy(monkeypatch)
+
+    def client(project: str) -> TestClient:
+        cfg = Config(database_url="postgresql://u:p@127.0.0.1:1/x", host="127.0.0.1", port=8080,
+                     workspace=str(tmp_path), bearer_token="", project=project)
+        return TestClient(api.create_app(cfg), base_url="http://127.0.0.1:8080")
+
+    r = client("t_label").post("/v1/ingest", json={"project": "t_other"})
+    assert r.status_code == 422 and r.json()["error"]["message"] == service.LABEL_MISMATCH_MESSAGE
+    r = client("bad label").post("/v1/ingest", json={})
+    assert r.status_code == 422 and r.json()["error"]["message"] == "project must be a string"
+    r = client("bad label").post("/v1/ingest", json={"project": "t_label"})
+    assert r.status_code == 422 and r.json()["error"]["message"] == service.NO_LABEL_MESSAGE
+    assert seen == []
+    client("t_label").post("/v1/ingest", json={"project": "t_label"})
+    assert seen == ["t_label"]
+
+
+def test_the_cli_face_refuses_another_label_and_defaults_to_the_label(tmp_path, monkeypatch, capsys):
+    """CLI 도 같은 함수로 거절하고(종료 1), `--project` 를 빼면 라벨이다 (D89 ⑤ · D90 ⑤, 1라운드 리뷰)."""
+    from sillok import cli
+
+    gitrepo.init(tmp_path)
+    seen = _ingest_spy(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x")
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
+
+    monkeypatch.setenv("SILLOK_PROJECT", "t_label")
+    assert cli.main(["ingest", "--project", "t_other"]) == 1
+    assert service.LABEL_MISMATCH_MESSAGE in capsys.readouterr().err
+    assert seen == []
+    assert cli.main(["ingest"]) == 0
+    assert seen == ["t_label"]
+
+    monkeypatch.setenv("SILLOK_PROJECT", "bad label")
+    assert cli.main(["ingest"]) == 1
+    assert service.NO_LABEL_MESSAGE in capsys.readouterr().err

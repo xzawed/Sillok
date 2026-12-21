@@ -120,6 +120,8 @@ def _ingest(args: argparse.Namespace) -> int:
         label = service.instance_label(cfg.project, cfg.workspace)
         # D89 ⑤ · D90 ⑤. 라벨이 아닌 project 는 색인하지 않는다 — HTTP 얼굴과 같은 함수다 (D20).
         # 빼면 라벨이다. 라벨이 없는 인스턴스는 그 사실을 말한다 (D90 ③).
+        if args.project is None and label is None:
+            raise service.ValidationFailed(service.NO_LABEL_MESSAGE)  # 뺄 라벨이 없다 — "project required" 보다 정확하다
         project = service.require_label(args.project if args.project is not None else label, label)
         run = service.ingest(cfg.database_url, project, workspace)
     except service.IngestLocked as exc:

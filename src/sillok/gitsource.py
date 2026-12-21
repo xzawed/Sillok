@@ -55,7 +55,8 @@ _DOC_MODES = frozenset({"100644", "100755"})
 
 
 class BlobUnavailable(GitFailed):
-    """커밋은 있는데 트리나 blob 을 이 저장소가 갖지 않았다(부분 클론). 부재가 아니다 (D88 ⑤)."""
+    """커밋에 그 경로가 있는데 문서로 읽을 수 없다 — 트리나 blob 을 이 저장소가 갖지 않았거나(부분 클론),
+    그 커밋에서 링크 · 서브모듈이다. 부재가 아니다 (D88 ⑤)."""
 
 
 _MISSING = "git 을 찾을 수 없다 — PATH 에 git 이 있어야 한다 (D88)"
@@ -71,8 +72,16 @@ class Entry:
     oid: str
 
 
+# 저장소를 가리키는 변수는 물려받지 않는다 — git 은 이것을 `-C root` 보다 앞세운다. 훅 · `rebase -x` 안에서 돌면
+# 물려온 `GIT_DIR` 이 남의 저장소의 커밋을 색인하게 했다 (1라운드 리뷰).
+_REPO_ENV = frozenset({
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+})
+
+
 def _env() -> dict[str, str]:
-    return {**os.environ, **_ENV}
+    return {**{k: v for k, v in os.environ.items() if k not in _REPO_ENV}, **_ENV}
 
 
 def _git(root: str, *args: str, input: bytes | None = None, timeout: float | None = None) -> bytes:
@@ -152,7 +161,7 @@ def resolve_target(root: str) -> str:
             sha = _rev(root, ref)
             if sha:
                 return sha
-        raise GitFailed("origin 의 기본값 브랜치를 찾을 수 없다 — git fetch origin 뒤에 다시 돌린다 (D88)")
+        raise GitFailed("origin 의 기본값 브랜치를 찾을 수 없다 — git fetch origin 을 돌리고, 그래도 같으면 git remote set-head origin -a 뒤에 다시 돌린다 (D88)")
     sha = _rev(root, "HEAD")
     if not sha:
         raise GitFailed("커밋이 없는 저장소다 — 원천은 커밋 트리다 (D88)")
@@ -189,8 +198,8 @@ def list_entries(root: str, commit: str) -> list[Entry]:
 
 
 def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
-    """blob 바이트. `cat-file --batch` 프로세스 하나로 읽는다. 없는 blob 은 `GitFailed` 다 —
-    부분 클론에서 받으러 가지 않는다 (D88)."""
+    """blob 바이트. `cat-file --batch` 프로세스 하나로 읽는다. 없는 blob 은 결과에 없다 — 부분 클론에서 받으러 가지 않고,
+    실패는 호출자가 그 경로의 차례에서 경로와 함께 낸다 (D88 대가 · D30 §2 의 순서)."""
     if not oids:
         return {}
     wanted = list(dict.fromkeys(oids))
@@ -201,6 +210,8 @@ def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
         end = out.index(b"\n", pos)
         header = out[pos:end].decode("ascii", "replace").split(" ")
         pos = end + 1
+        if len(header) == 2 and header[1] == "missing":
+            continue
         if len(header) != 3 or header[1] != "blob":
             raise GitFailed(f"blob 을 읽을 수 없다: {oid} ({' '.join(header[1:]) or '응답 없음'})")
         size = int(header[2])
@@ -210,7 +221,7 @@ def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
 
 
 def read_blob_at(root: str, commit: str, path: str) -> bytes | None:
-    """그 커밋의 그 경로의 blob. 커밋이 없거나, 트리에 그 경로가 없거나, 문서 모드가 아니면 None 이다.
+    """그 커밋의 그 경로의 blob. 커밋이 없거나 트리에 그 경로가 없으면 None 이다.
 
     트리를 읽지 못하거나 트리에는 있는데 blob 을 읽지 못하면 `BlobUnavailable` 이다 — `cat-file` 은 그것과 "경로가 없다" 를
     같은 실패로 답하므로(실측) 경로는 트리로 먼저 가른다 (D88 ⑤). 경로는 인자로 주고 글자 그대로 읽는다 —
@@ -226,8 +237,11 @@ def read_blob_at(root: str, commit: str, path: str) -> bytes | None:
         # 커밋은 있는데 트리를 읽지 못했다(트리 필터 부분 클론). 경로가 없다고 말할 수 없다 (D88 ⑤).
         raise BlobUnavailable(f"트리를 읽을 수 없다: {commit}") from exc
     entry = next((e for e in _parse_ls_tree(out) if e.path == path), None)
-    if entry is None or entry.mode not in _DOC_MODES:
+    if entry is None:
         return None
+    if entry.mode not in _DOC_MODES:
+        # 경로는 있다 — 그 커밋에서 링크 · 서브모듈일 뿐이다. 부재로 답하면 `save_doc` 이 그 자리에 새 파일을 제안한다.
+        raise BlobUnavailable(f"문서가 아니다: {entry.mode}")
     try:
         return _git(root, "cat-file", "blob", entry.oid)
     except GitMissing:
@@ -247,6 +261,13 @@ def has_commit(root: str, sha: str) -> bool:
     if not sha:
         return False
     return _ok(root, "cat-file", "-e", f"{sha}^{{commit}}")
+
+
+def ancestors(root: str, commit: str) -> set[str]:
+    """그 커밋과 그 조상 전부의 SHA (D88 ④). 행의 커밋이 새 커밋의 조상인지를 프로세스 하나로 가른다 —
+    없는 커밋은 집합에 없으므로 조상이 아닌 것이다."""
+    out = _git(root, "rev-list", commit, "--")
+    return set(out.decode("ascii").split())
 
 
 def is_ancestor(root: str, older: str, newer: str) -> bool:
