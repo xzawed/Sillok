@@ -38,6 +38,8 @@ _ENV = {
     "GIT_NO_LAZY_FETCH": "1",
     # 같은 SHA 는 어느 PC 에서나 같은 바이트다 (D88) — 로컬에만 있는 `git replace` 를 따르지 않는다 (2라운드 리뷰).
     "GIT_NO_REPLACE_OBJECTS": "1",
+    # 옛 grafts(`.git/info/grafts` · `GIT_GRAFT_FILE`)도 같은 까닭으로 끈다 — 버려진 커밋을 조상으로 보이게 했다 (3라운드 리뷰).
+    "GIT_GRAFT_FILE": os.devnull,
     "GIT_LITERAL_PATHSPECS": "1",
 }
 # Windows 에서 콘솔 창을 띄우지 않는다 — `sillok mcp` 는 AI 클라이언트의 자식이라 창이 없는 프로세스다.
@@ -79,6 +81,8 @@ class Entry:
 _REPO_ENV = frozenset({
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    # 전역 pathspec 모드는 `GIT_LITERAL_PATHSPECS` 와 함께 받지 않는다 — git 이 거절해 모든 호출이 실패했다 (3라운드 리뷰).
+    "GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
 })
 # 탐색 경계(`GIT_CEILING_DIRECTORIES` · `GIT_DISCOVERY_ACROSS_FILESYSTEM`)는 사용자의 것이라 그대로 둔다 — 떼면
 # 보지 말라고 한 부모 저장소로 올라갔다 (2라운드 리뷰).
@@ -255,9 +259,18 @@ def read_blob_at(root: str, commit: str, path: str) -> bytes | None:
 
 
 def commit_time(root: str, commit: str) -> datetime:
-    """committer 시각 (D88 — `source_mtime`)."""
-    out = _git(root, "log", "-1", "--format=%ct", commit, "--")
-    return datetime.fromtimestamp(int(out.strip()), tz=timezone.utc)
+    """committer 시각 (D88 — `source_mtime`).
+
+    커밋 객체를 plumbing 으로 읽는다 — `git log` 는 사용자 설정(`log.showSignature`)에 따라 표준출력에 서명 검증
+    줄을 섞는다 (3라운드 리뷰). 머리의 `committer <이름> <메일> <초> <오프셋>` 에서 초만 쓴다.
+    """
+    out = _git(root, "cat-file", "commit", commit)
+    for line in out.split(b"\n"):
+        if not line:
+            break
+        if line.startswith(b"committer "):
+            return datetime.fromtimestamp(int(line.rsplit(b" ", 2)[1]), tz=timezone.utc)
+    raise GitFailed(f"커밋 {commit} 에 committer 줄이 없다")
 
 
 def has_commit(root: str, sha: str) -> bool:

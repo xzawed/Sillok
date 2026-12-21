@@ -320,3 +320,51 @@ def test_a_local_replace_does_not_change_the_bytes_of_a_sha(tmp_path):
     git(tmp_path, "replace", oid, blob(tmp_path, b"REPLACED\n"))
     assert gitsource.read_blobs(str(tmp_path), [oid]) == {oid: b"original\n"}
     assert gitsource.read_blob_at(str(tmp_path), sha, "docs/a.md") == b"original\n"
+
+
+def test_commit_time_ignores_a_signature_the_user_asks_log_to_show(tmp_path):
+    """`log.showSignature=true` 는 `git log` 의 표준출력에 검증 줄을 섞는다 — 서명된 머지 커밋(GitHub 웹)에서
+    `int()` 가 깨져 그 PC 의 모든 ingest 가 `failed` 였다 (3라운드 리뷰). 커밋 객체를 plumbing 으로 읽는다."""
+    _write(tmp_path, "docs/a.md")
+    plain = commit_all(tmp_path, at=1_700_000_000)
+    lines = git(tmp_path, "cat-file", "commit", plain).splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("committer ")) + 1
+    lines[at:at] = ["gpgsig -----BEGIN SSH SIGNATURE-----", " AAAA", " -----END SSH SIGNATURE-----"]
+    signed = git(tmp_path, "hash-object", "-t", "commit", "-w", "--stdin", input=("\n".join(lines) + "\n").encode())
+    git(tmp_path, "config", "log.showSignature", "true")
+    got = gitsource.commit_time(str(tmp_path), signed)
+    assert int(got.timestamp()) == 1_700_000_000
+
+
+@pytest.mark.parametrize("name", ["GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"])
+def test_an_inherited_pathspec_mode_does_not_break_the_literal_one(tmp_path, monkeypatch, name):
+    """git 은 `GIT_LITERAL_PATHSPECS` 와 다른 전역 pathspec 모드를 함께 받지 않는다 — 물려받으면 모든 ingest 가
+    `failed` 이고 `get_file` 이 조용히 `NOT_FOUND` 였다 (3라운드 리뷰)."""
+    _write(tmp_path, "docs/a.md", b"a\n")
+    sha = commit_all(tmp_path)
+    monkeypatch.setenv(name, "1")
+    assert "docs/a.md" in {e.path for e in gitsource.list_entries(str(tmp_path), sha)}
+    assert gitsource.read_blob_at(str(tmp_path), sha, "docs/a.md") == b"a\n"
+
+
+@pytest.mark.parametrize("where", ["info", "env"])
+def test_a_local_graft_does_not_change_the_history_of_a_sha(tmp_path, monkeypatch, where):
+    """옛 grafts 도 `git replace` 처럼 PC 마다 다르다 — 따르면 버려진 커밋이 조상으로 보여 D88 ④ 의 다시 찍기가
+    빠지고 다른 PC 에서는 그 행이 `NOT_FOUND` 다 (3라운드 리뷰)."""
+    _write(tmp_path, "docs/a.md", b"1\n")
+    first = commit_all(tmp_path)
+    git(tmp_path, "checkout", "-q", "--orphan", "side")
+    _write(tmp_path, "docs/a.md", b"stray\n")
+    stray = commit_all(tmp_path)
+    git(tmp_path, "checkout", "-q", "-f", first)
+    _write(tmp_path, "docs/a.md", b"2\n")
+    second = commit_all(tmp_path)
+    graft = f"{second} {first} {stray}\n"
+    if where == "info":
+        (tmp_path / ".git" / "info").mkdir(exist_ok=True)
+        (tmp_path / ".git" / "info" / "grafts").write_text(graft, encoding="ascii")
+    else:
+        (tmp_path / "grafts").write_text(graft, encoding="ascii")
+        monkeypatch.setenv("GIT_GRAFT_FILE", str(tmp_path / "grafts"))
+    assert stray not in gitsource.ancestors(str(tmp_path), second)
+    assert not gitsource.is_ancestor(str(tmp_path), stray, second)
