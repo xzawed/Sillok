@@ -320,7 +320,8 @@ const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(WORKF
 // 주석이 아닌 줄에는 `evidence` 라는 낱말이 아예 없어야 하고, 파서가 줄을 달리 나눌 수 있는 글자(`\r` · NEL · U+2028 ·
 // U+2029 · 제어 문자)는 주석 안에도 없어야 한다 — 주석 안 NEL 뒤에 키를 숨기면 글자로는 주석이고 YAML 에게는 키다 (D74).
 // 식이 든 줄은 줄 전체(앞뒤 공백을 걷은 것)로만 허용한다 — 식 단위로 허용하면 허용된 식 앞뒤에 글자를 붙여
-// 이름을 만들 수 있었다(`name: e${{ matrix.os }}`, PR #165 4판 리뷰). 목록은 지금 native.yml 이 쓰는 줄 그대로다.
+// 이름을 만들 수 있었다(`name: e${{ matrix.os }}`, PR #165 4판 리뷰). native.yml 에 식 줄을 더하거나 바꾸면 이 목록도 같이 고친다 —
+// 목록 밖의 줄은 S9 가 붉게 알린다.
 const NATIVE_EXPRESSION_LINES = [
   'group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}',
   "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
