@@ -34,7 +34,7 @@ Knowledge Service가 DB의 유일한 문이다.
 `Origin` 이 없으면 `Sec-Fetch-Site` 를 본다 — `cross-site` 면 거절한다(최상위 이동은 받는다). 브라우저의 단순 GET 은 `Origin` 을 싣지 않는다 (D77).
 앱이 내는 모든 응답(두 모드)에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 이 붙는다 (D77).
 
-`get_file`은 설정된 workspace 경로의 파일을 읽는다.  
+`get_file`은 그 행의 커밋에서 blob 을 읽는다 — 작업 트리의 파일을 열지 않는다 (D88).  
 `save_doc`은 Git에 쓰지 않고 제안 본문/diff만 반환한다.  
 색인 CLI: `sillok ingest`. 대상은 `docs/**`, 루트 `README*`, `adr/**`.  
 MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
@@ -132,7 +132,8 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 `heading_path`는 그 청크가 속한 절까지의 제목을 상위부터 ` > `로 이은 문자열이다 (D30).
 첫 제목 앞 서두는 `null`이고, 레벨을 건너뛴 문서는 빈 칸을 채우지 않는다. 길이 상한은 없다.
-`commit_sha`는 D30에 따라 **v1 내내 빈 문자열**이다 — 필드는 계약이고 값이 생기면 채우는 자리다.
+`commit_sha`는 그 행의 본문을 마지막으로 쓴 run 의 커밋 SHA 다 (D88). 바뀌지 않은 행은 옛 커밋을 그대로 갖는다.
+D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERSION` 을 따라 모두 다시 쓰며 채운다 (D71).
 
 `score`는 키워드 순위 위의 RRF(`k=60`) 값 `1/(60+rank)` 이고 **이 응답 안에서만** 비교된다 (D33 · D86 — 벡터 팔은 없다).
 질의 사이에도 project 사이에도 비교되지 않는다 — `results`가 이미 그 순서로 정렬돼 있다.
@@ -183,10 +184,13 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 - `GET /v1/events/{id}?project=` — `project`는 **필수**다. 없으면 `VALIDATION`,
   행의 `project`와 다르면 `NOT_FOUND`다. 없는 id와 남의 id는 같은 응답이다 (D35)
-- `GET /v1/files?project=&path=&offset=` — 설정된 workspace에서 원문 읽기 (D4 확정).
+- `GET /v1/files?project=&path=&offset=` — 원문 읽기 (D4 확정).
   **`kb_documents`에 행이 있는 경로만 연다** — 색인이 곧 허용 목록이다 (D36).
-  응답은 파일이 아니라 **4000자 창**이고 `offset`·`next_offset`·`total_bytes`는 바이트다.
-  `project`는 경로 성분이 아니다. 한 인스턴스는 한 workspace를 섬긴다 (D37)
+  원본은 **그 행의 `commit_sha` 에서 그 경로의 blob** 이다 — 작업 트리도 다른 커밋도 아니다 (D88).
+  이 저장소에 그 커밋이 없으면 `NOT_FOUND` 이고 이유는 서버 로그에만 남는다.
+  응답은 파일이 아니라 **4000자 창**이고 `offset`·`next_offset`·`total_bytes`는 blob 의 바이트다.
+  `project`는 경로 성분이 아니다. 한 인스턴스는 한 workspace를 섬기고 **자기 라벨(D90)만 연다** —
+  요청의 `project` 가 라벨과 다르면 행이 있어도 `NOT_FOUND` 다 (D37 · D89)
 
 `get_event`의 응답 `data`는 **그 행 자체다** (D39). 한 겹 싸지 않는다.
 
@@ -270,7 +274,9 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
                 "exists": true, "diff": "--- a/docs/plan.md\n+++ b/…", "body": "…" } }
 ```
 
-- `path`는 `get_file`과 같은 판정을 받는다 — `kb_documents`에 행이 있어야 한다. 없으면 404
+- `path`는 `get_file`과 같은 판정을 받는다 — `kb_documents`에 행이 있어야 하고, `project` 가 이 인스턴스의 라벨이어야 하며,
+  이 저장소에 그 행의 커밋이 있어야 한다. 아니면 404 (D89 · D88)
+- 현재 내용은 **그 행의 커밋의 blob** 이다 — 커밋하지 않은 수정은 보지 않는다. `base_hash` 는 그 내용의 해시다 (D88)
 - `body`는 **문서 전체**다. 부분 패치를 받지 않는다
 - `base_hash`가 있고 현재 내용 해시와 다르면 `CONFLICT` 409. 없으면 검사하지 않는다
 - `base_hash`의 형식은 `sha256:` + **소문자 16진 64자**다 (D40).
@@ -281,7 +287,7 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
   `get_file`의 창이 원본 바이트인 것과 **일부러 다르다**
 - `body`가 현재 내용과 같으면 `diff`는 빈 문자열이고 `exists: true`다. 오류가 아니다 (D38)
 - `diff` 는 `git apply` 가 받는 꼴이고 경로는 `core.quotePath=false` 인 git 이 쓰는 대로 인용한다. 대상은 정규화한 텍스트다 (D41)
-- 행은 있는데 파일이 없거나 열 수 없으면 `exists: false`, `diff`는 `/dev/null`에서의 추가다.
+- 행은 있는데 그 커밋에 그 경로가 없으면 `exists: false`, `diff`는 `/dev/null`에서의 추가다.
   단 `body` 도 비었으면 `diff` 는 빈 문자열이다 — 옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다 (D41)
   그 상태에서 `base_hash`를 보냈으면 `CONFLICT`다 (D41)
 - **새 문서 제안은 v1 비범위다** — 색인된 경로만 고칠 수 있다
@@ -354,7 +360,9 @@ Compose 의 `api` 에서는 한 번에 보낸 48 KiB 헤더가 한 시행에서�
 
 `POST /v1/ingest`
 
-요청은 CLI 인자와 같다 — `project` 필수, `workspace` 선택. **변경 파일 목록을 받지 않는다** (D30).
+요청은 CLI 인자와 같다 — `project` 필수, `workspace` · `force` 선택. **변경 파일 목록을 받지 않는다** (D30).
+`project` 는 이 인스턴스의 라벨이어야 한다 — 다르면 `VALIDATION` 이다 (D89 · D90). CLI 는 `--project` 를 빼면 라벨을 쓴다.
+`force` 는 불리언이고 `true` 면 아래 순서 가드를 건너뛴다(복구용, D89). 불리언이 아니면 `VALIDATION` 이다.
 `workspace` 가 빈 문자열이면 없는 것으로 읽는다 — CLI 의 `--workspace ''` 도 같은 함수(`service.resolve_workspace`)를 탄다 (D19·D37).
 UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자로 본다)는 풀기 **전에** `VALIDATION` 이다 — Windows 에서 푸는 동안 그 서버에 접속했다 (D78).
 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지 구분되지 않아 삭제 판정이 성립하지 않는다.
@@ -363,26 +371,44 @@ UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자
 { "project": "sillok", "workspace": "/workspace" }
 ```
 
+원천은 원격 기본값 브랜치의 커밋 트리다 — `origin/HEAD` → `origin/main` → `origin/master` → (원격이 없으면) `HEAD` (D88).
 해시 비교 후 변경분만 다시 쪼갠다. 임베딩 패스는 없다 (D86).
 
 ```json
 { "ok": true, "data": {
-  "run_id": 7, "project": "sillok", "status": "ok", "commit_sha": "",
+  "run_id": 7, "project": "sillok", "status": "ok", "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
   "files_seen": 10, "files_changed": 3, "files_deleted": 0, "chunks_upserted": 41,
   "skipped": [{ "path": "docs/skills/sillok-storage/example.json", "reason": "not-md" }]
 } }
 ```
 
-`status`는 `ok` | `failed` 중 하나다 (D32 · D86 — `partial` 은 백필 실패만 냈다). **`failed`도 봉투는 `ok: true`다** —
+`commit_sha` 는 이 run 이 읽은 커밋이다 (D88).
+`status`는 `ok` | `failed` | `skipped` 중 하나다 (D32 · D86 — `partial` 은 백필 실패만 냈다 · D89). **`failed`도 봉투는 `ok: true`다** —
 run 이 시작됐으면 결과가 무엇이든 처리된 것이다. `status`를 안 읽는 클라이언트는 그것을 놓친다.
 run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL` 하나다 (D32).
 실패 사유(`kb_ingest_runs.error`)는 이 응답에 싣지 않는다 — CLI 가 stderr 에 싣는다 (D32).
 락을 얻지 못하면 본문 대신 `CONFLICT` 409다. 요청 DB 자리가 없으면 run 을 시작하기 전에 `BUSY` 503이다 (D82).
 `files_changed`는 새로 넣었거나 본문이 바뀐 문서다. 유도 규칙의 판만 낡아 다시 만든 문서는 세지 않고
 그 청크는 `chunks_upserted`가 센다 (D71) — `files_changed: 0` 인데 `chunks_upserted` 가 크면 판이 오른 run 이다.
-`skipped[]`의 `reason`은 `not-md`·`symlink`·`not-regular`(이름이 `.md` 인 FIFO·소켓·장치) 셋이고 **응답에만 있다** — 컬럼으로 만들지 않는다.
+`skipped[]`의 `reason`은 `not-md`·`symlink`·`submodule`(D88)·`not-regular` 넷이고 **응답에만 있다** — 컬럼으로 만들지 않는다.
+`not-regular` 는 커밋 트리에 생기지 않는다(D88) — 값 목록에만 남는다.
 이름이 유니코드로 담기지 않으면 `path` 는 표시형이고 삭제 판정의 키가 아니다 (D70).
 링크로 건너뛴 경로와 **그 아래**의 행은 지우지 않는다 (D30 §1).
+
+**순서 가드 (D89).** 같은 project 의 마지막 `ok` run 의 커밋보다 앞으로 가지 않는 run 은 시작하지 않는다 —
+DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 그때 응답은 run 없이 이렇다.
+
+```json
+{ "ok": true, "data": {
+  "run_id": null, "project": "sillok", "status": "skipped", "skip_reason": "behind",
+  "commit_sha": "…", "files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0,
+  "skipped": []
+} }
+```
+
+`skip_reason` 은 `behind`(그 커밋의 조상) · `unknown-base`(마지막 커밋이 이 저장소에 없다) · `diverged`(서로 조상이 아니다) ·
+`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) 중 하나다.
+`skipped` 가 아닌 응답에는 `skip_reason` 이 없다. 건너뜀은 `kb_ingest_runs` 에 행을 남기지 않는다. CLI 는 사유를 stderr 한 줄에 쓰고 0 으로 끝난다.
 
 **운영자 진입점은 이 엔드포인트가 아니라 CLI `sillok ingest`다 (D8·D20).**
 여기는 이미 떠 있는 api에 같은 Service 함수를 태우는 HTTP 얼굴이고, MCP에는 노출하지 않는다.
