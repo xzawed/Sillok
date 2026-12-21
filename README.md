@@ -151,7 +151,16 @@ docker compose exec api sillok ingest --project sillok
 ```
 
 It prints one summary line — the run id, the status (`ok` or `failed`)
-and how many files it saw, changed and deleted — and exits `0` only when the run is `ok`.
+and how many files it saw, changed and deleted — and exits `0` when the run is `ok`, `1` otherwise.
+It starts no run when the commit is an ancestor of the last indexed one,
+when that last commit is unknown to this repository, when the history diverged,
+or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
+It then prints the reason on one stderr line and exits `0`.
+An unknown last commit usually means another PC indexed a newer one —
+`git fetch` (`git fetch --unshallow` in a shallow clone) and run again.
+If it stays, either another repository took the same label (set `SILLOK_PROJECT`)
+or the history was rewritten.
+`--force` overrides the guard; use it only after fetching, for an intended history rewrite.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
 
@@ -595,7 +604,11 @@ Backup, restore, restart and recovery steps are in [docs/operations.md](docs/ope
 
 ### Serve another repository
 
-Serving a second repository means replicating the **whole stack** — its own database, tree and port.
+A second repository, or a second PC, may share the same database
+once every PC runs the same Sillok release with the order guard.
+Each repository indexes under its own label, and the index only moves forward in commit order.
+To keep a repository fully apart instead, replicate the **whole stack** —
+its own database, tree and port.
 Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택).
 
 ### Troubleshooting

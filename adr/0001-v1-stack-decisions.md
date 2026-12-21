@@ -229,9 +229,10 @@ sillok serve [--host HOST] [--port PORT]
     기본값은 SILLOK_HOST / SILLOK_PORT
     같은 프로세스에서 FastAPI + MCP Streamable HTTP (D6)
 
-sillok ingest [--project PROJECT] [--workspace PATH]
+sillok ingest [--project PROJECT] [--workspace PATH] [--force]
     --project    빼면 인스턴스의 라벨 (D5 → D90 ⑤). 주면 라벨과 같아야 한다 (D89 ⑤)
     --workspace  기본값 SILLOK_WORKSPACE
+    --force      순서 가드를 건너뛴다 — 복구용 (D89 ④)
     색인 경로는 플래그가 아니다 — 항상 D9
 
 sillok migrate
@@ -3396,7 +3397,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
 | [docs/operations.md](../docs/operations.md) | 절차가 기대는 값 — `5432` 미게시(D16), 기동 시 마이그레이션(D17), 덤프는 저장소 밖(D37), 백업 대상은 `kb_events` 뿐(D54), 복제 단위는 스택 전체(D66 → 2026-12-21 D89), 원장의 주인 역할(D80) 등. 이 목록은 완결이 아니다 — 절차의 정본은 그 파일이다 (D54) |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
-| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기려면 스택 전체를 복제한다는 것(D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
+| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기는 두 길(DB 공유 D89 · 스택 복제 D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
 | [Dockerfile](../Dockerfile) | 파이썬 버전과 digest·uv 의 판과 digest(D18), runtime 의 PATH·CMD |
 | [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다. 패키지 메타데이터의 `license`(D72) |
@@ -4720,7 +4721,7 @@ D30 §3 이 `commit_sha` 를 비운 까닭은 "해시하는 것은 디스크의 
 
 - **기본값 브랜치에 머지되기 전의 문서 변경은 보이지 않는다** — 커밋하지 않은 수정도, 다른 브랜치의 수정도 색인 · `get_file` · `save_doc` 에 나타나지 않는다
 - **원문은 다음 색인까지 행의 커밋에 머문다** — `save_doc` 의 `base_hash` 는 행의 커밋 내용의 해시다. 기본값 브랜치가 앞서 나가도, 거기서 문서가 지워져도 다시 색인하기 전까지는 색인한 내용이 기준이고 `exists: true` 다. 검색이 돌려준 조각과 원문이 같은 정규화 텍스트를 보는 값이다 — 커밋만 새로 찍은 행(④)은 원본 바이트(CRLF · BOM)까지 같다고 말하지 않는다
-- **`get_file` 은 그 PC 에 행의 커밋과 그 blob 이 있어야 한다** — 세션 시작의 fetch(D90)가 대개 채운다. 얕은 클론에서 옛 커밋을 가리키는 행, 부분 클론에서 받지 않은 blob 은 `NOT_FOUND` 이고 이유는 서버 로그에만 남긴다. 얕은 클론의 그런 행(D30 §1 로 건너뛴 행은 빼고 — 아래)은 run 이 돌면 고쳐진다 — 이 저장소에 없는 커밋은 조상이 아닌 것으로 보아 N 으로 다시 찍는다(④). 자동 색인의 빠른 끝(D89)은 run 을 하지 않으므로 고치지 않는다. 손으로 부른 ingest 도 D89 ② 의 가드를 지나야 한다 — S 도 이 PC 에 없으면 `unknown-base` 로 건너뛰고 `force` 가 있어야 고친다
+- **`get_file` 은 그 PC 에 행의 커밋과 그 blob 이 있어야 한다** — 세션 시작의 fetch(D90)가 대개 채운다. 얕은 클론에서 옛 커밋을 가리키는 행, 부분 클론에서 받지 않은 blob 은 `NOT_FOUND` 이고 이유는 서버 로그에만 남긴다. 얕은 클론의 그런 행(D30 §1 로 건너뛴 행은 빼고 — 아래)은 run 이 돌면 고쳐진다 — 이 저장소에 없는 커밋은 조상이 아닌 것으로 보아 N 으로 다시 찍는다(④). 자동 색인의 빠른 끝(D89)은 run 을 하지 않으므로 고치지 않는다. 손으로 부른 ingest 도 D89 ② 의 가드를 지나야 한다 — S 도 이 PC 에 없으면 `unknown-base` 로 건너뛴다 — `git fetch --unshallow origin` 뒤에 다시 돌리면 진행한다. S 가 이 PC 에 있어도 얕게 가져온 기록(`fetch --depth`)이 S 와 N 을 잇지 못하면 앞으로 간 커밋도 `diverged` 로 건너뛴다 — `git fetch --unshallow origin` 뒤에 다시 돌리면 진행한다(PR #163 리뷰 실측)
 - **git 이 PATH 에 있어야 한다** — Docker 이미지에 `git` 을 넣고 시스템 gitconfig 로 `/workspace` 를 `safe.directory` 로 건다. 코드는 `safe.directory` 를 걸지 않는다
 - ingest 는 부분 클론에서 읽을 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다 — `get_file` · `save_doc` 은 같은 경우에 `NOT_FOUND` 다(⑤). 막는 것은 git 판에 기댄다 — 이 변수를 모르는 git 은 그 blob 을 `origin` 에서 받아 온다
 - 링크 · 서브모듈로 건너뛰어 남긴 행(D30 §1)은 다시 쓰지도 커밋을 새로 찍지도 않는다 — 그 커밋이 버려진 기록이거나 이 PC 에 없거나 D88 전의 빈 값이면 그 경로가 다시 문서가 되어 색인될 때까지 그 행은 `NOT_FOUND` 다. 그 행의 판이 낡았으면(`rules_version < RULES_VERSION`) 낡은 채 남으므로 그런 행이 있는 project 는 D89 의 빠른 끝이 서지 않고 세션마다 run 이 돈다(바뀌는 것은 없다)
@@ -4767,7 +4768,7 @@ Grok 과 닫힌 물음으로 판정했다 — 이 순서는 `force` 없이 색�
 ### D89 이 받아들이는 대가
 
 - **같은 라벨을 쓰는 다른 저장소는 먼저 색인한 쪽이 이긴다** — 뒤엣것은 `unknown-base` 로 건너뛴다. 라벨이 겹치면 `SILLOK_PROJECT`(D90)로 가른다
-- `diverged` 와 `unknown-base` 는 사람이 보고 `force` 를 줘야 풀린다
+- `unknown-base` 는 먼저 `git fetch`(얕으면 `--unshallow`)를 한다. 대개 그것으로 풀리고, 받아 오지 않은 PC 에서 `force` 는 공유 색인을 그 PC 의 옛 커밋으로 되돌린다(PR #163 리뷰). 받아 온 뒤에도 남으면 라벨이 겹친 다른 저장소(`SILLOK_PROJECT`)인지 다시 쓴 기록(`force`)인지 사람이 가린다. `diverged` 는 사람이 보고 `force` 를 줘야 풀린다
 
 ## D90 — `sillok mcp` 가 뜨면 그 저장소를 가져와 색인한다. 라벨은 저장소에서 유도한다 (2026-12-21 확정)
 

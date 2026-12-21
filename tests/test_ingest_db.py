@@ -198,14 +198,18 @@ def _chunk_ids(db) -> set[int]:
 
 
 def test_a_newer_rules_version_is_left_alone(db, clean, workspace):
-    """D71 ② 는 `>=` 다 — 새 판의 코드가 쓴 행을 옛 판의 코드가 다시 쓰지 않는다."""
+    """D71 ② 는 `>=` 다 — 새 판의 코드가 쓴 행을 옛 판의 코드가 다시 쓰지 않는다.
+
+    순서 가드가 먼저 `outdated-software` 로 건너뛴다 (D89). 그 분기까지 가는 것은 `force` 로 부른 run 이다 —
+    가드 없이 재면 건너뜀의 0 이 단언을 채워 `>=` 를 `==` 로 바꿔도 통과했다 (PR #163 1라운드 리뷰)."""
     run(workspace)
     db.execute(
         "UPDATE kb_documents SET rules_version = %s WHERE project = %s",
         (service.ingest_rules.RULES_VERSION + 1, PROJECT),
     )
-    got = run(workspace)
-    assert got["chunks_upserted"] == 0
+    assert run(workspace)["skip_reason"] == "outdated-software"
+    got = gitrepo.ingest(DSN, PROJECT, workspace, force=True)
+    assert (got["status"], got["chunks_upserted"]) == ("ok", 0)
     assert {r["rules_version"] for r in _rows(db).values()} == {service.ingest_rules.RULES_VERSION + 1}
 
 
@@ -276,7 +280,9 @@ def test_empty_scan_deletes_nothing_and_fails(db, clean, workspace, tmp_path):
     run(workspace)
     empty = tmp_path / "empty"
     empty.mkdir()
-    got = run(empty)
+    # 빈 나무는 다른 저장소다 — 순서 가드가 먼저 건너뛴다 (D89). 가드를 지나도 빈 스캔이 지우지 않는지는 `force` 로 본다.
+    assert run(empty)["skip_reason"] == "unknown-base"
+    got = gitrepo.ingest(DSN, PROJECT, empty, force=True)
     assert got["status"] == "failed"
     assert got["files_deleted"] == 0
     assert len(docs(db)) == 3
@@ -1060,3 +1066,166 @@ def test_a_taxonomy_violation_names_the_path_in_display_form(db, clean, workspac
     got = run(workspace)
     assert got["status"] == "failed"
     assert _error(db, got["run_id"]) == 'docs/c\\x0ad.md: doc_type "bo\\x1b[31mgus" is outside the taxonomy'
+
+
+# --- 순서 가드 (D89 ①–④) -----------------------------------------------------
+# 대상 커밋은 원격이 없으면 HEAD 다 (D88). HEAD 를 옮겨 N 을 고른다.
+
+from sillok import ingest as ingest_rules  # noqa: E402
+
+_SKIPPED_ZERO = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0, "skipped": []}
+
+
+def _ingest(workspace, **kwargs):
+    return service.ingest(DSN, PROJECT, str(workspace), **kwargs)
+
+
+def _at(workspace, sha):
+    gitrepo.git(workspace, "checkout", "-q", "--detach", sha)
+
+
+def _run_count(db):
+    return db.execute("SELECT count(*) AS n FROM kb_ingest_runs WHERE project = %s", (PROJECT,)).fetchone()["n"]
+
+
+@pytest.fixture
+def history(clean, workspace, write):
+    """C1 → C2. 둘 다 같은 나무에서 본문 하나만 다르다."""
+    c1 = gitrepo.commit_all(workspace, "c1")
+    write("docs/a.md", FM + "# 가\n\n본문 가 둘\n")
+    c2 = gitrepo.commit_all(workspace, "c2")
+    return c1, c2
+
+
+def _skip(reason, commit):
+    return {"run_id": None, "project": PROJECT, "status": "skipped", "skip_reason": reason, "commit_sha": commit,
+            **_SKIPPED_ZERO}
+
+
+def test_forward_proceeds(db, workspace, history):
+    c1, c2 = history
+    _at(workspace, c1)
+    assert _ingest(workspace)["status"] == "ok"
+    _at(workspace, c2)
+    got = _ingest(workspace)
+    assert (got["status"], got["commit_sha"], "skip_reason" in got) == ("ok", c2, False)
+
+
+def test_behind_skips(db, workspace, history):
+    """S = C2 뒤에 N = C1 — fetch 를 못 한 PC 가 공유 색인을 옛 커밋으로 되돌리지 않는다 (D89 ②)."""
+    c1, c2 = history
+    assert _ingest(workspace)["status"] == "ok"
+    before, runs = docs(db), _run_count(db)
+    _at(workspace, c1)
+    assert _ingest(workspace) == _skip("behind", c1)
+    assert (docs(db), _run_count(db)) == (before, runs)
+
+
+def test_unknown_base_skips(db, workspace, history, tmp_path_factory):
+    """S 가 이 저장소에 없다 — 같은 라벨을 쓰는 다른 저장소가 먼저 색인했다 (D89 대가)."""
+    other = tmp_path_factory.mktemp("other")
+    (other / "docs").mkdir()
+    (other / "docs" / "x.md").write_text(FM + "# 남\n", encoding="utf-8")
+    gitrepo.commit_all(other, "other")
+    assert service.ingest(DSN, PROJECT, str(other))["status"] == "ok"
+    runs = _run_count(db)
+    assert _ingest(workspace) == _skip("unknown-base", history[1])
+    assert _run_count(db) == runs
+
+
+def test_diverged_skips_and_force_proceeds(db, workspace, history, write):
+    """서로 조상이 아니면 건너뛴다 — 의도한 재작성은 `force` 로 한다 (D89 ② · ④)."""
+    c1, c2 = history
+    assert _ingest(workspace)["status"] == "ok"
+    _at(workspace, c1)
+    write("docs/a.md", FM + "# 가\n\n다른 길\n")
+    side = gitrepo.commit_all(workspace, "side")
+    runs = _run_count(db)
+    assert _ingest(workspace) == _skip("diverged", side)
+    assert _run_count(db) == runs
+    got = _ingest(workspace, force=True)
+    assert (got["status"], got["commit_sha"]) == ("ok", side)
+    assert {d["commit_sha"] for d in docs(db)} == {side}
+
+
+def test_outdated_software_skips(db, workspace, history):
+    """이 프로그램보다 새 판이 쓴 행이 있으면 옛 판이 옛 규칙으로 덮지 않는다 — S 와 무관하게 먼저 본다."""
+    c1, c2 = history
+    _at(workspace, c1)
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute(
+        "UPDATE kb_documents SET rules_version = %s WHERE project = %s AND path = 'docs/a.md'",
+        (ingest_rules.RULES_VERSION + 1, PROJECT),
+    )
+    _at(workspace, c2)
+    assert _ingest(workspace) == _skip("outdated-software", c2)
+    assert _ingest(workspace, force=True)["status"] == "ok"
+
+
+def test_up_to_date_only_for_auto(db, workspace, history):
+    """S = N 이어도 손으로 부른 ingest 는 run 을 돈다. 자동 색인만 run 없이 끝난다 (D89 빠른 끝)."""
+    c1, c2 = history
+    assert _ingest(workspace)["status"] == "ok"
+    runs = _run_count(db)
+    assert _ingest(workspace, auto=True) == _skip("up-to-date", c2)
+    assert _run_count(db) == runs
+    got = _ingest(workspace)
+    assert (got["status"], _run_count(db)) == ("ok", runs + 1)
+
+
+def test_failed_run_after_ok_defeats_fast_path(db, workspace, history):
+    """N 에서 끝난 ok 뒤에 실패한 run 이 있으면 그 run 이 행을 고쳤을 수 있다 — 자동 색인도 run 을 돈다."""
+    c1, c2 = history
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute(
+        "INSERT INTO kb_ingest_runs (project, status, commit_sha, finished_at) VALUES (%s, 'failed', %s, now())",
+        (PROJECT, c2),
+    )
+    runs = _run_count(db)
+    got = _ingest(workspace, auto=True)
+    assert (got["status"], _run_count(db)) == ("ok", runs + 1)
+
+
+def test_a_stale_row_defeats_fast_path(db, workspace, history):
+    """판이 낡은 행은 다시 만들어야 한다 — 그 project 의 행이 전부 `RULES_VERSION` 일 때만 빠른 끝이다."""
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute(
+        "UPDATE kb_documents SET rules_version = %s WHERE project = %s AND path = 'docs/a.md'",
+        (ingest_rules.RULES_VERSION - 1, PROJECT),
+    )
+    got = _ingest(workspace, auto=True)
+    assert (got["status"], "skip_reason" in got) == ("ok", False)
+
+
+def test_skip_writes_no_run_row(db, workspace, history):
+    """건너뜀은 run 행을 만들지 않는다 — 상태 집합과 "마지막 ok run" 판정이 그대로다 (D89 ③)."""
+    c1, c2 = history
+    assert _ingest(workspace)["status"] == "ok"
+    rows = db.execute("SELECT id, status, commit_sha FROM kb_ingest_runs WHERE project = %s ORDER BY id", (PROJECT,)).fetchall()
+    _at(workspace, c1)
+    for _ in range(3):
+        assert _ingest(workspace)["status"] == "skipped"
+    assert db.execute(
+        "SELECT id, status, commit_sha FROM kb_ingest_runs WHERE project = %s ORDER BY id", (PROJECT,)
+    ).fetchall() == rows
+
+
+def test_a_run_without_a_commit_is_not_the_base(db, workspace, history):
+    """S 는 `commit_sha` 가 있는 마지막 ok run 이다 — D88 전의 run 은 S 가 아니다 (D89 ②)."""
+    c1, c2 = history
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute(
+        "INSERT INTO kb_ingest_runs (project, status, commit_sha, finished_at) VALUES (%s, 'ok', NULL, now())", (PROJECT,)
+    )
+    _at(workspace, c1)
+    assert _ingest(workspace) == _skip("behind", c1)
+
+
+def test_no_base_proceeds(db, workspace, history):
+    """S 가 없으면 진행한다 — 첫 run 과 D88 전의 run 만 있는 project (D89 ②)."""
+    c1, _ = history
+    db.execute(
+        "INSERT INTO kb_ingest_runs (project, status, commit_sha, finished_at) VALUES (%s, 'ok', NULL, now())", (PROJECT,)
+    )
+    _at(workspace, c1)
+    assert _ingest(workspace)["status"] == "ok"

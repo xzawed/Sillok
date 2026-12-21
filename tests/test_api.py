@@ -1473,3 +1473,39 @@ def test_get_route_query_parameters_are_the_service_keys():
         # 질의 키는 `alias` 다 — `name` 은 파이썬 인자 이름이라 `alias="projct"` 같은 어긋남을 못 본다 (리뷰 실측).
         declared = {param.alias for param in route.dependant.query_params}
         assert declared == GET_ROUTE_KEYS[path], path
+
+
+# --- ingest 의 `force` (D89 ④) ------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["true", 1, 0, [], {}])
+def test_ingest_force_must_be_boolean(monkeypatch, value):
+    """불리언도 `null` 도 아니면 고정 문구의 VALIDATION 이다 — Service 에 닿지 않는다."""
+    ran = []
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: ran.append(k) or {})
+    r = _client(project="t_api").post("/v1/ingest", json={"project": "t_api", "force": value})
+    assert r.status_code == 422
+    assert r.json()["error"] == {"code": "VALIDATION", "message": "force must be a boolean (D89)"}
+    assert ran == []
+
+
+@pytest.mark.parametrize(("body", "force"), [({}, False), ({"force": None}, False), ({"force": False}, False), ({"force": True}, True)])
+def test_ingest_force_reaches_the_service(monkeypatch, body, force):
+    """`null` 은 없는 것이다 (D89 ④). HTTP 얼굴은 자동 색인이 아니다."""
+    seen = []
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: seen.append(k) or {"status": "ok"})
+    r = _client(project="t_api").post("/v1/ingest", json={"project": "t_api", **body})
+    assert r.status_code == 200, r.text
+    assert [(k.get("force"), k.get("auto", False)) for k in seen] == [(force, False)]
+
+
+def test_ingest_checks_the_label_before_force(monkeypatch):
+    """거절 순서는 모르는 키 → workspace → project 형식 → 라벨 → `force` 다 (D89 ④)."""
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: pytest.fail("Service 에 닿았다"))
+    client = _client(project="t_api")
+    r = client.post("/v1/ingest", json={"project": "t_other", "force": "x"})
+    assert r.json()["error"]["message"] == service.LABEL_MISMATCH_MESSAGE
+    r = client.post("/v1/ingest", json={"project": "has/slash", "force": "x"})
+    assert "project" in r.json()["error"]["message"]
+    r = client.post("/v1/ingest", json={"project": "t_api", "force": "x", "workpace": "."})
+    assert "workpace" in r.json()["error"]["message"]
