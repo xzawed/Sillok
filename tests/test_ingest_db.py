@@ -949,6 +949,20 @@ def test_stale_rules_win_over_a_restamp(db, clean, workspace):
     assert _chunk_ids(db).isdisjoint(chunk_ids)
 
 
+def test_a_missing_blob_fails_the_run_at_its_turn_with_its_path(db, clean, workspace, write):
+    """부분 클론에서 받지 않은 blob 은 빈 본문이 아니라 그 경로의 실패다 — 정렬상 앞 파일은 먼저 색인된다
+    (D88 대가 · D30 §2, 2라운드 리뷰). 빈 본문으로 떨어지면 run 이 `ok` 로 끝나 문서가 비었다."""
+    write("docs/zz_last.md", FM + "# 끝\n\n본문\n")
+    sha = gitrepo.commit_all(workspace, "zz")
+    gitrepo.drop_blob(workspace, sha, "docs/zz_last.md")
+    got = service.ingest(DSN, PROJECT, str(workspace))
+    assert got["status"] == "failed"
+    assert _error(db, got["run_id"]).startswith("docs/zz_last.md:")
+    paths = [r["path"] for r in docs(db)]
+    assert "docs/zz_last.md" not in paths
+    assert "docs/a.md" in paths
+
+
 def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory):
     """저장소가 아니면 run 이 그 사유로 `failed` 다 (D88 ⑥). 트레이스백 없이 사유 한 줄이다."""
     bare_dir = tmp_path_factory.mktemp("not_a_repo")

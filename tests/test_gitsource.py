@@ -297,3 +297,26 @@ def test_fetch_gets_the_new_default_branch(tmp_path):
     assert gitsource.resolve_target(str(clone)) != newer
     assert gitsource.fetch(str(clone)) is True
     assert gitsource.resolve_target(str(clone)) == newer
+
+
+def test_a_ceiling_the_user_set_still_stops_discovery(tmp_path, monkeypatch):
+    """`GIT_CEILING_DIRECTORIES` 는 저장소 지정이 아니라 사용자가 둔 탐색 경계다 — 떼면 보지 말라고 한
+    부모 저장소(예: 홈의 dotfiles)로 올라간다 (D88 ⑦, 2라운드 리뷰)."""
+    outer = tmp_path / "outer"
+    _write(outer, "docs/a.md")
+    commit_all(outer)
+    inner = outer / "inner"
+    inner.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(outer))
+    assert gitsource.toplevel(str(inner)) is None
+
+
+def test_a_local_replace_does_not_change_the_bytes_of_a_sha(tmp_path):
+    """`git replace` 는 PC 마다 다를 수 있다 — 따르면 같은 SHA 가 PC 마다 다른 바이트가 되어 공유 DSN 의 행을
+    서로 고쳐 쓴다 (D88 의 전제, 2라운드 리뷰)."""
+    _write(tmp_path, "docs/a.md", b"original\n")
+    sha = commit_all(tmp_path)
+    oid = git(tmp_path, "rev-parse", f"{sha}:docs/a.md")
+    git(tmp_path, "replace", oid, blob(tmp_path, b"REPLACED\n"))
+    assert gitsource.read_blobs(str(tmp_path), [oid]) == {oid: b"original\n"}
+    assert gitsource.read_blob_at(str(tmp_path), sha, "docs/a.md") == b"original\n"

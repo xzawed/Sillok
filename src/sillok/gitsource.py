@@ -36,6 +36,8 @@ _ENV = {
     "GIT_TERMINAL_PROMPT": "0",
     "GCM_INTERACTIVE": "never",
     "GIT_NO_LAZY_FETCH": "1",
+    # 같은 SHA 는 어느 PC 에서나 같은 바이트다 (D88) — 로컬에만 있는 `git replace` 를 따르지 않는다 (2라운드 리뷰).
+    "GIT_NO_REPLACE_OBJECTS": "1",
     "GIT_LITERAL_PATHSPECS": "1",
 }
 # Windows 에서 콘솔 창을 띄우지 않는다 — `sillok mcp` 는 AI 클라이언트의 자식이라 창이 없는 프로세스다.
@@ -76,8 +78,10 @@ class Entry:
 # 물려온 `GIT_DIR` 이 남의 저장소의 커밋을 색인하게 했다 (1라운드 리뷰).
 _REPO_ENV = frozenset({
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
 })
+# 탐색 경계(`GIT_CEILING_DIRECTORIES` · `GIT_DISCOVERY_ACROSS_FILESYSTEM`)는 사용자의 것이라 그대로 둔다 — 떼면
+# 보지 말라고 한 부모 저장소로 올라갔다 (2라운드 리뷰).
 
 
 def _env() -> dict[str, str]:

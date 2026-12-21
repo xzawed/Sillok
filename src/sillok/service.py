@@ -902,8 +902,8 @@ def _index_file(
             "source_mtime": committed_at,
             "chunks": pieces,
             "rules_version": ingest_rules.RULES_VERSION,
-            # 판만 낡았으면 내용은 바뀌지 않았다 — `indexed_at`·`source_mtime` 을 건드리지 않고
-            # `files_changed` 에 세지 않는다 (D71). 한 일은 `chunks_upserted` 가 센다.
+            # 판만 낡았으면 내용은 바뀌지 않았다 — `indexed_at` 을 건드리지 않고 `files_changed` 에 세지 않는다 (D71).
+            # `commit_sha`·`source_mtime` 은 이 run 의 것이다 (D88 ④). 한 일은 `chunks_upserted` 가 센다.
             "content_changed": not same_body,
             **meta,
         },
