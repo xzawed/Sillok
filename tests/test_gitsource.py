@@ -432,7 +432,10 @@ def test_a_committer_time_python_cannot_hold_is_git_failed(tmp_path, tail):
 
 
 class _Unauthorized(http.server.BaseHTTPRequestHandler):
+    hits = 0
+
     def do_GET(self):  # noqa: N802 - http.server 의 이름이다
+        type(self).hits += 1
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="x"')
         self.send_header("Content-Length", "0")
@@ -442,11 +445,22 @@ class _Unauthorized(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
-def private_remote(tmp_path, monkeypatch):
-    """401 을 돌려주는 원격. 사용자 · 시스템 설정(자격 증명 helper)에 기대지 않는다."""
+_PROXIES = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+def _isolate(monkeypatch):
+    """사용자 · 시스템 gitconfig(자격 증명 helper · `http.proxy`)와 프록시 변수를 끊는다 — 프록시가 요청을 가로채면
+    원격에 닿지 않아 옛 코드도 통과했다 (2라운드 리뷰 실측: 거짓 초록)."""
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    for name in _PROXIES:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def private_remote(tmp_path, monkeypatch):
+    """401 을 돌려주는 원격. 받은 요청 수를 센다 — 닿지 않은 요청은 askpass 를 부를 기회가 없다."""
+    _isolate(monkeypatch)
     monkeypatch.delenv("GIT_ASKPASS", raising=False)
     monkeypatch.delenv("SSH_ASKPASS", raising=False)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Unauthorized)
@@ -471,7 +485,9 @@ def test_fetch_never_runs_an_askpass_program(private_remote, monkeypatch, via):
         monkeypatch.setenv("GIT_ASKPASS", script.as_posix())
     else:
         git(repo, "config", "core.askPass", script.as_posix())
+    before = _Unauthorized.hits
     assert gitsource.fetch(str(repo), timeout=15.0) is False
+    assert _Unauthorized.hits > before  # 원격에 닿았다 — 닿지 않았으면 아래는 거짓 초록이다
     assert not marker.exists(), marker.read_text()
 
 
@@ -481,9 +497,10 @@ def test_ssh_is_told_never_to_ask():
     assert "SSH_ASKPASS" not in env
 
 
-def test_a_timed_out_fetch_leaves_no_remote_helper(tmp_path):
+def test_a_timed_out_fetch_leaves_no_remote_helper(tmp_path, monkeypatch):
     """시한에 git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐었다 — 세션마다 하나씩 남는다 (1라운드 리뷰).
     프로세스 묶음째 죽였는지는 원격 쪽에서 본다: 연결이 닫혀야(EOF) 한다."""
+    _isolate(monkeypatch)
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(4)

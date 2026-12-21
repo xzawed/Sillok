@@ -6,7 +6,8 @@
 
 git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
 
-- 자격 증명을 묻는 원격에서 멈추지 않는다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never`, 표준입력은 닫는다
+- 자격 증명을 묻는 원격에서 멈추지 않는다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never` · 빈 `GIT_ASKPASS` ·
+  `SSH_ASKPASS_REQUIRE=never`, 표준입력은 닫는다. 저장된 자격 증명 helper 는 그대로 쓴다
 - 부분 클론에서 없는 blob 을 네트워크로 받으러 가지 않는다 — `GIT_NO_LAZY_FETCH=1`
 - 저장소 설정의 fsmonitor 훅을 돌리지 않는다 — `-c core.fsmonitor=false`
 - 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
