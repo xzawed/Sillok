@@ -198,14 +198,18 @@ def _chunk_ids(db) -> set[int]:
 
 
 def test_a_newer_rules_version_is_left_alone(db, clean, workspace):
-    """D71 ② 는 `>=` 다 — 새 판의 코드가 쓴 행을 옛 판의 코드가 다시 쓰지 않는다."""
+    """D71 ② 는 `>=` 다 — 새 판의 코드가 쓴 행을 옛 판의 코드가 다시 쓰지 않는다.
+
+    순서 가드가 먼저 `outdated-software` 로 건너뛴다 (D89). 그 분기까지 가는 것은 `force` 로 부른 run 이다 —
+    가드 없이 재면 건너뜀의 0 이 단언을 채워 `>=` 를 `==` 로 바꿔도 통과했다 (PR #163 1라운드 리뷰)."""
     run(workspace)
     db.execute(
         "UPDATE kb_documents SET rules_version = %s WHERE project = %s",
         (service.ingest_rules.RULES_VERSION + 1, PROJECT),
     )
-    got = run(workspace)
-    assert got["chunks_upserted"] == 0
+    assert run(workspace)["skip_reason"] == "outdated-software"
+    got = gitrepo.ingest(DSN, PROJECT, workspace, force=True)
+    assert (got["status"], got["chunks_upserted"]) == ("ok", 0)
     assert {r["rules_version"] for r in _rows(db).values()} == {service.ingest_rules.RULES_VERSION + 1}
 
 

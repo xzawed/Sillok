@@ -151,9 +151,10 @@ docker compose exec api sillok ingest --project sillok
 ```
 
 It prints one summary line — the run id, the status (`ok` or `failed`)
-and how many files it saw, changed and deleted — and exits `0` only when the run is `ok`.
-When the commit is behind, unknown to this repository or on a diverged history, it starts no run,
-prints the reason on one stderr line and still exits `0` — `--force` overrides that guard.
+and how many files it saw, changed and deleted — and exits `0` when the run is `ok`, `1` otherwise.
+It starts no run when the commit is behind, unknown to this repository, on a diverged history,
+or when a newer Sillok already wrote the index.
+It then prints the reason on one stderr line and exits `0` — `--force` overrides that guard.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
 
