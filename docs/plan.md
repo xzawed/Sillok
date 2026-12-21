@@ -171,9 +171,10 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 
 - [x] 계약 — D88–D90 · Q53
 - [ ] 커밋 트리에서 읽기 (D88) — 함께 고칠 사본: README 두 개의 빈 `commit_sha`, operations 의 `O_NOFOLLOW`, conventions 와 게이트의 사유 셋(`submodule`),
-  `scripts/check-index-parity.mjs`(체크아웃한 `HEAD` 로 대조), D19 블록 `--project` 의 필수 여부
+  `scripts/check-index-parity.mjs`(체크아웃한 `HEAD` 로 대조)
 - [ ] 순서 가드 · `force` (D89) — D19 블록의 `--force`, README · operations 의 D66 사본(`스택 전체를 복제한다`)과 "`0` 은 `ok` 일 때만" 사본(건너뜀도 `0`)을 함께 고친다
-- [ ] 세션 시작 자동 색인 (D90)
+- [ ] 라벨 · 세션 시작 자동 색인 (D90) — 함께 고칠 사본: `.env.example`(`tests/test_config.py` 의 이름 목록), compose `api` 의 `environment`,
+  README 두 개의 환경변수 표, 파서의 `--project` `required=True`(`src/sillok/cli.py`)
 - [ ] 세 OS 네이티브 CI
 
 ## 8. 협업
