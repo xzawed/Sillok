@@ -156,7 +156,8 @@ It starts no run when the commit is an ancestor of the last indexed one,
 when that last commit is unknown to this repository, when the history diverged,
 or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
 It then prints the reason on one stderr line and exits `0`.
-An unknown last commit usually means another PC indexed a newer one — `git fetch` and run again.
+An unknown last commit usually means another PC indexed a newer one —
+`git fetch` (`git fetch --unshallow` in a shallow clone) and run again.
 If it stays, either another repository took the same label (set `SILLOK_PROJECT`)
 or the history was rewritten.
 `--force` overrides the guard; use it only after fetching, for an intended history rewrite.

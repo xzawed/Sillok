@@ -4768,7 +4768,7 @@ Grok 과 닫힌 물음으로 판정했다 — 이 순서는 `force` 없이 색�
 ### D89 이 받아들이는 대가
 
 - **같은 라벨을 쓰는 다른 저장소는 먼저 색인한 쪽이 이긴다** — 뒤엣것은 `unknown-base` 로 건너뛴다. 라벨이 겹치면 `SILLOK_PROJECT`(D90)로 가른다
-- `diverged` 와 `unknown-base` 는 사람이 보고 `force` 를 줘야 풀린다 — 단 `unknown-base` 는 먼저 `git fetch`(얕으면 `--unshallow`)를 한다. 대개 그것으로 풀리고, 받아 오지 않은 PC 에서 `force` 는 공유 색인을 그 PC 의 옛 커밋으로 되돌린다(PR #163 리뷰). 받아 온 뒤에도 남으면 라벨이 겹친 다른 저장소(`SILLOK_PROJECT`)인지 다시 쓴 기록(`force`)인지 사람이 가린다
+- `unknown-base` 는 먼저 `git fetch`(얕으면 `--unshallow`)를 한다. 대개 그것으로 풀리고, 받아 오지 않은 PC 에서 `force` 는 공유 색인을 그 PC 의 옛 커밋으로 되돌린다(PR #163 리뷰). 받아 온 뒤에도 남으면 라벨이 겹친 다른 저장소(`SILLOK_PROJECT`)인지 다시 쓴 기록(`force`)인지 사람이 가린다. `diverged` 는 사람이 보고 `force` 를 줘야 풀린다
 
 ## D90 — `sillok mcp` 가 뜨면 그 저장소를 가져와 색인한다. 라벨은 저장소에서 유도한다 (2026-12-21 확정)
 
