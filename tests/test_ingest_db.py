@@ -61,7 +61,7 @@ def run(workspace, project=PROJECT):
 
 
 def _entry(workspace, path, data: bytes):
-    """작업 트리 없이 커밋에 항목을 넣는다 — 줄바꿈 · 제어 문자 이름은 Windows 파일시스템이 만들지 못하지만
+    """작업 트리를 거치지 않고 커밋에 항목을 넣는다 — 줄바꿈 · 제어 문자 이름은 Windows 파일시스템이 만들지 못하지만
     Linux 에서 커밋한 트리에는 있을 수 있고, 어느 PC 든 그 트리를 읽는다 (D88). 다음 색인은 `_ingest_tree` 로."""
     gitrepo.add_entry(workspace, "100644", gitrepo.blob(workspace, data), path, message=f"entry {path!r}")
 

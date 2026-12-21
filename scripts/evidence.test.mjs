@@ -305,7 +305,8 @@ function workflowProblems(text, expected = expectedWorkflow(STRICT_ENV)) {
   }
   return []
 }
-// 워크플로는 이 파일 하나다. 다른 파일에 같은 이름(`evidence`)의 작업이 생기면 필수 검사가 어느 쪽 결과를 볼지 이 검사가 장담할 수 없다.
+// 워크플로는 이 파일과 `native.yml` 둘이다 (D91 — D74 ① 의 `하나` 를 개정). 다른 파일에 같은 이름(`evidence`)의 작업이 생기면
+// 필수 검사가 어느 쪽 결과를 볼지 이 검사가 장담할 수 없다 — 그래서 목록을 닫고, `native.yml` 에 그 이름이 없는지 S9 가 본다.
 const workflowFiles = (dir = WORKFLOWS_DIR) => {
   try {
     return readdirSync(dir).sort()
@@ -313,7 +314,11 @@ const workflowFiles = (dir = WORKFLOWS_DIR) => {
     return []
   }
 }
-const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(['evidence.yml']) ? [] : [`워크플로 파일이 evidence.yml 하나가 아니다 — ${JSON.stringify(files)}`])
+const WORKFLOW_FILES = ['evidence.yml', 'native.yml']
+const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(WORKFLOW_FILES) ? [] : [`워크플로 파일이 ${WORKFLOW_FILES.join(' · ')} 둘이 아니다 — ${JSON.stringify(files)}`])
+// `native` 는 다른 일을 한다 (D91 ②). 들여쓰기 둘의 키가 `jobs:` 아래의 작업 이름이다 — 따옴표로 감싼 철자도 같은 키다.
+const nativeProblems = (text) =>
+  text === null ? ['native.yml 을 읽지 못했다'] : /^ {2}(["']?)evidence\1\s*:/m.test(text) ? ['native.yml 에 `evidence` 작업이 있다 — 필수 검사가 어느 결과를 볼지 흐려진다 (D91 ②)'] : []
 // 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
 // BOM 도 지우지 않고 남긴다 — 숨은 글자 검사가 짚는다.
 const strictUtf8 = (buf) => {
@@ -341,7 +346,10 @@ const WORKFLOW = WORKFLOW_BYTES && strictUtf8(WORKFLOW_BYTES)
   const problems = sourceProblems(WORKFLOW_BYTES)
   report('구조', !problems.length, 'S4 워크플로가 기대 본문과 글자 그대로 같다 — 증거 명령 하나, 엄격 모드 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
   const files = filesProblems(workflowFiles())
-  report('구조', !files.length, 'S5 워크플로 파일은 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
+  report('구조', !files.length, 'S5 워크플로 파일은 evidence.yml · native.yml 둘이다 (D91)', files.length ? '  ' + files.join(', ') : '')
+  const native = readBytesOrNull(join(WORKFLOWS_DIR, 'native.yml'))
+  const nat = nativeProblems(native && strictUtf8(native))
+  report('구조', !nat.length, 'S9 native.yml 에 `evidence` 작업이 없다 (D91 ②)', nat.length ? '  ' + nat.join(', ') : '')
 }
 // S4 는 작업 트리를 읽고 GitHub 는 커밋된 blob 을 읽는다. 체크아웃은 `.gitattributes` 로 그 둘을 가를 수 있다 —
 // `working-tree-encoding` 은 blob 의 `Ã`+NEL 을 `Å` 한 글자로 바꿨고(리뷰 3판), `ident` 는 `$Id:…$` 안의 NEL 을 지웠고,
@@ -377,7 +385,7 @@ const indexFiles = (dir) => {
 }
 {
   const files = filesProblems(indexFiles(ROOT_DIR))
-  report('구조', !files.length, 'S8 index 의 워크플로 파일도 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
+  report('구조', !files.length, 'S8 index 의 워크플로 파일도 evidence.yml · native.yml 둘이다 (D91)', files.length ? '  ' + files.join(', ') : '')
 }
 
 // --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
@@ -554,6 +562,8 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
     const ok = WORKFLOW !== null && !W.includes('~') && clean && hidden && latin
     report('메타', ok, id, ok ? '' : `  깨끗함 ${clean} · NEL ${hidden} · Latin-1 ${latin}`)
     // S8 의 반대 방향. 대소문자만 다른 쌍둥이를 index 에만 넣는다 — 대소문자를 가리지 않는 파일 시스템에서도 만들 수 있게.
+    writeFileSync(join(dirname(file), 'native.yml'), 'name: native\n')
+    git('add', '-A')
     const one = filesProblems(indexFiles(dir)).length === 0
     const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: W, stdio: ['pipe', 'pipe', 'ignore'] }).toString().trim()
     git('update-index', '--add', '--cacheinfo', `100644,${blob},${WORKFLOWS_PREFIX}EVIDENCE.yml`)
@@ -576,14 +586,27 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
   const dir = mkdtempSync(join(tmpdir(), 'sillok-workflows-'))
   try {
     writeFileSync(join(dir, 'evidence.yml'), W)
+    const alone = filesProblems(workflowFiles(dir)).length > 0
+    writeFileSync(join(dir, 'native.yml'), 'name: native\n')
     const one = filesProblems(workflowFiles(dir)).length === 0
     writeFileSync(join(dir, 'other.yaml'), W)
     const two = filesProblems(workflowFiles(dir)).length > 0
     const none = filesProblems(workflowFiles(join(dir, 'missing'))).length > 0
-    report('메타', one && two && none, 'M21 워크플로가 하나 더 있거나 없으면 S5 가 운다', one && two && none ? '' : `  하나 ${one} · 둘 ${two} · 없음 ${none}`)
+    const ok = alone && one && two && none
+    report('메타', ok, 'M21 워크플로가 하나 더 있거나 모자라거나 없으면 S5 가 운다 (D91)', ok ? '' : `  evidence 만 ${alone} · 둘 ${one} · 셋 ${two} · 없음 ${none}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+{
+  // S9 의 반대 방향. 작업 이름 `evidence` 를 맨 철자 · 따옴표 철자로 넣으면 운다. 다른 들여쓰기의 같은 낱말은 작업 이름이 아니다.
+  const plain = nativeProblems('jobs:\n  evidence:\n    runs-on: x\n').length > 0
+  const quoted = nativeProblems("jobs:\n  'evidence':\n    runs-on: x\n").length > 0
+  const dquoted = nativeProblems('jobs:\n  "evidence" :\n    runs-on: x\n').length > 0
+  const fine = nativeProblems('jobs:\n  native:\n    steps:\n      - run: echo evidence:\n').length === 0
+  const ok = plain && quoted && dquoted && fine
+  report('메타', ok, 'M26 native.yml 에 `evidence` 작업을 넣으면 S9 가 운다 (D91 ②)', ok ? '' : `  맨 ${plain} · 홑 ${quoted} · 겹 ${dquoted} · 대조 ${fine}`)
 }
 
 console.log(
