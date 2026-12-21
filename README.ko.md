@@ -153,7 +153,7 @@ docker compose exec api sillok ingest --project sillok
 요약 한 줄을 찍습니다 — run id, 상태(`ok`·`failed`), 본·바뀐·지운 파일 수입니다.
 run이 `ok`이면 종료 코드 `0`, 아니면 `1`로 끝납니다.
 커밋이 뒤로 가거나, 이 저장소가 모르는 커밋이거나, 기록이 갈라졌거나,
-더 새 판의 Sillok이 이미 색인을 썼으면 run을 시작하지 않습니다.
+색인 규칙의 판(`RULES_VERSION`)이 더 높은 Sillok이 이미 색인을 썼으면 run을 시작하지 않습니다.
 그때는 사유를 stderr 한 줄에 쓰고 `0`으로 끝납니다 — `--force`가 그 가드를 건너뜁니다.
 `--project`는 디렉터리가 아니라 **원장의 라벨**입니다.
 색인하는 경로는 언제나 셋입니다: `docs/**`, 루트 `README*`, `adr/**`.
