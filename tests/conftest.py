@@ -16,6 +16,8 @@ DB 에 붙을 수 있으면 세션 시작에 D17 의 러너를 **한 번** 부�
 
 from __future__ import annotations
 
+import threading
+
 import psycopg
 import pytest
 from psycopg.rows import dict_row
@@ -39,3 +41,15 @@ def db():
     with psycopg.connect(dbcheck.DSN, row_factory=dict_row) as conn:
         conn.autocommit = True
         yield conn
+
+
+@pytest.fixture(autouse=True)
+def _no_autoingest_thread_outlives_its_test():
+    """자동 색인 스레드(D90)가 검사 밖으로 새면 다음 검사가 가짜로 바꿔 둔 `service.ingest` 를 부른다 —
+    macOS 러너에서 남의 검사가 `auto=True` 를 봤다 (2026-12-22 실측). 띄운 검사가 끝까지 기다리거나 끄게 한다."""
+    yield
+    left = [t for t in threading.enumerate() if t.name == "sillok-autoingest"]
+    for t in left:
+        t.join(timeout=30)
+    alive = [t for t in left if t.is_alive()]
+    assert not left, f"자동 색인 스레드가 검사 뒤까지 남았다 ({len(alive)} 개는 30초 뒤에도 돈다) — SILLOK_AUTO_INGEST=0 이나 join 을 쓴다"

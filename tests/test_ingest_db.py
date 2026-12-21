@@ -60,10 +60,11 @@ def run(workspace, project=PROJECT):
     return gitrepo.ingest(DSN, project, workspace)
 
 
-def _entry(workspace, path, data: bytes):
+def _entry(workspace, path, data: bytes, mode="100644"):
     """작업 트리를 거치지 않고 커밋에 항목을 넣는다 — 줄바꿈 · 제어 문자 이름은 Windows 파일시스템이 만들지 못하지만
-    Linux 에서 커밋한 트리에는 있을 수 있고, 어느 PC 든 그 트리를 읽는다 (D88). 다음 색인은 `_ingest_tree` 로."""
-    gitrepo.add_entry(workspace, "100644", gitrepo.blob(workspace, data), path, message=f"entry {path!r}")
+    Linux 에서 커밋한 트리에는 있을 수 있고, 어느 PC 든 그 트리를 읽는다 (D88). UTF-8 이 아닌 이름은 APFS(macOS)가
+    만들지 못한다(EILSEQ, 2026-12-22 러너 실측) — 그것도 이 길로 넣는다. 다음 색인은 `_ingest_tree` 로."""
+    gitrepo.add_entry(workspace, mode, gitrepo.blob(workspace, data), path, message=f"entry {path!r}")
 
 
 def _ingest_tree(workspace, project=PROJECT):
@@ -833,10 +834,9 @@ undecodable_names = pytest.mark.skipif(
 def test_an_undecodable_md_name_fails_the_run_with_a_display_path(db, clean, workspace):
     """예전에는 정렬 키가 터져 사유에 경로가 없었다 (D70 ②)."""
     run(workspace)
-    with open(os.path.join(os.fsencode(workspace), b"docs/\xff.md"), "wb") as f:
-        f.write(FM.encode("utf-8"))
+    _entry(workspace, os.fsdecode(b"docs/\xff.md"), FM.encode("utf-8"))
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "failed"
     assert got["files_deleted"] == 0
     # 문구까지 본다 — 이 판정이 빠져도 드라이버의 인코드 오류가 경로를 달고 와 `in` 은 초록이었다 (2026-09-26 주입).
@@ -850,10 +850,10 @@ def test_an_unstorable_name_fails_in_sort_order_like_nul(db, clean, workspace, w
     run(workspace)
     write("docs/0.md", FM + "# 영\n\n새로 바뀐 본문\n")
     (workspace / "docs" / "a.md").write_bytes(FM.encode("utf-8") + b"a\x00b\n")
-    with open(os.path.join(os.fsencode(workspace), b"docs/\xff.md"), "wb") as f:
-        f.write(FM.encode("utf-8"))
+    gitrepo.commit_all(workspace)
+    _entry(workspace, os.fsdecode(b"docs/\xff.md"), FM.encode("utf-8"))
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "failed"
     assert _error(db, got["run_id"]) == "NUL 을 담을 수 없다: docs/a.md"  # 순서상 먼저인 실패
     assert got["files_changed"] == 1  # docs/0.md 는 그 앞이라 색인됐다
@@ -871,9 +871,10 @@ def test_an_undecodable_link_name_is_not_a_prefix_key(db, clean, workspace, writ
 
     (workspace / literal / "k.md").unlink()
     (workspace / literal).rmdir()
-    os.symlink(b"/nowhere", os.path.join(os.fsencode(workspace), b"docs/\xff"))
+    gitrepo.commit_all(workspace)
+    _entry(workspace, os.fsdecode(b"docs/\xff"), b"/nowhere", mode="120000")
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "ok"
     assert got["skipped"] == [{"path": literal, "reason": "symlink"}]
     assert got["files_deleted"] == 1
@@ -1013,9 +1014,10 @@ def test_a_display_path_is_not_a_deletion_key(db, clean, workspace, write):
     assert literal in [r["path"] for r in docs(db)]
 
     (workspace / literal).unlink()
-    os.symlink(b"/nowhere", os.path.join(os.fsencode(workspace), b"docs/\xff.md"))
+    gitrepo.commit_all(workspace)
+    _entry(workspace, os.fsdecode(b"docs/\xff.md"), b"/nowhere", mode="120000")
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "ok"
     assert got["skipped"] == [{"path": literal, "reason": "symlink"}]
     assert got["files_deleted"] == 1
