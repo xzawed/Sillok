@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import http.server
+import os
+import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -422,3 +426,101 @@ def test_a_committer_time_python_cannot_hold_is_git_failed(tmp_path, tail):
     sha = _commit_with_committer(tmp_path, f"A <a@b> {tail}")
     with pytest.raises(gitsource.GitFailed, match="committer"):
         gitsource.commit_time(str(tmp_path), sha)
+
+
+# --- 자격 증명 창을 띄우지 않는다 (D88 ⑥ · D90 — PR #164 1라운드 리뷰 실측) -----------------------------
+
+
+class _Unauthorized(http.server.BaseHTTPRequestHandler):
+    hits = 0
+
+    def do_GET(self):  # noqa: N802 - http.server 의 이름이다
+        type(self).hits += 1
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="x"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+_PROXIES = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+def _isolate(monkeypatch):
+    """사용자 · 시스템 · 환경변수 gitconfig(자격 증명 helper · `http.proxy`)와 프록시 변수를 끊는다 — 프록시가 요청을 가로채면
+    원격에 닿지 않아 옛 코드도 통과했다 (2라운드 리뷰 실측: 거짓 초록)."""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    # 환경변수로 넣는 설정과 새 저장소의 템플릿도 끊는다 — 주입한 `credential.helper` 가 답하면 원격에 닿고도
+    # askpass 를 부를 일이 없어 옛 코드가 통과했다 (3라운드 리뷰 실측). 옛 `GIT_CONFIG` 는 `git config` 가 쓰는 파일을 옮긴다 (4라운드).
+    for name in (*_PROXIES, "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_TEMPLATE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def private_remote(tmp_path, monkeypatch):
+    """401 을 돌려주는 원격. 받은 요청 수를 센다 — 닿지 않은 요청은 askpass 를 부를 기회가 없다."""
+    _isolate(monkeypatch)
+    monkeypatch.delenv("GIT_ASKPASS", raising=False)
+    monkeypatch.delenv("SSH_ASKPASS", raising=False)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Unauthorized)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    repo = tmp_path / "repo"
+    commit_all(repo)
+    set_origin(repo, f"http://127.0.0.1:{server.server_address[1]}/x.git")
+    marker = tmp_path / "asked"
+    script = tmp_path / "askpass.sh"
+    script.write_text(f'#!/bin/sh\necho asked >> "{marker.as_posix()}"\necho secret\n', encoding="utf-8", newline="\n")
+    script.chmod(0o755)
+    yield repo, script, marker
+    server.shutdown()
+
+
+@pytest.mark.parametrize("via", ["GIT_ASKPASS", "core.askPass"])
+def test_fetch_never_runs_an_askpass_program(private_remote, monkeypatch, via):
+    """`GIT_TERMINAL_PROMPT=0` 은 터미널만 끈다 — askpass 프로그램(VS Code 의 `GIT_ASKPASS` 가 셸에 걸려 있다)은
+    그대로 불렸고, 비공개 https 원격이면 세션마다 자격 증명 창이 떴다."""
+    repo, script, marker = private_remote
+    if via == "GIT_ASKPASS":
+        monkeypatch.setenv("GIT_ASKPASS", script.as_posix())
+    else:
+        git(repo, "config", "core.askPass", script.as_posix())
+    before = _Unauthorized.hits
+    assert gitsource.fetch(str(repo), timeout=15.0) is False
+    assert _Unauthorized.hits > before  # 원격에 닿았다 — 닿지 않았으면 아래는 거짓 초록이다
+    assert not marker.exists(), marker.read_text()
+
+
+def test_ssh_is_told_never_to_ask():
+    env = gitsource._env()
+    assert env["SSH_ASKPASS_REQUIRE"] == "never"
+    assert "SSH_ASKPASS" not in env
+
+
+def test_a_timed_out_fetch_leaves_no_remote_helper(tmp_path, monkeypatch):
+    """시한에 git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐었다 — 세션마다 하나씩 남는다 (1라운드 리뷰).
+    프로세스 묶음째 죽였는지는 원격 쪽에서 본다: 연결이 닫혀야(EOF) 한다."""
+    _isolate(monkeypatch)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(4)
+    commit_all(tmp_path)
+    set_origin(tmp_path, f"http://127.0.0.1:{listener.getsockname()[1]}/x.git")
+    try:
+        assert gitsource.fetch(str(tmp_path), timeout=3.0) is False
+        listener.settimeout(5)
+        conn, _ = listener.accept()  # 도우미가 연결했다 — 아무 답도 받지 못한 채
+        conn.settimeout(10)
+        try:
+            while conn.recv(65536):
+                pass  # 요청 바이트를 비운다. 빈 바이트가 EOF 다
+        except ConnectionResetError:
+            pass  # Windows 는 죽은 프로세스의 연결을 RST 로 닫는다 — 이것도 닫힌 것이다
+        except TimeoutError:
+            pytest.fail("시한 뒤에도 원격 도우미가 연결을 쥐고 있다")
+        finally:
+            conn.close()
+    finally:
+        listener.close()

@@ -6,7 +6,8 @@
 
 git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
 
-- 자격 증명을 묻는 원격에서 멈추지 않는다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never`, 표준입력은 닫는다
+- 자격 증명을 묻는 원격에서 멈추지 않는다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never` · 빈 `GIT_ASKPASS` ·
+  `SSH_ASKPASS_REQUIRE=never`, 표준입력은 닫는다. 저장된 자격 증명 helper 는 그대로 쓴다
 - 부분 클론에서 없는 blob 을 네트워크로 받으러 가지 않는다 — `GIT_NO_LAZY_FETCH=1`
 - 저장소 설정의 fsmonitor 훅을 돌리지 않는다 — `-c core.fsmonitor=false`
 - 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
@@ -22,6 +23,7 @@ Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -38,6 +40,12 @@ _ENV = {
     "GIT_TERMINAL_PROMPT": "0",
     "GCM_INTERACTIVE": "never",
     "GIT_NO_LAZY_FETCH": "1",
+    # `GIT_TERMINAL_PROMPT=0` 은 터미널만 끈다 — askpass 프로그램(`GIT_ASKPASS` · `core.askPass`)은 그대로 불렸고,
+    # 셸에 VS Code 의 `GIT_ASKPASS` 가 걸려 있으면 비공개 원격에서 세션마다 자격 증명 창이 떴다 (PR #164 1라운드 리뷰 실측).
+    # 빈 `GIT_ASKPASS` 는 git 이 `core.askPass` 보다 앞서 보고, 비어 있으니 아무것도 부르지 않는다.
+    "GIT_ASKPASS": "",
+    # 제어 터미널이 없는 ssh 는 askpass 창으로 묻는다 — 그것도 끈다 (OpenSSH 8.4+). 옛 ssh 는 `SSH_ASKPASS` 를 떼어 막는다.
+    "SSH_ASKPASS_REQUIRE": "never",
     # 같은 SHA 는 어느 PC 에서나 같은 바이트다 (D88) — 로컬에만 있는 `git replace` 를 따르지 않는다 (2라운드 리뷰).
     "GIT_NO_REPLACE_OBJECTS": "1",
     # 옛 grafts(`.git/info/grafts` · `GIT_GRAFT_FILE`)도 같은 까닭으로 끈다 — 버려진 커밋을 조상으로 보이게 했다 (3라운드 리뷰).
@@ -89,6 +97,7 @@ _REPO_ENV = frozenset({
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
     # 전역 pathspec 모드는 `GIT_LITERAL_PATHSPECS` 와 함께 받지 않는다 — git 이 거절해 모든 호출이 실패했다 (3라운드 리뷰).
     "GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+    "SSH_ASKPASS",
 })
 # 탐색 경계(`GIT_CEILING_DIRECTORIES` · `GIT_DISCOVERY_ACROSS_FILESYSTEM`)는 사용자의 것이라 그대로 둔다 — 떼면
 # 보지 말라고 한 부모 저장소로 올라갔다 (2라운드 리뷰).
@@ -154,8 +163,18 @@ def toplevel(path: str) -> str | None:
     return top or None
 
 
-def _has_origin(root: str) -> bool:
+def has_origin(root: str) -> bool:
+    """`origin` 이 있는가. 없는 저장소는 fetch 하지 않는다 — 대상은 `HEAD` 다 (D88 ①)."""
     return _ok(root, "config", "--get", "remote.origin.url")
+
+
+def is_shallow(root: str) -> bool:
+    """얕은 클론인가. 그 기록은 앞으로 간 커밋도 `diverged` 로 보인다 (D88 대가) — 안내가 길을 가른다."""
+    try:
+        out = _git(root, "rev-parse", "--is-shallow-repository")
+    except (GitFailed, OSError):
+        return False
+    return out.strip() == b"true"
 
 
 def _rev(root: str, ref: str) -> str | None:
@@ -171,7 +190,7 @@ def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
     if not _ok(root, "rev-parse", "--git-dir"):
         raise GitFailed("Git 저장소가 아니다 — 원천은 커밋 트리다 (D88)")
-    if _has_origin(root):
+    if has_origin(root):
         for ref in _TARGETS:
             sha = _rev(root, ref)
             if sha:
@@ -309,10 +328,17 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     """`origin` 을 가져온다 (D90). 실패·시한 초과는 거짓이다 — 호출자는 있는 커밋으로 계속한다.
 
     출력을 파이프로 받지 않는다 — 시한에 git 을 죽여도 자식(`git-remote-https`·`ssh`)이 파이프를 쥐면
-    `subprocess.run` 이 그것을 기다린다. 자동 유지보수(gc)도 돌리지 않는다.
+    그것을 기다린다. 자동 유지보수(gc)도 돌리지 않는다.
+
+    **터미널을 잡지 않는다.** ssh 는 표준 입력이 닫혀도 `/dev/tty` 를 직접 열어 암호를 묻는다 — AI 세션의
+    터미널에 프롬프트가 뜨고 사용자의 키 입력을 가로챈다. POSIX 는 새 세션으로 띄워 제어 터미널을 떼고
+    (사용자의 `core.sshCommand` 를 덮지 않는다), Windows 는 콘솔을 만들지 않는다 (D88 ⑥).
+
+    **시한이 지나면 프로세스 묶음째 죽인다.** git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐고 남았다 —
+    세션마다 하나씩 (PR #164 1라운드 리뷰 실측).
     """
     try:
-        done = subprocess.run(
+        proc = subprocess.Popen(
             [
                 *_GIT, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                 "-C", root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
@@ -320,14 +346,40 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=timeout,
             env=_env(),
             creationflags=_CREATION_FLAGS,
-            check=False,
+            start_new_session=sys.platform != "win32",
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return False
-    return done.returncode == 0
+    try:
+        return proc.wait(timeout=timeout) == 0
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        return False
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """그 프로세스와 자식 전부. POSIX 는 새 세션이라 묶음이 따로 있다. Windows 는 `taskkill /T` 다."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=_CREATION_FLAGS, timeout=10, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    proc.kill()  # taskkill 이 없거나 실패했어도 git 자신은 끝낸다
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def origin_label(root: str) -> str | None:
