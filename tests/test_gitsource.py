@@ -454,8 +454,8 @@ def _isolate(monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     # 환경변수로 넣는 설정과 새 저장소의 템플릿도 끊는다 — 주입한 `credential.helper` 가 답하면 원격에 닿고도
-    # askpass 를 부를 일이 없어 옛 코드가 통과했다 (3라운드 리뷰 실측).
-    for name in (*_PROXIES, "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_TEMPLATE_DIR"):
+    # askpass 를 부를 일이 없어 옛 코드가 통과했다 (3라운드 리뷰 실측). 옛 `GIT_CONFIG` 는 `git config` 가 쓰는 파일을 옮긴다 (4라운드).
+    for name in (*_PROXIES, "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_TEMPLATE_DIR"):
         monkeypatch.delenv(name, raising=False)
 
 
