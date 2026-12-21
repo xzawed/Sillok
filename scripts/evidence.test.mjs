@@ -324,8 +324,15 @@ const nativeProblems = (text) => {
   const out = []
   const odd = text.match(/[\r\u0085\u2028\u2029\u0000-\u0008\u000b-\u001f\u007f]/)
   if (odd) out.push(`native.yml 에 줄을 달리 나눌 수 있는 글자 U+${odd[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} 가 있다 (D74)`)
-  const hit = text.split('\n').find((line) => !/^\s*#/.test(line) && /evidence/i.test(line))
+  const lines = text.split('\n').filter((line) => !/^\s*#/.test(line))
+  const hit = lines.find((line) => /evidence/i.test(line))
   if (hit !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \`evidence\` 가 있다 — 필수 검사가 어느 결과를 볼지 흐려진다 (D91 ②): ${JSON.stringify(hit.trim())}`)
+  // 낱말을 글자 그대로 쓰지 않고 만드는 꼴 셋 (PR #165 2판 리뷰) — 겹따옴표 이스케이프(`\u0065`), 겹따옴표 줄 이음(`evi\⏎dence`),
+  // 이름 자리의 식(`name: ${{ format(…) }}`). 이 셋은 지금의 native.yml 에 필요 없으니 통째로 막는다.
+  const escape = lines.find((line) => /\\[uUxN]/.test(line) || /\\\s*$/.test(line))
+  if (escape !== undefined) out.push(`native.yml 의 주석 아닌 줄에 YAML 이스케이프 · 줄 이음이 있다 — 낱말을 글자 없이 만들 수 있다 (D91 ②): ${JSON.stringify(escape.trim())}`)
+  const named = lines.find((line) => /^\s*(-\s+)?["']?name["']?\s*:.*\$\{\{/.test(line))
+  if (named !== undefined) out.push(`native.yml 의 \`name:\` 이 식(\`\${{\`)이다 — 이름을 글자 없이 만들 수 있다 (D91 ②): ${JSON.stringify(named.trim())}`)
   return out
 }
 // 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
@@ -620,6 +627,7 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
 {
   // S9 의 반대 방향. 작업 이름 `evidence` 를 맨 철자 · 따옴표 철자로 넣으면 운다. 다른 들여쓰기의 같은 낱말은 작업 이름이 아니다.
   // 리뷰(PR #165 1판)가 옛 정규식을 지나간 꼴 넷 — 네 칸 들여쓰기 · 흐름식 · 주석 안 NEL 뒤 키 · `name: evidence`.
+  // 2판이 새 규칙을 지나간 꼴 셋 — 겹따옴표 이스케이프 · 겹따옴표 줄 이음 · 이름 자리의 식.
   const cry = (t) => nativeProblems(t).length > 0
   const cases = {
     맨: cry('jobs:\n  evidence:\n    runs-on: x\n'),
@@ -628,11 +636,14 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
     흐름: cry('jobs: {native: {}, evidence: {runs-on: x}}\n'),
     NEL: cry('jobs:\n  native: {}\n# x\u0085  evidence: {runs-on: x}\n'),
     이름: cry('jobs:\n  native:\n    name: Evidence\n'),
+    이스케이프: cry('jobs:\n  "\\u0065vidence":\n    runs-on: x\n'),
+    줄이음: cry('jobs:\n  native:\n    name: "evi\\\n      dence"\n'),
+    식이름: cry("jobs:\n  native:\n    name: ${{ format('{0}vidence', 'e') }}\n"),
     읽기: cry(null),
     대조: !cry('# evidence.yml 과 다른 일을 한다\njobs:\n  native:\n    runs-on: x\n'),
   }
   const ok = Object.values(cases).every(Boolean)
-  report('메타', ok, 'M26 native.yml 에 `evidence` 작업을 어떤 꼴로 넣어도 S9 가 운다 (D91 ②)', ok ? '' : '  ' + Object.entries(cases).map(([k, v]) => `${k} ${v}`).join(' · '))
+  report('메타', ok, 'M26 native.yml 에 리뷰가 찾은 꼴로 `evidence` 작업을 넣으면 S9 가 운다 (D91 ②)', ok ? '' : '  ' + Object.entries(cases).map(([k, v]) => `${k} ${v}`).join(' · '))
 }
 
 console.log(
