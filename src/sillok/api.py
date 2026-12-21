@@ -566,6 +566,11 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
     # (실측: 동시 8건이 이상적 병렬 예상의 여덟 배였다). `def` 면 Starlette 가
     # 스레드풀에서 돌려 서로를 막지 않는다. 풀·비동기 드라이버·워커는 더하지 않는다 —
     # `connect()` 는 호출마다 새 연결이고 D32 가 v1 에 풀이 없음을 전제한다.
+    # 인스턴스의 라벨 (D90). 이 라벨의 문서만 열고 이 라벨로만 색인한다 (D89 ⑤). 기동 때 한 번 정한다.
+    label = service.instance_label(cfg.project, cfg.workspace)
+    # 원문을 읽는 뿌리 (D88 ⑦). 기동 때 한 번 정한다.
+    root = service.workspace_root(cfg.workspace)
+
     @app.post("/v1/events")
     def save_event(request: Request, body: dict[str, Any]) -> JSONResponse:
         _query(request)  # POST 는 질의 인자를 받지 않는다 — `?root_cause=` 가 원인 없이 저장됐다 (D69)
@@ -611,13 +616,10 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
         # **같은 거절이 이 얼굴에도 걸린다** — CLI 에만 걸면 이 문으로 우회된다 (D37).
         # `workspce` 같은 오타는 설정된 나무로 조용히 떨어졌다 (D69).
         service.reject_unknown(body, service.INGEST_KEYS)
-        return ok(
-            service.ingest(
-                cfg.database_url,
-                body.get("project"),
-                service.resolve_workspace(body.get("workspace"), cfg.workspace),
-            )
-        )
+        # UNC·장치 경로는 무엇보다 먼저다 (D78). 그다음 라벨이 아닌 project 를 거절한다 — CLI 와 같은 함수다 (D89 ⑤ · D20).
+        workspace = service.resolve_workspace(body.get("workspace"), cfg.workspace)
+        project = service.require_label(body.get("project"), label)
+        return ok(service.ingest(cfg.database_url, project, workspace))
 
     @app.get("/v1/events/{event_id}")
     def get_event(request: Request, event_id: int, project: str | None = None) -> JSONResponse:
@@ -636,13 +638,13 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
         _query(request, service.GET_FILE_KEYS)  # D69 — 필수는 Service 가 본다
         # 뿌리는 하나다 (D37). project 는 원장의 라벨이지 경로 성분이 아니다.
         # offset 의 기본값(0)은 **Service 한 곳에만** 둔다 — 두 얼굴이 같은 값을 쓰게 (D36·D46).
-        return ok(service.get_file(cfg.database_url, project, path, offset, cfg.workspace))
+        return ok(service.get_file(cfg.database_url, project, path, offset, root, label))
 
     @app.post("/v1/docs/proposals")
     def save_doc(request: Request, body: dict[str, Any]) -> JSONResponse:
         _query(request)  # D69 — `?base_hash=` 가 CONFLICT 검사를 건너뛰었다
         # v1 은 제안 본문과 diff 만 돌려준다. Git 에 쓰지 않는다 (D3·D38).
-        return ok(service.save_doc(cfg.database_url, body, cfg.workspace))
+        return ok(service.save_doc(cfg.database_url, body, root, label))
 
 
 def _query(request: Request, allowed: frozenset[str] = frozenset()) -> None:

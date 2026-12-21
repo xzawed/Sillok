@@ -78,6 +78,9 @@ const symlinked = []
 // FIFO·소켓·장치는 **읽지 않는다** — `readFileSync` 가 FIFO 에서 쓰는 쪽을 영영 기다렸다.
 // ingest 는 이것을 `not-regular` 로 건너뛴다 (D70). 같은 사유로 출력한다.
 const irregular = []
+// 서브모듈(`.git` 을 품은 디렉터리)은 커밋 트리에서 모드 `160000` 이다 — ingest 는 그 아래를 읽지 않고 `submodule` 로 건너뛴다 (D88 ②).
+// 게이트도 내려가지 않는다. 뿌리 자신의 `.git` 은 SKIP_DIRS 가 이미 거른다.
+const submodules = []
 function walk(dir, acc = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(e.name)) continue
@@ -86,7 +89,8 @@ function walk(dir, acc = []) {
       symlinked.push(p)
       continue
     }
-    if (e.isDirectory()) walk(p, acc)
+    if (e.isDirectory() && existsSync(join(p, '.git'))) submodules.push(p)
+    else if (e.isDirectory()) walk(p, acc)
     else if (e.isFile()) acc.push(p)
     else irregular.push(p)
   }
@@ -5206,7 +5210,7 @@ console.log(`제외 확인   ${MUST_EXCLUDE.join(', ')}`)
 // D30 이 "다음 후보" 로 적어 둔 것: **D9 경로 안인데 먹지 않은 파일**을 사유와 함께 보인다.
 // ingest 쪽에는 이미 있다 (`skipped[]`). 게이트에도 두어 두 벌이
 // 갈라지지 않게 한다 — 여기는 실패가 아니라 출력이다. 무엇이 빠졌는지 사람이 보는 자리다.
-// 사유는 ingest 와 같은 셋이다 — `not-md`·`symlink`·`not-regular` (D30 · D70). 하나라도 빠지면
+// 사유는 ingest 와 같은 넷이다 — `not-md`·`symlink`·`not-regular`·`submodule` (D30 · D70 · D88). 하나라도 빠지면
 // "같은 사실을 보인다" 는 주장이 거짓이 된다. `.md` 가 아닌 비정규 파일은 확장자 판정 그대로 `not-md` 다.
 // 링크는 `이름 + '/'` 도 본다 — 최상위 `docs`·`adr` 자체가 링크면 `docs/` 접두에 걸리지 않아
 // 조용히 빠졌다 (D30 §1, 2026-09-26).
@@ -5216,6 +5220,7 @@ const excluded = [
   ...all.filter((p) => inD9(p) && !p.endsWith('.md')).map((p) => `${p} (not-md)`),
   ...irregular.map(rel).filter(inD9).map((p) => `${p} (${p.endsWith('.md') ? 'not-regular' : 'not-md'})`),
   ...symlinked.map(rel).filter((p) => inD9(p) || inD9(p + '/')).map((p) => `${p} (symlink)`),
+  ...submodules.map(rel).filter((p) => inD9(p) || inD9(p + '/')).map((p) => `${p} (submodule)`),
 ].sort()
 console.log(excluded.length ? `색인 제외   ${excluded.join(', ')}` : '색인 제외   없다')
 console.log(`FM 없음     ${readmes.join(', ')}`)

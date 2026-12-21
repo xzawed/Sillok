@@ -14,7 +14,7 @@ import sys
 
 import pytest
 
-from sillok import ingest
+from sillok import gitsource, ingest
 
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 
@@ -75,20 +75,31 @@ def test_undecodable_bytes_fail_the_run():
         ingest.normalize(b"\xff\xfe\x00binary", "docs/x.md")
 
 
-# --- 스캔 (D30 §1) ----------------------------------------------------------
+# --- 스캔 (D30 §1 · D88) ----------------------------------------------------
+# 원천은 커밋 트리다 (D88). 항목은 `ls-tree` 의 것이고 판정은 순수 함수라 git 없이 잰다.
+# 커밋에서 실제로 읽는 길은 tests/test_gitsource.py 와 DB 검사가 잰다.
+
+E = gitsource.Entry
+BLOB = "100644"
 
 
-def test_scan_takes_only_md_inside_the_d9_paths(tmp_path):
-    write(tmp_path, "docs/a.md", FM)
-    write(tmp_path, "adr/b.md", FM)
-    write(tmp_path, "README.md", "# T\n")
-    write(tmp_path, "README.ko.md", "# T\n")
-    write(tmp_path, "docs/skills/example.json", "{}")
-    write(tmp_path, "src/x.md", FM)        # D9 경로 밖
-    write(tmp_path, "notes.md", "# T\n")   # 루트지만 README 가 아니다
-    write(tmp_path, "docs/UPPER.MD", FM)   # 대소문자를 접지 않는다
+def entries(*specs) -> list[gitsource.Entry]:
+    """`경로` 만 주면 문서 blob, `(경로, 모드)` 면 그 모드. oid 는 경로에서 만든 가짜 값이다."""
+    out = []
+    for spec in specs:
+        path, mode = (spec, BLOB) if isinstance(spec, str) else spec
+        out.append(E(path, mode, hashlib.sha1(path.encode("utf-8", "surrogateescape")).hexdigest()))
+    return out
 
-    files, skipped = ingest.scan(tmp_path)
+
+def test_scan_takes_only_md_inside_the_d9_paths():
+    files, skipped = ingest.scan_tree(entries(
+        ("docs", "040000"), ("adr", "040000"), ("src", "040000"),  # 뿌리 한 층의 디렉터리는 판정하지 않는다
+        "docs/a.md", "adr/b.md", "README.md", "README.ko.md", "docs/skills/example.json",
+        "src/x.md",       # D9 경로 밖
+        "notes.md",       # 루트지만 README 가 아니다
+        "docs/UPPER.MD",  # 대소문자를 접지 않는다
+    ))
     assert [f.path for f in files] == ["README.ko.md", "README.md", "adr/b.md", "docs/a.md"]
     # 제외한 것은 조용히 사라지지 않는다. D9 경로 밖은 애초에 대상이 아니라 보고하지 않는다.
     assert skipped == [
@@ -97,174 +108,86 @@ def test_scan_takes_only_md_inside_the_d9_paths(tmp_path):
     ]
 
 
-def test_scan_order_is_utf8_byte_ascending(tmp_path):
-    """파일시스템이 주는 순서에 기대지 않는다 — 부분 run 이 재현돼야 한다 (D23 선례)."""
-    for name in ("docs/z.md", "docs/a.md", "docs/가.md", "docs/M.md"):
-        write(tmp_path, name, FM)
-    files, _ = ingest.scan(tmp_path)
+def test_scan_carries_the_blob_and_takes_the_exec_bit():
+    """읽을 blob 은 항목의 oid 다 (D88). 실행 비트(`100755`)도 문서다."""
+    given = entries("docs/a.md", ("docs/run.md", "100755"))
+    files, _ = ingest.scan_tree(given)
+    assert {f.path: f.oid for f in files} == {e.path: e.oid for e in given}
+
+
+def test_scan_order_is_utf8_byte_ascending():
+    """git 이 주는 순서에 기대지 않는다 — 부분 run 이 재현돼야 한다 (D23 선례)."""
+    files, _ = ingest.scan_tree(entries("docs/z.md", "docs/a.md", "docs/가.md", "docs/M.md"))
     paths = [f.path for f in files]
     assert paths == sorted(paths, key=lambda p: p.encode("utf-8"))
+    assert paths == ["docs/M.md", "docs/a.md", "docs/z.md", "docs/가.md"]
 
 
-def test_scan_uses_posix_separators(tmp_path):
-    """같은 레포가 OS 마다 다른 문서 정체성을 갖지 않게 한다 (UNIQUE (project, repo, path))."""
-    write(tmp_path, "docs/skills/deep/x.md", FM)
-    files, _ = ingest.scan(tmp_path)
-    assert [f.path for f in files] == ["docs/skills/deep/x.md"]
-
-
-def test_scan_skips_dot_git_and_node_modules(tmp_path):
-    """주입은 **D9 경로 안**이어야 이 규칙을 문다.
-
-    루트의 `.git/` 은 in_index_paths 가 이미 떨어뜨리므로 skip 규칙을 지워도 초록이다.
-    """
-    write(tmp_path, "docs/a.md", FM)
-    write(tmp_path, "docs/.git/x.md", FM)
-    write(tmp_path, "docs/node_modules/x.md", FM)
-    files, skipped = ingest.scan(tmp_path)
+def test_scan_skips_dot_git_and_node_modules():
+    """D47 의 이름이 경로의 어느 성분이든 보지 않는다. 주입은 **D9 경로 안**이어야 이 규칙을 문다."""
+    files, skipped = ingest.scan_tree(entries(
+        "docs/a.md", "docs/.git/x.md", "docs/node_modules/x.md", "docs/sub/.venv/y.md", "adr/__pycache__/z.json",
+    ))
     assert [f.path for f in files] == ["docs/a.md"]
     assert skipped == []
 
 
-def test_symlinks_are_reported_not_followed(tmp_path):
-    """workspace 밖을 가리키는 링크 하나가 D9 경로를 무의미하게 만든다."""
-    outside = tmp_path.parent / "outside.md"
-    outside.write_text("# out\n", encoding="utf-8")
-    write(tmp_path, "docs/real.md", FM)
-    link = tmp_path / "docs" / "link.md"
-    try:
-        link.symlink_to(outside)
-    except (OSError, NotImplementedError):
-        pytest.skip("이 환경에서는 심볼릭 링크를 만들 수 없다")
-
-    files, skipped = ingest.scan(tmp_path)
+def test_symlinks_are_reported_not_followed():
+    """링크 blob 의 내용은 대상 경로다 — 문서가 아니다 (D30 §1)."""
+    files, skipped = ingest.scan_tree(entries("docs/real.md", ("docs/link.md", "120000")))
     assert [f.path for f in files] == ["docs/real.md"]
     assert skipped == [ingest.Skipped("docs/link.md", "symlink")]
 
 
-def _link(link, target, *, directory=False):
-    try:
-        link.symlink_to(target, target_is_directory=directory)
-    except (OSError, NotImplementedError):
-        pytest.skip("이 환경에서는 심볼릭 링크를 만들 수 없다")
-
-
-def test_a_linked_top_level_docs_is_reported_not_dropped(tmp_path):
-    """`docs` 자체가 링크면 `docs/` 접두 판정에 걸리지 않아 **조용히 사라졌다** (2026-09-26 감사).
+def test_a_linked_top_level_docs_is_reported_not_dropped():
+    """`docs` 자체가 링크면 `docs/` 접두 판정에 걸리지 않아 **조용히 사라졌다** (2026-09-26 감사, 2026-12-21 커밋 트리에서 다시 잼).
     그 아래 행이 전부 삭제 후보가 됐다 — D30 §1 의 `조용히 사라지지 않는다` 가 한 층 위에서 깨진 것이다."""
-    real = tmp_path.parent / f"{tmp_path.name}-real"
-    write(real, "a.md", FM)
-    write(tmp_path, "adr/b.md", FM)
-    _link(tmp_path / "docs", real, directory=True)
-
-    files, skipped = ingest.scan(tmp_path)
+    files, skipped = ingest.scan_tree(entries("adr/b.md", ("docs", "120000")))
     assert [f.path for f in files] == ["adr/b.md"]
     assert skipped == [ingest.Skipped("docs", "symlink")]
 
 
-def test_a_top_level_link_outside_the_d9_paths_is_not_reported(tmp_path):
+def test_a_top_level_link_outside_the_d9_paths_is_not_reported():
     """대조군. `docsx` 는 D9 경로가 아니다 — 판정은 `이름 + '/'` 가 D9 인가이지 접두 문자열이 아니다."""
-    real = tmp_path.parent / f"{tmp_path.name}-real"
-    write(real, "a.md", FM)
-    write(tmp_path, "docs/a.md", FM)
-    _link(tmp_path / "docsx", real, directory=True)
-
-    _, skipped = ingest.scan(tmp_path)
+    _, skipped = ingest.scan_tree(entries("docs/a.md", ("docsx", "120000"), ("srcmod", "160000")))
     assert skipped == []
 
 
-fifo_only = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO 를 만들 수 없는 플랫폼이다")
-
-
-@fifo_only
-def test_a_fifo_named_md_is_skipped_as_not_regular(tmp_path):
-    """FIFO 는 받아들인 내용이 아니다 (D70 ①). `.md` 가 아니면 확장자 판정 그대로 `not-md` 다."""
-    write(tmp_path, "docs/a.md", FM)
-    os.mkfifo(tmp_path / "docs" / "x.md")
-    os.mkfifo(tmp_path / "docs" / "y.json")
-
-    files, skipped = ingest.scan(tmp_path)
+def test_a_submodule_is_reported_as_submodule():
+    """서브모듈은 다른 저장소의 커밋을 가리킬 뿐 이 트리에 내용이 없다 (D88)."""
+    files, skipped = ingest.scan_tree(entries("docs/a.md", ("docs/sub", "160000"), ("adr", "160000")))
     assert [f.path for f in files] == ["docs/a.md"]
-    assert skipped == [
-        ingest.Skipped("docs/x.md", "not-regular"),
-        ingest.Skipped("docs/y.json", "not-md"),
-    ]
+    assert skipped == [ingest.Skipped("adr", "submodule"), ingest.Skipped("docs/sub", "submodule")]
 
 
-undecodable_names = pytest.mark.skipif(
-    sys.platform == "win32" or os.fsencode("\udcff") != b"\xff",
-    reason="이름에 비-UTF-8 바이트를 넣을 수 있는 파일시스템 인코딩이 아니다",
-)
+def test_an_unknown_mode_is_not_read():
+    """커밋 트리에는 FIFO 가 없다. 모르는 모드가 오면 읽지 않고 사유를 남긴다 (D70 ①) — `.md` 가 아니면 `not-md` 다."""
+    files, skipped = ingest.scan_tree(entries("docs/a.md", ("docs/x.md", "100664"), ("docs/y.json", "100664")))
+    assert [f.path for f in files] == ["docs/a.md"]
+    assert skipped == [ingest.Skipped("docs/x.md", "not-regular"), ingest.Skipped("docs/y.json", "not-md")]
 
 
-def _raw(root, rel: bytes) -> None:
-    path = os.path.join(os.fsencode(root), rel)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(FM.encode("utf-8"))
-
-
-@undecodable_names
-def test_an_undecodable_non_md_name_is_skipped_with_a_display_path(tmp_path):
-    """예전에는 정렬 키 `encode("utf-8")` 가 터져 **이미지 하나로 매 run 이 사유 없이** `failed` 였다 (D70 ②).
-    표시형은 삭제 키가 아니다 — `exact` 가 그것을 싣는다."""
-    write(tmp_path, "docs/a.md", FM)
-    _raw(tmp_path, b"docs/\xff.json")
-
-    files, skipped = ingest.scan(tmp_path)
+def test_an_undecodable_non_md_name_is_skipped_with_a_display_path():
+    """`ls-tree -z` 의 비-UTF-8 바이트는 `surrogateescape` 로 온다. 정렬이 터지면 **이미지 하나로 매 run 이 사유 없이**
+    `failed` 였다 (D70 ②). 표시형은 삭제 키가 아니다 — `exact` 가 그것을 싣는다."""
+    files, skipped = ingest.scan_tree(entries("docs/a.md", "docs/\udcff.json"))
     assert [f.path for f in files] == ["docs/a.md"]
     assert skipped == [ingest.Skipped("docs/\\udcff.json", "not-md", exact=False)]
 
 
-@undecodable_names
-def test_an_undecodable_md_name_is_a_document_that_cannot_be_stored(tmp_path):
+def test_an_undecodable_md_name_is_a_document_that_cannot_be_stored():
     """건너뛰면 옛 청크가 `ok` 인 채 남는다 — NUL 을 skip 으로 두지 않은 이유와 같다 (D30 §2 · D70 ②).
     스캔은 터뜨리지 않고 표시만 한다 — 실패는 정렬 순서의 제자리에서 service 가 낸다."""
-    write(tmp_path, "docs/a.md", FM)
-    _raw(tmp_path, b"docs/\xff.md")
-
-    files, skipped = ingest.scan(tmp_path)
+    files, skipped = ingest.scan_tree(entries("docs/a.md", "docs/\udcff.md"))
     assert [(f.path, f.storable) for f in files] == [("docs/a.md", True), ("docs/\udcff.md", False)]
     assert skipped == []
     assert "docs/\\udcff.md" in str(ingest.unstorable(files[1]))
 
 
-def test_the_walk_does_not_descend_outside_the_d9_directories(tmp_path, monkeypatch):
-    """색인 집합은 같고, 뿌리의 읽을 수 없는 디렉터리 하나가 run 을 실패시키지 않는다 (2026-09-26 리뷰).
-    뿌리의 항목 자체는 본다 — 루트 README 와 최상위 `docs`·`adr` 링크가 거기 있다."""
-    write(tmp_path, "docs/a.md", FM)
-    write(tmp_path, "adr/b.md", FM)
-    write(tmp_path, "README.md", "# r\n")
-    write(tmp_path, "build/private/x.md", FM)
-    write(tmp_path, "src/docs/y.md", FM)
-    listed: list[str] = []
-    real = os.scandir
-
-    def recording(path):
-        listed.append(os.path.relpath(path, tmp_path).replace(os.sep, "/"))
-        return real(path)
-
-    monkeypatch.setattr(ingest.os, "scandir", recording)
-    files, _ = ingest.scan(tmp_path)
-    assert [f.path for f in files] == ["README.md", "adr/b.md", "docs/a.md"]
-    assert sorted(listed) == [".", "adr", "docs"]
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="경로 길이 한도가 깊이보다 먼저 온다")
-def test_a_deep_tree_does_not_hit_the_recursion_limit(tmp_path):
-    """재귀 걸음은 깊은 나무에서 `RecursionError` 로 끝나고 그 사유에는 경로가 없다."""
-    depth = sys.getrecursionlimit() + 50
-    # `mkdir(parents=True)`·`os.makedirs` 도 재귀다 — 준비가 먼저 한도에 걸린다. 한 단씩 만든다.
-    here = tmp_path / "docs"
-    here.mkdir()
-    for _ in range(depth):
-        here = here / "d"
-        here.mkdir()
-    (here / "deep.md").write_text(FM, encoding="utf-8")
-    rel = "docs/" + "d/" * depth + "deep.md"
-
-    files, _ = ingest.scan(tmp_path)
-    assert [f.path for f in files] == [rel]
+def test_the_old_walk_is_gone():
+    """D88 — 작업 트리를 걷는 길이 남지 않는다. 남으면 OS 별 방어 코드가 되살아난다."""
+    assert not hasattr(ingest, "scan")
+    assert not hasattr(ingest, "_walk")
 
 
 # --- 진단 문자열의 표시형 (D32) ----------------------------------------------
@@ -544,6 +467,8 @@ _DERIVATION_DIGEST = {
     2: "c2a705783ff9850f2cd4c72e527df08496bd45b7c44bd6e4398213d7e10aef7b",
     # 3: 6형 HTML 블록 안의 펜스 줄을 펜스로 보지 않고, 태그 이름 뒤 `\v` · `\f` 도 블록을 연다 (2026-12-18 감사 P13 · #152).
     3: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
+    # 4: 유도 규칙은 그대로다. 원천은 커밋 트리다 — 그래서 행마다 `commit_sha` 를 채우려고 한 번 다시 쓴다 (D88 · D71).
+    4: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
 }
 
 

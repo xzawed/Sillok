@@ -19,7 +19,8 @@ from psycopg import errors, sql
 
 from sillok import migrations, service
 
-from dbcheck import DSN, needs_db, require_walk
+import gitrepo
+from dbcheck import DSN, needs_db
 
 pytestmark = needs_db
 
@@ -118,20 +119,19 @@ def test_a_second_start_is_quiet_and_follows_a_new_password(role):
 def test_the_service_functions_run_as_the_service_role(role, tmp_path):
     """Service 가 쓰는 표의 권한이 모자라면 여기서 permission denied 로 죽는다. 질의 원장 기록은 실패해도 검색을
     깨지 않으므로(D50) 행이 남았는지 따로 센다 — 그러지 않으면 INSERT 권한이 빠져도 초록이다."""
-    require_walk()
     dsn, _ = role
     migrations.grant_service(DSN, dsn)
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n역할 본문\n", encoding="utf-8")
     (tmp_path / "docs" / "b.md").write_text(FM + "# 나\n\n지울 본문\n", encoding="utf-8")
 
-    run = service.ingest(dsn, PROJECT, str(tmp_path))
+    run = gitrepo.ingest(dsn, PROJECT, tmp_path)
     assert run["status"] == "ok", run
-    assert service.ingest(dsn, PROJECT, str(tmp_path))["status"] == "ok"  # 두 번째는 갱신 길을 탄다
+    assert gitrepo.ingest(dsn, PROJECT, tmp_path)["status"] == "ok"  # 두 번째는 갱신 길을 탄다
     (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8")
-    assert service.ingest(dsn, PROJECT, str(tmp_path))["status"] == "ok"  # 청크를 지우고 다시 넣는다
+    assert gitrepo.ingest(dsn, PROJECT, tmp_path)["status"] == "ok"  # 청크를 지우고 다시 넣는다
     (tmp_path / "docs" / "b.md").unlink()
-    run = service.ingest(dsn, PROJECT, str(tmp_path))  # 문서를 지운다. 나무가 비면 권한과 무관하게 failed 다 (D32)
+    run = gitrepo.ingest(dsn, PROJECT, tmp_path)  # 문서를 지운다. 나무가 비면 권한과 무관하게 failed 다 (D32)
     assert (run["status"], run["files_deleted"]) == ("ok", 1), run
 
     saved = service.save_event(dsn, event())

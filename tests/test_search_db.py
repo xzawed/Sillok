@@ -13,13 +13,14 @@ import pytest
 
 from sillok import search, service
 
-from dbcheck import DSN, needs_db, needs_walk
+import gitrepo
+from dbcheck import DSN, needs_db
 from test_service import vector_mechanism_in
 
 PROJECT = "t_step6"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 
-pytestmark = [needs_db, needs_walk]
+pytestmark = [needs_db]
 
 
 @pytest.fixture
@@ -45,7 +46,7 @@ def indexed(tmp_path, clean):
     write("docs/alpha.md", FM + "# 알파\n\n검색 낱말 하나\n")
     write("docs/beta.md", FM + "# 베타\n\n검색 낱말 둘\n\n## 다른 절\n\n검색 낱말 셋\n")
     write("adr/gamma.md", FM + "# 감마\n\n관계없는 본문\n")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
     return tmp_path
 
 
@@ -157,7 +158,7 @@ def test_filters_are_applied_in_the_arm_not_after_the_merge(indexed, tmp_path):
         "---\ntitle: T\ndoc_type: adr\nstatus: current\nmodule: null\n---\n\n# 대상\n\n필터낱말 본문\n",
         encoding="utf-8",
     )
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "필터낱말", "doc_type": "adr", "top_k": 8})
     assert [r["path"] for r in got] == ["docs/zzzz-target.md"], (
@@ -241,7 +242,7 @@ def test_one_document_takes_at_most_two_rows(indexed, tmp_path):
     """상한이 없으면 한 파일이 칸을 다 가져간다."""
     body = "\n\n".join(f"## 절 {i}\n\n검색 낱말 반복 {i}" for i in range(5))
     (tmp_path / "docs" / "many.md").write_text(FM + "# 많음\n\n" + body + "\n", encoding="utf-8")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "반복", "top_k": 8})
     assert len(got) == 2
@@ -252,7 +253,7 @@ def test_the_cap_does_not_refill(indexed, tmp_path):
     """여덟을 요청해 적게 오는 것이 정상이다 — 메우면 상한이 도는지 아무도 모른다."""
     body = "\n\n".join(f"## 절 {i}\n\n유일낱말 {i}" for i in range(6))
     (tmp_path / "docs" / "many.md").write_text(FM + "# 많음\n\n" + body + "\n", encoding="utf-8")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
     assert len(docs({"query": "유일낱말", "top_k": 8})) == 2
 
 
@@ -293,7 +294,7 @@ def test_the_candidate_pool_boundary_uses_c_collation(indexed, tmp_path, db):
     for i in range(search.CANDIDATE_POOL):
         (docs_dir / f"a{i:02d}.md").write_text(body, encoding="utf-8")
     (docs_dir / "_x.md").write_text(body, encoding="utf-8")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "풀경계낱말", "top_k": 12})
     paths = [r["path"] for r in got]
@@ -331,7 +332,7 @@ def test_the_candidate_pool_is_sixty_whatever_top_k(clean, tmp_path):
     (docs_dir / "d.md").write_text(sections(1), encoding="utf-8")
     for i in range(10):
         (docs_dir / f"e{i}.md").write_text(sections(1), encoding="utf-8")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     full = docs({"query": "풀고정낱말", "top_k": 12})
     # **전제를 먼저 본다** — 동점이 아니면 경계를 경로가 정하지 않아 아래 단언이 엉뚱한 것을 잠근다.
@@ -363,7 +364,7 @@ def test_excerpt_shows_why_the_chunk_matched(indexed, tmp_path):
     (tmp_path / "docs" / "title_only.md").write_text(
         FM + "# 제목에만있는낱말\n\n본문에는 그 말이 없다\n", encoding="utf-8"
     )
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
     got = docs({"query": "제목에만있는낱말"})
     assert got
     assert "제목에만있는낱말" in got[0]["excerpt"]
@@ -389,7 +390,7 @@ def test_excerpt_is_clipped_with_a_mark(indexed, tmp_path):
     (tmp_path / "docs" / "long.md").write_text(
         FM + "# 긺\n\n" + ("길다 " * 900) + "긴낱말표식\n", encoding="utf-8"
     )
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     with service.connect(DSN) as conn, conn.cursor() as cur:
         _, picked = _picked(cur, "길다")
@@ -438,10 +439,10 @@ def test_a_chunk_deleted_under_us_is_dropped_not_a_500(indexed, db):
     assert [r["score"] for r in rows] == [p["score"] for p in picked[1:]]
 
 
-def test_commit_sha_is_empty_and_status_comes_from_the_document(indexed):
+def test_commit_sha_is_the_rows_commit_and_status_comes_from_the_document(indexed):
     got = docs({"query": "검색"})
-    # D30: v1 내내 빈 문자열이다. 필드는 계약이라 지우지 않는다.
-    assert all(r["commit_sha"] == "" for r in got)
+    # D88 ④: 그 행을 마지막으로 쓴 run 의 커밋이다 — 40자 16진.
+    assert got and all(len(r["commit_sha"]) == 40 and int(r["commit_sha"], 16) >= 0 for r in got)
     assert all(r["status"] == "current" for r in got)
 
 
@@ -675,7 +676,7 @@ def test_sql_rank_keeps_ties_as_ties(indexed, tmp_path, db):
         (tmp_path / "docs" / f"{name}.md").write_text(
             FM + "# 같음\n\n동점낱말 본문이 완전히 같다\n", encoding="utf-8"
         )
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "동점낱말", "top_k": 12})
     assert {r["path"] for r in got} == {"docs/aaa.md", "docs/zzz.md"}

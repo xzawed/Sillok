@@ -337,7 +337,7 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
         "path": "docs/operations.md",
         "heading_path": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기",
         "excerpt": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** …",
-        "commit_sha": "",
+        "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
         "status": "current",
         "score": 0.016393
       }
@@ -350,7 +350,7 @@ Search ranks by keyword only.
 `score` is not a similarity; it is only comparable inside this response.
 `excerpt` is shortened here for page width — that `…` is the page's, not the service's.
 It is cut from the text the keyword index sees, which starts with the heading path,
-and the service clips it at 800 characters. `commit_sha` is empty for all of v1.
+and the service clips it at 800 characters. `commit_sha` is the commit the row was read from (D88).
 
 ### What each tool promises
 
@@ -535,7 +535,8 @@ model to fill in.
 | `SILLOK_MIGRATION_DATABASE_URL` | empty | The migration runner's DSN, the table owner. Empty means the runner uses `DATABASE_URL`. When set, `DATABASE_URL` is the service role (D80) |
 | `SILLOK_HOST` | `127.0.0.1` | Bind host. The Compose api overrides it with `0.0.0.0` |
 | `SILLOK_PORT` | `8080` | Bind port |
-| `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace |
+| `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace. It is lifted to the Git top level, and documents are read from the default branch's commits, not the working tree (D88) |
+| `SILLOK_PROJECT` | empty | This instance's label. Empty means the `origin` name, lowercased. `get_file`, `save_doc` and ingest open only this label (D89, D90) |
 | `SILLOK_BEARER_TOKEN` | empty | Empty means local, unauthenticated mode. Set it to require `Authorization: Bearer` |
 
 > The source of truth is ADR [D16](adr/0001-v1-stack-decisions.md) — if values differ, the ADR wins.
@@ -653,7 +654,7 @@ GitHub Actions runs the same command on Ubuntu for every pull request.
 |---|---|
 | `node scripts/check-layout.mjs` | The documentation gate. It reads code and config too, so a code-only change can fail it — the full list is [what the gate checks](docs/conventions.md#문서-게이트가-검사하는-것) |
 | `node scripts/check-layout.test.mjs` | **Whether that gate actually bites.** It copies the repo to a temp directory and injects faults into the copy |
-| `node scripts/check-index-parity.mjs` | Whether the gate's index list matches what ingest's scan picks up. Runs in the `test` image and writes nothing to the database |
+| `node scripts/check-index-parity.mjs` | Whether the gate's index list matches what ingest's scan picks up from the checked-out `HEAD` commit. Runs on the host with uv, no Docker, and writes nothing to the database |
 | `node scripts/smoke.mjs` | The stage-10 smoke run against a live `8080` |
 | `uv run pytest -q` | Host tests. Database tests are skipped |
 | `docker compose --profile test run --rm test` | Everything, including database tests, with `5432` still closed |

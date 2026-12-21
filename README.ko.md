@@ -337,7 +337,7 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
         "path": "docs/operations.md",
         "heading_path": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기",
         "excerpt": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** …",
-        "commit_sha": "",
+        "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
         "status": "current",
         "score": 0.016393
       }
@@ -350,7 +350,7 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 `score`는 유사도가 아니며 이 응답 안에서만 비교됩니다.
 `excerpt`는 페이지 폭 때문에 여기서 줄인 것이고 `…`도 서비스가 아니라 이 페이지가 붙였습니다.
 키워드 인덱스가 보는 텍스트에서 잘라 내는데, 그 텍스트는 heading 경로로 시작합니다.
-서비스는 800자에서 자릅니다. `commit_sha`는 v1 내내 빈 문자열입니다.
+서비스는 800자에서 자릅니다. `commit_sha`는 그 행을 읽은 커밋입니다 (D88).
 
 ### 도구마다의 약속
 
@@ -532,7 +532,8 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 마이그레이션 러너의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값을 두면 `DATABASE_URL` 은 Service 의 역할이다 (D80) |
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 api는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
-| `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다 |
+| `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다. git 최상위로 올려 쓰고, 문서는 작업 트리가 아니라 기본값 브랜치의 커밋에서 읽는다 (D88) |
+| `SILLOK_PROJECT` | 빈 값 | 이 인스턴스의 라벨. 빈 값이면 `origin` 이름을 소문자로 접은 것이다. `get_file`·`save_doc`·ingest는 이 라벨만 연다 (D89 · D90) |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 로컬 무인증 모드. 값을 두면 `Authorization: Bearer`를 요구한다 |
 
 > 정본은 ADR [D16](adr/0001-v1-stack-decisions.md)입니다 — 값이 다르면 ADR이 이깁니다.
@@ -650,7 +651,7 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 |---|---|
 | `node scripts/check-layout.mjs` | 문서 게이트. 코드·설정도 읽어 코드만 바꿔도 실패할 수 있다 — 전체 목록은 [게이트가 검사하는 것](docs/conventions.md#문서-게이트가-검사하는-것) |
 | `node scripts/check-layout.test.mjs` | **그 게이트가 실제로 무는지.** 저장소를 임시로 복사해 복사본에 고장을 주입한다 |
-| `node scripts/check-index-parity.mjs` | 게이트의 색인 목록과 ingest의 스캔이 집는 것이 같은지. `test` 이미지에서 돌고 DB에 아무것도 쓰지 않는다 |
+| `node scripts/check-index-parity.mjs` | 게이트의 색인 목록과 ingest의 스캔이 체크아웃한 `HEAD` 커밋에서 집는 것이 같은지. 도커 없이 호스트의 uv로 돌고 DB에 아무것도 쓰지 않는다 |
 | `node scripts/smoke.mjs` | 살아 있는 `8080`에 대고 도는 10단계 스모크 |
 | `uv run pytest -q` | 호스트 테스트. DB 검사는 skip된다 |
 | `docker compose --profile test run --rm test` | DB 검사까지 전부. `5432`는 닫힌 채로 돈다 |

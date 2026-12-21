@@ -2,13 +2,12 @@
 
 workspace 는 `tmp_path` 로 만든다. 작업 트리를 마운트하지 않는 이유는
 그러면 검사가 저장소의 지금 내용에 묶여 문서를 고칠 때마다 깨지기 때문이다 (D30).
+원천은 커밋 트리다 (D88) — `run` 은 나무를 커밋하고 색인한다. 커밋하지 않은 것은 보이지 않는다.
 """
 
 from __future__ import annotations
 
 import os
-import signal
-from contextlib import contextmanager
 
 import psycopg
 import pytest
@@ -16,12 +15,13 @@ from psycopg.rows import dict_row
 
 from sillok import service
 
-from dbcheck import DSN, needs_db, needs_walk
+import gitrepo
+from dbcheck import DSN, needs_db
 
 PROJECT = "t_step5"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 
-pytestmark = [needs_db, needs_walk]
+pytestmark = [needs_db]
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def workspace(tmp_path, write):
 
 
 def run(workspace, project=PROJECT):
-    return service.ingest(DSN, project, str(workspace))
+    return gitrepo.ingest(DSN, project, workspace)
 
 
 def docs(db, project=PROJECT):
@@ -89,16 +89,17 @@ def test_first_run_indexes_the_d9_paths(db, clean, workspace):
     assert got["files_deleted"] == 0
     assert got["chunks_upserted"] == 3
     assert got["skipped"] == []
-    # D30 §3: v1 은 채우지 않는다. 필드는 계약이라 지우지 않는다.
-    assert got["commit_sha"] == ""
+    # D88 ④: 이 run 이 읽은 커밋이다 — 작업 트리를 커밋한 HEAD (origin 이 없다).
+    head = gitrepo.git(workspace, "rev-parse", "HEAD")
+    assert got["commit_sha"] == head
 
     rows = docs(db)
     assert [r["path"] for r in rows] == ["README.md", "adr/b.md", "docs/a.md"]
     readme = next(r for r in rows if r["path"] == "README.md")
     # D29: 루트 README 는 경로와 첫 H1 에서 유도한다.
     assert (readme["doc_type"], readme["title"], readme["module"]) == ("readme", "루트", None)
-    # NOT NULL DEFAULT '' 라 빈 문자열이 곧 부재다.
-    assert readme["commit_sha"] == ""
+    # 행도 그 커밋을 갖는다 (D88 ④).
+    assert {r["commit_sha"] for r in rows} == {head}
 
 
 def test_chunks_carry_the_heading_path(db, clean, workspace):
@@ -140,7 +141,7 @@ def _rows(db):
     return {
         r["path"]: r
         for r in db.execute(
-            "SELECT path, content_hash, indexed_at, source_mtime, title, rules_version FROM kb_documents"
+            "SELECT path, content_hash, indexed_at, source_mtime, title, rules_version, commit_sha FROM kb_documents"
             " WHERE project = %s",
             (PROJECT,),
         ).fetchall()
@@ -161,10 +162,10 @@ def test_a_rules_bump_rebuilds_a_same_hash_document(db, clean, workspace, write)
     db.execute("UPDATE kb_documents SET rules_version = 0 WHERE project = %s", (PROJECT,))
     before = _rows(db)
     chunk_ids = _chunk_ids(db)
-    # 파일의 mtime 을 움직인다 — 그래야 `source_mtime` 을 지킨다는 단언이 빈말이 아니다 (2026-09-26 리뷰).
-    os.utime(workspace / "docs" / "c.md", (1_700_000_000, 1_700_000_000))
+    # 시각을 정한 새 커밋 — 판만 낡은 재작성도 행을 쓰므로 `commit_sha`·`source_mtime` 이 짝으로 바뀐다 (D88 ④).
+    sha = gitrepo.commit_all(workspace, "later", at=1_700_000_000)
 
-    got = run(workspace)
+    got = service.ingest(DSN, PROJECT, str(workspace))
     assert got["status"] == "ok"
     assert got["files_changed"] == 0
     assert got["chunks_upserted"] == len(chunks(db))
@@ -172,14 +173,15 @@ def test_a_rules_bump_rebuilds_a_same_hash_document(db, clean, workspace, write)
     for path, row in after.items():
         assert row["rules_version"] == service.ingest_rules.RULES_VERSION
         assert row["content_hash"] == before[path]["content_hash"]
-        assert row["indexed_at"] == before[path]["indexed_at"]
-        assert row["source_mtime"] == before[path]["source_mtime"]
+        assert row["indexed_at"] == before[path]["indexed_at"], "내용이 바뀌지 않았다 (D71)"
+        assert row["commit_sha"] == sha
+        assert row["source_mtime"].timestamp() == 1_700_000_000
     assert [c["heading_path"] for c in chunks(db) if c["path"] == "docs/c.md"] == ["event_stats 응답"]
     # 청크가 새로 들어갔다 — 그래서 벡터는 NULL 이 되고 백필이 채운다 (D71 ② · D31).
     assert not chunk_ids & _chunk_ids(db)
     assert all(c["embedding"] is None for c in chunks(db))
 
-    # 판이 맞으면 다시 쓰지 않는다 (D30 §2 그대로).
+    # 판이 맞으면 다시 쓰지 않는다 (D30 §2 그대로) — 새 커밋이어도 행은 옛 커밋을 그대로 갖는다 (D88 ④).
     again = run(workspace)
     assert again["chunks_upserted"] == 0
     assert _rows(db) == after
@@ -213,15 +215,18 @@ def test_a_changed_body_stores_the_current_rules_version(db, clean, workspace, w
     run(workspace)
     before = _rows(db)
     write("docs/a.md", FM + "# 가\n\n바뀐 본문\n")
-    os.utime(workspace / "docs" / "a.md", (1_700_000_000, 1_700_000_000))
-    got = run(workspace)
+    sha = gitrepo.commit_all(workspace, "edit", at=1_700_000_000)
+    got = service.ingest(DSN, PROJECT, str(workspace))
     assert got["files_changed"] == 1
     after = _rows(db)
     assert {r["rules_version"] for r in after.values()} == {service.ingest_rules.RULES_VERSION}
     assert after["docs/a.md"]["indexed_at"] > before["docs/a.md"]["indexed_at"]
     assert after["docs/a.md"]["source_mtime"].timestamp() == 1_700_000_000
+    assert after["docs/a.md"]["commit_sha"] == sha
     for path in ("adr/b.md", "README.md"):
         assert after[path]["indexed_at"] == before[path]["indexed_at"]
+        # 쓰지 않은 행은 옛 커밋을 그대로 갖는다 (D88 ④).
+        assert after[path]["commit_sha"] == before[path]["commit_sha"] != sha
 
 
 def test_line_ending_change_alone_is_not_a_change(db, clean, workspace):
@@ -540,6 +545,8 @@ def test_the_run_has_no_embedding_pass_and_leaves_vectors_alone(db, clean, works
 def _client(workspace):
     from fastapi.testclient import TestClient
 
+    gitrepo.commit_all(workspace)  # 원천은 커밋이다 (D88)
+
     from sillok import api
     from sillok.config import Config
 
@@ -551,6 +558,7 @@ def _client(workspace):
                 port=8080,
                 workspace=str(workspace),
                 bearer_token="",
+                project=PROJECT,  # 라벨 (D89 ⑤)
             )
         ),
         base_url="http://127.0.0.1:8080",  # D67: 토큰 없는 앱은 루프백 Host 만 받는다
@@ -719,6 +727,8 @@ def test_the_cli_prints_the_failure_reason(db, clean, workspace, monkeypatch, ca
     from sillok import cli
 
     (workspace / "docs" / "nul.md").write_bytes(b"# N\n\na\x00b\n")
+    gitrepo.commit_all(workspace)
+    monkeypatch.setenv("SILLOK_PROJECT", PROJECT)
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
     assert cli.main(["ingest", "--project", PROJECT]) == 1
@@ -744,47 +754,12 @@ def _move_out(workspace, rel):
     return outside
 
 
-class _Stuck(Exception):
-    """`OSError` 가 아닌 것으로 깨운다 — `TimeoutError` 는 읽기 실패와 같은 부류로 접힌다."""
-
-
-@contextmanager
-def _deadline(seconds: int):
-    """회귀하면 FIFO 의 open 에서 영영 멈춘다. 멈춤을 실패로 바꾼다."""
-
-    def fire(signum, frame):
-        raise _Stuck("FIFO 에서 멈췄다")
-
-    previous = signal.signal(signal.SIGALRM, fire)
-    signal.alarm(seconds)
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
-
-
 def _error(db, run_id):
     return db.execute("SELECT error FROM kb_ingest_runs WHERE id = %s", (run_id,)).fetchone()["error"]
 
 
 def _texts(db):
     return " ".join(r["content"] for r in chunks(db))
-
-
-def test_a_fifo_named_md_is_skipped_and_keeps_its_row(db, clean, workspace):
-    """FIFO 하나가 락을 쥔 채 ingest 를 영영 멈췄다 (2026-09-26 감사). 받아들인 내용이 아니다 (D70 ①)."""
-    run(workspace)
-    target = workspace / "docs" / "a.md"
-    target.unlink()
-    os.mkfifo(target)
-
-    with _deadline(20):
-        got = run(workspace)
-    assert got["status"] == "ok"
-    assert got["skipped"] == [{"path": "docs/a.md", "reason": "not-regular"}]
-    assert got["files_deleted"] == 0
-    assert "docs/a.md" in [r["path"] for r in docs(db)]
 
 
 def test_a_linked_directory_keeps_the_rows_under_it(db, clean, workspace, write):
@@ -829,85 +804,6 @@ def test_a_link_prefix_does_not_keep_a_sibling(db, clean, workspace, write):
     paths = [r["path"] for r in docs(db)]
     assert "docs/sub/c.md" in paths
     assert "docs/sub2.md" not in paths
-
-
-def _swap_after_scan(monkeypatch, swap):
-    """스캔이 돌려준 뒤, 읽기 전에 나무를 바꾼다 — TOCTOU 를 결정적으로 재현한다 (D70 ③)."""
-    real_scan = service.ingest_rules.scan
-
-    def scan_then_swap(root):
-        result = real_scan(root)
-        swap()
-        return result
-
-    monkeypatch.setattr(service.ingest_rules, "scan", scan_then_swap)
-
-
-def test_a_file_swapped_for_a_link_after_the_scan_fails_the_run(db, clean, workspace, monkeypatch, caplog):
-    """스캔은 `lstat` 으로 링크를 거르고 읽기는 경로를 다시 따라갔다. 밖의 내용이 색인되고 검색으로 나갔다.
-    예상한 실패라 트레이스백을 남기지 않는다 — 사유가 전부다."""
-    import logging
-
-    run(workspace)
-    secret = workspace.parent / f"{workspace.name}-secret.md"
-    secret.write_text(FM + "# 비밀\n\n밖에 있는 비밀\n", encoding="utf-8")
-    target = workspace / "docs" / "a.md"
-
-    def swap():
-        target.unlink()
-        _link(target, secret)
-
-    _swap_after_scan(monkeypatch, swap)
-    with caplog.at_level(logging.ERROR, logger="sillok.service"):
-        got = run(workspace)
-    assert got["status"] == "failed"
-    assert got["files_deleted"] == 0
-    error = _error(db, got["run_id"])
-    assert error.startswith("docs/a.md: ")
-    assert error.count("docs/a.md") == 1  # `경로: 경로: 사유` 가 아니다
-    assert "밖에 있는 비밀" not in _texts(db)
-    assert not [r for r in caplog.records if r.name == "sillok.service" and r.exc_info]
-
-
-def test_an_inner_directory_swapped_for_a_link_after_the_scan_fails_the_run(db, clean, workspace, monkeypatch):
-    """마지막 성분만 막는 방어는 여기서 통과한다 — 성분마다 내려가는 이유다 (D36)."""
-    run(workspace)
-    outside = workspace.parent / f"{workspace.name}-outside"
-    outside.mkdir()
-    (outside / "a.md").write_text(FM + "# 비밀\n\n밖에 있는 비밀\n", encoding="utf-8")
-    docs_dir = workspace / "docs"
-
-    def swap():
-        docs_dir.rename(workspace.parent / f"{workspace.name}-docs-moved")
-        _link(docs_dir, outside, directory=True)
-
-    _swap_after_scan(monkeypatch, swap)
-    got = run(workspace)
-    assert got["status"] == "failed"
-    assert got["files_deleted"] == 0
-    assert _error(db, got["run_id"]).startswith("docs/a.md: ")
-    assert "밖에 있는 비밀" not in _texts(db)
-
-
-def test_ingest_refuses_before_the_scan_without_the_flags(db, clean, workspace, monkeypatch, caplog):
-    """D36 의 `방어 없이 읽지 않는다` 를 ingest 에도 적용한다 (D70 ③). run 행이 생긴 뒤라 D32 의 한 길을 탄다.
-    예상한 실패라 트레이스백을 남기지 않는다."""
-    import logging
-
-    run(workspace)
-
-    def must_not_scan(root):
-        raise AssertionError("플래그가 없는데 스캔했다")
-
-    monkeypatch.setattr(service.workspace_rules, "flags_supported", lambda: False)
-    monkeypatch.setattr(service.ingest_rules, "scan", must_not_scan)
-    with caplog.at_level(logging.ERROR, logger="sillok.service"):
-        got = run(workspace)
-    assert got["status"] == "failed"
-    assert got["files_deleted"] == 0
-    assert "O_NOFOLLOW" in _error(db, got["run_id"])
-    assert not [r for r in caplog.records if r.name == "sillok.service" and r.exc_info]
-    assert len(docs(db)) == 3
 
 
 undecodable_names = pytest.mark.skipif(
@@ -967,34 +863,90 @@ def test_an_undecodable_link_name_is_not_a_prefix_key(db, clean, workspace, writ
     assert literal + "/k.md" not in [r["path"] for r in docs(db)]
 
 
-def test_source_mtime_is_the_descriptors_not_the_paths(db, clean, workspace, monkeypatch):
-    """경로를 다시 stat 하면 TOCTOU 가 돌아온다 (D70 ③). 읽은 뒤 그 경로를 다른 파일로 바꿔도
-    `source_mtime` 은 **읽은 서술자의** 것이다."""
-    from datetime import datetime, timezone
+def test_rows_and_the_run_carry_the_commit_and_its_time(db, clean, workspace):
+    """원천은 커밋이다 (D88 ④). 행 · run 행 · 응답이 같은 SHA 를 갖고, `source_mtime` 은 그 커밋의 committer 시각이다."""
+    sha = gitrepo.commit_all(workspace, "first", at=1_700_000_123)
+    got = service.ingest(DSN, PROJECT, str(workspace))
+    assert got["status"] == "ok" and got["commit_sha"] == sha
+    run_row = db.execute("SELECT commit_sha FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
+    assert run_row["commit_sha"] == sha
+    rows = _rows(db)
+    assert {r["commit_sha"] for r in rows.values()} == {sha}
+    assert {r["source_mtime"].timestamp() for r in rows.values()} == {1_700_000_123}
 
-    target = workspace / "docs" / "a.md"
-    target.write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8")
-    read_at = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()
-    os.utime(target, (read_at, read_at))
-    real_read_all = service.workspace_rules.read_all
 
-    def read_then_swap(fd):
-        data = real_read_all(fd)
-        if os.fstat(fd).st_ino == os.stat(target).st_ino:
-            replacement = workspace / "docs" / "a.md.new"
-            replacement.write_text("다른 파일\n", encoding="utf-8")
-            later = datetime(2030, 1, 1, tzinfo=timezone.utc).timestamp()
-            os.utime(replacement, (later, later))
-            os.replace(replacement, target)
-        return data
-
-    monkeypatch.setattr(service.workspace_rules, "read_all", read_then_swap)
-    got = run(workspace)
+def test_uncommitted_changes_are_not_indexed(db, clean, workspace, write):
+    """커밋하지 않은 수정은 보이지 않는다 (D88 의 대가). 작업 트리를 고쳐도 색인은 커밋 그대로다."""
+    run(workspace)
+    before = _rows(db)
+    write("docs/a.md", FM + "# 가\n\n커밋하지 않은 수정\n")
+    write("docs/new.md", FM + "# 새\n\n커밋하지 않은 새 문서\n")
+    (workspace / "adr" / "b.md").unlink()
+    got = service.ingest(DSN, PROJECT, str(workspace))
     assert got["status"] == "ok"
-    row = db.execute(
-        "SELECT source_mtime FROM kb_documents WHERE project = %s AND path = 'docs/a.md'", (PROJECT,)
-    ).fetchone()
-    assert row["source_mtime"].timestamp() == read_at
+    assert (got["files_changed"], got["files_deleted"]) == (0, 0)
+    assert _rows(db) == before
+
+
+def test_the_origin_default_branch_is_the_source_not_local_head(db, clean, tmp_path_factory):
+    """대상은 `origin/HEAD` 다 (D88 ①). 푸시하지 않은 로컬 커밋은 색인되지 않는다."""
+    upstream = tmp_path_factory.mktemp("upstream")
+    (upstream / "docs").mkdir()
+    (upstream / "docs" / "a.md").write_text(FM + "# 가\n\n올라간 본문\n", encoding="utf-8")
+    pushed = gitrepo.commit_all(upstream, "pushed")
+    clone = tmp_path_factory.mktemp("clone") / "repo"
+    gitrepo.git(upstream.parent, "clone", "-q", str(upstream), str(clone))
+    (clone / "docs" / "a.md").write_text(FM + "# 가\n\n로컬에만 있는 본문\n", encoding="utf-8")
+    local = gitrepo.commit_all(clone, "local only")
+    assert local != pushed
+    got = service.ingest(DSN, PROJECT, str(clone))
+    assert got["status"] == "ok" and got["commit_sha"] == pushed
+    assert "로컬에만" not in _texts(db)
+    assert "올라간 본문" in _texts(db)
+
+
+def test_a_row_on_an_abandoned_commit_moves_to_the_new_one(db, clean, workspace):
+    """본문이 같아도 행의 커밋이 새 커밋의 조상이 아니면 새 커밋으로 다시 찍는다 (D88 ④) — 기록을 다시 쓴 뒤
+    그대로 두면 버려진 커밋을 가리켜 새 클론에서 그 행을 열 수 없다. 청크와 `indexed_at` 은 그대로다."""
+    run(workspace)
+    before = _rows(db)
+    chunk_ids = _chunk_ids(db)
+    # 같은 나무를 뿌리 없는 새 기록으로 다시 쓴다 — 옛 커밋은 새 커밋의 조상이 아니다.
+    gitrepo.git(workspace, "checkout", "-q", "--orphan", "rewritten")
+    sha = gitrepo.commit_all(workspace, "rewritten", at=1_700_000_456)
+    got = service.ingest(DSN, PROJECT, str(workspace), force=True)
+    assert got["status"] == "ok" and got["commit_sha"] == sha
+    assert (got["files_changed"], got["chunks_upserted"]) == (0, 0)
+    after = _rows(db)
+    for path, row in after.items():
+        assert row["commit_sha"] == sha
+        assert row["source_mtime"].timestamp() == 1_700_000_456
+        assert row["indexed_at"] == before[path]["indexed_at"]
+    assert _chunk_ids(db) == chunk_ids
+
+
+def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory):
+    """저장소가 아니면 run 이 그 사유로 `failed` 다 (D88 ⑥). 트레이스백 없이 사유 한 줄이다."""
+    bare_dir = tmp_path_factory.mktemp("not_a_repo")
+    (bare_dir / "docs").mkdir()
+    (bare_dir / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8")
+    got = service.ingest(DSN, PROJECT, str(bare_dir))
+    assert got["status"] == "failed" and got["commit_sha"] == ""
+    assert "Git 저장소가 아니다" in _error(db, got["run_id"])
+    assert docs(db) == []
+
+
+def test_a_submodule_keeps_the_rows_under_it(db, clean, workspace, write):
+    """서브모듈도 링크와 같다 — 그 경로와 그 아래의 행을 지우지 않는다 (D88 ② · D30 §1)."""
+    write("docs/sub/x.md", FM + "# 엑스\n\n본문\n")
+    sha = run(workspace)["commit_sha"]
+    gitrepo.git(workspace, "rm", "-q", "-r", "--cached", "docs/sub")
+    gitrepo.add_entry(workspace, "160000", sha, "docs/sub", "to submodule")
+    got = service.ingest(DSN, PROJECT, str(workspace))
+    assert got["status"] == "ok"
+    assert {"path": "docs/sub", "reason": "submodule"} in got["skipped"]
+    assert got["files_deleted"] == 0
+    assert "docs/sub/x.md" in [r["path"] for r in docs(db)]
 
 
 @undecodable_names
@@ -1046,6 +998,8 @@ def test_the_cli_escapes_what_it_prints(db, clean, workspace, write, monkeypatch
 
     write("docs/\x1b[31mred.json", "{}")
     (workspace / "docs" / "bad\x07.md").write_bytes(b"\xff\xfe")
+    gitrepo.commit_all(workspace)
+    monkeypatch.setenv("SILLOK_PROJECT", PROJECT)
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
     assert cli.main(["ingest", "--project", PROJECT]) == 1

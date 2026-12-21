@@ -91,6 +91,10 @@ def build(cfg: Config) -> MCPServer:
     # version 을 넘기지 않으면 SDK 기본값이 빈 문자열이라 initialize 의
     # serverInfo.version 이 "" 로 나간다 — 에이전트가 보는 유일한 신원 표면이다 (실측).
     mcp = _Server(name=SERVER_NAME, version=__version__)
+    # 인스턴스의 라벨 (D90). 이 라벨의 문서만 연다 (D89 ⑤). 기동 때 한 번 정한다.
+    label = service.instance_label(cfg.project, cfg.workspace)
+    # 원문을 읽는 뿌리 (D88 ⑦). 기동 때 한 번 정한다.
+    root = service.workspace_root(cfg.workspace)
 
     # structured_output=False: 봉투 하나만 내보낸다 (D44). 켜 두면 같은 사실이
     # 텍스트와 structuredContent 두 모양으로 나가고, 두 모양은 곧 두 계약이 된다.
@@ -151,7 +155,7 @@ def build(cfg: Config) -> MCPServer:
         project: str | None = None, path: str | None = None, offset: int | None = None
     ) -> str:
         return _text(
-            lambda: service.get_file(cfg.database_url, project, path, offset, cfg.workspace)
+            lambda: service.get_file(cfg.database_url, project, path, offset, root, label)
         )
 
     @mcp.tool(
@@ -206,7 +210,7 @@ def build(cfg: Config) -> MCPServer:
         base_hash: str | None = None,
     ) -> str:
         request = {"project": project, "path": path, "body": body, "base_hash": base_hash}
-        return _text(lambda: service.save_doc(cfg.database_url, request, cfg.workspace))
+        return _text(lambda: service.save_doc(cfg.database_url, request, root, label))
 
     @mcp.tool(
         name="event_stats", description="사건 집계. 벡터를 쓰지 않는다", structured_output=False

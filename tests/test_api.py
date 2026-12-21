@@ -57,7 +57,8 @@ def test_business_routes_are_not_coroutines(monkeypatch):
     그 꼴과 `partial(async __call__)` 을 틀리게 봤다 (2026-12-09 리뷰 실측). 대신 각 라우트가 부르는 Service 함수
     자리에서 이벤트 루프가 도는지 본다 — 스레드풀이면 `get_running_loop` 가 RuntimeError 다.
     """
-    app = api.create_app(_config())
+    # ingest 는 라벨이 아닌 project 를 Service 앞에서 거절한다 (D89 ⑤) — 라벨을 맞춰 본문까지 닿게 한다.
+    app = api.create_app(_config(project="t_dispatch"))
     paths = {r.path for r in app.routes if hasattr(r, "endpoint")}
     assert [p for p in BUSINESS_ROUTES if p not in paths] == []
     assert sorted(p for p, *_ in _DISPATCH) == sorted(BUSINESS_ROUTES)
@@ -104,7 +105,7 @@ _DISPATCH = [
     ("/v1/status", "kb_status", "get", {"params": {"project": "t_dispatch"}}),
     ("/v1/search/docs", "search_docs", "post", {"json": {}}),
     ("/v1/search/events", "search_events", "post", {"json": {}}),
-    ("/v1/ingest", "ingest", "post", {"json": {}}),
+    ("/v1/ingest", "ingest", "post", {"json": {"project": "t_dispatch"}}),
     ("/v1/events/{event_id}", "get_event", "get", {"url": "/v1/events/1", "params": {"project": "t_dispatch"}}),
     ("/v1/files", "get_file", "get", {"params": {"project": "t_dispatch", "path": "docs/a.md"}}),
     ("/v1/docs/proposals", "save_doc", "post", {"json": {}}),
@@ -595,7 +596,7 @@ def test_get_path_and_query_integers_widen_as_d42_says(monkeypatch):
     """
     seen = []
     monkeypatch.setattr(service, "get_event", lambda dsn, event_id, project: seen.append(event_id) or {"id": 1})
-    monkeypatch.setattr(service, "get_file", lambda dsn, project, path, offset, ws: seen.append(offset) or {})
+    monkeypatch.setattr(service, "get_file", lambda dsn, project, path, offset, ws, label: seen.append(offset) or {})
     client = _client()
     for url in ("/v1/events/5.0?project=t_api", "/v1/files?project=t_api&path=a.md&offset=5.0"):
         assert client.get(url).status_code == 200, url

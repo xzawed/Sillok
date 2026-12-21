@@ -81,8 +81,9 @@ def _env_example() -> dict[str, str]:
     return out
 
 
-def test_env_example_holds_exactly_the_six_names():
-    """D16 이 이름 여섯을 못 박았고 D80 이 하나(`SILLOK_MIGRATION_DATABASE_URL`)를 더했고 D86 이 `OPENAI_API_KEY` 를 뺐다. `.env.example` 은 그 사본이다.
+def test_env_example_holds_exactly_the_eight_names():
+    """D16 이 이름 여섯을 못 박았고 D80 이 하나(`SILLOK_MIGRATION_DATABASE_URL`)를 더했고 D86 이 `OPENAI_API_KEY` 를 뺐고
+    D90 이 둘(`SILLOK_PROJECT` · `SILLOK_AUTO_INGEST`)을 더했다. `.env.example` 은 그 사본이다.
 
     `POSTGRES_*` 셋은 compose 가 소유한다 — D16 의 이름이 아니므로 여기서 뺀다.
     지금까지 이 대조를 하는 검사가 없었고, 실제로 그 파일의 한 대목이 낡아 있었다.
@@ -95,6 +96,8 @@ def test_env_example_holds_exactly_the_six_names():
         "SILLOK_WORKSPACE",
         "SILLOK_BEARER_TOKEN",
         "SILLOK_MIGRATION_DATABASE_URL",
+        "SILLOK_PROJECT",
+        "SILLOK_AUTO_INGEST",
     }
 
 
@@ -114,7 +117,7 @@ def _api_block() -> list[str]:
 
 
 @pytest.mark.skipif(not COMPOSE.exists(), reason="test 컨테이너에는 docker-compose.yml 이 없다 — 호스트에서 돈다")
-def test_api_takes_exactly_the_six_names_and_no_env_file():
+def test_api_takes_exactly_the_eight_names_and_no_env_file():
     """D16. 표 밖의 변수(`PGHOSTADDR`·`OPENAI_BASE_URL` …)를 api 에서 막는 것은 `environment:` 목록이다.
     `env_file` 을 붙이면 `.env` 의 모든 이름이 들어와도 검사는 초록이었다 (2026-09-27 리뷰)."""
     block = _api_block()
@@ -142,6 +145,9 @@ def test_env_example_defaults_match_config():
     assert env["SILLOK_BEARER_TOKEN"] == ""
     # D80. 비어 있는 것이 기본이다 — 역할 하나로 돈다. compose 의 `api` 만 둘로 나눈다.
     assert env["SILLOK_MIGRATION_DATABASE_URL"] == ""
+    # D90. 비어 있는 것이 기본이다 — 라벨은 저장소에서 유도하고 자동 색인은 켜져 있다.
+    assert env["SILLOK_PROJECT"] == "" and config.load({}).project == ""
+    assert env["SILLOK_AUTO_INGEST"] == "" and config.load({}).auto_ingest is True
 
 
 def _api_env() -> dict[str, str]:
@@ -166,3 +172,14 @@ def test_the_api_serves_as_its_own_role_and_migrates_as_the_owner():
     assert app.startswith("postgresql://sillok_api:") and "POSTGRES_USER" not in app
     assert runner.startswith("postgresql://${POSTGRES_USER:-sillok}:")
     assert app.rpartition("@")[2] == runner.rpartition("@")[2] == "db:5432/${POSTGRES_DB:-sillok}"
+
+
+@pytest.mark.parametrize(("raw", "on"), [("", True), ("1", True), ("yes", True), ("0", False), (" 0", True)])
+def test_auto_ingest_is_off_only_for_zero(raw, on):
+    """D90 ④ — `0` 만 끈다. 다른 철자를 끄는 쪽으로 읽으면 켜 둔 줄 아는 사람의 색인이 조용히 멈춘다."""
+    assert config.load({"SILLOK_AUTO_INGEST": raw}).auto_ingest is on
+
+
+def test_sillok_project_is_taken_as_given():
+    """D90 ③ — 직접 준 라벨은 접지 않는다. 검증은 라벨을 쓰는 자리(`service.instance_label`)가 한다."""
+    assert config.load({"SILLOK_PROJECT": "MyProj"}).project == "MyProj"
