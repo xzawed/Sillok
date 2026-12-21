@@ -157,7 +157,7 @@ CREATE TABLE kb_query_logs (
 );
 ```
 
-`commit_sha` 는 그 run 이 읽은 커밋이다 (D88). 순서 가드가 건너뛴 ingest 는 행을 남기지 않는다 —
+`kb_ingest_runs.commit_sha` 는 그 run 이 읽은 커밋이다 (D88). 순서 가드가 건너뛴 ingest 는 행을 남기지 않는다 —
 `skipped` 는 응답에만 있는 상태다 (D89).
 
 ## 인덱스

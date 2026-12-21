@@ -58,7 +58,7 @@ AI는 MCP로 행 몇 개만 읽고 쓴다. 문서를 대화에 통째로 넣지 
 | 임베딩 | **없다 (D86).** 검색은 `tsv` 만. `embedding vector(1536)` 컬럼은 채우는 코드 없이 스키마에 남는다 |
 | Git 쓰기 | `save_doc`는 제안 본문만. 커밋 없음 |
 | 원문 | 행의 커밋에서 `get_file` — 작업 트리를 열지 않는다 (D88) |
-| 프로젝트 | `project` 문자열 필수 |
+| 프로젝트 | `project` 문자열 필수 — CLI `ingest` 만 빼면 인스턴스의 라벨 (D90) |
 | MCP | stdio + Streamable HTTP, 같은 앱 |
 | 인증 | 로컬 없음(루프백 `Host`·`Origin`·교차 사이트 게이트, D67·D77). 외부 HTTP면 Bearer |
 | 색인 | CLI `sillok ingest`, 그리고 `sillok mcp` 가 뜰 때 자동으로 (D90). 원천은 원격 기본값 브랜치의 커밋이다 (D88) |
@@ -170,8 +170,9 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 `sillok mcp` 가 뜨면 색인한다. Windows·macOS·Linux 에서 Docker 없이 돈다. 진행 상태:
 
 - [x] 계약 — D88–D90 · Q53
-- [ ] 커밋 트리에서 읽기 (D88)
-- [ ] 순서 가드 · `force` (D89) — D19 블록의 `--force`, README · operations 의 D66 사본(`스택 전체를 복제한다`)을 함께 고친다
+- [ ] 커밋 트리에서 읽기 (D88) — 함께 고칠 사본: README 두 개의 빈 `commit_sha`, operations 의 `O_NOFOLLOW`, conventions 와 게이트의 사유 셋(`submodule`),
+  `scripts/check-index-parity.mjs`(체크아웃한 `HEAD` 로 대조), D19 블록 `--project` 의 필수 여부
+- [ ] 순서 가드 · `force` (D89) — D19 블록의 `--force`, README · operations 의 D66 사본(`스택 전체를 복제한다`)과 "`0` 은 `ok` 일 때만" 사본(건너뜀도 `0`)을 함께 고친다
 - [ ] 세션 시작 자동 색인 (D90)
 - [ ] 세 OS 네이티브 CI
 

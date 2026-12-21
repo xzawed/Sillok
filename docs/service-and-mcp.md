@@ -54,7 +54,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 
 | 코드 | HTTP | v1에서 언제 |
 |---|---|---|
-| `VALIDATION` | 422 | 요청 모델 실패, `save_event` 필수 필드 누락. 토큰 없는 로컬 모드에서 루프백이 아닌 `Host`·`Origin` — 문구는 고정 `host not allowed` · `origin not allowed` (D67). 같은 모드에서 `Origin` 없는 교차 사이트 요청 — 고정 `cross-site request not allowed` (D77). ingest 의 UNC·장치 `workspace` — 고정 `workspace must not be a UNC or device path (D78)`. ingest 의 `project` 가 이 인스턴스의 라벨이 아닐 때 — 고정 `project is not this instance's label (D89)`, 라벨이 없는 인스턴스 — 고정 `this instance has no label (D90): set SILLOK_PROJECT`. `force` 가 불리언이 아닐 때 — 고정 `force must be a boolean (D89)`. `/v1` POST 의 본문이 JSON 으로 선언되지 않을 때 — 고정 `content type must be application/json` (D67) |
+| `VALIDATION` | 422 | 요청 모델 실패, `save_event` 필수 필드 누락. 토큰 없는 로컬 모드에서 루프백이 아닌 `Host`·`Origin` — 문구는 고정 `host not allowed` · `origin not allowed` (D67). 같은 모드에서 `Origin` 없는 교차 사이트 요청 — 고정 `cross-site request not allowed` (D77). ingest 의 UNC·장치 `workspace` — 고정 `workspace must not be a UNC or device path (D78)`. ingest 의 `project` 가 이 인스턴스의 라벨이 아닐 때 — 고정 `project is not this instance's label (D89)`, 라벨이 없는 인스턴스 — 고정 `this instance has no valid label (D90): set a valid SILLOK_PROJECT`. `force` 가 불리언도 `null` 도 아닐 때 — 고정 `force must be a boolean (D89)`. ingest 의 거절 순서는 D89 ④ 다. `/v1` POST 의 본문이 JSON 으로 선언되지 않을 때 — 고정 `content type must be application/json` (D67) |
 | `UNAUTHORIZED` | 401 | D7 게이트 — `SILLOK_BEARER_TOKEN`이 설정됐는데 헤더가 없거나 다르거나 둘 이상일 때 (D16) |
 | `NOT_FOUND` | 404 | **하나를 지목한 조회**에 답이 없을 때. 집합 질의는 404가 아니라 빈 결과다 (D35) |
 | `CONFLICT` | 409 | 발신자가 **둘**이다. ① 같은 project 의 ingest 가 이미 돌고 있다 (D32) — `message`는 고정 문구 `ingest already running for this project`. ② `save_doc` 의 `base_hash` 가 현재 내용과 다르다 (D38). **①의 고정 문구를 ②에 쓰지 않는다** |
@@ -398,7 +398,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL`
 이름이 유니코드로 담기지 않으면 `path` 는 표시형이고 삭제 판정의 키가 아니다 (D70).
 링크로 건너뛴 경로와 **그 아래**의 행은 지우지 않는다 (D30 §1).
 
-**순서 가드 (D89).** 같은 project 의 마지막 `ok` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
+**순서 가드 (D89).** 같은 project 의 `commit_sha` 가 있는 마지막 `ok` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
 S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았으면(`outdated-software`) 시작하지 않는다.
 S = N 이면 run 을 돈다 — 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
 DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 판정 순서의 정본은 D89 ② 다. 건너뛸 때 응답은 run 없이 이렇다.
