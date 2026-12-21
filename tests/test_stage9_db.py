@@ -41,7 +41,7 @@ def ws(tmp_path, db):
 
     wipe()
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "one.md").write_text(TWO_CHUNKS, encoding="utf-8")
+    (tmp_path / "docs" / "one.md").write_text(TWO_CHUNKS, encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
     yield tmp_path
     wipe()

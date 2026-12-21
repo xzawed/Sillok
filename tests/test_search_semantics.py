@@ -344,6 +344,14 @@ def test_a_parser_failure_is_validation(monkeypatch):
         service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "-" * 33})
 
 
+def test_postgres_17s_limit_error_on_the_parse_step_is_validation(monkeypatch):
+    """Postgres 17 은 같은 질의를 `54000 tsquery is too complex` 로 던진다 (D91 ⑤, 2026-12-22 실측).
+    DB 검사는 16(evidence)과 17(native)에서 따로 도므로 그 갈래를 여기서도 맞춘다 — 필수 검사가 16 만 돌아도 운다."""
+    _fake_db(monkeypatch, _parse_only, psycopg.errors.ProgramLimitExceeded("tsquery is too complex"))
+    with pytest.raises(service.ValidationFailed, match=r"^query could not be parsed$"):
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "-" * 33})
+
+
 def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
     """접는 자리는 파싱 문장 하나다 — 표를 읽는 본 질의의 내부 오류까지 입력 탓으로 돌리지 않는다 (D76)."""
     cur = _fake_db(monkeypatch, lambda sql: "FROM kb_events" in sql, psycopg.errors.InternalError_("boom"))
@@ -353,7 +361,8 @@ def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
 
 
 # DB-API 의 `psycopg.InternalError` 는 SQLSTATE 스물을 덮는다 — 밑줄 없는 그 클래스로 넓히면 시간 초과와
-# 데이터 손상까지 `VALIDATION` 이 된다 (2026-12-10 리뷰 실측). `XX000` 하나(`InternalError_`)만 접는다.
+# 데이터 손상까지 `VALIDATION` 이 된다 (2026-12-10 리뷰 실측). `XX000`(`InternalError_`)과 `54000`(`ProgramLimitExceeded`,
+# D91 ⑤)만 접는다. 54 부류의 형제(`54001` 등)는 psycopg 에서 그 하위 클래스가 아니다 — 섞이지 않는지 여기서 맞춘다.
 @pytest.mark.parametrize(
     "exc",
     [
@@ -361,11 +370,13 @@ def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
         psycopg.errors.TransactionTimeout("transaction timeout"),
         psycopg.errors.IdleInTransactionSessionTimeout("idle in transaction timeout"),
         psycopg.errors.DataCorrupted("data corrupted"),
+        psycopg.errors.StatementTooComplex("statement too complex"),
+        psycopg.errors.TooManyArguments("too many arguments"),
     ],
     ids=lambda e: type(e).__name__,
 )
 def test_other_errors_on_the_parse_step_are_not_validation(monkeypatch, exc):
-    """파싱 문장에서도 내부 오류(`XX000`)가 아닌 것 — 끊긴 연결·시간 초과·손상 — 은 입력 오류가 아니다 (D76)."""
+    """파싱 문장에서도 접는 두 부류(`XX000` · `54000`)가 아닌 것 — 끊긴 연결·시간 초과·손상·54 부류의 형제 — 은 입력 오류가 아니다 (D76 · D91 ⑤)."""
     _fake_db(monkeypatch, _parse_only, exc)
     with pytest.raises(type(exc)):
         service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})

@@ -122,13 +122,13 @@ def test_the_service_functions_run_as_the_service_role(role, tmp_path):
     dsn, _ = role
     migrations.grant_service(DSN, dsn)
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n역할 본문\n", encoding="utf-8")
-    (tmp_path / "docs" / "b.md").write_text(FM + "# 나\n\n지울 본문\n", encoding="utf-8")
+    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n역할 본문\n", encoding="utf-8", newline="\n")
+    (tmp_path / "docs" / "b.md").write_text(FM + "# 나\n\n지울 본문\n", encoding="utf-8", newline="\n")
 
     run = gitrepo.ingest(dsn, PROJECT, tmp_path)
     assert run["status"] == "ok", run
     assert gitrepo.ingest(dsn, PROJECT, tmp_path)["status"] == "ok"  # 두 번째는 갱신 길을 탄다
-    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8")
+    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8", newline="\n")
     assert gitrepo.ingest(dsn, PROJECT, tmp_path)["status"] == "ok"  # 청크를 지우고 다시 넣는다
     (tmp_path / "docs" / "b.md").unlink()
     run = gitrepo.ingest(dsn, PROJECT, tmp_path)  # 문서를 지운다. 나무가 비면 권한과 무관하게 failed 다 (D32)

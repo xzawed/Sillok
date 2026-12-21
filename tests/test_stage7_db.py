@@ -46,10 +46,9 @@ def ws(tmp_path, clean):
     """
     (tmp_path / "docs").mkdir()
     (tmp_path / "adr").mkdir()
-    (tmp_path / "docs" / "one.md").write_text(ONE, encoding="utf-8")
+    (tmp_path / "docs" / "one.md").write_text(ONE, encoding="utf-8", newline="\n")
     (tmp_path / "docs" / "big.md").write_text(
-        FM + "".join(f"{i}번째 줄 가나다\n" for i in range(900)), encoding="utf-8"
-    )
+        FM + "".join(f"{i}번째 줄 가나다\n" for i in range(900)), encoding="utf-8", newline="\n")
     (tmp_path / "docs" / "crlf.md").write_bytes(
         (FM + "# 씨알엘에프\n\n줄 끝이 다르다\n").replace("\n", "\r\n").encode("utf-8")
     )
@@ -60,9 +59,9 @@ def ws(tmp_path, clean):
     (tmp_path / "docs" / "cr.md").write_bytes(
         (FM + "# 시알\n\n본문\n").replace("\n", "\r").encode("utf-8")
     )
-    (tmp_path / "adr" / "0001-t.md").write_text(FM + "# 결정\n\n본문\n", encoding="utf-8")
+    (tmp_path / "adr" / "0001-t.md").write_text(FM + "# 결정\n\n본문\n", encoding="utf-8", newline="\n")
     # 루트 README* 는 front matter 를 갖지 않는다 (D29). 메타는 경로와 첫 H1 에서 나온다.
-    (tmp_path / "README.md").write_text("# 루트 리드미\n\n본문\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# 루트 리드미\n\n본문\n", encoding="utf-8", newline="\n")
     (tmp_path / "README.empty.md").write_bytes(b"")
     run = gitrepo.ingest(DSN, PROJECT, tmp_path)
     assert run["status"] == "ok", run
@@ -102,8 +101,8 @@ def test_text_is_raw_bytes_not_normalized(ws):
 
 def test_unindexed_path_is_not_found(ws):
     """색인이 곧 허용 목록이다 (D36). 파일이 있어도 행이 없으면 없는 것이다."""
-    (ws / "docs" / "ghost.txt").write_text("색인 밖", encoding="utf-8")
-    (ws / ".env").write_text("SECRET=1", encoding="utf-8")
+    (ws / "docs" / "ghost.txt").write_text("색인 밖", encoding="utf-8", newline="\n")
+    (ws / ".env").write_text("SECRET=1", encoding="utf-8", newline="\n")
     for path in ("docs/ghost.txt", ".env", "docs/none.md"):
         with pytest.raises(service.NotFound):
             read_file(ws, path)
@@ -157,7 +156,7 @@ def test_a_valid_md_that_was_never_indexed_is_not_found(ws):
     D9 경로 아래의 `.md` 이고 파일도 실제로 있다 — 규칙을 요청 문자열 위에서 다시
     구현한 구현은 이것을 열어 준다. 색인이 곧 허용 목록이므로 없는 것이다.
     """
-    (ws / "docs" / "fresh.md").write_text(FM + "# 새 문서\n\n색인 뒤에 생겼다\n", encoding="utf-8")
+    (ws / "docs" / "fresh.md").write_text(FM + "# 새 문서\n\n색인 뒤에 생겼다\n", encoding="utf-8", newline="\n")
     with pytest.raises(service.NotFound):
         read_file(ws, "docs/fresh.md")
 
@@ -202,14 +201,14 @@ def test_the_work_tree_does_not_change_the_answer(ws, change):
     옛 D36 의 걸음이 막던 링크·디렉터리·경합은 열 자리가 없다."""
     target = ws / "docs" / "one.md"
     if change == "edit":
-        target.write_text("커밋하지 않은 수정\n", encoding="utf-8")
+        target.write_text("커밋하지 않은 수정\n", encoding="utf-8", newline="\n")
     elif change == "delete":
         target.unlink()
     elif change == "directory":
         target.unlink()
         target.mkdir()
     else:
-        (ws / "secret.txt").write_text("비밀", encoding="utf-8")
+        (ws / "secret.txt").write_text("비밀", encoding="utf-8", newline="\n")
         target.unlink()
         try:
             target.symlink_to(ws / "secret.txt")
@@ -235,7 +234,7 @@ def test_get_file_row_commit_missing_is_not_found(ws, db):
 def test_get_file_reads_the_rows_commit_not_the_newest(ws):
     """행의 커밋이 원천이다 (D88 ⑤) — 기본값 브랜치가 앞서도 다음 색인까지는 색인한 내용을 돌려준다.
     검색이 돌려준 조각과 원문이 같은 blob 이다."""
-    (ws / "docs" / "one.md").write_text(ONE + "뒤에 커밋한 줄\n", encoding="utf-8")
+    (ws / "docs" / "one.md").write_text(ONE + "뒤에 커밋한 줄\n", encoding="utf-8", newline="\n")
     gitrepo.commit_all(ws, "later")
     assert read_file(ws, "docs/one.md")["text"] == ONE
 
@@ -268,7 +267,7 @@ def test_get_file_returns_blob_bytes_not_worktree(tmp_path, clean):
 def test_korean_space_path_round_trips(tmp_path, clean):
     """`-z` 로 읽은 한글·공백 경로가 검색의 `path` 그대로 `get_file` 까지 간다 (D88)."""
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "한글 이름.md").write_text(FM + "# 한글\n\n고유낱말쿠쿠\n", encoding="utf-8")
+    (tmp_path / "docs" / "한글 이름.md").write_text(FM + "# 한글\n\n고유낱말쿠쿠\n", encoding="utf-8", newline="\n")
     assert gitrepo.ingest(DSN, PROJECT, tmp_path)["status"] == "ok"
     hits = service.search_docs(DSN, {"project": PROJECT, "query": "고유낱말쿠쿠"}, client="http")["results"]
     assert [h["path"] for h in hits] == ["docs/한글 이름.md"]
@@ -319,7 +318,7 @@ def test_bom_and_lone_cr_are_the_same_content(ws, path):
 
 def test_save_doc_base_hash_is_the_committed_content(ws):
     """현재 내용은 행의 커밋의 blob 이다 — 커밋하지 않은 수정은 보지 않는다 (D88)."""
-    (ws / "docs" / "one.md").write_text("커밋하지 않은 수정\n", encoding="utf-8")
+    (ws / "docs" / "one.md").write_text("커밋하지 않은 수정\n", encoding="utf-8", newline="\n")
     got = propose(ws, "docs/one.md", ONE, f"sha256:{ingest_rules.content_hash(ONE)}")
     assert got["exists"] is True and got["diff"] == ""
 
@@ -394,7 +393,7 @@ def test_matching_base_hash_passes(ws):
 
 def test_stale_base_hash_is_a_conflict(ws):
     # 누군가 먼저 고쳐 기본값 브랜치에 올렸고 다시 색인됐다 — 행의 커밋이 그 내용이다 (D88).
-    (ws / "docs" / "one.md").write_text(ONE + "누군가 먼저 고쳤다\n", encoding="utf-8")
+    (ws / "docs" / "one.md").write_text(ONE + "누군가 먼저 고쳤다\n", encoding="utf-8", newline="\n")
     assert gitrepo.ingest(DSN, PROJECT, ws)["status"] == "ok"
     with pytest.raises(service.BaseHashMismatch) as exc:
         propose(ws, "docs/one.md", ONE, f"sha256:{ingest_rules.content_hash(ONE)}")
@@ -445,7 +444,7 @@ def test_missing_file_with_a_base_hash_is_a_conflict(ws, db):
 
 def test_unindexed_path_cannot_be_proposed(ws):
     """새 문서 제안은 v1 비범위다 (D38). 색인된 경로만 고칠 수 있다."""
-    (ws / "docs" / "fresh.md").write_text("아직 색인되지 않았다\n", encoding="utf-8")
+    (ws / "docs" / "fresh.md").write_text("아직 색인되지 않았다\n", encoding="utf-8", newline="\n")
     with pytest.raises(service.NotFound):
         propose(ws, "docs/fresh.md", "본문\n")
 

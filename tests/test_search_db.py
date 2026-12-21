@@ -41,7 +41,7 @@ def indexed(tmp_path, clean):
     def write(rel, text):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
     write("docs/alpha.md", FM + "# 알파\n\n검색 낱말 하나\n")
     write("docs/beta.md", FM + "# 베타\n\n검색 낱말 둘\n\n## 다른 절\n\n검색 낱말 셋\n")
@@ -149,15 +149,14 @@ def test_filters_are_applied_in_the_arm_not_after_the_merge(indexed, tmp_path):
     docs_dir = tmp_path / "docs"
     body = FM + "# 홍수\n\n필터낱말 본문\n"
     for i in range(search.CANDIDATE_POOL + 5):
-        (docs_dir / f"z{i:03d}.md").write_text(body, encoding="utf-8")
+        (docs_dir / f"z{i:03d}.md").write_text(body, encoding="utf-8", newline="\n")
     # 같은 낱말을 갖지만 `doc_type` 이 다르고, **이름이 홍수보다 뒤다.**
     # `adr/` 에 두면 경로가 `docs/` 보다 앞서 정렬돼 필터 없이도 늘 1위가 된다 —
     # 그러면 아래 대조군이 아무것도 증명하지 못한다 (실측으로 한 번 걸렸다).
     # `doc_type` 은 경로가 아니라 front matter 가 정한다 (D29).
     (docs_dir / "zzzz-target.md").write_text(
         "---\ntitle: T\ndoc_type: adr\nstatus: current\nmodule: null\n---\n\n# 대상\n\n필터낱말 본문\n",
-        encoding="utf-8",
-    )
+        encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "필터낱말", "doc_type": "adr", "top_k": 8})
@@ -241,7 +240,7 @@ def test_a_null_filter_field_does_not_filter(indexed):
 def test_one_document_takes_at_most_two_rows(indexed, tmp_path):
     """상한이 없으면 한 파일이 칸을 다 가져간다."""
     body = "\n\n".join(f"## 절 {i}\n\n검색 낱말 반복 {i}" for i in range(5))
-    (tmp_path / "docs" / "many.md").write_text(FM + "# 많음\n\n" + body + "\n", encoding="utf-8")
+    (tmp_path / "docs" / "many.md").write_text(FM + "# 많음\n\n" + body + "\n", encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "반복", "top_k": 8})
@@ -252,7 +251,7 @@ def test_one_document_takes_at_most_two_rows(indexed, tmp_path):
 def test_the_cap_does_not_refill(indexed, tmp_path):
     """여덟을 요청해 적게 오는 것이 정상이다 — 메우면 상한이 도는지 아무도 모른다."""
     body = "\n\n".join(f"## 절 {i}\n\n유일낱말 {i}" for i in range(6))
-    (tmp_path / "docs" / "many.md").write_text(FM + "# 많음\n\n" + body + "\n", encoding="utf-8")
+    (tmp_path / "docs" / "many.md").write_text(FM + "# 많음\n\n" + body + "\n", encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
     assert len(docs({"query": "유일낱말", "top_k": 8})) == 2
 
@@ -292,8 +291,8 @@ def test_the_candidate_pool_boundary_uses_c_collation(indexed, tmp_path, db):
     docs_dir = tmp_path / "docs"
     body = FM + "# 동점\n\n풀경계낱말 본문이 완전히 같다\n"
     for i in range(search.CANDIDATE_POOL):
-        (docs_dir / f"a{i:02d}.md").write_text(body, encoding="utf-8")
-    (docs_dir / "_x.md").write_text(body, encoding="utf-8")
+        (docs_dir / f"a{i:02d}.md").write_text(body, encoding="utf-8", newline="\n")
+    (docs_dir / "_x.md").write_text(body, encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "풀경계낱말", "top_k": 12})
@@ -326,12 +325,12 @@ def test_the_candidate_pool_is_sixty_whatever_top_k(clean, tmp_path):
         # 절마다 청크 하나다. 제목 낱말의 길이를 같게 두어 `ts_rank` 가 전부 동점이 되게 한다.
         return FM + "\n\n".join(f"# 절{i:03d}\n\n풀고정낱말 본문" for i in range(n)) + "\n"
 
-    (docs_dir / "a.md").write_text(sections(30), encoding="utf-8")
-    (docs_dir / "b.md").write_text(sections(pool - 31), encoding="utf-8")
-    (docs_dir / "c.md").write_text(sections(1), encoding="utf-8")
-    (docs_dir / "d.md").write_text(sections(1), encoding="utf-8")
+    (docs_dir / "a.md").write_text(sections(30), encoding="utf-8", newline="\n")
+    (docs_dir / "b.md").write_text(sections(pool - 31), encoding="utf-8", newline="\n")
+    (docs_dir / "c.md").write_text(sections(1), encoding="utf-8", newline="\n")
+    (docs_dir / "d.md").write_text(sections(1), encoding="utf-8", newline="\n")
     for i in range(10):
-        (docs_dir / f"e{i}.md").write_text(sections(1), encoding="utf-8")
+        (docs_dir / f"e{i}.md").write_text(sections(1), encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     full = docs({"query": "풀고정낱말", "top_k": 12})
@@ -362,8 +361,7 @@ def test_results_are_sorted_by_score_then_key(indexed):
 def test_excerpt_shows_why_the_chunk_matched(indexed, tmp_path):
     """`content` 에만 걸면 제목으로 매칭된 청크가 강조 없는 앞머리를 돌려준다."""
     (tmp_path / "docs" / "title_only.md").write_text(
-        FM + "# 제목에만있는낱말\n\n본문에는 그 말이 없다\n", encoding="utf-8"
-    )
+        FM + "# 제목에만있는낱말\n\n본문에는 그 말이 없다\n", encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
     got = docs({"query": "제목에만있는낱말"})
     assert got
@@ -388,8 +386,7 @@ def test_excerpt_is_clipped_with_a_mark(indexed, tmp_path):
     태운다 — 벡터 팔만 올린 행이 그 상태이고, 키가 있으면 실제로 생긴다.
     """
     (tmp_path / "docs" / "long.md").write_text(
-        FM + "# 긺\n\n" + ("길다 " * 900) + "긴낱말표식\n", encoding="utf-8"
-    )
+        FM + "# 긺\n\n" + ("길다 " * 900) + "긴낱말표식\n", encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     with service.connect(DSN) as conn, conn.cursor() as cur:
@@ -674,8 +671,7 @@ def test_sql_rank_keeps_ties_as_ties(indexed, tmp_path, db):
     # 그 자리는 아래 `test_the_candidate_pool_boundary_uses_c_collation` 이 맡는다.
     for name in ("aaa", "zzz"):
         (tmp_path / "docs" / f"{name}.md").write_text(
-            FM + "# 같음\n\n동점낱말 본문이 완전히 같다\n", encoding="utf-8"
-        )
+            FM + "# 같음\n\n동점낱말 본문이 완전히 같다\n", encoding="utf-8", newline="\n")
     gitrepo.ingest(DSN, PROJECT, tmp_path)
 
     got = docs({"query": "동점낱말", "top_k": 12})

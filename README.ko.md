@@ -687,6 +687,8 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 | `src/sillok/cli.py` | `sillok migrate` · `sillok serve` · `sillok ingest` · `sillok mcp` |
 | `scripts/` | 문서 게이트, 그 게이트의 고장 주입, 증거 수집기, 색인 목록 대조, 10단계 스모크와 그 고장 주입 |
 | `.github/workflows/evidence.yml` | CI. 증거 수집기 하나만 돈다 |
+| `.github/workflows/native.yml` | CI. Docker 없이 Windows · macOS · Linux 에서 Postgres 17 로 pytest 전체와 네이티브 스모크를 돈다 (D91) |
+| `scripts/native_smoke.py` | 네이티브 스모크. 임시 저장소 → `sillok ingest` → `sillok mcp` stdio 도구와 자동 색인 한 줄 |
 | `.github/assets/` | 이 페이지의 그림 |
 | `tests/` | pytest |
 

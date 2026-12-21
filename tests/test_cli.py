@@ -264,6 +264,9 @@ def _runner_spies(monkeypatch):
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append(("bind",)))
     monkeypatch.setattr(anyio, "run", lambda *a, **kw: calls.append(("stdio",)))
     monkeypatch.setenv("DATABASE_URL", APP)
+    # `mcp` 는 자동 색인 스레드를 띄운다 (D90). 이 저장소의 체크아웃에는 `origin` 이 있어 그 스레드가 진짜 fetch 를 하고,
+    # 끝나면 그때 가짜로 바뀌어 있는 다음 검사의 `service.ingest` 를 불렀다 (2026-12-22 macOS 러너 실측). 여기서는 끈다.
+    monkeypatch.setenv("SILLOK_AUTO_INGEST", "0")
     return calls
 
 

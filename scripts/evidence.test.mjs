@@ -305,7 +305,8 @@ function workflowProblems(text, expected = expectedWorkflow(STRICT_ENV)) {
   }
   return []
 }
-// 워크플로는 이 파일 하나다. 다른 파일에 같은 이름(`evidence`)의 작업이 생기면 필수 검사가 어느 쪽 결과를 볼지 이 검사가 장담할 수 없다.
+// 워크플로는 이 파일과 `native.yml` 둘이다 (D91 — D74 ① 의 `하나` 를 개정). 다른 파일에 같은 이름(`evidence`)의 작업이 생기면
+// 필수 검사가 어느 쪽 결과를 볼지 이 검사가 장담할 수 없다 — 그래서 목록을 닫고, `native.yml` 에 그 이름이 없는지 S9 가 본다.
 const workflowFiles = (dir = WORKFLOWS_DIR) => {
   try {
     return readdirSync(dir).sort()
@@ -313,7 +314,38 @@ const workflowFiles = (dir = WORKFLOWS_DIR) => {
     return []
   }
 }
-const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(['evidence.yml']) ? [] : [`워크플로 파일이 evidence.yml 하나가 아니다 — ${JSON.stringify(files)}`])
+const WORKFLOW_FILES = ['evidence.yml', 'native.yml']
+const filesProblems = (files) => (JSON.stringify(files) === JSON.stringify(WORKFLOW_FILES) ? [] : [`워크플로 파일이 ${WORKFLOW_FILES.join(' · ')} 둘이 아니다 — ${JSON.stringify(files)}`])
+// `native` 는 다른 일을 한다 (D91 ②). YAML 의 키 꼴(들여쓰기 · 흐름식 · 따옴표 · `name:`)을 하나씩 막지 않는다 — S4 가 배운 것이다.
+// 주석이 아닌 줄에는 `evidence` 라는 낱말이 아예 없어야 하고, 파서가 줄을 달리 나눌 수 있는 글자(`\r` · NEL · U+2028 ·
+// U+2029 · 제어 문자)는 주석 안에도 없어야 한다 — 주석 안 NEL 뒤에 키를 숨기면 글자로는 주석이고 YAML 에게는 키다 (D74).
+// 식이 든 줄은 줄 전체(앞뒤 공백을 걷은 것)로만 허용한다 — 식 단위로 허용하면 허용된 식 앞뒤에 글자를 붙여
+// 이름을 만들 수 있었다(`name: e${{ matrix.os }}`, PR #165 4판 리뷰). native.yml 에 식 줄을 더하거나 바꾸면 이 목록도 같이 고친다 —
+// 목록 밖의 줄은 S9 가 붉게 알린다.
+const NATIVE_EXPRESSION_LINES = [
+  'group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}',
+  "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+  'runs-on: ${{ matrix.os }}',
+  'DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}',
+]
+const nativeProblems = (text) => {
+  if (text === null) return ['native.yml 을 읽지 못했다 (UTF-8 이 아니거나 없다)']
+  const out = []
+  const odd = text.match(/[\r\u0085\u2028\u2029\u0000-\u0008\u000b-\u001f\u007f]/)
+  if (odd) out.push(`native.yml 에 줄을 달리 나눌 수 있는 글자 U+${odd[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} 가 있다 (D74)`)
+  const lines = text.split('\n').filter((line) => !/^\s*#/.test(line))
+  const hit = lines.find((line) => /evidence/i.test(line))
+  if (hit !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \`evidence\` 가 있다 — 필수 검사가 어느 결과를 볼지 흐려진다 (D91 ②): ${JSON.stringify(hit.trim())}`)
+  // 낱말을 글자 그대로 쓰지 않고 만드는 꼴 (PR #165 2판 · 3판 리뷰) — 겹따옴표 이스케이프(`\u0065`), 겹따옴표 줄 이음(`evi\⏎dence`),
+  // 식(`${{ format(…) }}` — 다음 줄 · 접기 블록 · 흐름식 · 별칭 어디에 두든). 이스케이프 · 줄 이음 철자는 YAML 의 것이든 `run:`
+  // 블록 안 셸의 것이든 통째로 막는다 — 지금의 native.yml 에 필요 없고, 줄 단위로는 둘을 가르지 못한다.
+  const escape = lines.find((line) => /\\[uUxN]/.test(line) || /\\\s*$/.test(line))
+  if (escape !== undefined) out.push(`native.yml 의 주석 아닌 줄에 \\u · \\U · \\x · \\N 이나 줄 끝 \\ 가 있다 — YAML 이 그것으로 낱말을 만들 수 있다. 셸 코드라도 다른 철자로 쓴다 (D91 ②): ${JSON.stringify(escape.trim())}`)
+  // 식이 든 줄은 위 목록의 줄이어야 한다 — 자리를 가리지 않고. 줄을 넘는 식(`${{` 만 있는 줄)도 목록 밖이다.
+  const expr = lines.find((line) => line.includes('${{') && !NATIVE_EXPRESSION_LINES.includes(line.trim()))
+  if (expr !== undefined) out.push(`native.yml 에 허용 목록 밖의 식 줄이 있다 — 식으로 이름을 만들 수 있다 (D91 ②): ${JSON.stringify(expr.trim())}`)
+  return out
+}
 // 바이트는 UTF-8 로 엄격히 읽는다. 깨진 바이트를 U+FFFD 로 바꿔 읽으면 그것이 주석 안에서 걷혀 또 하나의 틈이 된다 (리뷰 3판).
 // BOM 도 지우지 않고 남긴다 — 숨은 글자 검사가 짚는다.
 const strictUtf8 = (buf) => {
@@ -341,7 +373,10 @@ const WORKFLOW = WORKFLOW_BYTES && strictUtf8(WORKFLOW_BYTES)
   const problems = sourceProblems(WORKFLOW_BYTES)
   report('구조', !problems.length, 'S4 워크플로가 기대 본문과 글자 그대로 같다 — 증거 명령 하나, 엄격 모드 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
   const files = filesProblems(workflowFiles())
-  report('구조', !files.length, 'S5 워크플로 파일은 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
+  report('구조', !files.length, 'S5 워크플로 파일은 evidence.yml · native.yml 둘이다 (D91)', files.length ? '  ' + files.join(', ') : '')
+  const native = readBytesOrNull(join(WORKFLOWS_DIR, 'native.yml'))
+  const nat = nativeProblems(native && strictUtf8(native))
+  report('구조', !nat.length, 'S9 native.yml 에 `evidence` 작업이 없다 (D91 ②)', nat.length ? '  ' + nat.join(', ') : '')
 }
 // S4 는 작업 트리를 읽고 GitHub 는 커밋된 blob 을 읽는다. 체크아웃은 `.gitattributes` 로 그 둘을 가를 수 있다 —
 // `working-tree-encoding` 은 blob 의 `Ã`+NEL 을 `Å` 한 글자로 바꿨고(리뷰 3판), `ident` 는 `$Id:…$` 안의 NEL 을 지웠고,
@@ -364,6 +399,15 @@ const blobProblems = (dir) => {
   const problems = blobProblems(ROOT_DIR)
   report('구조', !problems.length, 'S7 index 의 워크플로 blob 도 기대 본문과 같다 — GitHub 가 읽는 바이트 (D74)', problems.length ? '\n       ' + problems.join('\n       ') : '')
 }
+{
+  // S9 를 index 의 blob 에도 돌린다 — GitHub 가 읽는 바이트다 (S7 과 같은 까닭).
+  let buf = null
+  try {
+    buf = execFileSync('git', ['cat-file', 'blob', ':.github/workflows/native.yml'], { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {}
+  const nat = nativeProblems(buf && strictUtf8(buf))
+  report('구조', !nat.length, 'S10 index 의 native.yml blob 에도 `evidence` 작업이 없다 (D91 ②)', nat.length ? '  ' + nat.join(', ') : '')
+}
 // S5 와 같은 것을 index 에서 본다. 작업 트리의 목록만 보면 대소문자만 다른 `EVIDENCE.yml` 이 Windows 체크아웃에서
 // 한 파일로 겹쳐 지나갔다 (리뷰 5판 N-2, 실측). GitHub 는 커밋된 파일을 다 읽는다.
 const WORKFLOWS_PREFIX = '.github/workflows/'
@@ -377,7 +421,7 @@ const indexFiles = (dir) => {
 }
 {
   const files = filesProblems(indexFiles(ROOT_DIR))
-  report('구조', !files.length, 'S8 index 의 워크플로 파일도 evidence.yml 하나다', files.length ? '  ' + files.join(', ') : '')
+  report('구조', !files.length, 'S8 index 의 워크플로 파일도 evidence.yml · native.yml 둘이다 (D91)', files.length ? '  ' + files.join(', ') : '')
 }
 
 // --- 메타: 끄거나 비틀면 위 검사가 정말 우는가 ---
@@ -554,6 +598,8 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
     const ok = WORKFLOW !== null && !W.includes('~') && clean && hidden && latin
     report('메타', ok, id, ok ? '' : `  깨끗함 ${clean} · NEL ${hidden} · Latin-1 ${latin}`)
     // S8 의 반대 방향. 대소문자만 다른 쌍둥이를 index 에만 넣는다 — 대소문자를 가리지 않는 파일 시스템에서도 만들 수 있게.
+    writeFileSync(join(dirname(file), 'native.yml'), 'name: native\n')
+    git('add', '-A')
     const one = filesProblems(indexFiles(dir)).length === 0
     const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: W, stdio: ['pipe', 'pipe', 'ignore'] }).toString().trim()
     git('update-index', '--add', '--cacheinfo', `100644,${blob},${WORKFLOWS_PREFIX}EVIDENCE.yml`)
@@ -576,14 +622,49 @@ report('메타', WORKFLOW !== null && workflowProblems(W, expectedWorkflow('SILL
   const dir = mkdtempSync(join(tmpdir(), 'sillok-workflows-'))
   try {
     writeFileSync(join(dir, 'evidence.yml'), W)
+    const alone = filesProblems(workflowFiles(dir)).length > 0
+    writeFileSync(join(dir, 'native.yml'), 'name: native\n')
     const one = filesProblems(workflowFiles(dir)).length === 0
     writeFileSync(join(dir, 'other.yaml'), W)
     const two = filesProblems(workflowFiles(dir)).length > 0
     const none = filesProblems(workflowFiles(join(dir, 'missing'))).length > 0
-    report('메타', one && two && none, 'M21 워크플로가 하나 더 있거나 없으면 S5 가 운다', one && two && none ? '' : `  하나 ${one} · 둘 ${two} · 없음 ${none}`)
+    const ok = alone && one && two && none
+    report('메타', ok, 'M21 워크플로가 하나 더 있거나 모자라거나 없으면 S5 가 운다 (D91)', ok ? '' : `  evidence 만 ${alone} · 둘 ${one} · 셋 ${two} · 없음 ${none}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+{
+  // S9 의 반대 방향. 작업 이름 `evidence` 를 맨 철자 · 따옴표 철자로 넣으면 운다. 다른 들여쓰기의 같은 낱말은 작업 이름이 아니다.
+  // 리뷰(PR #165 1판)가 옛 정규식을 지나간 꼴 넷 — 네 칸 들여쓰기 · 흐름식 · 주석 안 NEL 뒤 키 · `name: evidence`.
+  // 2판이 새 규칙을 지나간 꼴 셋 — 겹따옴표 이스케이프 · 겹따옴표 줄 이음 · 이름 자리의 식.
+  // 3판이 같은 줄 규칙을 지나간 꼴 넷 — 식을 다음 줄 · 접기 블록 · 흐름식 · 별칭에 둔다.
+  // 4판이 식 단위 허용을 지나간 꼴 둘 — 허용된 식 앞에 글자를 붙인다.
+  const cry = (t) => nativeProblems(t).length > 0
+  const cases = {
+    맨: cry('jobs:\n  evidence:\n    runs-on: x\n'),
+    홑: cry("jobs:\n  'evidence':\n    runs-on: x\n"),
+    넷칸: cry('jobs:\n    evidence:\n      runs-on: x\n'),
+    흐름: cry('jobs: {native: {}, evidence: {runs-on: x}}\n'),
+    NEL: cry('jobs:\n  native: {}\n# x\u0085  evidence: {runs-on: x}\n'),
+    이름: cry('jobs:\n  native:\n    name: Evidence\n'),
+    이스케이프: cry('jobs:\n  "\\u0065vidence":\n    runs-on: x\n'),
+    줄이음: cry('jobs:\n  native:\n    name: "evi\\\n      dence"\n'),
+    식이름: cry("jobs:\n  native:\n    name: ${{ format('{0}vidence', 'e') }}\n"),
+    식다음줄: cry("jobs:\n  native:\n    name:\n      ${{ format('{0}vidence', 'e') }}\n"),
+    식접기: cry("jobs:\n  native:\n    name: >-\n      ${{ format('{0}vidence', 'e') }}\n"),
+    식흐름: cry("jobs:\n  native: {name: \"${{ format('{0}vidence', 'e') }}\", runs-on: x}\n"),
+    식별칭: cry("env:\n  N: &n \"${{ format('{0}vidence', 'e') }}\"\njobs:\n  native:\n    name: *n\n"),
+    식여러줄: cry("jobs:\n  native:\n    name: ${{\n      matrix.os }}\n"),
+    붙인식: cry("jobs:\n  native:\n    strategy:\n      matrix:\n        os: [vidence]\n    name: e${{ matrix.os }}\n"),
+    붙인식둘: cry('jobs:\n  native:\n    name: evi${{ github.workflow }}\n'),
+    허용식: !cry('jobs:\n  native:\n    runs-on: ${{ matrix.os }}\n'),
+    읽기: cry(null),
+    대조: !cry('# evidence.yml 과 다른 일을 한다\njobs:\n  native:\n    runs-on: x\n'),
+  }
+  const ok = Object.values(cases).every(Boolean)
+  report('메타', ok, 'M26 native.yml 에 리뷰가 찾은 꼴로 `evidence` 작업을 넣으면 S9 가 운다 (D91 ②)', ok ? '' : '  ' + Object.entries(cases).map(([k, v]) => `${k} ${v}`).join(' · '))
 }
 
 console.log(

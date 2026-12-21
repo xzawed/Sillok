@@ -42,7 +42,7 @@ def write(tmp_path):
     def _write(rel, text):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     return _write
@@ -58,6 +58,18 @@ def workspace(tmp_path, write):
 
 def run(workspace, project=PROJECT):
     return gitrepo.ingest(DSN, project, workspace)
+
+
+def _entry(workspace, path, data: bytes, mode="100644"):
+    """작업 트리를 거치지 않고 커밋에 항목을 넣는다 — 줄바꿈 · 제어 문자 이름은 Windows 파일시스템이 만들지 못하지만
+    Linux 에서 커밋한 트리에는 있을 수 있고, 어느 PC 든 그 트리를 읽는다 (D88). UTF-8 이 아닌 이름은 APFS(macOS)가
+    만들지 못한다(EILSEQ, 2026-12-22 러너 실측) — 그것도 이 길로 넣는다. 다음 색인은 `_ingest_tree` 로."""
+    gitrepo.add_entry(workspace, mode, gitrepo.blob(workspace, data), path, message=f"entry {path!r}")
+
+
+def _ingest_tree(workspace, project=PROJECT):
+    """커밋을 새로 만들지 않고 색인한다 — `run` 의 `add -A` 는 작업 트리에 없는 `_entry` 항목을 지운다."""
+    return service.ingest(DSN, project, str(workspace))
 
 
 def docs(db, project=PROJECT):
@@ -295,7 +307,7 @@ def test_skipped_file_is_not_a_deletion_candidate(db, clean, workspace):
     body = target.read_text(encoding="utf-8")
     target.unlink()
     outside = workspace.parent / "moved.md"
-    outside.write_text(body, encoding="utf-8")
+    outside.write_text(body, encoding="utf-8", newline="\n")
     try:
         target.symlink_to(outside)
     except (OSError, NotImplementedError):
@@ -502,7 +514,7 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
         return [pieces[0], pieces[0]] if pieces else pieces
 
     monkeypatch.setattr(service.ingest_rules, "chunk", twins)
-    (workspace / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8")
+    (workspace / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8", newline="\n")
     got = run(workspace)
     monkeypatch.undo()
 
@@ -664,7 +676,7 @@ def test_an_unexpected_failure_after_the_run_row_returns_failed(db, clean, works
         raise OSError("디스크가 사라졌다")
 
     monkeypatch.setattr(service, "_write_document", boom)
-    (workspace / "docs" / "new.md").write_text(FM + "# 새\n\n본문\n", encoding="utf-8")
+    (workspace / "docs" / "new.md").write_text(FM + "# 새\n\n본문\n", encoding="utf-8", newline="\n")
     got = run(workspace)
     assert got["status"] == "failed"
     assert got["files_deleted"] == 0  # 실패한 run 은 삭제를 반영하지 않는다
@@ -684,7 +696,7 @@ def test_a_statement_level_db_error_also_returns_failed_with_the_path(db, clean,
         raise psycopg.errors.DataError("string is too long for tsvector")
 
     monkeypatch.setattr(service, "_write_document", boom)
-    (workspace / "docs" / "long.md").write_text(FM + "# 긴\n\n본문\n", encoding="utf-8")
+    (workspace / "docs" / "long.md").write_text(FM + "# 긴\n\n본문\n", encoding="utf-8", newline="\n")
     with caplog.at_level(logging.ERROR, logger="sillok.service"):
         got = run(workspace)
     assert got["status"] == "failed"
@@ -698,7 +710,7 @@ def test_an_expected_failure_leaves_no_traceback(db, clean, workspace, caplog):
     """디코드·NUL·taxonomy 는 예상한 실패다 — 사유 한 줄이면 되고 트레이스백은 소음이다."""
     import logging
 
-    (workspace / "docs" / "nul.md").write_bytes(b"# N\n\na\x00b\n")
+    (workspace / "docs" / "nulbyte.md").write_bytes(b"# N\n\na\x00b\n")
     with caplog.at_level(logging.ERROR, logger="sillok.service"):
         assert run(workspace)["status"] == "failed"
     assert not [r for r in caplog.records if r.name == "sillok.service" and r.levelno >= logging.ERROR]
@@ -706,13 +718,13 @@ def test_an_expected_failure_leaves_no_traceback(db, clean, workspace, caplog):
 
 def test_a_nul_document_fails_the_run_with_its_path(db, clean, workspace):
     run(workspace)
-    (workspace / "docs" / "nul.md").write_bytes(b"# N\n\na\x00b\n")
+    (workspace / "docs" / "nulbyte.md").write_bytes(b"# N\n\na\x00b\n")
     got = run(workspace)
     assert got["status"] == "failed"
     assert got["files_deleted"] == 0
     assert len(docs(db)) == 3
     row = db.execute("SELECT error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
-    assert "docs/nul.md" in row["error"]
+    assert "docs/nulbyte.md" in row["error"]
 
 
 def test_http_ingest_reports_a_failed_run_as_ok_true(db, clean, workspace, monkeypatch):
@@ -732,13 +744,13 @@ def test_the_cli_prints_the_failure_reason(db, clean, workspace, monkeypatch, ca
     """사유가 `kb_ingest_runs.error` 에만 있어 5432 를 열지 않고는 볼 수 없었다. stderr 에 싣는다 (D32·D19)."""
     from sillok import cli
 
-    (workspace / "docs" / "nul.md").write_bytes(b"# N\n\na\x00b\n")
+    (workspace / "docs" / "nulbyte.md").write_bytes(b"# N\n\na\x00b\n")
     gitrepo.commit_all(workspace)
     monkeypatch.setenv("SILLOK_PROJECT", PROJECT)
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
     assert cli.main(["ingest", "--project", PROJECT]) == 1
-    assert "docs/nul.md" in capsys.readouterr().err
+    assert "docs/nulbyte.md" in capsys.readouterr().err
 
 
 # --- 파일시스템의 가장자리 (D30 §1 · D36 · D70) ------------------------------
@@ -773,7 +785,7 @@ def test_a_linked_directory_keeps_the_rows_under_it(db, clean, workspace, write)
     write("docs/sub/c.md", FM + "# 다\n\n본문 다\n")
     run(workspace)
     outside = _move_out(workspace, "docs/sub")
-    (outside / "secret.md").write_text(FM + "# 비밀\n\n밖에 있는 비밀\n", encoding="utf-8")
+    (outside / "secret.md").write_text(FM + "# 비밀\n\n밖에 있는 비밀\n", encoding="utf-8", newline="\n")
 
     got = run(workspace)
     assert got["status"] == "ok"
@@ -822,10 +834,9 @@ undecodable_names = pytest.mark.skipif(
 def test_an_undecodable_md_name_fails_the_run_with_a_display_path(db, clean, workspace):
     """예전에는 정렬 키가 터져 사유에 경로가 없었다 (D70 ②)."""
     run(workspace)
-    with open(os.path.join(os.fsencode(workspace), b"docs/\xff.md"), "wb") as f:
-        f.write(FM.encode("utf-8"))
+    _entry(workspace, os.fsdecode(b"docs/\xff.md"), FM.encode("utf-8"))
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "failed"
     assert got["files_deleted"] == 0
     # 문구까지 본다 — 이 판정이 빠져도 드라이버의 인코드 오류가 경로를 달고 와 `in` 은 초록이었다 (2026-09-26 주입).
@@ -839,10 +850,10 @@ def test_an_unstorable_name_fails_in_sort_order_like_nul(db, clean, workspace, w
     run(workspace)
     write("docs/0.md", FM + "# 영\n\n새로 바뀐 본문\n")
     (workspace / "docs" / "a.md").write_bytes(FM.encode("utf-8") + b"a\x00b\n")
-    with open(os.path.join(os.fsencode(workspace), b"docs/\xff.md"), "wb") as f:
-        f.write(FM.encode("utf-8"))
+    gitrepo.commit_all(workspace)
+    _entry(workspace, os.fsdecode(b"docs/\xff.md"), FM.encode("utf-8"))
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "failed"
     assert _error(db, got["run_id"]) == "NUL 을 담을 수 없다: docs/a.md"  # 순서상 먼저인 실패
     assert got["files_changed"] == 1  # docs/0.md 는 그 앞이라 색인됐다
@@ -860,9 +871,10 @@ def test_an_undecodable_link_name_is_not_a_prefix_key(db, clean, workspace, writ
 
     (workspace / literal / "k.md").unlink()
     (workspace / literal).rmdir()
-    os.symlink(b"/nowhere", os.path.join(os.fsencode(workspace), b"docs/\xff"))
+    gitrepo.commit_all(workspace)
+    _entry(workspace, os.fsdecode(b"docs/\xff"), b"/nowhere", mode="120000")
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "ok"
     assert got["skipped"] == [{"path": literal, "reason": "symlink"}]
     assert got["files_deleted"] == 1
@@ -898,11 +910,11 @@ def test_the_origin_default_branch_is_the_source_not_local_head(db, clean, tmp_p
     """대상은 `origin/HEAD` 다 (D88 ①). 푸시하지 않은 로컬 커밋은 색인되지 않는다."""
     upstream = tmp_path_factory.mktemp("upstream")
     (upstream / "docs").mkdir()
-    (upstream / "docs" / "a.md").write_text(FM + "# 가\n\n올라간 본문\n", encoding="utf-8")
+    (upstream / "docs" / "a.md").write_text(FM + "# 가\n\n올라간 본문\n", encoding="utf-8", newline="\n")
     pushed = gitrepo.commit_all(upstream, "pushed")
     clone = tmp_path_factory.mktemp("clone") / "repo"
     gitrepo.git(upstream.parent, "clone", "-q", str(upstream), str(clone))
-    (clone / "docs" / "a.md").write_text(FM + "# 가\n\n로컬에만 있는 본문\n", encoding="utf-8")
+    (clone / "docs" / "a.md").write_text(FM + "# 가\n\n로컬에만 있는 본문\n", encoding="utf-8", newline="\n")
     local = gitrepo.commit_all(clone, "local only")
     assert local != pushed
     got = service.ingest(DSN, PROJECT, str(clone))
@@ -973,7 +985,7 @@ def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory)
     """저장소가 아니면 run 이 그 사유로 `failed` 다 (D88 ⑥). 트레이스백 없이 사유 한 줄이다."""
     bare_dir = tmp_path_factory.mktemp("not_a_repo")
     (bare_dir / "docs").mkdir()
-    (bare_dir / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8")
+    (bare_dir / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8", newline="\n")
     got = service.ingest(DSN, PROJECT, str(bare_dir))
     assert got["status"] == "failed" and got["commit_sha"] == ""
     assert "Git 저장소가 아니다" in _error(db, got["run_id"])
@@ -1002,9 +1014,10 @@ def test_a_display_path_is_not_a_deletion_key(db, clean, workspace, write):
     assert literal in [r["path"] for r in docs(db)]
 
     (workspace / literal).unlink()
-    os.symlink(b"/nowhere", os.path.join(os.fsencode(workspace), b"docs/\xff.md"))
+    gitrepo.commit_all(workspace)
+    _entry(workspace, os.fsdecode(b"docs/\xff.md"), b"/nowhere", mode="120000")
 
-    got = run(workspace)
+    got = _ingest_tree(workspace)
     assert got["status"] == "ok"
     assert got["skipped"] == [{"path": literal, "reason": "symlink"}]
     assert got["files_deleted"] == 1
@@ -1017,15 +1030,15 @@ def test_a_line_break_in_a_path_stays_on_one_line_in_the_error(db, clean, worksp
     import logging
 
     run(workspace)
-    write("docs/x\ny.json", "{}")
+    _entry(workspace, "docs/x\ny.json", b"{}")
 
     def boom(*a, **k):
         raise OSError("디스크가 사라졌다")
 
     monkeypatch.setattr(service, "_write_document", boom)
-    write("docs/a\nb.md", FM + "# 새\n\n본문\n")
+    _entry(workspace, "docs/a\nb.md", (FM + "# 새\n\n본문\n").encode())
     with caplog.at_level(logging.ERROR, logger="sillok.service"):
-        got = run(workspace)
+        got = _ingest_tree(workspace)
     assert got["status"] == "failed"
     assert got["skipped"] == [{"path": "docs/x\ny.json", "reason": "not-md"}]
     error = _error(db, got["run_id"])
@@ -1040,9 +1053,9 @@ def test_the_cli_escapes_what_it_prints(db, clean, workspace, write, monkeypatch
     """ESC 가 운영자 터미널에 그대로 닿았다 (D32). 경로도 사유 줄도 표시형으로 싣는다."""
     from sillok import cli
 
-    write("docs/\x1b[31mred.json", "{}")
-    (workspace / "docs" / "bad\x07.md").write_bytes(b"\xff\xfe")
     gitrepo.commit_all(workspace)
+    _entry(workspace, "docs/\x1b[31mred.json", b"{}")
+    _entry(workspace, "docs/bad\x07.md", b"\xff\xfe")
     monkeypatch.setenv("SILLOK_PROJECT", PROJECT)
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
@@ -1062,8 +1075,9 @@ def test_the_cli_escapes_what_it_prints(db, clean, workspace, write, monkeypatch
 def test_a_taxonomy_violation_names_the_path_in_display_form(db, clean, workspace, write):
     """taxonomy 사유도 경로를 앞에 단다 — 줄바꿈이 든 이름이 사유를 자르지 않는다 (D32).
     값도 표시형이다 — front matter 의 ESC 가 행에 그대로 들어갔다 (2026-09-26 리뷰)."""
-    write("docs/c\nd.md", FM.replace("doc_type: other", "doc_type: bo\x1b[31mgus") + "# 다\n")
-    got = run(workspace)
+    gitrepo.commit_all(workspace)
+    _entry(workspace, "docs/c\nd.md", (FM.replace("doc_type: other", "doc_type: bo\x1b[31mgus") + "# 다\n").encode())
+    got = _ingest_tree(workspace)
     assert got["status"] == "failed"
     assert _error(db, got["run_id"]) == 'docs/c\\x0ad.md: doc_type "bo\\x1b[31mgus" is outside the taxonomy'
 
@@ -1125,7 +1139,7 @@ def test_unknown_base_skips(db, workspace, history, tmp_path_factory):
     """S 가 이 저장소에 없다 — 같은 라벨을 쓰는 다른 저장소가 먼저 색인했다 (D89 대가)."""
     other = tmp_path_factory.mktemp("other")
     (other / "docs").mkdir()
-    (other / "docs" / "x.md").write_text(FM + "# 남\n", encoding="utf-8")
+    (other / "docs" / "x.md").write_text(FM + "# 남\n", encoding="utf-8", newline="\n")
     gitrepo.commit_all(other, "other")
     assert service.ingest(DSN, PROJECT, str(other))["status"] == "ok"
     runs = _run_count(db)
