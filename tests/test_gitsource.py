@@ -368,3 +368,57 @@ def test_a_local_graft_does_not_change_the_history_of_a_sha(tmp_path, monkeypatc
         monkeypatch.setenv("GIT_GRAFT_FILE", str(tmp_path / "grafts"))
     assert stray not in gitsource.ancestors(str(tmp_path), second)
     assert not gitsource.is_ancestor(str(tmp_path), stray, second)
+
+
+def test_a_failed_git_reports_its_own_reason_not_the_grafts_hint(tmp_path):
+    """`GIT_GRAFT_FILE` 을 두면 git 은 grafts 를 읽는 명령마다 stderr 앞에 폐기 안내(`hint:`)를 찍는다 — 실패한 호출의
+    사유가 그 안내로 덮여 run 의 `error` 가 진짜 원인을 잃었다 (D88 ⑥, 4라운드 리뷰)."""
+    src = tmp_path / "src"
+    _write(src, "docs/a.md", b"x\n")
+    sha = commit_all(src)
+    git(src, "config", "uploadpack.allowFilter", "true")
+    part = tmp_path / "part"
+    subprocess.run(
+        ["git", "clone", "-q", "--filter=tree:0", "--no-checkout", src.resolve().as_uri(), str(part)],
+        check=True, capture_output=True,
+    )
+    for call in (lambda: gitsource.list_entries(str(part), sha), lambda: gitsource.ancestors(str(part), "0" * 40)):
+        with pytest.raises(gitsource.GitFailed) as caught:
+            call()
+        assert not str(caught.value).lower().startswith("hint"), str(caught.value)
+
+
+def _commit_with_committer(root: Path, committer: str) -> str:
+    """committer 줄을 손으로 쓴 커밋 객체 — fsck 가 거절하는 꼴도 `--literally` 로 만든다."""
+    _write(root, "docs/a.md")
+    base = commit_all(root)
+    lines = git(root, "cat-file", "commit", base).splitlines()
+    lines = [f"committer {committer}" if line.startswith("committer ") else line for line in lines]
+    return git(
+        root, "hash-object", "--literally", "-t", "commit", "-w", "--stdin",
+        input=("\n".join(lines) + "\n").encode(),
+    )
+
+
+@pytest.mark.parametrize("tail", ["1700000000 +0900 extra", " 1700000000   +0900", "1700000000"])
+def test_commit_time_reads_the_seconds_after_the_last_angle_bracket_as_git_does(tmp_path, tail):
+    """git 은 마지막 `>` 뒤의 첫 토큰을 시각으로 읽는다 — 끝에서 칸을 세면 뒤에 붙은 토큰이 오프셋을 시각으로
+    읽게 해 1970 년을 조용히 돌려줬다 (4라운드 리뷰)."""
+    sha = _commit_with_committer(tmp_path, f"A B <a@b> {tail}")
+    assert int(gitsource.commit_time(str(tmp_path), sha).timestamp()) == 1_700_000_000
+
+
+def test_commit_time_reaches_the_last_second_python_can_hold(tmp_path):
+    """Windows 의 `fromtimestamp` 는 3000 년쯤에서 `OSError` 다 — 그 커밋의 색인이 traceback 으로 계속 실패했다
+    (4라운드 리뷰). 9999 년의 마지막 초까지 읽는다."""
+    sha = _commit_with_committer(tmp_path, "A <a@b> 253402300799 +0000")
+    got = gitsource.commit_time(str(tmp_path), sha)
+    assert (got.year, got.month, got.day, got.tzinfo is not None) == (9999, 12, 31, True)
+
+
+@pytest.mark.parametrize("tail", ["253402300800 +0000", "soon +0000"])
+def test_a_committer_time_python_cannot_hold_is_git_failed(tmp_path, tail):
+    """읽을 수 없는 시각은 사유가 있는 `GitFailed` 다 — 날것의 `OverflowError`·`ValueError` 가 아니다."""
+    sha = _commit_with_committer(tmp_path, f"A <a@b> {tail}")
+    with pytest.raises(gitsource.GitFailed, match="committer"):
+        gitsource.commit_time(str(tmp_path), sha)

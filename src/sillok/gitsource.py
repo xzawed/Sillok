@@ -10,6 +10,8 @@ git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
 - 부분 클론에서 없는 blob 을 네트워크로 받으러 가지 않는다 — `GIT_NO_LAZY_FETCH=1`
 - 저장소 설정의 fsmonitor 훅을 돌리지 않는다 — `-c core.fsmonitor=false`
 - 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
+- 그 PC 에만 있는 `git replace` · grafts 를 따르지 않는다 — `GIT_NO_REPLACE_OBJECTS=1` · `GIT_GRAFT_FILE` 은 빈 파일,
+  그 폐기 안내는 `-c advice.graftFileDeprecated=false` 로 끈다
 
 `safe.directory` 는 걸지 않는다 — 남의 소유인 저장소를 믿을지는 운영자의 판단이다.
 Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
@@ -23,7 +25,7 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # 대상 커밋의 차례 (D88). 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다 —
 # 머지 안 된 브랜치가 앞선 커밋으로 순서 가드(D89)를 지나 공유 색인에 실리는 길이 된다.
@@ -42,6 +44,10 @@ _ENV = {
     "GIT_GRAFT_FILE": os.devnull,
     "GIT_LITERAL_PATHSPECS": "1",
 }
+# 모든 git 호출의 앞머리. `GIT_GRAFT_FILE` 을 두면 git 은 grafts 를 읽는 명령마다 stderr 에 폐기 안내(`hint:`)를
+# 찍어 실패의 사유를 덮었다 (4라운드 리뷰) — 그 안내를 끈다.
+_GIT = ("git", "-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false")
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # Windows 에서 콘솔 창을 띄우지 않는다 — `sillok mcp` 는 AI 클라이언트의 자식이라 창이 없는 프로세스다.
 _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
@@ -96,7 +102,7 @@ def _git(root: str, *args: str, input: bytes | None = None, timeout: float | Non
     """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
     try:
         done = subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", "-C", root, *args],
+            [*_GIT, "-C", root, *args],
             input=input if input is not None else b"",
             capture_output=True,
             timeout=timeout,
@@ -117,7 +123,7 @@ def _ok(root: str, *args: str) -> bool:
     """종료 코드만 본다. git 이 없으면 `GitFailed` 다 — "아니다" 와 "모른다" 를 섞지 않는다."""
     try:
         done = subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", "-C", root, *args],
+            [*_GIT, "-C", root, *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -131,8 +137,9 @@ def _ok(root: str, *args: str) -> bool:
 
 
 def _first_line(raw: bytes) -> str:
+    """사유 줄 — git 의 안내(`hint:`)는 사유가 아니다."""
     for line in raw.decode("utf-8", "replace").splitlines():
-        if line.strip():
+        if line.strip() and not line.startswith("hint:"):
             return line.strip()
     return ""
 
@@ -262,14 +269,20 @@ def commit_time(root: str, commit: str) -> datetime:
     """committer 시각 (D88 — `source_mtime`).
 
     커밋 객체를 plumbing 으로 읽는다 — `git log` 는 사용자 설정(`log.showSignature`)에 따라 표준출력에 서명 검증
-    줄을 섞는다 (3라운드 리뷰). 머리의 `committer <이름> <메일> <초> <오프셋>` 에서 초만 쓴다.
+    줄을 섞는다 (3라운드 리뷰). 머리의 `committer <이름> <메일> <초> <오프셋>` 에서 git 처럼 마지막 `>` 뒤의
+    첫 토큰을 초로 읽는다 — 끝에서 칸을 세면 덧붙은 토큰이 오프셋을 초로 읽게 했다 (4라운드 리뷰).
+    `fromtimestamp` 를 쓰지 않는다 — Windows 에서 3000 년쯤 `OSError` 다. 읽을 수 없는 시각은 `GitFailed` 다.
     """
     out = _git(root, "cat-file", "commit", commit)
     for line in out.split(b"\n"):
         if not line:
             break
         if line.startswith(b"committer "):
-            return datetime.fromtimestamp(int(line.rsplit(b" ", 2)[1]), tz=timezone.utc)
+            fields = line[line.rfind(b">") + 1:].split()
+            try:
+                return _EPOCH + timedelta(seconds=int(fields[0]))
+            except (IndexError, ValueError, OverflowError):
+                raise GitFailed(f"커밋 {commit} 의 committer 시각을 읽지 못했다") from None
     raise GitFailed(f"커밋 {commit} 에 committer 줄이 없다")
 
 
@@ -301,7 +314,7 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     try:
         done = subprocess.run(
             [
-                "git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                *_GIT, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                 "-C", root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
             ],
             stdin=subprocess.DEVNULL,
