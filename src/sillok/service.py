@@ -1588,17 +1588,18 @@ def _own(project: str, instance_project: str | None) -> bool:
     return instance_project is not None and project == instance_project
 
 
-def _blob(workspace: str, commit: str, path: str, what: str) -> bytes | None:
+def _blob(workspace: str, commit: str, path: str, what: str, missing: str) -> bytes | None:
     """행의 커밋에서 그 경로의 blob. 이 저장소에 커밋이 없거나 트리에 경로가 없으면 None — 구분은 로그에만 남긴다 (D88 ⑤).
 
     트리나 blob 을 갖지 않았으면(부분 클론) 부재가 아니라 `NOT_FOUND` 다 — `save_doc` 이 그것을
-    부재로 읽으면 있는 문서를 새 파일로 제안한다.
+    부재로 읽으면 있는 문서를 새 파일로 제안한다. 문구는 그 표면의 것(`missing`)이다 — 다르면 "행은 있는데
+    blob 이 없다" 가 응답에 드러난다 (5라운드 리뷰).
     """
     try:
         raw = gitsource.read_blob_at(workspace, commit, path)
     except gitsource.BlobUnavailable:
         log.warning("%s: 행의 커밋 %s 의 blob 을 이 저장소가 갖지 않았다: %s", what, commit[:12], ingest_rules.printable(path))
-        raise NotFound(NOT_FOUND_DOC) from None
+        raise NotFound(missing) from None
     if raw is None:
         log.warning("%s: 행의 커밋 %s 에서 읽지 못했다: %s", what, commit[:12] or "(없음)", ingest_rules.printable(path))
     return raw
@@ -1621,7 +1622,7 @@ def get_file(
     commit = _indexed(dsn, project, path)
     if commit is None:
         raise NotFound(NOT_FOUND_FILE)
-    raw = _blob(workspace, commit, path, "get_file")
+    raw = _blob(workspace, commit, path, "get_file", NOT_FOUND_FILE)
     if raw is None:
         raise NotFound(NOT_FOUND_FILE)
 
@@ -1721,7 +1722,7 @@ def save_doc(dsn: str, body: dict[str, Any], workspace: str, instance_project: s
     if not gitsource.has_commit(workspace, commit):
         log.warning("save_doc: 행의 커밋 %s 가 이 저장소에 없다: %s", commit[:12] or "(없음)", ingest_rules.printable(path))
         raise NotFound(NOT_FOUND_DOC)
-    raw = _blob(workspace, commit, path, "save_doc")
+    raw = _blob(workspace, commit, path, "save_doc", NOT_FOUND_DOC)
     # D30 의 정규화를 거친다 (D41). 해시와 diff 가 같은 텍스트를 봐야 응답이 자기모순이 되지 않는다.
     current = ingest_rules.normalize(raw, path) if raw is not None else None
     if base_hash is not None:

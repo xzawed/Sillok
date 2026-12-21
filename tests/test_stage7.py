@@ -394,3 +394,24 @@ def test_event_response_leaves_out_derived_columns():
         assert field in service.EVENT_FIELDS
     for field in ("root_cause", "resolution", "payload", "created_by", "id", "created_at"):
         assert field in service.EVENT_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("face", "message"),
+    [("get_file", service.NOT_FOUND_FILE), ("save_doc", service.NOT_FOUND_DOC)],
+)
+def test_a_blob_this_repository_lacks_answers_the_faces_own_not_found(tmp_path, monkeypatch, face, message):
+    """blob 이 없는 행(부분 클론)도 그 표면의 NOT_FOUND 문구 하나다 — `get_file` 만 `document not found` 를 내
+    "행은 있는데 이 PC 에 blob 이 없다" 가 응답에 드러났다 (D36 · D88 ⑤, 5라운드 리뷰). 구분은 로그에만 남긴다."""
+    from gitrepo import commit_all, drop_blob
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_bytes(b"# a\n")
+    sha = commit_all(tmp_path)
+    drop_blob(tmp_path, sha, "docs/a.md")
+    monkeypatch.setattr(service, "_indexed", lambda dsn, project, path: sha)
+    with pytest.raises(service.NotFound, match=f"^{message}$"):
+        if face == "get_file":
+            service.get_file("unused", "t_sillok", "docs/a.md", None, str(tmp_path), "t_sillok")
+        else:
+            service.save_doc("unused", {"project": "t_sillok", "path": "docs/a.md", "body": "x"}, str(tmp_path), "t_sillok")
