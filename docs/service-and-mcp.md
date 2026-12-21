@@ -54,7 +54,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 
 | 코드 | HTTP | v1에서 언제 |
 |---|---|---|
-| `VALIDATION` | 422 | 요청 모델 실패, `save_event` 필수 필드 누락. 토큰 없는 로컬 모드에서 루프백이 아닌 `Host`·`Origin` — 문구는 고정 `host not allowed` · `origin not allowed` (D67). 같은 모드에서 `Origin` 없는 교차 사이트 요청 — 고정 `cross-site request not allowed` (D77). ingest 의 UNC·장치 `workspace` — 고정 `workspace must not be a UNC or device path (D78)`. `/v1` POST 의 본문이 JSON 으로 선언되지 않을 때 — 고정 `content type must be application/json` (D67) |
+| `VALIDATION` | 422 | 요청 모델 실패, `save_event` 필수 필드 누락. 토큰 없는 로컬 모드에서 루프백이 아닌 `Host`·`Origin` — 문구는 고정 `host not allowed` · `origin not allowed` (D67). 같은 모드에서 `Origin` 없는 교차 사이트 요청 — 고정 `cross-site request not allowed` (D77). ingest 의 UNC·장치 `workspace` — 고정 `workspace must not be a UNC or device path (D78)`. ingest 의 `project` 가 이 인스턴스의 라벨이 아닐 때 — 고정 `project is not this instance's label (D89)`, 라벨이 없는 인스턴스 — 고정 `this instance has no label (D90): set SILLOK_PROJECT`. `force` 가 불리언이 아닐 때 — 고정 `force must be a boolean (D89)`. `/v1` POST 의 본문이 JSON 으로 선언되지 않을 때 — 고정 `content type must be application/json` (D67) |
 | `UNAUTHORIZED` | 401 | D7 게이트 — `SILLOK_BEARER_TOKEN`이 설정됐는데 헤더가 없거나 다르거나 둘 이상일 때 (D16) |
 | `NOT_FOUND` | 404 | **하나를 지목한 조회**에 답이 없을 때. 집합 질의는 404가 아니라 빈 결과다 (D35) |
 | `CONFLICT` | 409 | 발신자가 **둘**이다. ① 같은 project 의 ingest 가 이미 돌고 있다 (D32) — `message`는 고정 문구 `ingest already running for this project`. ② `save_doc` 의 `base_hash` 가 현재 내용과 다르다 (D38). **①의 고정 문구를 ②에 쓰지 않는다** |
@@ -277,6 +277,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 - `path`는 `get_file`과 같은 판정을 받는다 — `kb_documents`에 행이 있어야 하고, `project` 가 이 인스턴스의 라벨이어야 하며,
   이 저장소에 그 행의 커밋이 있어야 한다. 아니면 404 (D89 · D88)
 - 현재 내용은 **그 행의 커밋의 blob** 이다 — 커밋하지 않은 수정은 보지 않는다. `base_hash` 는 그 내용의 해시다 (D88)
+  기본값 브랜치가 앞서 나가도 다시 색인하기 전까지는 행의 커밋이 기준이다 — 검색이 돌려준 조각과 같은 blob 이다
 - `body`는 **문서 전체**다. 부분 패치를 받지 않는다
 - `base_hash`가 있고 현재 내용 해시와 다르면 `CONFLICT` 409. 없으면 검사하지 않는다
 - `base_hash`의 형식은 `sha256:` + **소문자 16진 64자**다 (D40).
@@ -287,7 +288,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   `get_file`의 창이 원본 바이트인 것과 **일부러 다르다**
 - `body`가 현재 내용과 같으면 `diff`는 빈 문자열이고 `exists: true`다. 오류가 아니다 (D38)
 - `diff` 는 `git apply` 가 받는 꼴이고 경로는 `core.quotePath=false` 인 git 이 쓰는 대로 인용한다. 대상은 정규화한 텍스트다 (D41)
-- 행은 있는데 그 커밋에 그 경로가 없으면 `exists: false`, `diff`는 `/dev/null`에서의 추가다.
+- 행은 있는데 그 커밋에 그 경로가 없으면 `exists: false`, `diff`는 `/dev/null`에서의 추가다 (정상 경로에서는 생기지 않는다 — D88 ⑤).
   단 `body` 도 비었으면 `diff` 는 빈 문자열이다 — 옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다 (D41)
   그 상태에서 `base_hash`를 보냈으면 `CONFLICT`다 (D41)
 - **새 문서 제안은 v1 비범위다** — 색인된 경로만 고칠 수 있다
@@ -360,9 +361,11 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 
 `POST /v1/ingest`
 
-요청은 CLI 인자와 같다 — `project` 필수, `workspace` · `force` 선택. **변경 파일 목록을 받지 않는다** (D30).
-`project` 는 이 인스턴스의 라벨이어야 한다 — 다르면 `VALIDATION` 이다 (D89 · D90). CLI 는 `--project` 를 빼면 라벨을 쓴다.
+요청은 `project` 필수, `workspace` · `force` 선택이다. **변경 파일 목록을 받지 않는다** (D30).
+`project` 는 두 얼굴 모두 이 인스턴스의 라벨이어야 한다 — 다르거나 라벨이 없는 인스턴스면 `VALIDATION` 이다 (D89 ⑤).
+기본값은 사람이 치는 얼굴의 편의라 CLI 에만 있다 — `--project` 를 빼면 라벨이다. HTTP 의 `project` 는 지금처럼 필수다 (D90 ⑤).
 `force` 는 불리언이고 `true` 면 아래 순서 가드를 건너뛴다(복구용, D89). 불리언이 아니면 `VALIDATION` 이다.
+`workspace` 는 git 최상위로 올린 뒤 쓴다 — 경로는 그 뿌리 기준이다 (D88 ⑦).
 `workspace` 가 빈 문자열이면 없는 것으로 읽는다 — CLI 의 `--workspace ''` 도 같은 함수(`service.resolve_workspace`)를 탄다 (D19·D37).
 UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자로 본다)는 풀기 **전에** `VALIDATION` 이다 — Windows 에서 푸는 동안 그 서버에 접속했다 (D78).
 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지 구분되지 않아 삭제 판정이 성립하지 않는다.
@@ -395,8 +398,10 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL`
 이름이 유니코드로 담기지 않으면 `path` 는 표시형이고 삭제 판정의 키가 아니다 (D70).
 링크로 건너뛴 경로와 **그 아래**의 행은 지우지 않는다 (D30 §1).
 
-**순서 가드 (D89).** 같은 project 의 마지막 `ok` run 의 커밋보다 앞으로 가지 않는 run 은 시작하지 않는다 —
-DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 그때 응답은 run 없이 이렇다.
+**순서 가드 (D89).** 같은 project 의 마지막 `ok` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
+S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았으면(`outdated-software`) 시작하지 않는다.
+S = N 이면 run 을 돈다 — 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
+DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 판정 순서의 정본은 D89 ② 다. 건너뛸 때 응답은 run 없이 이렇다.
 
 ```json
 { "ok": true, "data": {

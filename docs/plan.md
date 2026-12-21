@@ -171,7 +171,7 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 
 - [x] 계약 — D88–D90 · Q53
 - [ ] 커밋 트리에서 읽기 (D88)
-- [ ] 순서 가드 · `force` (D89)
+- [ ] 순서 가드 · `force` (D89) — D19 블록의 `--force`, README · operations 의 D66 사본(`스택 전체를 복제한다`)을 함께 고친다
 - [ ] 세션 시작 자동 색인 (D90)
 - [ ] 세 OS 네이티브 CI
 
