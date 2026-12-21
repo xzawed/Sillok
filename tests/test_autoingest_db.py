@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import psycopg
 import pytest
 
@@ -63,3 +65,13 @@ def test_run_once_swallows_ingest_locked(repo):
         holder.execute("SELECT pg_advisory_lock(hashtext(%s), hashtext(%s))", (service.LOCK_NAMESPACE, PROJECT))
         line = _once(root)
     assert "(locked)" in line and "\n" not in line
+
+
+def test_a_skipped_session_writes_one_line_not_two(repo, caplog):
+    """`up-to-date` 는 세션마다 나는 가장 흔한 결과다 — 서비스의 INFO 로그가 같은 사실을 한 줄 더 썼다 (1라운드 리뷰)."""
+    root, _, _ = repo
+    _once(root)
+    caplog.clear()
+    caplog.set_level(logging.INFO)
+    assert "(up-to-date)" in _once(root)
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO] == []

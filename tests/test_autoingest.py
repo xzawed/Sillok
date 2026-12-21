@@ -162,11 +162,15 @@ def test_fetch_never_reaches_the_terminal(monkeypatch):
     키 입력을 가로챈다. POSIX 에서는 새 세션으로 띄워 제어 터미널을 떼고, Windows 에서는 콘솔을 만들지 않는다."""
     seen = {}
 
-    def spy(args, **kwargs):
-        seen.update(kwargs)
-        return subprocess.CompletedProcess(args, 0)
+    class Spy:
+        def __init__(self, args, **kwargs):
+            seen.update(kwargs)
+            self.pid = 0
 
-    monkeypatch.setattr(gitsource.subprocess, "run", spy)
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(gitsource.subprocess, "Popen", Spy)
     assert gitsource.fetch("R") is True
     assert seen["stdin"] is subprocess.DEVNULL
     if sys.platform == "win32":
@@ -181,7 +185,7 @@ def test_is_shallow_reads_the_repository(tmp_path):
     gitrepo.commit_all(src, "b")
     assert gitsource.is_shallow(str(src)) is False
     clone = tmp_path / "clone"
-    subprocess.run(["git", "clone", "-q", "--depth", "1", src.as_uri(), str(clone)], check=True)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", src.as_uri(), str(clone)], check=True, capture_output=True)
     assert gitsource.is_shallow(str(clone)) is True
     assert gitsource.is_shallow(str(tmp_path / "nowhere")) is False
 

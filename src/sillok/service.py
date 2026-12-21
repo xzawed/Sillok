@@ -996,7 +996,8 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
     if commit is not None and not force:
         reason = _order_skip(conn, project, root, commit, auto=auto)
         if reason is not None:
-            log.info("ingest %s: 커밋 %s 을 건너뛴다 (%s, D89)", project, commit[:12], reason)
+            # debug 다 — 두 얼굴(CLI · 자동 색인)이 사유를 stderr 한 줄로 이미 쓴다 (D89 ③ · D90 ①). info 면 두 줄이었다.
+            log.debug("ingest %s: 커밋 %s 을 건너뛴다 (%s, D89)", project, commit[:12], reason)
             return _skipped(project, commit, reason)
 
     with conn.cursor() as cur:
