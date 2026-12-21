@@ -157,8 +157,9 @@ when that last commit is unknown to this repository, when the history diverged,
 or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
 It then prints the reason on one stderr line and exits `0`.
 An unknown last commit usually means another PC indexed a newer one — `git fetch` and run again.
-If another repository took the same label, set `SILLOK_PROJECT` instead.
-`--force` overrides the guard; use it only for an intended history rewrite.
+If it stays, either another repository took the same label (set `SILLOK_PROJECT`)
+or the history was rewritten.
+`--force` overrides the guard; use it only after fetching, for an intended history rewrite.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
 

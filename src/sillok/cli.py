@@ -110,9 +110,12 @@ def _force_utf8_output() -> None:
 
 
 # 건너뜀의 다음 걸음 (D89). `unknown-base` 는 대개 fetch 하지 않은 PC 다 — 거기서 `--force` 는 공유 색인을
-# 그 PC 의 옛 커밋으로 되돌린다. `--force` 는 의도한 재작성(`diverged`)에만 권한다 (PR #163 5라운드 리뷰).
+# 그 PC 의 옛 커밋으로 되돌린다 — fetch 를 먼저 권하고 `--force` 는 그 뒤의 갈림길로만 적는다 (D89 대가, PR #163 리뷰).
 _SKIP_HINTS = {
-    "unknown-base": " · 다른 PC 가 더 새 커밋을 색인했으면 git fetch 뒤에 다시, 라벨이 겹친 다른 저장소면 SILLOK_PROJECT 로 가른다",
+    "unknown-base": (
+        " · 먼저 git fetch(얕으면 --unshallow) 뒤에 다시 — 그래도 같으면 라벨이 겹친 다른 저장소(SILLOK_PROJECT 로 가른다)인지"
+        " 다시 쓴 기록(--force)인지 사람이 가린다"
+    ),
     "diverged": " · 의도한 기록 재작성이면 --force",
 }
 
