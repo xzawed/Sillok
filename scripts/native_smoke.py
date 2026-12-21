@@ -1,0 +1,171 @@
+"""네이티브 스모크 — Docker 없이 이 OS 에서 한 바퀴 돈다 (D88–D90).
+
+임시 Git 저장소(한글 경로의 문서 하나)를 만들어 커밋하고, `sillok ingest` 로 색인한 뒤
+`sillok mcp` 를 stdio 로 띄워 `initialize` · `search_docs` · `get_file` 을 부른다.
+세션 시작 자동 색인(D90)이 같은 커밋을 `up-to-date` 로 건너뛰는지도 본다.
+실패하면 무엇이 틀렸는지 한 줄을 쓰고 1 로 끝난다.
+
+`DATABASE_URL` 이 마이그레이션을 마친 DB 를 가리켜야 한다 (CI 의 `native` 작업이 `sillok migrate` 뒤에 부른다).
+라벨은 `t_native_` 로 시작하는 새 값이고, 끝나면 그 라벨의 행을 지운다 — 남의 라벨은 건드리지 않는다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+REL = "docs/한글 문서.md"
+FM = "---\ntitle: 네이티브 스모크\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
+_IDENTITY = [
+    "-c", "user.name=sillok-smoke", "-c", "user.email=smoke@example.invalid",
+    "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
+]
+TIMEOUT = 120
+
+
+class SmokeFailed(Exception):
+    pass
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *_IDENTITY, "-C", str(root), *args], check=True, capture_output=True)
+
+
+def _sillok(*args: str) -> list[str]:
+    return [sys.executable, "-m", "sillok.cli", *args]
+
+
+def _repo(base: Path, token: str) -> Path:
+    root = base / "저장소"
+    (root / "docs").mkdir(parents=True)
+    (root / REL).write_text(FM + f"# 한글 제목\n\n{token} 본문이다.\n", encoding="utf-8", newline="\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "smoke")
+    return root
+
+
+def _ingest(env: dict[str, str], root: Path) -> None:
+    done = subprocess.run(
+        _sillok("ingest"), env=env, cwd=str(root), capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT
+    )
+    if done.returncode != 0 or " ok:" not in done.stdout:
+        raise SmokeFailed(f"sillok ingest 실패 (종료 {done.returncode}): {done.stdout.strip()} {done.stderr.strip()}")
+
+
+class _Stdio:
+    def __init__(self, env: dict[str, str], root: Path):
+        self.proc = subprocess.Popen(
+            _sillok("mcp"), env=env, cwd=str(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        self.lines: queue.Queue[bytes] = queue.Queue()
+        self.err: list[str] = []
+        threading.Thread(target=lambda: [self.lines.put(x) for x in self.proc.stdout], daemon=True).start()
+        threading.Thread(
+            target=lambda: [self.err.append(x.decode("utf-8", "replace")) for x in self.proc.stderr], daemon=True
+        ).start()
+
+    def ask(self, request_id: int, method: str, params: dict) -> dict:
+        self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        while True:
+            try:
+                line = self.lines.get(timeout=TIMEOUT)
+            except queue.Empty:
+                raise SmokeFailed(f"{method} 이 답하지 않았다. stderr: {''.join(self.err)[-500:]}") from None
+            try:
+                reply = json.loads(line)  # stdout 은 프로토콜 채널이다 — JSON 이 아닌 줄은 D45 위반이다
+            except ValueError:
+                raise SmokeFailed(f"stdout 에 JSON 이 아닌 줄: {line[:200]!r}") from None
+            if reply.get("id") == request_id:
+                if "error" in reply:
+                    raise SmokeFailed(f"{method} 오류: {reply['error']}")
+                return reply["result"]
+
+    def send(self, message: dict) -> None:
+        self.proc.stdin.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+
+    def tool(self, request_id: int, name: str, arguments: dict) -> dict:
+        result = self.ask(request_id, "tools/call", {"name": name, "arguments": arguments})
+        envelope = json.loads(result["content"][0]["text"])
+        if not envelope.get("ok"):
+            raise SmokeFailed(f"{name} 이 실패로 답했다: {envelope}")
+        return envelope["data"]
+
+    def close(self) -> None:
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=TIMEOUT)
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+
+
+def _session(env: dict[str, str], root: Path, label: str, token: str) -> None:
+    stdio = _Stdio(env, root)
+    try:
+        init = stdio.ask(1, "initialize", {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "native-smoke", "version": "1"},
+        })
+        if not init.get("serverInfo", {}).get("name"):
+            raise SmokeFailed(f"initialize 에 서버 신원이 없다: {init}")
+        stdio.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        found = stdio.tool(2, "search_docs", {"project": label, "query": token})
+        if REL not in [r.get("path") for r in found.get("results", [])]:
+            raise SmokeFailed(f"search_docs 가 {REL} 을 찾지 못했다: {found}")
+        window = stdio.tool(3, "get_file", {"project": label, "path": REL})
+        if token not in json.dumps(window, ensure_ascii=False):
+            raise SmokeFailed(f"get_file 이 본문을 돌려주지 않았다: {window}")
+        # 자동 색인은 뒤의 스레드다 — 세션을 닫으면 그 줄을 쓰기 전에 끝난다. 줄이 올 때까지 기다린다.
+        deadline = time.monotonic() + TIMEOUT
+        while not any("자동 색인 (D90)" in x for x in stdio.err) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    finally:
+        stdio.close()
+    auto = [x for x in stdio.err if "자동 색인 (D90)" in x]
+    if len(auto) != 1 or "(up-to-date)" not in auto[0]:
+        raise SmokeFailed(f"자동 색인 줄이 `up-to-date` 한 줄이 아니다: {auto}")
+
+
+def _cleanup(dsn: str, label: str) -> None:
+    import psycopg
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for table in ("kb_query_logs", "kb_ingest_runs", "kb_documents"):
+            conn.execute(f"DELETE FROM {table} WHERE project = %s", (label,))
+
+
+def main() -> int:
+    dsn = os.environ.get("DATABASE_URL", "")
+    if not dsn:
+        print("native smoke: DATABASE_URL 이 없다", file=sys.stderr)
+        return 1
+    label = f"t_native_{uuid.uuid4().hex[:8]}"
+    token = f"nativesmoke{uuid.uuid4().hex[:8]}"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SILLOK_")}
+    env.update({"SILLOK_PROJECT": label, "PYTHONIOENCODING": "utf-8"})
+    try:
+        with tempfile.TemporaryDirectory(prefix="sillok-smoke-", ignore_cleanup_errors=True) as tmp:
+            root = _repo(Path(tmp), token)
+            env["SILLOK_WORKSPACE"] = str(root)
+            _ingest(env, root)
+            _session(env, root, label, token)
+    except (SmokeFailed, subprocess.SubprocessError, OSError) as exc:
+        print(f"native smoke: FAIL — {exc}", file=sys.stderr)
+        return 1
+    finally:
+        _cleanup(dsn, label)
+    print(f"native smoke: PASS ({sys.platform}, {label})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -67,8 +67,8 @@ def test_empty_directory_is_an_error(tmp_path):
 
 
 def test_bad_filename_is_not_skipped_silently(tmp_path):
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
-    (tmp_path / "schema.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
+    (tmp_path / "schema.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="규약"):
         migrations.discover(tmp_path)
 
@@ -79,15 +79,15 @@ def test_a_file_with_another_suffix_is_not_skipped_silently(tmp_path, stray):
 
     `002_b.SQL` 을 넣은 사람은 그것이 적용됐다고 믿는다. 러너는 성공을 보고하고 아무것도 하지 않았다.
     """
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
-    (tmp_path / stray).write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
+    (tmp_path / stray).write_text("SELECT 1;", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="규약"):
         migrations.discover(tmp_path)
 
 
 def test_hidden_files_and_directories_are_not_migrations(tmp_path):
     """숨은 파일(`.DS_Store` 같은 운영체제 부산물)과 디렉터리는 마이그레이션 이름을 가질 수 없다 — 이름으로 뺀다."""
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
     (tmp_path / ".DS_Store").write_bytes(b"\x00")
     (tmp_path / "002_dir.sql").mkdir()
     assert [m.name for m in migrations.discover(tmp_path)] == ["001_ok.sql"]
@@ -96,31 +96,31 @@ def test_hidden_files_and_directories_are_not_migrations(tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="윈도는 개행이 든 파일 이름을 못 만든다")
 def test_a_name_with_a_trailing_newline_is_not_a_migration(tmp_path):
     """`$` 는 끝의 개행 하나 앞에서도 맞아 `002_b.sql<LF>` 가 2번으로 적용됐다 (2026-12-09 리뷰)."""
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
-    (tmp_path / "002_b.sql\n").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
+    (tmp_path / "002_b.sql\n").write_text("SELECT 1;", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="규약"):
         migrations.discover(tmp_path)
 
 
 def test_a_version_in_non_ascii_digits_is_not_a_migration(tmp_path):
     """전각 숫자도 `\\d` 에는 숫자다 — 규약 밖 이름이 3번으로 적용됐다 (2026-12-09 리뷰)."""
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
-    (tmp_path / "\uff10\uff10\uff13_x.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
+    (tmp_path / "\uff10\uff10\uff13_x.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="규약"):
         migrations.discover(tmp_path)
 
 
 def test_windows_byproducts_stop_the_runner(tmp_path):
     """`desktop.ini`·`Thumbs.db` 는 점으로 시작하지 않는다 — 이름 목록으로 숨기지 않고 멈춘다 (docstring 이 그렇게 적는다)."""
-    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8")
-    (tmp_path / "desktop.ini").write_text("[x]", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
+    (tmp_path / "desktop.ini").write_text("[x]", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="desktop.ini"):
         migrations.discover(tmp_path)
 
 
 def test_duplicate_version_is_an_error(tmp_path):
-    (tmp_path / "001_a.sql").write_text("SELECT 1;", encoding="utf-8")
-    (tmp_path / "001_b.sql").write_text("SELECT 1;", encoding="utf-8")
+    (tmp_path / "001_a.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
+    (tmp_path / "001_b.sql").write_text("SELECT 1;", encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="겹친다"):
         migrations.discover(tmp_path)
 
@@ -717,8 +717,8 @@ def test_a_failing_migration_names_its_file_and_rolls_back_only_that_file(tmp_pa
     """파일 하나가 트랜잭션 하나다 (D17) — 실패한 파일만 롤백되고 앞 파일은 남는다. 예외는 `MigrationFailed` 이고
     파일 이름과 드라이버 문구이며 DSN 의 암호는 없다. 락을 잡은 트랜잭션을 커밋하지 않으면 파일마다의 트랜잭션이
     저장점이 되어 앞 파일까지 사라졌다(리뷰 2판 변이) — 그래서 앞 파일이 표를 만든다."""
-    (tmp_path / "001_ok.sql").write_text("CREATE TABLE t_mig_survivor (id int);", encoding="utf-8")
-    (tmp_path / "002_bad.sql").write_text("SELEC 1;", encoding="utf-8")
+    (tmp_path / "001_ok.sql").write_text("CREATE TABLE t_mig_survivor (id int);", encoding="utf-8", newline="\n")
+    (tmp_path / "002_bad.sql").write_text("SELEC 1;", encoding="utf-8", newline="\n")
     try:
         with pytest.raises(migrations.MigrationFailed) as caught:
             migrations.apply(DSN, tmp_path)
@@ -890,7 +890,7 @@ def test_a_first_apply_behind_an_open_transaction_stops_at_the_lock_timeout(appl
     트랜잭션 advisory 락도 `lock_timeout` 에 걸리므로 표 락 대신 그것으로 잰다 (D80 의 키와 다른 키)."""
     monkeypatch.setattr(migrations, "LOCK_TIMEOUT_MS", 300)
     key = migrations.MIGRATION_LOCK_KEY + 1
-    (tmp_path / "001_needs_a_lock.sql").write_text(f"SELECT pg_advisory_xact_lock({key});\n", encoding="utf-8")
+    (tmp_path / "001_needs_a_lock.sql").write_text(f"SELECT pg_advisory_xact_lock({key});\n", encoding="utf-8", newline="\n")
     with psycopg.connect(DSN) as holder:
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (key,))  # 쥔 채 트랜잭션을 열어 둔다
         release = threading.Timer(10, holder.rollback)  # 시한이 없으면 여기서 풀린다 — 무한히 매달리지 않게

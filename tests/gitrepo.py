@@ -51,7 +51,8 @@ def set_origin(root: Path, url: str) -> None:
 def add_entry(root: Path, mode: str, oid: str, path: str, message: str = "entry") -> str:
     """작업 트리 없이 인덱스에 항목을 넣고 커밋한다 — 링크(120000)·서브모듈(160000)을 Windows 에서도 만든다."""
     init(root)
-    git(root, "update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}")
+    # Windows 의 git 은 NTFS 가 못 만드는 이름(줄바꿈 · 제어 문자)을 인덱스에 넣지 않는다 — 파일을 만들지 않는 길이라 끈다.
+    git(root, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}")
     git(root, "commit", "-q", "--no-verify", "-m", message)
     return git(root, "rev-parse", "HEAD")
 

@@ -366,9 +366,9 @@ def test_a_local_graft_does_not_change_the_history_of_a_sha(tmp_path, monkeypatc
     graft = f"{second} {first} {stray}\n"
     if where == "info":
         (tmp_path / ".git" / "info").mkdir(exist_ok=True)
-        (tmp_path / ".git" / "info" / "grafts").write_text(graft, encoding="ascii")
+        (tmp_path / ".git" / "info" / "grafts").write_text(graft, encoding="ascii", newline="\n")
     else:
-        (tmp_path / "grafts").write_text(graft, encoding="ascii")
+        (tmp_path / "grafts").write_text(graft, encoding="ascii", newline="\n")
         monkeypatch.setenv("GIT_GRAFT_FILE", str(tmp_path / "grafts"))
     assert stray not in gitsource.ancestors(str(tmp_path), second)
     assert not gitsource.is_ancestor(str(tmp_path), stray, second)

@@ -32,9 +32,9 @@ def clean(db):
 @pytest.fixture
 def repo(tmp_path, clean):
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8")
+    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8", newline="\n")
     c1 = gitrepo.commit_all(tmp_path, "c1")
-    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n본문 둘\n", encoding="utf-8")
+    (tmp_path / "docs" / "a.md").write_text(FM + "# 가\n\n본문 둘\n", encoding="utf-8", newline="\n")
     c2 = gitrepo.commit_all(tmp_path, "c2")
     return tmp_path, c1, c2
 
