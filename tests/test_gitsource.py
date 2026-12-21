@@ -449,11 +449,13 @@ _PROXIES = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy
 
 
 def _isolate(monkeypatch):
-    """사용자 · 시스템 gitconfig(자격 증명 helper · `http.proxy`)와 프록시 변수를 끊는다 — 프록시가 요청을 가로채면
+    """사용자 · 시스템 · 환경변수 gitconfig(자격 증명 helper · `http.proxy`)와 프록시 변수를 끊는다 — 프록시가 요청을 가로채면
     원격에 닿지 않아 옛 코드도 통과했다 (2라운드 리뷰 실측: 거짓 초록)."""
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    for name in _PROXIES:
+    # 환경변수로 넣는 설정과 새 저장소의 템플릿도 끊는다 — 주입한 `credential.helper` 가 답하면 원격에 닿고도
+    # askpass 를 부를 일이 없어 옛 코드가 통과했다 (3라운드 리뷰 실측).
+    for name in (*_PROXIES, "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_TEMPLATE_DIR"):
         monkeypatch.delenv(name, raising=False)
 
 
