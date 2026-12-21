@@ -598,7 +598,8 @@ Backup, restore, restart and recovery steps are in [docs/operations.md](docs/ope
 
 ### Serve another repository
 
-A second repository, or a second PC, may share the same database.
+A second repository, or a second PC, may share the same database
+once every PC runs the same Sillok release with the order guard.
 Each repository indexes under its own label, and the index only moves forward in commit order.
 To keep a repository fully apart instead, replicate the **whole stack** —
 its own database, tree and port.
