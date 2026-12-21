@@ -109,20 +109,10 @@ def _force_utf8_output() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
-# 건너뜀의 다음 걸음 (D89). `unknown-base` 는 대개 fetch 하지 않은 PC 다 — 거기서 `--force` 는 공유 색인을
-# 그 PC 의 옛 커밋으로 되돌린다 — fetch 를 먼저 권하고 `--force` 는 그 뒤의 갈림길로만 적는다 (D89 대가, PR #163 리뷰).
-_SKIP_HINTS = {
-    "unknown-base": (
-        " · 먼저 git fetch(얕으면 --unshallow) 뒤에 다시 — 그래도 같으면 라벨이 겹친 다른 저장소(SILLOK_PROJECT 로 가른다)인지"
-        " 다시 쓴 기록(--force)인지 사람이 가린다"
-    ),
-    "diverged": " · 의도한 기록 재작성이면 --force",
-}
-
-
 def _ingest(args: argparse.Namespace) -> int:
     """`sillok ingest`. 판정은 Service 가 하고 여기는 종료 코드와 stderr 문구다 (D19·D32)."""
     from . import service
+    from .autoingest import skip_hint
     from .ingest import printable
 
     cfg = config.load()
@@ -146,7 +136,7 @@ def _ingest(args: argparse.Namespace) -> int:
 
     if run["status"] == "skipped":
         # 건너뜀은 실패가 아니다 — run 이 없으니 요약 줄도 사유 행도 없다. 사유 한 줄과 0 이다 (D89 ③).
-        hint = _SKIP_HINTS.get(run["skip_reason"], "")
+        hint = skip_hint(run["skip_reason"], workspace)
         print(f"건너뜀 ({run['skip_reason']}): 커밋 {run['commit_sha'][:12]} 은 색인하지 않았다 (D89){hint}", file=sys.stderr)
         return 0
 
@@ -258,7 +248,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"마이그레이션 {len(applied)}건 실행", file=sys.stderr)
 
-        anyio.run(mcp_server.build(cfg).run_stdio_async)
+        # D90 ①. 서버를 먼저 짓고 자동 색인은 뒤의 스레드다 — fetch 나 색인이 세션 시작을 막지 않는다.
+        server = mcp_server.build(cfg)
+        from . import autoingest, service
+
+        autoingest.start(cfg, service.repo_root(cfg.workspace), service.instance_label(cfg.project, cfg.workspace))
+        anyio.run(server.run_stdio_async)
         return 0
 
     raise AssertionError(f"처리되지 않은 명령: {args.command}")

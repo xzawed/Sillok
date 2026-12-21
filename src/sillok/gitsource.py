@@ -154,8 +154,18 @@ def toplevel(path: str) -> str | None:
     return top or None
 
 
-def _has_origin(root: str) -> bool:
+def has_origin(root: str) -> bool:
+    """`origin` 이 있는가. 없는 저장소는 fetch 하지 않는다 — 대상은 `HEAD` 다 (D88 ①)."""
     return _ok(root, "config", "--get", "remote.origin.url")
+
+
+def is_shallow(root: str) -> bool:
+    """얕은 클론인가. 그 기록은 앞으로 간 커밋도 `diverged` 로 보인다 (D88 대가) — 안내가 길을 가른다."""
+    try:
+        out = _git(root, "rev-parse", "--is-shallow-repository")
+    except (GitFailed, OSError):
+        return False
+    return out.strip() == b"true"
 
 
 def _rev(root: str, ref: str) -> str | None:
@@ -171,7 +181,7 @@ def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
     if not _ok(root, "rev-parse", "--git-dir"):
         raise GitFailed("Git 저장소가 아니다 — 원천은 커밋 트리다 (D88)")
-    if _has_origin(root):
+    if has_origin(root):
         for ref in _TARGETS:
             sha = _rev(root, ref)
             if sha:
@@ -310,6 +320,10 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
 
     출력을 파이프로 받지 않는다 — 시한에 git 을 죽여도 자식(`git-remote-https`·`ssh`)이 파이프를 쥐면
     `subprocess.run` 이 그것을 기다린다. 자동 유지보수(gc)도 돌리지 않는다.
+
+    **터미널을 잡지 않는다.** ssh 는 표준 입력이 닫혀도 `/dev/tty` 를 직접 열어 암호를 묻는다 — AI 세션의
+    터미널에 프롬프트가 뜨고 사용자의 키 입력을 가로챈다. POSIX 는 새 세션으로 띄워 제어 터미널을 떼고
+    (사용자의 `core.sshCommand` 를 덮지 않는다), Windows 는 콘솔을 만들지 않는다 (D88 ⑥).
     """
     try:
         done = subprocess.run(
@@ -323,6 +337,7 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
             timeout=timeout,
             env=_env(),
             creationflags=_CREATION_FLAGS,
+            start_new_session=sys.platform != "win32",
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

@@ -1907,9 +1907,17 @@ def workspace_root(path: str) -> str:
 
     UNC·장치 경로는 git 을 부르지 않는다 (D78) — 거절은 `resolve_workspace` 가 먼저 한다.
     """
+    return repo_root(path) or path
+
+
+def repo_root(path: str) -> str | None:
+    """workspace 를 품은 저장소의 뿌리. 저장소가 아니거나 git 이 없으면 None — 자동 색인이 꺼진다 (D90 ②).
+
+    UNC·장치 경로는 git 을 부르지 않는다 (D78) — 그 서버에 접속한다.
+    """
     if _unc_or_device(path):
-        return path
-    return gitsource.toplevel(path) or path
+        return None
+    return gitsource.toplevel(path)
 
 
 def _unc_or_device(path: str) -> bool:
