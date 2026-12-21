@@ -935,6 +935,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
 - 해시가 같으면 그 문서에 아무 쓰기도 하지 않는다. 그래서 `indexed_at` 은 "마지막으로 스캔한 시각"이 아니라
   **"마지막으로 내용이 바뀌어 다시 색인한 시각"** 이다.
   → **D71**: 유도 규칙의 판(`rules_version`)이 낡은 행은 예외다 — 메타와 청크를 다시 만들되 `indexed_at` 은 그대로다
+  → **2026-12-21 D88 ④**: 행의 커밋이 새 커밋의 조상이 아닌 행도 예외다 — `commit_sha` · `source_mtime` 만 새 커밋의 것으로 바꾸고 청크 · `indexed_at` 은 그대로다
 - 해시가 다르면 문서 행을 `INSERT … ON CONFLICT (project, repo, path) DO UPDATE` 로 갱신하면서
   **`indexed_at = now()` 를 명시한다.** `DEFAULT now()` 는 INSERT 에만 걸린다 —
   빠뜨리면 최초 색인 시각으로 굳는다. 이 upsert 형태 자체가 계약이다:
@@ -4690,7 +4691,7 @@ Q48 의 실측 그대로였다 — `description` 을 뜻이 반대인 문장으�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D88 | B | ① 색인 · `get_file` · `save_doc` 의 원천은 **커밋 트리의 blob** 이다. 대상 커밋은 `refs/remotes/origin/HEAD` → `origin/main` → `origin/master` → (원격 `origin` 이 없으면) `HEAD` 가운데 처음 있는 것이고, 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다. `origin` 은 있는데 셋 다 없으면(받아 온 적이 없거나 기본값 브랜치가 다른 이름이다) `HEAD` 로 물러서지 않고 run 이 `failed` 다 — 사유는 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다. ② 나열은 `git ls-tree -z` 로 `docs`·`adr` 아래와 뿌리 한 층을 읽고, 경로 · `.md` · D47 목록은 지금 규칙으로 판정한다. 모드 `100644`·`100755` 는 문서, `120000` 은 `symlink`, `160000` 은 새 사유 `submodule` 이다. 서브모듈도 링크처럼 그 경로와 그 아래의 행을 지우지 않는다(D30 §1). 자기 색인 대조(`scripts/check-index-parity.mjs`)는 대상 커밋 대신 체크아웃한 `HEAD` 를 스캔 함수에 직접 넘긴다 — 검증 도구의 일이고, CLI · HTTP 에는 손잡이가 없다. ③ blob 바이트는 `git cat-file --batch` 로 읽고, 그 바이트가 정규화 입력 · `get_file` 창의 원본 · `save_doc` 의 현재 본문이다. ④ `kb_ingest_runs.commit_sha` 는 그 run 의 커밋이고, `kb_documents.commit_sha` 는 그 행의 본문을 마지막으로 쓴 run 의 커밋이다. `source_mtime` 은 그 커밋의 committer 시각이다 — 둘은 언제나 짝으로 바뀐다. D71 의 판만 낡은 재작성도 행을 쓰는 것이라 둘을 그 run 의 것으로 바꾸고, `content_hash` · `indexed_at` 은 그대로 둔다. 본문이 같아도 행의 커밋이 N 의 조상이 아니면(빈 값 · 버려진 기록 · `force` 로 되돌린 기록) 둘을 N 의 것으로 바꾼다 — 버려진 커밋은 새 클론에 없고 gc 가 지워, 그대로 두면 그 행을 열 수 없다. 이것도 `files_changed` 에 세지 않는다. `RULES_VERSION` 을 4 로 올려 첫 run 이 모든 행의 커밋을 채운다(D71). ⑤ `get_file` · `save_doc` 은 행의 `commit_sha` 에서 그 경로의 blob 을 읽는다 — 이 PC 에 그 커밋이 없거나 행의 `commit_sha` 가 비었으면(D88 전의 행) `NOT_FOUND` 다. 커밋은 있는데 그 경로가 없으면 `get_file` 은 `NOT_FOUND`, `save_doc` 은 D41 의 부재다(행의 커밋은 그 경로를 읽은 run 의 것이라 정상 경로에서는 생기지 않는다). ⑥ git 은 인자 배열로만 부르고 자격 증명 프롬프트를 끈다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never`, fetch 는 표준 입력을 닫고 시한(D90 ①)으로 끊는다. 저장된 자격 증명 helper 는 그대로 쓴다(비공개 원격을 받으려면 필요하다). git 이 없거나 저장소가 아니거나 커밋이 없으면 run 은 그 사유로 `failed` 다. ⑦ 뿌리는 workspace(`SILLOK_WORKSPACE` · `--workspace` · 요청의 `workspace`)를 git 최상위로 올린 것이다 — `serve` · `ingest` · `mcp` 가 같다. 경로는 그 뿌리 기준이고(D30 §1), D37 의 같은 나무 판정도 올린 뒤에 한다. Git 저장소가 아니면 올리지 않고 ingest 는 ⑥ 으로 `failed` 다 | D30 §2 의 `source_mtime` · D30 §3 의 빈 `commit_sha` · D36 의 `openat` 걸음 · D41 의 현재 본문 · D70 ③ |
+| D88 | B | ① 색인 · `get_file` · `save_doc` 의 원천은 **커밋 트리의 blob** 이다. 대상 커밋은 `refs/remotes/origin/HEAD` → `origin/main` → `origin/master` → (원격 `origin` 이 없으면) `HEAD` 가운데 처음 있는 것이고, 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다. `origin` 은 있는데 셋 다 없으면(받아 온 적이 없거나 기본값 브랜치가 다른 이름이다) `HEAD` 로 물러서지 않고 run 이 `failed` 다 — 사유는 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다. ② 나열은 `git ls-tree -z` 로 `docs`·`adr` 아래와 뿌리 한 층을 읽고, 경로 · `.md` · D47 목록은 지금 규칙으로 판정한다. 모드 `100644`·`100755` 는 문서, `120000` 은 `symlink`, `160000` 은 새 사유 `submodule` 이다. 서브모듈도 링크처럼 그 경로와 그 아래의 행을 지우지 않는다(D30 §1). 자기 색인 대조(`scripts/check-index-parity.mjs`)는 대상 커밋 대신 체크아웃한 `HEAD` 를 스캔 함수에 직접 넘긴다 — 검증 도구의 일이고, CLI · HTTP 에는 손잡이가 없다. ③ blob 바이트는 `git cat-file --batch` 로 읽고, 그 바이트가 정규화 입력 · `get_file` 창의 원본 · `save_doc` 의 현재 본문이다. ④ `kb_ingest_runs.commit_sha` 는 그 run 의 커밋이고, `kb_documents.commit_sha` 는 그 행을 마지막으로 쓴 run 의 커밋이다. `source_mtime` 은 그 커밋의 committer 시각이다 — 둘은 언제나 짝으로 바뀐다. D71 의 판만 낡은 재작성도 행을 쓰는 것이라 둘을 그 run 의 것으로 바꾸고, `content_hash` · `indexed_at` 은 그대로 둔다. 본문이 같아도 행의 커밋이 N 의 조상이 아니면(빈 값 · 버려진 기록 · `force` 로 되돌린 기록 · 이 저장소에 없는 커밋 — 없는 커밋은 조상이 아닌 것으로 보고 run 을 실패시키지 않는다) 둘만 N 의 것으로 바꾸고 `content_hash` · `indexed_at` · 청크는 그대로 둔다 — 버려진 커밋은 새 클론에 없고 gc 가 지워, 그대로 두면 그 행을 열 수 없다. 이것도 `files_changed` 에 세지 않는다. `RULES_VERSION` 을 4 로 올려 첫 run 이 모든 행의 커밋을 채운다(D71). ⑤ `get_file` · `save_doc` 은 행의 `commit_sha` 에서 그 경로의 blob 을 읽는다 — 이 PC 에 그 커밋이 없거나 행의 `commit_sha` 가 비었으면(D88 전의 행) `NOT_FOUND` 다. 커밋은 있는데 그 경로가 없으면 `get_file` 은 `NOT_FOUND`, `save_doc` 은 D41 의 부재다(행의 커밋은 그 경로를 읽은 run 의 것이라 정상 경로에서는 생기지 않는다). 경로가 있는지는 그 커밋의 **트리**(`ls-tree`)로 가른다 — 트리에는 있는데 blob 을 이 PC 가 갖지 않았으면(부분 클론) 부재가 아니라 둘 다 `NOT_FOUND` 다. `cat-file` 은 두 경우를 같은 실패로 답한다(실측). ⑥ git 은 인자 배열로만 부르고 자격 증명 프롬프트와 지연 fetch 를 끈다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never` · `GIT_NO_LAZY_FETCH=1`, fetch 는 표준 입력을 닫고 시한(D90 ①)으로 끊는다. 저장된 자격 증명 helper 는 그대로 쓴다(비공개 원격을 받으려면 필요하다). git 이 없거나 저장소가 아니거나 커밋이 없으면 run 은 그 사유로 `failed` 다. ⑦ 뿌리는 workspace(`SILLOK_WORKSPACE` · `--workspace` · 요청의 `workspace`)를 git 최상위로 올린 것이다 — `serve` · `ingest` · `mcp` 가 같다. 경로는 그 뿌리 기준이고(D30 §1), D37 의 같은 나무 판정도 올린 뒤에 한다. Git 저장소가 아니면 올리지 않고 ingest 는 ⑥ 으로 `failed` 다 | D30 §2 의 `source_mtime` · D30 §3 의 빈 `commit_sha` · D36 의 `openat` 걸음 · D41 의 현재 본문 · D70 ③ |
 
 ### 왜
 
@@ -4706,7 +4707,7 @@ Q48 의 실측 그대로였다 — `description` 을 뜻이 반대인 문장으�
 최상위 `adr` 가 링크인 트리는 `docs/`·`adr/` 접두 필터에 걸리지 않아 뿌리 항목을 따로 판정해야 했다(②).
 
 D30 §3 이 `commit_sha` 를 비운 까닭은 "해시하는 것은 디스크의 내용인데 붙이는 것은 커밋된 내용의 이름" 이었다. 이제 해시하는 것이 그 커밋의 blob 이라 그 까닭이 사라졌다.
-행의 커밋을 "마지막으로 쓴 run" 의 것으로 두는 것은 "바뀐 것이 없으면 쓰지 않는다"(D30)를 지키기 위해서다 — 행의 커밋이 곧 해시하고 청크한 blob 이다.
+행의 커밋을 "마지막으로 쓴 run" 의 것으로 두는 것은 "바뀐 것이 없으면 쓰지 않는다"(D30)를 지키기 위해서다 — 행의 커밋의 blob 은 해시하고 청크한 것과 **정규화한 텍스트가 같다**. 커밋만 새로 찍은 행(④)은 청크가 옛 blob 에서 나왔으므로 원본 바이트(CRLF · BOM)는 다를 수 있다.
 `get_file` 이 run 의 커밋이 아니라 행의 커밋에서 읽는 것은, 실패한 run 이 일부 행을 앞질러 고쳤어도 검색과 원문이 같은 blob 을 보게 하려는 것이다(Grok 판정).
 
 ### D88 선택지
@@ -4721,7 +4722,8 @@ D30 §3 이 `commit_sha` 를 비운 까닭은 "해시하는 것은 디스크의 
 - **원문은 다음 색인까지 행의 커밋에 머문다** — `save_doc` 의 `base_hash` 는 행의 커밋 내용의 해시다. 기본값 브랜치가 앞서 나가도, 거기서 문서가 지워져도 다시 색인하기 전까지는 색인한 내용이 기준이고 `exists: true` 다. 검색이 돌려준 조각과 원문이 같은 blob 을 보는 값이다
 - **`get_file` 은 그 PC 에 행의 커밋과 그 blob 이 있어야 한다** — 세션 시작의 fetch(D90)가 대개 채운다. 얕은 클론에서 옛 커밋을 가리키는 행, 부분 클론에서 받지 않은 blob 은 `NOT_FOUND` 이고 이유는 서버 로그에만 남긴다
 - **git 이 PATH 에 있어야 한다** — Docker 이미지에 `git` 을 넣고 시스템 gitconfig 로 `/workspace` 를 `safe.directory` 로 건다. 코드는 `safe.directory` 를 걸지 않는다
-- 부분 클론에서 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다
+- ingest 는 부분 클론에서 읽을 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다 — `get_file` · `save_doc` 은 같은 경우에 `NOT_FOUND` 다(⑤). 막는 것은 git 판에 기댄다 — 이 변수를 모르는 git 은 그 blob 을 `origin` 에서 받아 온다
+- 링크 · 서브모듈로 건너뛰어 남긴 행(D30 §1)은 커밋을 새로 찍지 않는다 — 그 커밋이 버려진 기록이면 그 경로가 다시 문서가 되어 색인될 때까지 그 행은 `NOT_FOUND` 다
 - `git worktree` 로 만든 작업 디렉터리를 컨테이너에 마운트하면 `.git` 파일이 가리키는 호스트 경로를 컨테이너가 풀지 못한다 — 저장소가 아니라는 사유로 `failed` 다. 마운트는 주 클론이어야 한다
 
 ### D88 이 바꾸지 않는 것
