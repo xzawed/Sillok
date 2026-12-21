@@ -442,3 +442,31 @@ def test_cli_force_reaches_the_service(monkeypatch, tmp_path, argv, force):
     monkeypatch.setattr(service, "ingest", fake)
     assert cli.main(argv) == 0
     assert (seen.get("force"), seen.get("auto", False)) == (force, False)
+
+
+@pytest.mark.parametrize(
+    ("reason", "wanted", "unwanted"),
+    [
+        ("unknown-base", "git fetch", "--force"),
+        ("diverged", "--force", "git fetch"),
+        ("behind", None, "--force"),
+        ("outdated-software", None, "--force"),
+    ],
+)
+def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, monkeypatch, tmp_path, reason, wanted, unwanted):
+    """`unknown-base` 는 대개 fetch 하지 않은 PC 다 — 거기서 `--force` 는 공유 색인을 옛 커밋으로 되돌린다.
+    `--force` 는 의도한 재작성(`diverged`)에만 권한다 (PR #163 5라운드 리뷰)."""
+    from sillok import service
+
+    _ingest_env(monkeypatch, tmp_path)
+    skipped = {
+        "run_id": None, "project": "t_cli", "status": "skipped", "skip_reason": reason, "commit_sha": "b" * 40,
+        "files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0, "skipped": [],
+    }
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: skipped)
+    assert cli.main(["ingest"]) == 0
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and reason in err
+    if wanted:
+        assert wanted in err
+    assert unwanted not in err

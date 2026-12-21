@@ -109,6 +109,14 @@ def _force_utf8_output() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
+# 건너뜀의 다음 걸음 (D89). `unknown-base` 는 대개 fetch 하지 않은 PC 다 — 거기서 `--force` 는 공유 색인을
+# 그 PC 의 옛 커밋으로 되돌린다. `--force` 는 의도한 재작성(`diverged`)에만 권한다 (PR #163 5라운드 리뷰).
+_SKIP_HINTS = {
+    "unknown-base": " · 다른 PC 가 더 새 커밋을 색인했으면 git fetch 뒤에 다시, 라벨이 겹친 다른 저장소면 SILLOK_PROJECT 로 가른다",
+    "diverged": " · 의도한 기록 재작성이면 --force",
+}
+
+
 def _ingest(args: argparse.Namespace) -> int:
     """`sillok ingest`. 판정은 Service 가 하고 여기는 종료 코드와 stderr 문구다 (D19·D32)."""
     from . import service
@@ -135,7 +143,7 @@ def _ingest(args: argparse.Namespace) -> int:
 
     if run["status"] == "skipped":
         # 건너뜀은 실패가 아니다 — run 이 없으니 요약 줄도 사유 행도 없다. 사유 한 줄과 0 이다 (D89 ③).
-        hint = " · 의도한 것이면 --force" if run["skip_reason"] in ("diverged", "unknown-base") else ""
+        hint = _SKIP_HINTS.get(run["skip_reason"], "")
         print(f"건너뜀 ({run['skip_reason']}): 커밋 {run['commit_sha'][:12]} 은 색인하지 않았다 (D89){hint}", file=sys.stderr)
         return 0
 

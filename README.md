@@ -152,11 +152,13 @@ docker compose exec api sillok ingest --project sillok
 
 It prints one summary line — the run id, the status (`ok` or `failed`)
 and how many files it saw, changed and deleted — and exits `0` when the run is `ok`, `1` otherwise.
-It starts no run when the commit is behind the last indexed one,
-when that last commit is unknown to this repository
-(another repository took the label first — set `SILLOK_PROJECT`), when the history diverged,
+It starts no run when the commit is an ancestor of the last indexed one,
+when that last commit is unknown to this repository, when the history diverged,
 or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
-It then prints the reason on one stderr line and exits `0` — `--force` overrides that guard.
+It then prints the reason on one stderr line and exits `0`.
+An unknown last commit usually means another PC indexed a newer one — `git fetch` and run again.
+If another repository took the same label, set `SILLOK_PROJECT` instead.
+`--force` overrides the guard; use it only for an intended history rewrite.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
 
