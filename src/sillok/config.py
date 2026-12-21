@@ -25,6 +25,11 @@ class Config:
     # D80. 비면 러너가 `DATABASE_URL` 로 돈다(역할 하나). 값이 있으면 러너만 이것으로 붙고 `DATABASE_URL` 은 Service 의 역할이다.
     # 그 갈래는 `cli._migrate` 한 곳에 있다.
     migration_database_url: str = ""
+    # D90. 인스턴스의 라벨. 비면 `origin` 이름을 소문자로 접은 것, 원격이 없으면 최상위 디렉터리 이름을 접은 것이다.
+    # 유도는 `service.instance_label` 한 곳에 있다 — 여기는 받은 값을 그대로 든다.
+    project: str = ""
+    # D90. `SILLOK_AUTO_INGEST=0` 이면 `sillok mcp` 의 자동 색인을 끈다. 그 밖의 값(빈 값 포함)은 켠다.
+    auto_ingest: bool = True
 
     @property
     def auth_required(self) -> bool:
@@ -56,4 +61,6 @@ def load(env: dict[str, str] | None = None) -> Config:
         # 빈 문자열이 의미를 갖는 값들이다. or 로 기본값을 덮지 않는다.
         bearer_token=src.get("SILLOK_BEARER_TOKEN", ""),
         migration_database_url=src.get("SILLOK_MIGRATION_DATABASE_URL", ""),
+        project=src.get("SILLOK_PROJECT", ""),
+        auto_ingest=src.get("SILLOK_AUTO_INGEST", "") != "0",
     )

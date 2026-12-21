@@ -27,7 +27,8 @@ from fastapi.testclient import TestClient
 from sillok import api, ingest as ingest_rules, service
 from sillok.config import Config
 
-from dbcheck import DSN, needs_db, require_walk
+import gitrepo
+from dbcheck import DSN, needs_db
 
 import mcpwire
 from mcpwire import ERAS
@@ -50,11 +51,10 @@ def ws(tmp_path, db):
         for table in ("kb_query_logs", "kb_ingest_runs", "kb_documents", "kb_events"):
             db.execute(f"DELETE FROM {table} WHERE project = %s", (PROJECT,))
 
-    require_walk()
     wipe()
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "one.md").write_text(ONE, encoding="utf-8")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
     yield tmp_path
     wipe()
 
@@ -82,6 +82,7 @@ def client(request, ws):
         port=8080,
         workspace=str(ws),
         bearer_token="",
+        project=PROJECT,  # 라벨 (D89 ⑤)
     )
     with TestClient(api.create_app(cfg)) as c:
         c.mcp_era = request.param  # call() 이 읽는다
@@ -193,6 +194,7 @@ def test_get_file_matches(client, ws):
         "docs/one.md",
         None,
         str(ws),
+        PROJECT,
     )
     assert body["data"]["text"] == ONE
 
@@ -206,6 +208,7 @@ def test_save_doc_matches(client, ws):
         DSN,
         {"project": PROJECT, "path": "docs/one.md", "body": ONE},
         str(ws),
+        PROJECT,
     )
     assert body["data"]["proposal"]["diff"] == ""
 
@@ -337,7 +340,7 @@ CASES = (
     Case(
         "get_file", "VALIDATION",
         lambda c: {"project": PROJECT, "path": "docs/one.md", "offset": -1},
-        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/one.md", -1, c["ws"]),
+        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/one.md", -1, c["ws"], PROJECT),
     ),
     Case(
         "save_event", "VALIDATION",
@@ -352,6 +355,7 @@ CASES = (
             dsn,
             {"project": PROJECT, "path": "docs/one.md", "body": "x", "base_hash": "없는접두사"},
             c["ws"],
+            PROJECT,
         ),
     ),
     # `since` 의 파싱은 **얼굴**이 한다 (`api.since_filter`). Service 를 직접 부르면
@@ -376,7 +380,7 @@ CASES = (
     Case(
         "get_file", "NOT_FOUND",
         lambda c: {"project": PROJECT, "path": "docs/none.md"},
-        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/none.md", None, c["ws"]),
+        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/none.md", None, c["ws"], PROJECT),
     ),
     # 색인에 없는 경로의 제안은 `NOT_FOUND` 다 (D36·D38).
     Case(
@@ -387,6 +391,7 @@ CASES = (
             dsn,
             {"project": PROJECT, "path": "docs/없는문서.md", "body": "x", "base_hash": STALE_HASH},
             c["ws"],
+            PROJECT,
         ),
     ),
     # --- CONFLICT --- ingest 의 고정 문구를 쓰지 않는다 (D38)
@@ -398,6 +403,7 @@ CASES = (
             dsn,
             {"project": PROJECT, "path": "docs/one.md", "body": ONE, "base_hash": STALE_HASH},
             c["ws"],
+            PROJECT,
         ),
         message=service.BASE_HASH_MESSAGE,
     ),
@@ -420,7 +426,7 @@ CASES = (
     Case(
         "get_file", "INTERNAL",
         lambda c: {"project": PROJECT, "path": "docs/one.md"},
-        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/one.md", None, c["ws"]),
+        service.get_file, lambda dsn, c: (dsn, PROJECT, "docs/one.md", None, c["ws"], PROJECT),
     ),
     Case(
         "save_event", "INTERNAL",
@@ -431,7 +437,7 @@ CASES = (
         "save_doc", "INTERNAL",
         lambda c: {"project": PROJECT, "path": "docs/one.md", "body": ONE},
         service.save_doc,
-        lambda dsn, c: (dsn, {"project": PROJECT, "path": "docs/one.md", "body": ONE}, c["ws"]),
+        lambda dsn, c: (dsn, {"project": PROJECT, "path": "docs/one.md", "body": ONE}, c["ws"], PROJECT),
     ),
     Case(
         "event_stats", "INTERNAL",
@@ -457,6 +463,7 @@ def _dead_twin(era: str, ws):
         port=8080,
         workspace=str(ws),
         bearer_token="",
+        project=PROJECT,  # 라벨 (D89 ⑤)
     )
     with TestClient(api.create_app(cfg)) as c:
         c.mcp_era = era

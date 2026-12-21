@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 from sillok import api, service
 from sillok.config import Config
 
-from dbcheck import DSN, needs_db, require_walk
+import gitrepo
+from dbcheck import DSN, needs_db
 
 PROJECT = "t_step9"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
@@ -38,11 +39,10 @@ def ws(tmp_path, db):
         for table in ("kb_query_logs", "kb_ingest_runs", "kb_documents", "kb_events"):
             db.execute(f"DELETE FROM {table} WHERE project = %s", (PROJECT,))
 
-    require_walk()
     wipe()
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "one.md").write_text(TWO_CHUNKS, encoding="utf-8")
-    service.ingest(DSN, PROJECT, str(tmp_path))
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
     yield tmp_path
     wipe()
 

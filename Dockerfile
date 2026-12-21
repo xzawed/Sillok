@@ -23,6 +23,27 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# D88 — ingest · get_file · save_doc 이 git 을 부른다. OS 패키지도 판을 고정한다: 베이스 이미지가 구워진 그날의 Debian snapshot
+# (베이스의 debian.sources 주석이 적은 시각)에서 정확한 판을 받는다 — snapshot 은 지워지지 않아 같은 입력이 같은 이미지다.
+# `/workspace` 는 호스트의 소유자로 마운트된다 — git 이 남의 저장소를 거절하지 않게 시스템 설정으로 건다. 코드는 걸지 않는다 (D88).
+RUN printf '%s\n' \
+      'Types: deb' \
+      'URIs: http://snapshot.debian.org/archive/debian/20260918T000000Z' \
+      'Suites: trixie trixie-updates' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      '' \
+      'Types: deb' \
+      'URIs: http://snapshot.debian.org/archive/debian-security/20260918T000000Z' \
+      'Suites: trixie-security' \
+      'Components: main' \
+      'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+      > /etc/apt/sources.list.d/debian.sources \
+ && apt-get -o Acquire::Check-Valid-Until=false update \
+ && apt-get install -y --no-install-recommends git=1:2.47.3-0+deb13u1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory /workspace
+
 # 의존성 레이어를 소스와 분리한다. src 는 패키지 빌드에 필요해서 함께 온다.
 COPY pyproject.toml uv.lock ./
 COPY src ./src

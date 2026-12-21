@@ -1,0 +1,346 @@
+"""Git 커밋 트리에서 문서를 읽는다 (D88).
+
+**git 프로세스를 부르는 자리는 이 모듈 하나다.** 색인 · `get_file` · `save_doc` 은 작업 트리의 파일을
+열지 않고 커밋의 blob 을 읽는다 — blob 은 OS 와 체크아웃 설정(`core.autocrlf`)에 매이지 않고,
+같은 SHA 는 어느 PC 에서나 같은 바이트다. 파일을 열지 않으니 OS 별 방어 코드(옛 D36 걸음)가 필요 없다.
+
+git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
+
+- 자격 증명을 묻는 원격에서 멈추지 않는다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never`, 표준입력은 닫는다
+- 부분 클론에서 없는 blob 을 네트워크로 받으러 가지 않는다 — `GIT_NO_LAZY_FETCH=1`
+- 저장소 설정의 fsmonitor 훅을 돌리지 않는다 — `-c core.fsmonitor=false`
+- 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
+- 그 PC 에만 있는 `git replace` · grafts 를 따르지 않는다 — `GIT_NO_REPLACE_OBJECTS=1` · `GIT_GRAFT_FILE` 은 빈 파일,
+  그 폐기 안내는 `-c advice.graftFileDeprecated=false` 로 끈다
+
+`safe.directory` 는 걸지 않는다 — 남의 소유인 저장소를 믿을지는 운영자의 판단이다.
+Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
+
+실패는 `GitFailed` 하나이고 사유는 사람이 읽는 한 줄이다. DSN 은 여기 오지 않는다.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+# 대상 커밋의 차례 (D88). 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다 —
+# 머지 안 된 브랜치가 앞선 커밋으로 순서 가드(D89)를 지나 공유 색인에 실리는 길이 된다.
+_TARGETS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
+# 색인 경로(D9) 가운데 디렉터리 둘. 뿌리 한 층은 따로 읽는다 — 루트 `README*` 와 최상위 `docs`·`adr` 링크.
+_INDEX_DIRS = ("docs", "adr")
+# 세션 시작의 fetch 시한 (D90). 실패해도 색인은 이미 있는 커밋으로 계속한다.
+FETCH_TIMEOUT = 20.0
+_ENV = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "GCM_INTERACTIVE": "never",
+    "GIT_NO_LAZY_FETCH": "1",
+    # 같은 SHA 는 어느 PC 에서나 같은 바이트다 (D88) — 로컬에만 있는 `git replace` 를 따르지 않는다 (2라운드 리뷰).
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    # 옛 grafts(`.git/info/grafts` · `GIT_GRAFT_FILE`)도 같은 까닭으로 끈다 — 버려진 커밋을 조상으로 보이게 했다 (3라운드 리뷰).
+    "GIT_GRAFT_FILE": os.devnull,
+    "GIT_LITERAL_PATHSPECS": "1",
+}
+# 모든 git 호출의 앞머리. `GIT_GRAFT_FILE` 을 두면 git 은 grafts 를 읽는 명령마다 stderr 에 폐기 안내(`hint:`)를
+# 찍어 실패의 사유를 덮었다 (4라운드 리뷰) — 그 안내를 끈다.
+_GIT = ("git", "-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false")
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# Windows 에서 콘솔 창을 띄우지 않는다 — `sillok mcp` 는 AI 클라이언트의 자식이라 창이 없는 프로세스다.
+_CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
+class GitFailed(Exception):
+    """git 을 부르지 못했거나 git 이 거절했다. 사유는 사람이 읽는 한 줄이다."""
+
+
+class GitMissing(GitFailed):
+    """PATH 에 git 이 없다. "그런 커밋이 없다" 와 섞지 않는다."""
+
+
+# 문서로 읽는 모드 — `ingest._MODE_KINDS` 의 "file" 과 같다 (D88 ②).
+_DOC_MODES = frozenset({"100644", "100755"})
+
+
+class BlobUnavailable(GitFailed):
+    """커밋에 그 경로가 있는데 문서로 읽을 수 없다 — 트리나 blob 을 이 저장소가 갖지 않았거나(부분 클론),
+    그 커밋에서 링크 · 서브모듈이다. 부재가 아니다 (D88 ⑤)."""
+
+
+_MISSING = "git 을 찾을 수 없다 — PATH 에 git 이 있어야 한다 (D88)"
+
+
+@dataclass(frozen=True)
+class Entry:
+    """`ls-tree` 의 항목 하나. `path` 는 `-z` 의 바이트를 UTF-8 로 푼 것이다 —
+    풀리지 않는 바이트는 `surrogateescape` 로 남고 그 이름은 담을 수 없다 (D70 ②)."""
+
+    path: str
+    mode: str
+    oid: str
+
+
+# 저장소를 가리키는 변수는 물려받지 않는다 — git 은 이것을 `-C root` 보다 앞세운다. 훅 · `rebase -x` 안에서 돌면
+# 물려온 `GIT_DIR` 이 남의 저장소의 커밋을 색인하게 했다 (1라운드 리뷰).
+_REPO_ENV = frozenset({
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    # 전역 pathspec 모드는 `GIT_LITERAL_PATHSPECS` 와 함께 받지 않는다 — git 이 거절해 모든 호출이 실패했다 (3라운드 리뷰).
+    "GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+})
+# 탐색 경계(`GIT_CEILING_DIRECTORIES` · `GIT_DISCOVERY_ACROSS_FILESYSTEM`)는 사용자의 것이라 그대로 둔다 — 떼면
+# 보지 말라고 한 부모 저장소로 올라갔다 (2라운드 리뷰).
+
+
+def _env() -> dict[str, str]:
+    return {**{k: v for k, v in os.environ.items() if k not in _REPO_ENV}, **_ENV}
+
+
+def _git(root: str, *args: str, input: bytes | None = None, timeout: float | None = None) -> bytes:
+    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
+    try:
+        done = subprocess.run(
+            [*_GIT, "-C", root, *args],
+            input=input if input is not None else b"",
+            capture_output=True,
+            timeout=timeout,
+            env=_env(),
+            creationflags=_CREATION_FLAGS,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise GitMissing(_MISSING) from None
+    except subprocess.TimeoutExpired:
+        raise GitFailed(f"git {args[0]} 이 시한 안에 끝나지 않았다") from None
+    if done.returncode != 0:
+        raise GitFailed(_first_line(done.stderr) or f"git {args[0]} 이 {done.returncode} 로 끝났다")
+    return done.stdout
+
+
+def _ok(root: str, *args: str) -> bool:
+    """종료 코드만 본다. git 이 없으면 `GitFailed` 다 — "아니다" 와 "모른다" 를 섞지 않는다."""
+    try:
+        done = subprocess.run(
+            [*_GIT, "-C", root, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=_env(),
+            creationflags=_CREATION_FLAGS,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise GitMissing(_MISSING) from None
+    return done.returncode == 0
+
+
+def _first_line(raw: bytes) -> str:
+    """사유 줄 — git 의 안내(`hint:`)는 사유가 아니다."""
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if line.strip() and not line.startswith("hint:"):
+            return line.strip()
+    return ""
+
+
+def toplevel(path: str) -> str | None:
+    """`path` 를 품은 저장소의 뿌리. 저장소가 아니거나 git 이 없으면 None 이다 (D90 — 자동 색인만 꺼진다)."""
+    try:
+        out = _git(path, "rev-parse", "--show-toplevel")
+    except (GitFailed, OSError):
+        return None
+    top = out.decode("utf-8", "surrogateescape").strip()
+    return top or None
+
+
+def _has_origin(root: str) -> bool:
+    return _ok(root, "config", "--get", "remote.origin.url")
+
+
+def _rev(root: str, ref: str) -> str | None:
+    try:
+        out = _git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
+    except GitFailed:
+        return None
+    sha = out.decode("ascii", "replace").strip()
+    return sha or None
+
+
+def resolve_target(root: str) -> str:
+    """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
+    if not _ok(root, "rev-parse", "--git-dir"):
+        raise GitFailed("Git 저장소가 아니다 — 원천은 커밋 트리다 (D88)")
+    if _has_origin(root):
+        for ref in _TARGETS:
+            sha = _rev(root, ref)
+            if sha:
+                return sha
+        raise GitFailed("origin 의 기본값 브랜치를 찾을 수 없다 — git fetch origin 을 돌리고, 그래도 같으면 git remote set-head origin -a 뒤에 다시 돌린다 (D88)")
+    sha = _rev(root, "HEAD")
+    if not sha:
+        raise GitFailed("커밋이 없는 저장소다 — 원천은 커밋 트리다 (D88)")
+    return sha
+
+
+def _ls_tree(root: str, *args: str) -> list[Entry]:
+    return _parse_ls_tree(_git(root, "ls-tree", "-z", "--full-tree", *args))
+
+
+def _parse_ls_tree(out: bytes) -> list[Entry]:
+    entries = []
+    for record in out.split(b"\0"):
+        if not record:
+            continue
+        head, _, raw_path = record.partition(b"\t")
+        mode, _type, oid = head.decode("ascii").split(" ")
+        entries.append(Entry(raw_path.decode("utf-8", "surrogateescape"), mode, oid))
+    return entries
+
+
+def list_entries(root: str, commit: str) -> list[Entry]:
+    """`docs`·`adr` 아래 전부와 뿌리 한 층의 항목. 판정은 `ingest.scan_tree` 가 한다.
+
+    뿌리 한 층을 따로 읽는 것은 루트 `README*` 와, 최상위 `docs`·`adr` 가 링크인 경우 때문이다 —
+    그 링크는 `docs/`·`adr/` 접두에 걸리지 않는다 (2026-12-21 실측).
+    """
+    found: dict[str, Entry] = {}
+    for entry in _ls_tree(root, commit):
+        found[entry.path] = entry
+    for entry in _ls_tree(root, "-r", commit, "--", *_INDEX_DIRS):
+        found[entry.path] = entry
+    return list(found.values())
+
+
+def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
+    """blob 바이트. `cat-file --batch` 프로세스 하나로 읽는다. 없는 blob 은 결과에 없다 — 부분 클론에서 받으러 가지 않고,
+    실패는 호출자가 그 경로의 차례에서 경로와 함께 낸다 (D88 대가 · D30 §2 의 순서)."""
+    if not oids:
+        return {}
+    wanted = list(dict.fromkeys(oids))
+    out = _git(root, "cat-file", "--batch", input="".join(f"{o}\n" for o in wanted).encode("ascii"))
+    blobs: dict[str, bytes] = {}
+    pos = 0
+    for oid in wanted:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].decode("ascii", "replace").split(" ")
+        pos = end + 1
+        if len(header) == 2 and header[1] == "missing":
+            continue
+        if len(header) != 3 or header[1] != "blob":
+            raise GitFailed(f"blob 을 읽을 수 없다: {oid} ({' '.join(header[1:]) or '응답 없음'})")
+        size = int(header[2])
+        blobs[oid] = out[pos : pos + size]
+        pos += size + 1  # 내용 뒤 개행 하나
+    return blobs
+
+
+def read_blob_at(root: str, commit: str, path: str) -> bytes | None:
+    """그 커밋의 그 경로의 blob. 커밋이 없거나 트리에 그 경로가 없으면 None 이다.
+
+    트리를 읽지 못하거나 트리에는 있는데 blob 을 읽지 못하면 `BlobUnavailable` 이다 — `cat-file` 은 그것과 "경로가 없다" 를
+    같은 실패로 답하므로(실측) 경로는 트리로 먼저 가른다 (D88 ⑤). 경로는 인자로 주고 글자 그대로 읽는다 —
+    배치 입력은 줄 단위라 개행이 든 이름을 담지 못하고, pathspec 의 와일드카드는 다른 경로에 걸린다.
+    """
+    if not commit or not has_commit(root, commit):
+        return None
+    try:
+        out = _git(root, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path)
+    except GitMissing:
+        raise
+    except GitFailed as exc:
+        # 커밋은 있는데 트리를 읽지 못했다(트리 필터 부분 클론). 경로가 없다고 말할 수 없다 (D88 ⑤).
+        raise BlobUnavailable(f"트리를 읽을 수 없다: {commit}") from exc
+    entry = next((e for e in _parse_ls_tree(out) if e.path == path), None)
+    if entry is None:
+        return None
+    if entry.mode not in _DOC_MODES:
+        # 경로는 있다 — 그 커밋에서 링크 · 서브모듈일 뿐이다. 부재로 답하면 `save_doc` 이 그 자리에 새 파일을 제안한다.
+        raise BlobUnavailable(f"문서가 아니다: {entry.mode}")
+    try:
+        return _git(root, "cat-file", "blob", entry.oid)
+    except GitMissing:
+        raise
+    except GitFailed as exc:
+        raise BlobUnavailable(f"blob 을 읽을 수 없다: {entry.oid}") from exc
+
+
+def commit_time(root: str, commit: str) -> datetime:
+    """committer 시각 (D88 — `source_mtime`).
+
+    커밋 객체를 plumbing 으로 읽는다 — `git log` 는 사용자 설정(`log.showSignature`)에 따라 표준출력에 서명 검증
+    줄을 섞는다 (3라운드 리뷰). 머리의 `committer <이름> <메일> <초> <오프셋>` 에서 git 처럼 마지막 `>` 뒤의
+    첫 토큰을 초로 읽는다 — 끝에서 칸을 세면 덧붙은 토큰이 오프셋을 초로 읽게 했다 (4라운드 리뷰).
+    `fromtimestamp` 를 쓰지 않는다 — Windows 에서 3000 년쯤 `OSError` 다. 읽을 수 없는 시각은 `GitFailed` 다.
+    """
+    out = _git(root, "cat-file", "commit", commit)
+    for line in out.split(b"\n"):
+        if not line:
+            break
+        if line.startswith(b"committer "):
+            fields = line[line.rfind(b">") + 1:].split()
+            try:
+                return _EPOCH + timedelta(seconds=int(fields[0]))
+            except (IndexError, ValueError, OverflowError):
+                raise GitFailed(f"커밋 {commit} 의 committer 시각을 읽지 못했다") from None
+    raise GitFailed(f"커밋 {commit} 에 committer 줄이 없다")
+
+
+def has_commit(root: str, sha: str) -> bool:
+    """그 커밋이 이 저장소에 있는가 (D89 `unknown-base` · D88 ⑤)."""
+    if not sha:
+        return False
+    return _ok(root, "cat-file", "-e", f"{sha}^{{commit}}")
+
+
+def ancestors(root: str, commit: str) -> set[str]:
+    """그 커밋과 그 조상 전부의 SHA (D88 ④). 행의 커밋이 새 커밋의 조상인지를 프로세스 하나로 가른다 —
+    없는 커밋은 집합에 없으므로 조상이 아닌 것이다."""
+    out = _git(root, "rev-list", commit, "--")
+    return set(out.decode("ascii").split())
+
+
+def is_ancestor(root: str, older: str, newer: str) -> bool:
+    """`older` 가 `newer` 의 조상인가(같으면 참). 둘 다 이 저장소에 있어야 한다."""
+    return _ok(root, "merge-base", "--is-ancestor", older, newer)
+
+
+def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
+    """`origin` 을 가져온다 (D90). 실패·시한 초과는 거짓이다 — 호출자는 있는 커밋으로 계속한다.
+
+    출력을 파이프로 받지 않는다 — 시한에 git 을 죽여도 자식(`git-remote-https`·`ssh`)이 파이프를 쥐면
+    `subprocess.run` 이 그것을 기다린다. 자동 유지보수(gc)도 돌리지 않는다.
+    """
+    try:
+        done = subprocess.run(
+            [
+                *_GIT, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                "-C", root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            env=_env(),
+            creationflags=_CREATION_FLAGS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+def origin_label(root: str) -> str | None:
+    """`remote.origin.url` 의 마지막 성분에서 `.git` 을 떼고 소문자로 접은 것 (D90).
+
+    `https://github.com/x/Sillok.git` · `git@github.com:x/Sillok` 모두 `sillok` 이다.
+    """
+    try:
+        out = _git(root, "config", "--get", "remote.origin.url")
+    except (GitFailed, OSError):
+        return None
+    url = out.decode("utf-8", "replace").strip().rstrip("/")
+    last = url.replace("\\", "/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    if last.lower().endswith(".git"):
+        last = last[:-4]
+    return last.lower() or None

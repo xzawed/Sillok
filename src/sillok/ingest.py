@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import bisect
 import hashlib
-import os
 import re
 import unicodedata
 from dataclasses import dataclass
-from pathlib import Path
+
+from . import gitsource
 
 # --- D30 이 못 박은 값 ------------------------------------------------------
 # 정본은 adr/0001-v1-stack-decisions.md §D30 이다. 여기서 바꾸지 않는다.
@@ -73,7 +73,7 @@ def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
 
 # 유도 규칙(청크·`heading_path`·메타)의 판 (D71). 규칙이 바뀌면 올린다 — 본문이 같은 문서도 한 번 다시 만든다.
 # 올리지 않고 바꾸면 tests/test_ingest.py 의 digest 검사가 운다.
-RULES_VERSION = 3
+RULES_VERSION = 4
 
 # CommonMark 6형 HTML 블록을 여는 태그 (D29 — 빈 줄에서 끝난다). 제목 찾기만 쓴다; 청크는 보지 않는다 (D30 §5).
 # 목록은 GitHub(cmark-gfm)을 따른다 — 게이트의 HTML_BLOCK_TAGS 와 같고, CommonMark 최신판과 달리 `search` 가 없다
@@ -99,9 +99,9 @@ class DecodeFailed(Exception):
 
 @dataclass(frozen=True)
 class Scanned:
-    path: str          # workspace 루트 기준 상대 경로, 구분자는 슬래시
-    # 절대 경로와 mtime 을 싣지 않는다. 읽기는 D36 의 걸음이고 mtime 은 그 서술자의 것이다 (D70 ③) —
-    # 스캔 때의 경로를 들고 가면 그 경로를 다시 따라가는 읽기가 돌아온다.
+    path: str          # 저장소 뿌리 기준 상대 경로, 구분자는 슬래시
+    # 그 커밋의 blob. 읽기는 `gitsource.read_blobs` 이고 작업 트리를 열지 않는다 (D88).
+    oid: str
     # 이름이 유니코드로 담기지 않는 문서다 (D70 ②). 스캔에서 터뜨리지 않고 **정렬 순서의 제자리에서**
     # service 가 실패시킨다 — 스캔에서 터지면 앞 순서의 NUL·디코드 실패보다 먼저 나오고 앞 파일도 색인되지 않았다
     # (2026-09-26 리뷰 실측). 첫 실패는 순서대로다 (D30 §2).
@@ -111,7 +111,7 @@ class Scanned:
 @dataclass(frozen=True)
 class Skipped:
     path: str
-    reason: str        # not-md | symlink | not-regular (D70 ①)
+    reason: str        # not-md | symlink | submodule (D88) | not-regular (D70 ① — 커밋 트리에는 생기지 않는다)
     # 이름이 유니코드로 담기지 않으면 `path` 는 표시형이고 **삭제 판정의 키가 아니다** (D70 ②).
     exact: bool = True
 
@@ -131,22 +131,21 @@ def in_index_paths(rel: str) -> bool:
     return rel.startswith("docs/") or rel.startswith("adr/") or bool(_ROOT_README.match(rel))
 
 
-def scan(workspace: Path) -> tuple[list[Scanned], list[Skipped]]:
-    """D9 경로를 훑어 `.md` 만 돌려준다. 제외한 것은 조용히 사라지지 않는다 (D30 §1).
+def scan_tree(entries: list[gitsource.Entry]) -> tuple[list[Scanned], list[Skipped]]:
+    """커밋 트리의 항목을 판정해 D9 경로의 `.md` 만 돌려준다. 제외한 것은 조용히 사라지지 않는다 (D30 §1 · D88).
 
-    순서는 `path` 의 UTF-8 바이트 오름차순이다. 파일시스템이 주는 순서에 기대지 않는다 —
-    부분 run 이 남긴 상태가 실행마다 같아야 한다 (D23 선례). 정렬 키는 이름의 **파일시스템 바이트**다 —
-    UTF-8 로 담기는 이름에서는 같은 순서이고, 담기지 않는 이름에서 `encode("utf-8")` 처럼 터지지 않는다 (D70 ②).
+    순서는 `path` 의 UTF-8 바이트 오름차순이다 — 부분 run 이 남긴 상태가 실행마다 같아야 한다 (D23 선례).
+    담을 수 없는 이름(`surrogateescape`)도 터지지 않고 그 바이트로 정렬된다 (D70 ②).
 
-    판정은 `lstat` 이고 **파일은 열지 않는다.** 읽기는 service 가 D36 의 걸음으로 한다 (D70 ③).
-    디렉터리는 경로로 나열한다 — 나열과 진입 사이에 디렉터리가 링크로 바뀌는 경합은 닫지 않았다.
-    그때 새는 것은 이름이고 내용은 읽기 걸음이 막는다 (D70 이 닫지 않는 것).
+    종류는 **모드**로 정한다 (D88): `100644`·`100755` 문서 · `120000` 링크 · `160000` 서브모듈 · `040000` 디렉터리(뿌리 한 층).
+    D47 의 디렉터리 이름이 경로의 어느 성분이든 그 항목은 보지 않는다 — 옛 걸음이 그 이름에서 내려가지 않던 것과 같다.
     """
     files: list[Scanned] = []
     skipped: list[Skipped] = []
-
-    for rel, kind in sorted(_walk(workspace), key=lambda e: os.fsencode(e[0])):
-        judged = _judge(rel, kind)
+    for entry in sorted(entries, key=lambda e: e.path.encode("utf-8", "surrogateescape")):
+        if any(part in _SKIP_DIRS for part in entry.path.split("/")):
+            continue
+        judged = _judge(entry.path, _MODE_KINDS.get(entry.mode, "other"), entry.oid)
         if isinstance(judged, Scanned):
             files.append(judged)
         elif judged is not None:
@@ -154,8 +153,14 @@ def scan(workspace: Path) -> tuple[list[Scanned], list[Skipped]]:
     return files, skipped
 
 
-def _judge(rel: str, kind: str) -> Scanned | Skipped | None:
-    """항목 하나. D9 경로 밖이면 None 이다."""
+# D88. git 의 모드 → 판정의 종류. 목록 밖(그런 모드는 트리에 없다)은 `other` 다.
+_MODE_KINDS = {"100644": "file", "100755": "file", "120000": "link", "160000": "submodule", "040000": "dir"}
+
+
+def _judge(rel: str, kind: str, oid: str) -> Scanned | Skipped | None:
+    """항목 하나. D9 경로 밖이거나 디렉터리면 None 이다."""
+    if kind == "dir":
+        return None
     exact = _storable(rel)
     shown = rel if exact else printable(rel)
     if kind == "link":
@@ -164,59 +169,26 @@ def _judge(rel: str, kind: str) -> Scanned | Skipped | None:
         # `docs/` 접두 판정에 걸리지 않아 조용히 사라졌고 그 아래 행이 전부 지워졌다 (D30 §1).
         indexed = in_index_paths(rel) or in_index_paths(rel + "/")
         return Skipped(shown, "symlink", exact) if indexed else None
+    if kind == "submodule":
+        # 다른 저장소의 커밋을 가리킬 뿐 이 트리에 내용이 없다 (D88). 링크와 같이 그 경로와 그 아래 행을 지우지 않는다 (D88 ②).
+        indexed = in_index_paths(rel) or in_index_paths(rel + "/")
+        return Skipped(shown, "submodule", exact) if indexed else None
     if not in_index_paths(rel):
         return None
     if not rel.endswith(MD_SUFFIX):
         return Skipped(shown, "not-md", exact)
     if kind != "file":
-        # FIFO·소켓·장치. 읽으면 FIFO 는 쓰는 쪽을 영영 기다린다 (D70 ①).
+        # 커밋 트리에는 FIFO·소켓·장치가 없다 (D88). 모르는 모드가 오면 읽지 않고 사유를 남긴다 (D70 ①).
         return Skipped(shown, "not-regular", exact)
     # `exact` 가 거짓이면 문서로 받을 것인데 `path` 가 `text` 컬럼과 JSON 에 담기지 않는다.
     # 건너뛰면 옛 청크가 `ok` 인 채 남는다 — NUL 과 같은 부류다 (D30 §2 · D70 ②). 실패는 service 가
     # 그 순서에서 낸다 (`unstorable`).
-    return Scanned(rel, exact)
+    return Scanned(rel, oid, exact)
 
 
 def unstorable(item: Scanned) -> DecodeFailed:
     """이름을 담을 수 없는 문서의 실패. 열기 전에 낸다 — 열 이유가 없다 (D70 ②)."""
     return DecodeFailed(f"경로를 UTF-8 로 담을 수 없다: {printable(item.path)}")
-
-
-def _walk(root: Path) -> list[tuple[str, str]]:
-    """`(상대 경로, 종류)` — 종류는 `file`·`link`·`other`. 디렉터리는 내려가고 링크는 따라가지 않는다.
-
-    **재귀하지 않는다.** 깊은 나무가 `RecursionError` 로 끝나면 그 사유에 경로가 없다 (2026-09-26 감사).
-    `DirEntry` 의 판정은 `follow_symlinks=False` 로 본다 — 기본값은 링크를 따라간다.
-    **D9 디렉터리 밖으로는 내려가지 않는다.** 색인 집합은 같고, 뿌리의 `build/` 같은 읽을 수 없는
-    디렉터리 하나가 run 을 실패시키지 않는다 (2026-09-26 리뷰). 뿌리의 항목 자체는 본다 — 루트 `README*` 와
-    최상위 `docs`·`adr` 링크가 거기 있다.
-    """
-    found: list[tuple[str, str]] = []
-    pending = [(os.fspath(root), "")]
-    while pending:
-        directory, prefix = pending.pop()
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                if entry.name in _SKIP_DIRS:
-                    continue
-                rel = prefix + entry.name
-                kind = _kind(entry)
-                if kind != "dir":
-                    found.append((rel, kind))
-                elif in_index_paths(rel + "/"):
-                    pending.append((entry.path, rel + "/"))
-    return found
-
-
-def _kind(entry: os.DirEntry) -> str:
-    """링크를 먼저 본다 — `is_dir()`·`is_file()` 의 기본값은 링크를 따라간다."""
-    if entry.is_symlink():
-        return "link"
-    if entry.is_dir(follow_symlinks=False):
-        return "dir"
-    if entry.is_file(follow_symlinks=False):
-        return "file"
-    return "other"
 
 
 def _storable(rel: str) -> bool:

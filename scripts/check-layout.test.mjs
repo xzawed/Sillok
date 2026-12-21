@@ -1606,6 +1606,18 @@ const CASES = [
     },
   },
   {
+    // D88 ②. 서브모듈은 ingest 가 `submodule` 로 건너뛰고 그 아래를 읽지 않는다. 게이트도 내려가지 않아야 두 목록이 같다 —
+    // 내려가면 그 아래 `.md` 가 게이트에서만 색인 대상이다. 그 아래 문서는 front matter 가 없어 내려가면 붉다.
+    id: '157 D9 경로의 서브모듈은 submodule 로 보이고 그 아래는 색인 대상이 아니다',
+    expect: 'pass',
+    expectOut: ['docs/vendored (submodule)'],
+    mutate: (dir) => {
+      mkdirSync(join(dir, 'docs', 'vendored'), { recursive: true })
+      write('docs/vendored/.git', 'gitdir: ../../.git/modules/vendored\n')(dir)
+      write('docs/vendored/readme.md', '# front matter 없는 남의 문서\n')(dir)
+    },
+  },
+  {
     // D70 ①. FIFO 는 읽지 않는다 — 예전 게이트는 `readFileSync` 에서 쓰는 쪽을 영영 기다렸다.
     // ingest 와 같은 사유(`not-regular`)로 보인다. 멈추면 아래 `run` 의 시한이 실패로 바꾼다.
     id: '73 D9 경로의 FIFO 는 읽지 않고 not-regular 로 보인다',

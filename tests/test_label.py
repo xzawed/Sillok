@@ -1,0 +1,157 @@
+"""인스턴스의 라벨과 뿌리 (D88 ⑦ · D89 ⑤ · D90 ③). DB 가 필요 없다 — 세 OS 의 호스트에서 돈다."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from sillok import service
+
+import gitrepo
+
+
+def test_sillok_project_wins_and_is_not_folded(tmp_path):
+    gitrepo.init(tmp_path)
+    gitrepo.set_origin(tmp_path, "https://example.invalid/Owner/Other.git")
+    assert service.instance_label("MyProj", str(tmp_path)) == "MyProj"
+
+
+@pytest.mark.parametrize(
+    ("url", "label"),
+    [
+        ("https://github.com/xzawed/Sillok.git", "sillok"),
+        ("git@github.com:xzawed/Sillok.git", "sillok"),
+        ("https://example.invalid/a/Repo/", "repo"),
+        ("C:\\src\\Local.Repo", "local.repo"),
+    ],
+)
+def test_the_origin_name_is_folded(tmp_path, url, label):
+    """`origin` 의 마지막 성분에서 `.git` 을 떼고 소문자로 접는다 (D90 ③)."""
+    gitrepo.init(tmp_path)
+    gitrepo.set_origin(tmp_path, url)
+    assert service.instance_label("", str(tmp_path)) == label
+
+
+def test_without_origin_the_toplevel_name_is_folded(tmp_path):
+    root = tmp_path / "My Repo"
+    (root / "docs").mkdir(parents=True)
+    gitrepo.init(root)
+    # 하위 디렉터리에서 떠도 최상위 이름이다 (D88 ⑦).
+    assert service.instance_label("", str(root / "docs")) is None  # 공백은 D25 가 거절한다 — 라벨이 없는 인스턴스다
+    plain = tmp_path / "Plain"
+    (plain / "docs").mkdir(parents=True)
+    gitrepo.init(plain)
+    assert service.instance_label("", str(plain / "docs")) == "plain"
+
+
+def test_a_directory_that_is_not_a_repository_still_has_a_label(tmp_path):
+    """저장소가 아니어도 라벨은 있다 — ingest 는 D88 ⑥ 의 `failed` 로 끝난다 (D90 ③)."""
+    lone = tmp_path / "Lone"
+    lone.mkdir()
+    assert service.instance_label("", str(lone)) == "lone"
+
+
+def test_an_invalid_configured_label_means_no_label(tmp_path):
+    assert service.instance_label("has space", str(tmp_path)) is None
+
+
+def test_require_label_order_and_messages():
+    """형식이 먼저, 그다음 라벨이다 (D89 ④). 라벨이 없으면 그 사실을 말한다."""
+    with pytest.raises(service.ValidationFailed, match="project required"):
+        service.require_label("", "sillok")
+    with pytest.raises(service.ValidationFailed) as caught:
+        service.require_label("t_other", "sillok")
+    assert str(caught.value) == service.LABEL_MISMATCH_MESSAGE
+    # 형식이 라벨보다 먼저다 (D89 ④) — 라벨이 없는 인스턴스에 project 없이 와도 형식의 문구다 (1라운드 리뷰).
+    with pytest.raises(service.ValidationFailed, match="^project must be a string$"):
+        service.require_label(None, None)
+    with pytest.raises(service.ValidationFailed) as caught:
+        service.require_label("sillok", None)
+    assert str(caught.value) == service.NO_LABEL_MESSAGE
+    assert service.require_label("sillok", "sillok") == "sillok"
+
+
+CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "service-and-mcp.md"
+
+
+@pytest.mark.skipif(not CONTRACT.exists(), reason="test 이미지에는 docs/ 가 없다 — 호스트에서 돈다")
+def test_the_fixed_messages_match_the_contract_copy():
+    """고정 문구의 사본은 docs/service-and-mcp.md 의 VALIDATION 행이다 — 갈라지면 사본이 틀린 것이다."""
+    doc = CONTRACT.read_text(encoding="utf-8")
+    for message in (service.LABEL_MISMATCH_MESSAGE, service.NO_LABEL_MESSAGE, service.FORCE_MESSAGE):
+        assert f"`{message}`" in doc, message
+
+
+def test_the_root_is_the_git_toplevel(tmp_path):
+    """뿌리는 workspace 를 git 최상위로 올린 것이다 (D88 ⑦). 저장소가 아니면 그대로다."""
+    (tmp_path / "docs").mkdir()
+    gitrepo.init(tmp_path)
+    assert Path(service.workspace_root(str(tmp_path / "docs"))).resolve() == tmp_path.resolve()
+    lone = tmp_path.parent / f"{tmp_path.name}-lone"
+    lone.mkdir()
+    assert service.workspace_root(str(lone)) == str(lone)
+
+
+def test_a_subdirectory_of_the_same_repository_is_the_same_tree(tmp_path):
+    """D37 의 같은 나무 판정은 올린 뒤에 한다 (D88 ⑦)."""
+    (tmp_path / "docs").mkdir()
+    gitrepo.init(tmp_path)
+    got = service.resolve_workspace(str(tmp_path / "docs"), str(tmp_path))
+    assert Path(got).resolve() == tmp_path.resolve()
+
+
+def _ingest_spy(monkeypatch):
+    """색인에 닿은 project 를 적는다 — DB 에 붙지 않는다."""
+    seen: list[str] = []
+    run = {"run_id": 1, "status": "ok", "files_seen": 0, "files_changed": 0, "files_deleted": 0,
+           "chunks_upserted": 0, "skipped": []}
+    monkeypatch.setattr(service, "ingest", lambda dsn, project, workspace, **kw: seen.append(project) or run)
+    return seen
+
+
+def test_the_http_face_refuses_a_project_that_is_not_the_label(tmp_path, monkeypatch):
+    """`api.py` 의 `require_label` 줄을 빼면 이 문으로 남의 라벨이 색인된다 (D89 ⑤, 1라운드 리뷰)."""
+    from fastapi.testclient import TestClient
+
+    from sillok import api
+    from sillok.config import Config
+
+    gitrepo.init(tmp_path)
+    seen = _ingest_spy(monkeypatch)
+
+    def client(project: str) -> TestClient:
+        cfg = Config(database_url="postgresql://u:p@127.0.0.1:1/x", host="127.0.0.1", port=8080,
+                     workspace=str(tmp_path), bearer_token="", project=project)
+        return TestClient(api.create_app(cfg), base_url="http://127.0.0.1:8080")
+
+    r = client("t_label").post("/v1/ingest", json={"project": "t_other"})
+    assert r.status_code == 422 and r.json()["error"]["message"] == service.LABEL_MISMATCH_MESSAGE
+    r = client("bad label").post("/v1/ingest", json={})
+    assert r.status_code == 422 and r.json()["error"]["message"] == "project must be a string"
+    r = client("bad label").post("/v1/ingest", json={"project": "t_label"})
+    assert r.status_code == 422 and r.json()["error"]["message"] == service.NO_LABEL_MESSAGE
+    assert seen == []
+    client("t_label").post("/v1/ingest", json={"project": "t_label"})
+    assert seen == ["t_label"]
+
+
+def test_the_cli_face_refuses_another_label_and_defaults_to_the_label(tmp_path, monkeypatch, capsys):
+    """CLI 도 같은 함수로 거절하고(종료 1), `--project` 를 빼면 라벨이다 (D89 ⑤ · D90 ⑤, 1라운드 리뷰)."""
+    from sillok import cli
+
+    gitrepo.init(tmp_path)
+    seen = _ingest_spy(monkeypatch)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x")
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
+
+    monkeypatch.setenv("SILLOK_PROJECT", "t_label")
+    assert cli.main(["ingest", "--project", "t_other"]) == 1
+    assert service.LABEL_MISMATCH_MESSAGE in capsys.readouterr().err
+    assert seen == []
+    assert cli.main(["ingest"]) == 0
+    assert seen == ["t_label"]
+
+    monkeypatch.setenv("SILLOK_PROJECT", "bad label")
+    assert cli.main(["ingest"]) == 1
+    assert service.NO_LABEL_MESSAGE in capsys.readouterr().err

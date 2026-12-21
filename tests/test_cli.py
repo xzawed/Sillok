@@ -75,6 +75,7 @@ def test_ingest_accepts_the_same_tree_spelled_differently(monkeypatch, tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
+    monkeypatch.setenv("SILLOK_PROJECT", "t_cli")  # 라벨 (D89 ⑤)
 
     with pytest.raises(Exception) as exc:
         cli.main(["ingest", "--project", "t_cli", "--workspace", "."])
@@ -88,6 +89,7 @@ def test_ingest_prints_paths_and_the_reason_in_display_form(capsys, monkeypatch,
 
     monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
+    monkeypatch.setenv("SILLOK_PROJECT", "t_cli")  # 라벨 (D89 ⑤)
     failed = {
         "run_id": 1, "status": "failed", "files_seen": 1, "files_changed": 0, "files_deleted": 0,
         "chunks_upserted": 0,

@@ -81,7 +81,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ingest = sub.add_parser("ingest", help="D9 경로를 색인한다 (D8·D30–D32)", allow_abbrev=False)
     # D19 가 정한 인자만 둔다. --paths·--since·--commit-sha 를 만들지 않는다 —
     # 부분 목록에서는 삭제 판정이 성립하지 않는다 (D30).
-    ingest.add_argument("--project", required=True, help="색인 대상 project (D5)")
+    # 빼면 인스턴스의 라벨이다 (D90 ⑤). 주면 라벨과 같아야 한다 (D89 ⑤).
+    ingest.add_argument("--project", default=None, help="기본값: 이 저장소의 라벨 — SILLOK_PROJECT, 없으면 origin 이름 (D90)")
     # SILLOK_WORKSPACE 와 **같은 나무**여야 한다 (D37). 다르면 거절한다 —
     # 저쪽을 색인해 두면 get_file 이 이 나무를 저쪽의 path 로 연다.
     # 값의 판정(빈 값 포함)은 Service 의 것이다 — HTTP 본문의 `workspace` 와 같은 함수를 탄다 (D20).
@@ -115,11 +116,14 @@ def _ingest(args: argparse.Namespace) -> int:
     try:
         # D37: SILLOK_WORKSPACE 와 다른 나무는 거절한다. 거절은 CLI 에서 끝난다 —
         # VALIDATION 은 HTTP 표면의 코드이고(D21), 여기서는 종료 코드와 문구다.
-        run = service.ingest(
-            cfg.database_url,
-            args.project,
-            service.resolve_workspace(args.workspace, cfg.workspace),
-        )
+        workspace = service.resolve_workspace(args.workspace, cfg.workspace)
+        label = service.instance_label(cfg.project, cfg.workspace)
+        # D89 ⑤ · D90 ⑤. 라벨이 아닌 project 는 색인하지 않는다 — HTTP 얼굴과 같은 함수다 (D20).
+        # 빼면 라벨이다. 라벨이 없는 인스턴스는 그 사실을 말한다 (D90 ③).
+        if args.project is None and label is None:
+            raise service.ValidationFailed(service.NO_LABEL_MESSAGE)  # 뺄 라벨이 없다 — "project required" 보다 정확하다
+        project = service.require_label(args.project if args.project is not None else label, label)
+        run = service.ingest(cfg.database_url, project, workspace)
     except service.IngestLocked as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -71,6 +71,9 @@ services:
       SILLOK_PORT: 8080
       SILLOK_WORKSPACE: /workspace
       SILLOK_BEARER_TOKEN: ${SILLOK_BEARER_TOKEN:-}
+      # D90. 비면 /workspace 저장소의 origin 이름에서 라벨을 유도한다. 자동 색인은 `sillok mcp` 만 하고 api 는 하지 않는다.
+      SILLOK_PROJECT: ${SILLOK_PROJECT:-}
+      SILLOK_AUTO_INGEST: ${SILLOK_AUTO_INGEST:-}
     ports:
       # 8080 은 게시한다. 이것이 Service 의 문이다 (D16 이 막는 것은 5432 다).
       - "127.0.0.1:8080:8080"

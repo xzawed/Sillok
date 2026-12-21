@@ -74,8 +74,8 @@ node scripts/evidence.mjs
   작업 트리와 index 의 blob 을 둘 다 보므로, 워크플로를 고쳤으면 스테이지한 뒤에 돌린다
 - `smoke.test.mjs` — 10단계 스모크가 무는지 (D53). **스모크 자신은 증거가 아니다** —
   살아 있는 `api` 를 요구하고, 그것은 v1 완료 판정이지 PR 하나의 증거가 아니다
-- `check-index-parity.mjs` — 게이트의 색인 목록과 ingest 의 스캔(`ingest.scan`)이 같은지 (D30).
-  스캔만 돈다 — DB 에도 CLI 에도 닿지 않는다. `test` 이미지 안에서 돌므로 도커가 필요하다
+- `check-index-parity.mjs` — 게이트의 색인 목록과 ingest 의 스캔(`ingest.scan_tree`)이 같은지 (D30).
+  스캔만 돈다 — DB 에도 CLI 에도 닿지 않는다. 체크아웃한 `HEAD` 커밋을 읽으므로 도커 없이 호스트에서 돈다 (D88)
 
 여기에 더해 **새로 생긴 표면을 실제로 호출한 결과 하나**를 손으로 붙인다. 그건 자동화하지 않는다 —
 무엇이 새 표면인지는 사람이 안다.

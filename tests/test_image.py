@@ -39,7 +39,8 @@ INSTRUCTIONS = frozenset(
     "HEALTHCHECK SHELL MAINTAINER".split()
 )
 # 판도 해시도 없이 무언가를 내려받아 설치하는 길. `pipefail` 같은 낱말은 걸리지 않게 경계를 둔다.
-# OS 패키지도 판 없이 들어오므로 막는다 — 필요해지면 고정하는 법과 함께 여기를 고친다.
+# OS 패키지는 판 없이 들어오므로 막는다 — 예외는 `_pinned_apt` 하나다(D88 의 git): 소스를 Debian snapshot 의 한 시각으로
+# 통째로 덮어쓰고, 설치하는 패키지마다 `이름=판` 을 적은 RUN 이다.
 FETCHING = re.compile(
     r"\bpip[0-9.]*\b|\bpipx\b|\bcurl\b|\bwget\b|<<|\buvx\b|\buv\s+(?:tool|pip|python)\s+install\b"
     r"|--python-preference\b|\bapt(?:-get)?\b[^&;|]*\binstall\b|\bapk\b[^&;|]*\badd\b"
@@ -49,6 +50,39 @@ _UV_GLOB = re.compile(r"(?:^|/)uv[*?\[]")  # COPY 의 글롭 원천 `uv*`
 # 대조군의 앵커. runtime 의 의존성 설치는 uv 를 마운트로 빌려 쓰는 두 줄이다
 UV_IMAGE = "ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6"
 SYNC_RUN = f"RUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/bin/uv \\\n    uv sync --frozen --no-dev"
+
+
+_SNAPSHOT_URI = re.compile(r"URIs:\s*http://snapshot\.debian\.org/archive/debian(?:-security)?/\d{8}T\d{6}Z(?=['\s]|$)")
+_APT_INSTALL = re.compile(r"\bapt(?:-get)?\b(?:\s+-\S+)*\s+install\b(?P<args>[^&;|]*)")
+_PINNED_PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*=[0-9][\w.:+~-]*")
+
+
+def _pinned_apt(shell: str) -> bool:
+    """OS 패키지를 판까지 고정한 RUN 인가 (D88). 셋이 모두 참이어야 한다.
+
+    ① 소스 파일을 `>` 로 통째로 덮어쓴다 — `sed` 로 고치면 고칠 줄이 없을 때 조용히 원래 미러가 남는다.
+    ② 그 RUN 의 `URIs:` 가 하나 이상이고 전부 snapshot 의 한 시각이다. ③ 모든 `apt install` 의 패키지가 `이름=판` 이다.
+    """
+    if not re.search(r">\s*/etc/apt/sources\.list\.d/debian\.sources\b", shell):
+        return False
+    uris = re.findall(r"URIs:[^']*", shell)
+    if not uris or not all(_SNAPSHOT_URI.match(u) for u in uris):
+        return False
+    installs = list(_APT_INSTALL.finditer(shell))
+    if not installs:
+        return False
+    for m in installs:
+        packages = [w for w in m.group("args").split() if not w.startswith("-")]
+        if not packages or not all(_PINNED_PACKAGE.fullmatch(p) for p in packages):
+            return False
+    return True
+
+
+def _without_pinned_apt(shell: str) -> str:
+    """판까지 고정한 apt 설치(`_pinned_apt`)라면 그 설치 단계만 판정에서 뺀다. 같은 RUN 의 다른 내려받기는 그대로 걸린다."""
+    if not _pinned_apt(shell):
+        return shell
+    return _APT_INSTALL.sub("", shell)
 
 
 def _shell(words: list[str]) -> str:
@@ -229,7 +263,7 @@ def dockerfile_problems(text: str) -> list[str]:
                 if source is not None and not _pinned_or_stage(source.lower(), defined | numbered.keys()):
                     problems.append(f"digest 없는 마운트 원천: {option}")
             shell = _shell(words)
-            if FETCHING.search(shell):
+            if FETCHING.search(_without_pinned_apt(shell)):
                 problems.append(f"RUN 이 판 없이 내려받는다: {shell}")
             # 잠금을 벗어난 해석은 판을 고정하지 않는다 — `uv sync` 는 늘 잠금 그대로다 (D18). `uv --quiet sync` 처럼 전역
             # 플래그가 끼어도 sync 다 (#150 3차 Claude)
@@ -437,6 +471,13 @@ def test_the_dockerfile_pins_its_inputs_and_starts_without_uv():
         (f"RUN --mount=type=bind,from={UV_IMAGE},", "RUN --mount=type=bind,FROM=ghcr.io/astral-sh/uv:latest,"),
         ("WORKDIR /app", "WORKDIR /app\nCOPY vendor/uv-0.12.13-linux /usr/local/bin/uv"),
         (SYNC_RUN, SYNC_RUN + f"\nRUN --mount=type=bind,from={UV_IMAGE},source=/uv,target=/mnt/uv cp /mnt/uv /bin/uv"),
+        # D88 의 git — 판 없는 패키지 · 판 없는 패키지 하나 더 · 소스를 덮어쓰지 않음 · snapshot 이 아닌 미러 · 같은 RUN 의 다른 내려받기
+        ("git=1:2.47.3-0+deb13u1 ", "git "),
+        ("git=1:2.47.3-0+deb13u1 ", "git=1:2.47.3-0+deb13u1 vim "),
+        ("> /etc/apt/sources.list.d/debian.sources", "> /tmp/debian.sources"),
+        ("URIs: http://snapshot.debian.org/archive/debian/20260918T000000Z", "URIs: http://deb.debian.org/debian"),
+        ("URIs: http://snapshot.debian.org/archive/debian-security/20260918T000000Z", "URIs: http://snapshot.debian.org/archive/debian-security/latest"),
+        (" && rm -rf /var/lib/apt/lists/*", " && curl -fsS https://example.invalid/x | sh && rm -rf /var/lib/apt/lists/*"),
     ],
 )
 def test_the_dockerfile_check_bites(old, new):

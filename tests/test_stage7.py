@@ -93,9 +93,9 @@ def test_path_with_a_nul_is_validation_not_internal():
     with pytest.raises(service.ValidationFailed):
         service._require_path("docs/plan.md\x00.txt")
     with pytest.raises(service.ValidationFailed):
-        service.get_file(DEAD_DSN, "t_sillok", "docs/plan.md\x00.txt", 0, ".")
+        service.get_file(DEAD_DSN, "t_sillok", "docs/plan.md\x00.txt", 0, ".", "t_sillok")
     with pytest.raises(service.ValidationFailed):
-        service.save_doc(DEAD_DSN, {"project": "t_sillok", "path": "a\x00b", "body": "본문"}, ".")
+        service.save_doc(DEAD_DSN, {"project": "t_sillok", "path": "a\x00b", "body": "본문"}, ".", "t_sillok")
 
 
 # --- diff (D38 · D41) --------------------------------------------------------
@@ -353,9 +353,9 @@ def test_the_unc_rule_leaves_ordinary_paths_to_the_d37_comparison(tmp_path, monk
 def test_get_file_validates_before_touching_the_db():
     """죽은 DSN 으로도 VALIDATION 이다. DB 를 먼저 만지면 이것이 INTERNAL 로 나간다."""
     with pytest.raises(service.ValidationFailed):
-        service.get_file(DEAD_DSN, "t_sillok", "docs/plan.md", -1, ".")
+        service.get_file(DEAD_DSN, "t_sillok", "docs/plan.md", -1, ".", "t_sillok")
     with pytest.raises(service.ValidationFailed):
-        service.get_file(DEAD_DSN, "", "docs/plan.md", 0, ".")
+        service.get_file(DEAD_DSN, "", "docs/plan.md", 0, ".", "t_sillok")
 
 
 @pytest.mark.parametrize("body", [None, 7, 1.5, True, ["조각"], {"text": "본문"}])
@@ -365,17 +365,18 @@ def test_body_must_be_a_string(body):
     if body is not None:
         request["body"] = body
     with pytest.raises(service.ValidationFailed):
-        service.save_doc(DEAD_DSN, request, ".")
+        service.save_doc(DEAD_DSN, request, ".", "t_sillok")
 
 
 def test_save_doc_validates_before_touching_the_db():
     with pytest.raises(service.ValidationFailed):
-        service.save_doc(DEAD_DSN, {"project": "t_sillok", "path": "docs/plan.md"}, ".")
+        service.save_doc(DEAD_DSN, {"project": "t_sillok", "path": "docs/plan.md"}, ".", "t_sillok")
     with pytest.raises(service.ValidationFailed):
         service.save_doc(
             DEAD_DSN,
             {"project": "t_sillok", "path": "docs/plan.md", "body": "새 본문", "base_hash": "sha256:x"},
             ".",
+            "t_sillok",
         )
 
 
@@ -393,3 +394,24 @@ def test_event_response_leaves_out_derived_columns():
         assert field in service.EVENT_FIELDS
     for field in ("root_cause", "resolution", "payload", "created_by", "id", "created_at"):
         assert field in service.EVENT_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("face", "message"),
+    [("get_file", service.NOT_FOUND_FILE), ("save_doc", service.NOT_FOUND_DOC)],
+)
+def test_a_blob_this_repository_lacks_answers_the_faces_own_not_found(tmp_path, monkeypatch, face, message):
+    """blob 이 없는 행(부분 클론)도 그 표면의 NOT_FOUND 문구 하나다 — `get_file` 만 `document not found` 를 내
+    "행은 있는데 이 PC 에 blob 이 없다" 가 응답에 드러났다 (D36 · D88 ⑤, 5라운드 리뷰). 구분은 로그에만 남긴다."""
+    from gitrepo import commit_all, drop_blob
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_bytes(b"# a\n")
+    sha = commit_all(tmp_path)
+    drop_blob(tmp_path, sha, "docs/a.md")
+    monkeypatch.setattr(service, "_indexed", lambda dsn, project, path: sha)
+    with pytest.raises(service.NotFound, match=f"^{message}$"):
+        if face == "get_file":
+            service.get_file("unused", "t_sillok", "docs/a.md", None, str(tmp_path), "t_sillok")
+        else:
+            service.save_doc("unused", {"project": "t_sillok", "path": "docs/a.md", "body": "x"}, str(tmp_path), "t_sillok")

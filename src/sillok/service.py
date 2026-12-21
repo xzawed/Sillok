@@ -36,6 +36,7 @@ from psycopg.rows import dict_row
 from . import ingest as ingest_rules
 from . import search
 from . import migrations
+from . import gitsource
 from . import workspace as workspace_rules
 
 log = logging.getLogger(__name__)
@@ -764,20 +765,22 @@ def _write_document(conn: psycopg.Connection, project: str, doc: dict[str, Any])
         row = cur.execute(
             """
             INSERT INTO kb_documents
-              (project, repo, path, doc_type, module, status, title, content_hash, source_mtime,
+              (project, repo, path, doc_type, module, status, title, commit_sha, content_hash, source_mtime,
                rules_version)
             VALUES (%(project)s, '', %(path)s, %(doc_type)s, %(module)s, %(status)s, %(title)s,
-                    %(content_hash)s, %(source_mtime)s, %(rules_version)s)
+                    %(commit_sha)s, %(content_hash)s, %(source_mtime)s, %(rules_version)s)
             ON CONFLICT (project, repo, path) DO UPDATE SET
               doc_type = EXCLUDED.doc_type,
               module = EXCLUDED.module,
               status = EXCLUDED.status,
               title = EXCLUDED.title,
+              -- D88. 그 행을 마지막으로 쓴 run 의 커밋이다 — 쓰지 않은 행은 옛 커밋을 그대로 갖는다.
+              commit_sha = EXCLUDED.commit_sha,
               content_hash = EXCLUDED.content_hash,
               rules_version = EXCLUDED.rules_version,
-              -- 판만 낡아 다시 만든 행은 내용이 바뀌지 않았다 (D71) — 두 시각을 그대로 둔다.
-              source_mtime = CASE WHEN %(content_changed)s
-                                  THEN EXCLUDED.source_mtime ELSE kb_documents.source_mtime END,
+              -- `source_mtime` 은 `commit_sha` 의 committer 시각이다 — 둘은 언제나 짝으로 바뀐다 (D88 ④).
+              source_mtime = EXCLUDED.source_mtime,
+              -- 판만 낡아 다시 만든 행은 내용이 바뀌지 않았다 (D71) — 색인 시각을 그대로 둔다.
               indexed_at = CASE WHEN %(content_changed)s THEN now() ELSE kb_documents.indexed_at END
             RETURNING id
             """,
@@ -797,15 +800,18 @@ def _write_document(conn: psycopg.Connection, project: str, doc: dict[str, Any])
     return document_id
 
 
-def ingest(dsn: str, project: object, workspace: str) -> dict[str, Any]:
+def ingest(dsn: str, project: object, workspace: str, *, force: bool = False, auto: bool = False) -> dict[str, Any]:
     """5단계. 전체 스캔이 곧 삭제 판정이다 (D30·D32). 임베딩 패스는 없다 (D86).
+
+    원천은 `workspace` 저장소의 원격 기본값 브랜치 커밋이다 (D88). 작업 트리의 파일을 열지 않는다.
+    `force`·`auto` 는 순서 가드(D89)와 자동 색인(D90)의 손잡이다.
 
     연결은 autocommit 으로 연다. 켜지 않으면 블록 밖 문장 하나가 암묵 트랜잭션을 열어
     이후 conn.transaction() 이 전부 세이브포인트가 되고 run 전체가 한 트랜잭션이 된다 —
     그 고장은 실패가 아니라 통과로 나온다.
     """
     project = normalize_project(project)
-    root = Path(workspace)
+    root = os.fspath(workspace)
 
     with connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -816,7 +822,7 @@ def ingest(dsn: str, project: object, workspace: str) -> dict[str, Any]:
         if not got:
             raise IngestLocked(LOCKED_MESSAGE)
         try:
-            return _run(conn, project, root)
+            return _run(conn, project, root, force=force, auto=auto)
         finally:
             # run 이 끝나면 명시적으로 푼다. serve 는 장수 프로세스라
             # 연결이 재사용되면 세션 락이 남는다 (D32).
@@ -860,30 +866,27 @@ def _finish(
 def _index_file(
     conn: psycopg.Connection,
     project: str,
-    root: str,
     item: ingest_rules.Scanned,
-    known: dict[str, tuple[str, int]],
+    raw: bytes,
+    source: tuple[str, datetime],
+    known: dict[str, tuple[str, int, str]],
+    fresh: set[str],
     counters: dict[str, int],
 ) -> None:
-    """파일 하나를 읽고, 바뀌었으면 그 문서의 트랜잭션 하나로 쓴다 (D30 · D32).
+    """blob 하나를 판정하고, 바뀌었으면 그 문서의 트랜잭션 하나로 쓴다 (D30 · D32 · D88).
 
-    **읽기는 `get_file` 과 같은 걸음이다** (D36 · D70 ③). 스캔은 `lstat` 으로 링크를 걸렀지만
-    예전 읽기는 경로를 다시 따라가 그 사이 링크로 바뀐 파일이나 중간 디렉터리의 밖을 색인했다.
+    `source` 는 이 run 의 커밋과 그 committer 시각이다 — 쓰는 행에만 실린다 (D88 ④).
     """
     if not item.storable:
         raise ingest_rules.unstorable(item)
-    fd = workspace_rules.open_regular(root, item.path)
-    try:
-        raw = workspace_rules.read_all(fd)
-        # 경로를 다시 stat 하지 않는다 — 읽은 서술자의 것이다.
-        mtime = os.fstat(fd).st_mtime
-    finally:
-        os.close(fd)
+    commit, committed_at = source
     text = ingest_rules.normalize(raw, item.path)
     digest = ingest_rules.content_hash(text)
-    stored_hash, stored_rules = known.get(item.path, (None, None))
+    stored_hash, stored_rules, stored_commit = known.get(item.path, (None, None, None))
     same_body = stored_hash == digest
     if same_body and stored_rules >= ingest_rules.RULES_VERSION:
+        if stored_commit not in fresh:
+            _restamp(conn, project, item.path, commit, committed_at)
         return
     meta = ingest_rules.derive_meta(item.path, text)
     _validate_meta(item.path, meta)
@@ -894,12 +897,13 @@ def _index_file(
         project,
         {
             "path": item.path,
+            "commit_sha": commit,
             "content_hash": digest,
-            "source_mtime": datetime.fromtimestamp(mtime, tz=timezone.utc),
+            "source_mtime": committed_at,
             "chunks": pieces,
             "rules_version": ingest_rules.RULES_VERSION,
-            # 판만 낡았으면 내용은 바뀌지 않았다 — `indexed_at`·`source_mtime` 을 건드리지 않고
-            # `files_changed` 에 세지 않는다 (D71). 한 일은 `chunks_upserted` 가 센다.
+            # 판만 낡았으면 내용은 바뀌지 않았다 — `indexed_at` 을 건드리지 않고 `files_changed` 에 세지 않는다 (D71).
+            # `commit_sha`·`source_mtime` 은 이 run 의 것이다 (D88 ④). 한 일은 `chunks_upserted` 가 센다.
             "content_changed": not same_body,
             **meta,
         },
@@ -909,7 +913,25 @@ def _index_file(
     counters["chunks_upserted"] += len(pieces)
 
 
-def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
+def _restamp(conn: psycopg.Connection, project: str, path: str, commit: str, committed_at: datetime) -> None:
+    """본문도 판도 그대로인 행의 커밋을 N 으로 옮긴다 (D88 ④). 청크 · `indexed_at` 은 건드리지 않고 `files_changed` 에 세지 않는다."""
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "UPDATE kb_documents SET commit_sha = %s, source_mtime = %s"
+            " WHERE project = %s AND repo = '' AND path = %s",
+            (commit, committed_at, project, path),
+        )
+
+
+def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto: bool) -> dict[str, Any]:
+    # 커밋을 먼저 정한다 — 순서 가드(D89)는 run 행을 만들기 전에 판정한다. 정하지 못한 사유는 run 의 실패로 남긴다 (D88 ⑥).
+    commit: str | None = None
+    unresolved: gitsource.GitFailed | None = None
+    try:
+        commit = gitsource.resolve_target(root)
+    except gitsource.GitFailed as exc:
+        unresolved = exc
+
     with conn.cursor() as cur:
         # 락이 그 행들이 죽었다는 증거다 — 살아 있는 run 이 있었다면 락을 못 얻었다.
         # finished_at 은 NULL 로 둔다. 언제 죽었는지 모르는데 지금 시각을 넣으면 새 거짓말이다.
@@ -919,8 +941,8 @@ def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
             (INTERRUPTED, project),
         )
         run_id = cur.execute(
-            "INSERT INTO kb_ingest_runs (project, status) VALUES (%s, 'running') RETURNING id",
-            (project,),
+            "INSERT INTO kb_ingest_runs (project, status, commit_sha) VALUES (%s, 'running', %s) RETURNING id",
+            (project, commit),
         ).fetchone()["id"]
 
     counters = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0}
@@ -929,10 +951,10 @@ def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
     skipped: list[dict[str, str]] = []
 
     try:
-        # 걸음을 걸을 수 없으면 **스캔 전에** 실패한다 (D36 · D70 ③). 파일마다 실패하면
-        # 첫 파일 이름이 붙어 사유가 플랫폼이 아니라 그 파일인 것처럼 읽힌다.
-        workspace_rules.require_flags()
-        files, skips = ingest_rules.scan(root)
+        if unresolved is not None:
+            raise unresolved
+        assert commit is not None
+        files, skips = ingest_rules.scan_tree(gitsource.list_entries(root, commit))
         skipped = [{"path": s.path, "reason": s.reason} for s in skips]
         counters["files_seen"] = len(files)
         # 잘못된 workspace 한 번이 인덱스를 통째로 지우는 것이 이 결정의 유일한 파국이다.
@@ -941,26 +963,32 @@ def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
 
         with conn.cursor() as cur:
             known = {
-                r["path"]: (r["content_hash"], r["rules_version"])
+                r["path"]: (r["content_hash"], r["rules_version"], r["commit_sha"])
                 for r in cur.execute(
-                    "SELECT path, content_hash, rules_version FROM kb_documents"
+                    "SELECT path, content_hash, rules_version, commit_sha FROM kb_documents"
                     " WHERE project = %s AND repo = ''",
                     (project,),
                 ).fetchall()
             }
+        # 행의 커밋이 N 의 조상인가 (D88 ④). 아니면(빈 값 · 버려진 기록 · force 로 되돌린 기록) 본문이 같아도 다시 찍는다 —
+        # 버려진 커밋은 새 클론에 없고 gc 가 지워 그 행을 열 수 없게 된다. 이 저장소에 없는 커밋도 조상이 아니다.
+        # N 의 기록을 한 번 읽어 가른다 — 행의 커밋마다 프로세스를 띄우면 문서 수에 비례해 느렸다 (1라운드 리뷰).
+        stored = {k[2] for k in known.values() if k[2]}
+        fresh = stored & gitsource.ancestors(root, commit) if stored else set()
 
-        workspace = os.fspath(root)
+        # blob 은 한 프로세스로 한 번에 읽는다 (D88). 없는 blob 은 run 의 실패다 — 받으러 가지 않는다.
+        # 실패는 그 경로의 차례에서 경로와 함께 낸다 — 앞 파일의 실패가 먼저 보이고 앞 파일들은 색인된다 (D30 §2).
+        blobs = gitsource.read_blobs(root, [f.oid for f in files if f.storable])
+        source = (commit, gitsource.commit_time(root, commit))
         for item in files:
             # 사유·서버 로그에 싣는 경로는 표시형이다 (D32).
             shown = ingest_rules.printable(item.path)
+            if item.storable and item.oid not in blobs:
+                raise IngestFailed(f"{shown}: 이 저장소가 그 blob 을 갖지 않았다 — 부분 클론에서는 받으러 가지 않는다 (D88)")
             try:
-                _index_file(conn, project, workspace, item, known, counters)
+                _index_file(conn, project, item, blobs[item.oid] if item.storable else b"", source, known, fresh, counters)
             except (IngestFailed, ingest_rules.DecodeFailed):
                 raise
-            except workspace_rules.OpenFailed as exc:
-                # 스캔 뒤에 링크로 바뀌었거나 사라졌다 (D70 ③). 예상한 실패라 트레이스백을 남기지 않는다.
-                # 못 읽은 것과 사라진 것을 구분할 수 없으므로 삭제하지 않는다 (D32).
-                raise IngestFailed(f"{shown}: {exc}") from exc
             except Exception as exc:
                 # 예상 밖 실패에도 **경로를 붙인다** (2026-09-26 리뷰) — 청크가 tsvector 한도를 넘거나
                 # 파일 읽기가 실패하면 사유에 어느 파일인지가 없어 운영자가 고칠 곳을 몰랐다.
@@ -973,7 +1001,8 @@ def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
         # 바꾸면 그 아래가 지워졌다. 접두는 `링크 + '/'` 다 — 없으면 `docs/a` 가 `docs/ab.md` 를 살린다.
         # 표시형(`exact=False`)은 키가 아니다 — 글자 그대로 같은 진짜 이름의 행을 살린다 (D70 ②).
         keep = [f.path for f in files] + [s.path for s in skips if s.exact]
-        links = [s.path for s in skips if s.exact and s.reason == "symlink"]
+        # 서브모듈도 링크와 같다 — 그 경로와 그 아래를 지우지 않는다 (D88 ②).
+        links = [s.path for s in skips if s.exact and s.reason in ("symlink", "submodule")]
         with conn.transaction(), conn.cursor() as cur:
             gone = cur.execute(
                 "DELETE FROM kb_documents WHERE project = %s AND repo = ''"
@@ -990,8 +1019,8 @@ def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
         # 적고 다시 올려 HTTP 가 INTERNAL 500 이었고 CLI 는 요약 줄 없이 죽었다 (2026-09-26 감사).
         # 예상한 실패가 아니면 서버 로그에 트레이스백을 남긴다 (D21). 메시지 줄은 세정한다 (D31) —
         # 트레이스백 본문은 D21 이 서버 로그에 두기로 한 원문이다.
-        # 플래그 없는 플랫폼(D70 ③)도 예상한 실패다 — 사유가 전부다.
-        if not isinstance(exc, (IngestFailed, ingest_rules.DecodeFailed, workspace_rules.PlatformUnsupported)):
+        # git 의 거절(저장소가 아니다 · 커밋이 없다 · blob 이 없다, D88 ⑥)도 예상한 실패다 — 사유가 전부다.
+        if not isinstance(exc, (IngestFailed, ingest_rules.DecodeFailed, gitsource.GitFailed)):
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
         status, error = "failed", _run_error(exc)
 
@@ -1004,8 +1033,8 @@ def _run(conn: psycopg.Connection, project: str, root: Path) -> dict[str, Any]:
         "run_id": run_id,
         "project": project,
         "status": status,
-        # v1 은 채우지 않는다 (D30). 필드는 계약이고 값이 생기면 채우는 자리다.
-        "commit_sha": "",
+        # 이 run 이 읽은 커밋이다 (D88). 정하지 못했으면 빈 문자열이다.
+        "commit_sha": commit or "",
         **counters,
         "skipped": skipped,
     }
@@ -1517,17 +1546,17 @@ def _require_base_hash(raw: object) -> str | None:
     return raw.split(":", 1)[1]
 
 
-def _indexed(dsn: str, project: str, path: str) -> bool:
-    """허용 목록은 `kb_documents` 다 (D36). D9·D30 을 요청 문자열 위에 다시 구현하지 않는다.
+def _indexed(dsn: str, project: str, path: str) -> str | None:
+    """허용 목록은 `kb_documents` 다 (D36). 있으면 그 행의 커밋을 돌려준다 — 원문은 그 커밋에서 읽는다 (D88 ⑤).
 
     `repo = ''` 는 ingest 가 넣는 값이다 (D37). `repo` 를 두 번째 뿌리로 쓰면 Q20 이 되살아난다.
     """
     with connect(dsn) as conn, conn.cursor() as cur:
         row = cur.execute(
-            "SELECT id FROM kb_documents WHERE project = %s AND repo = '' AND path = %s",
+            "SELECT commit_sha FROM kb_documents WHERE project = %s AND repo = '' AND path = %s",
             (project, path),
         ).fetchone()
-    return row is not None
+    return row["commit_sha"] if row is not None else None
 
 
 def get_event(dsn: str, event_id: int, project: object) -> dict[str, Any]:
@@ -1554,13 +1583,32 @@ def get_event(dsn: str, event_id: int, project: object) -> dict[str, Any]:
     return event
 
 
-def _open_in_workspace(workspace: str, path: str) -> int:
-    """D36 의 걸음. 호출자가 fd 를 닫는다."""
-    return workspace_rules.open_regular(workspace, path)
+def _own(project: str, instance_project: str | None) -> bool:
+    """인스턴스는 자기 라벨 하나만 연다 (D89 ⑤). 다른 저장소의 같은 커밋·경로에서 남의 바이트를 돌려주지 않는다."""
+    return instance_project is not None and project == instance_project
 
 
-def get_file(dsn: str, project: object, path: object, offset: object, workspace: str) -> dict[str, Any]:
-    """D36·D37·D41. 색인된 행만 열고, 응답은 파일이 아니라 창이다.
+def _blob(workspace: str, commit: str, path: str, what: str, missing: str) -> bytes | None:
+    """행의 커밋에서 그 경로의 blob. 이 저장소에 커밋이 없거나 트리에 경로가 없으면 None — 구분은 로그에만 남긴다 (D88 ⑤).
+
+    트리나 blob 을 갖지 않았으면(부분 클론) 부재가 아니라 `NOT_FOUND` 다 — `save_doc` 이 그것을
+    부재로 읽으면 있는 문서를 새 파일로 제안한다. 문구는 그 표면의 것(`missing`)이다 — 다르면 "행은 있는데
+    blob 이 없다" 가 응답에 드러난다 (5라운드 리뷰).
+    """
+    try:
+        raw = gitsource.read_blob_at(workspace, commit, path)
+    except gitsource.BlobUnavailable:
+        log.warning("%s: 행의 커밋 %s 의 blob 을 이 저장소가 갖지 않았다: %s", what, commit[:12], ingest_rules.printable(path))
+        raise NotFound(missing) from None
+    if raw is None:
+        log.warning("%s: 행의 커밋 %s 에서 읽지 못했다: %s", what, commit[:12] or "(없음)", ingest_rules.printable(path))
+    return raw
+
+
+def get_file(
+    dsn: str, project: object, path: object, offset: object, workspace: str, instance_project: str | None
+) -> dict[str, Any]:
+    """D36·D37·D41·D88. 색인된 행만 열고, 원본은 **그 행의 커밋의 blob** 이며, 응답은 파일이 아니라 창이다.
 
     `text` 는 **원본 바이트를 그대로 푼 것이다.** 정규화하면 `offset` 세 개가 무엇의
     바이트인지 사라진다 — `save_doc` 이 정규화한 텍스트를 보는 것과 일부러 다르다 (D41).
@@ -1569,42 +1617,20 @@ def get_file(dsn: str, project: object, path: object, offset: object, workspace:
     path = _require_path(path)
     offset = _require_offset(offset)
 
-    if not _indexed(dsn, project, path):
+    if not _own(project, instance_project):
+        raise NotFound(NOT_FOUND_FILE)
+    commit = _indexed(dsn, project, path)
+    if commit is None:
+        raise NotFound(NOT_FOUND_FILE)
+    raw = _blob(workspace, commit, path, "get_file", NOT_FOUND_FILE)
+    if raw is None:
         raise NotFound(NOT_FOUND_FILE)
 
     try:
-        fd = _open_in_workspace(workspace, path)
-    except workspace_rules.OpenFailed as exc:
-        # 행은 남아 있고 파일 쪽이 바뀐 것이다 (D36). 구분은 로그에만 남긴다.
-        log.warning("색인된 행을 열지 못했다: %s (%s)", ingest_rules.printable(path), exc)
-        raise NotFound(NOT_FOUND_FILE) from None
-
-    try:
-        window = workspace_rules.read_window(fd, offset)
+        window = workspace_rules.window(raw, offset)
     except workspace_rules.OffsetInvalid as exc:
         raise ValidationFailed(str(exc)) from None
-    finally:
-        os.close(fd)
-
     return {"project": project, "path": path, **window}
-
-
-def _read_current(workspace: str, path: str) -> str | None:
-    """`save_doc` 이 보는 현재 내용 — D36 의 걸음으로 열되 **끝까지 읽는다** (D38).
-
-    D30 의 정규화를 거친다 (D41). 해시와 diff 가 같은 텍스트를 봐야 응답이 자기모순이 되지 않는다.
-    열 수 없으면 빈 내용이 아니라 **부재**다 — None 이 그것이다.
-    """
-    try:
-        fd = _open_in_workspace(workspace, path)
-    except workspace_rules.OpenFailed as exc:
-        log.warning("제안 대상 파일을 열지 못했다: %s (%s)", ingest_rules.printable(path), exc)
-        return None
-    try:
-        raw = workspace_rules.read_all(fd)
-    finally:
-        os.close(fd)
-    return ingest_rules.normalize(raw, path)
 
 
 def _unified_diff(path: str, current: str | None, proposed: str) -> str:
@@ -1665,7 +1691,7 @@ def _lf_lines(text: str) -> list[str]:
     return [f"{part}\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
 
 
-def save_doc(dsn: str, body: dict[str, Any], workspace: str) -> dict[str, Any]:
+def save_doc(dsn: str, body: dict[str, Any], workspace: str, instance_project: str | None) -> dict[str, Any]:
     """D38·D40·D41. **Git 에 쓰지 않는다** — 응답이 전부다 (D3).
 
     `body` 는 문서 전체다. 부분 패치를 받지 않는다 — 서버가 조각을 붙이기 시작하면
@@ -1685,11 +1711,20 @@ def save_doc(dsn: str, body: dict[str, Any], workspace: str) -> dict[str, Any]:
     require_text(proposed_raw, "body")
     base_hash = _require_base_hash(body.get("base_hash"))
 
-    # 경로 판정은 get_file 과 같다 (D38). 색인된 경로만 고칠 수 있다.
-    if not _indexed(dsn, project, path):
+    # 경로 판정은 get_file 과 같다 (D38 · D89 ⑤). 색인된 경로만, 이 인스턴스의 라벨만 고칠 수 있다.
+    if not _own(project, instance_project):
         raise NotFound(NOT_FOUND_DOC)
-
-    current = _read_current(workspace, path)
+    commit = _indexed(dsn, project, path)
+    if commit is None:
+        raise NotFound(NOT_FOUND_DOC)
+    # 현재 내용은 행의 커밋의 blob 이다 — 커밋하지 않은 수정은 보지 않는다 (D88). 이 저장소에 그 커밋이 없으면
+    # 행을 열 수 없다 (D88 ⑤). 커밋은 있는데 경로가 없으면 부재다 (D41).
+    if not gitsource.has_commit(workspace, commit):
+        log.warning("save_doc: 행의 커밋 %s 가 이 저장소에 없다: %s", commit[:12] or "(없음)", ingest_rules.printable(path))
+        raise NotFound(NOT_FOUND_DOC)
+    raw = _blob(workspace, commit, path, "save_doc", NOT_FOUND_DOC)
+    # D30 의 정규화를 거친다 (D41). 해시와 diff 가 같은 텍스트를 봐야 응답이 자기모순이 되지 않는다.
+    current = ingest_rules.normalize(raw, path) if raw is not None else None
     if base_hash is not None:
         # 파일이 없으면 어떤 해시와도 다르다 — 사라진 것은 바뀐 것의 부분집합이다 (D41).
         digest = ingest_rules.content_hash(current) if current is not None else None
@@ -1710,6 +1745,38 @@ def save_doc(dsn: str, body: dict[str, Any], workspace: str) -> dict[str, Any]:
     }
 
 
+# D89 ⑤ · D90 ③. 고정 문구다 — 정본 사본은 docs/service-and-mcp.md 의 VALIDATION 행이다.
+LABEL_MISMATCH_MESSAGE = "project is not this instance's label (D89)"
+NO_LABEL_MESSAGE = "this instance has no valid label (D90): set a valid SILLOK_PROJECT"
+FORCE_MESSAGE = "force must be a boolean (D89)"
+
+
+def instance_label(configured: str, root: str) -> str | None:
+    """인스턴스의 라벨 (D90 ③). `SILLOK_PROJECT`, 없으면 `origin` 이름을 소문자로 접은 것,
+    `origin` 이 없으면 최상위 디렉터리 이름을 접은 것. D25·D75 를 지나지 못하면 None — 라벨이 없는 인스턴스다.
+
+    직접 준 값은 접지 않는다 (D25 는 대소문자를 구분한다). 유도한 값만 접는다.
+    """
+    raw = configured or gitsource.origin_label(root) or Path(gitsource.toplevel(root) or root).resolve().name.lower()
+    try:
+        return normalize_project(raw)
+    except ValidationFailed:
+        return None
+
+
+def require_label(project: object, label: str | None) -> str:
+    """ingest 의 `project` 는 이 인스턴스의 라벨이어야 한다 (D89 ⑤). 두 얼굴(CLI·HTTP)이 같이 부른다 (D20).
+
+    다른 라벨로 색인해 두면 그 행은 이 인스턴스가 열지 못하고, 그 라벨의 진짜 저장소는 `unknown-base` 로 막힌다.
+    """
+    project = normalize_project(project)  # 형식이 라벨보다 먼저다 (D89 ④)
+    if label is None:
+        raise ValidationFailed(NO_LABEL_MESSAGE)
+    if project != label:
+        raise ValidationFailed(LABEL_MISMATCH_MESSAGE)
+    return project
+
+
 def resolve_workspace(requested: object, configured: str) -> str:
     """D37. ingest 는 `SILLOK_WORKSPACE` 와 다른 나무를 색인하지 않는다.
 
@@ -1721,7 +1788,7 @@ def resolve_workspace(requested: object, configured: str) -> str:
     거절 문구에 설정값을 싣지 않는다 — 요청자가 이미 아는 값만 돌려준다.
     """
     if requested is None or requested == "":
-        return configured
+        return workspace_root(configured)
     if not isinstance(requested, str):
         raise ValidationFailed("workspace must be a string")
     # `_real` 은 `Path(...).resolve()` 다. NUL·서로게이트가 들어오면 거기서 ValueError 가 나고
@@ -1732,12 +1799,14 @@ def resolve_workspace(requested: object, configured: str) -> str:
         raise ValidationFailed(UNC_WORKSPACE_MESSAGE)
     # 설정 쪽을 **먼저**, 접지 않고 푼다 — 그쪽 실패는 클라이언트가 고칠 수 없는 서버 결함이다.
     # 요청 쪽 실패를 먼저 보면 설정 쪽이 깨진 서버도 D37 거절로 보고됐다 (2026-12-18 #144 Grok 리뷰).
+    # 비교는 git 최상위로 올린 뒤에 한다 (D88 ⑦) — 같은 저장소의 하위 디렉터리는 같은 나무다.
+    configured = workspace_root(configured)
     configured_real = _real(configured)
     try:
         # 풀 수 없는 요청 경로는 설정된 나무일 수 없다 — D37 의 거절이다 (2026-12-18 실측, 둘 다 INTERNAL 500 이었다):
         # Windows 호스트의 4만 자 경로는 `ValueError`(path too long), 순환 링크는 `RuntimeError`(Symlink loop) —
         # 관리자 권한 없이 만드는 junction 으로 재현했다. `RecursionError` 는 `RuntimeError` 의 하위라 함께 접힌다.
-        requested_real = _real(requested)
+        requested_real = _real(workspace_root(requested))
     except (ValueError, OSError, RuntimeError):
         requested_real = None
     if requested_real != configured_real:
@@ -1752,6 +1821,16 @@ def resolve_workspace(requested: object, configured: str) -> str:
 
 
 UNC_WORKSPACE_MESSAGE = "workspace must not be a UNC or device path (D78)"
+
+
+def workspace_root(path: str) -> str:
+    """뿌리는 workspace 를 git 최상위로 올린 것이다 (D88 ⑦). 저장소가 아니면 그대로 둔다 — ingest 가 그 사유로 `failed` 다 (D88 ⑥).
+
+    UNC·장치 경로는 git 을 부르지 않는다 (D78) — 거절은 `resolve_workspace` 가 먼저 한다.
+    """
+    if _unc_or_device(path):
+        return path
+    return gitsource.toplevel(path) or path
 
 
 def _unc_or_device(path: str) -> bool:

@@ -6,8 +6,13 @@
 // 대조할 수 없고, 갈라지면 **게이트는 초록인데 색인은 비어 있는** 부류가 생긴다.
 // 그래서 둘 다 실제로 돌려 목록을 맞춘다.
 //
-// 저장소 자신에 ingest 의 **스캔**(ingest.scan)만 돌린다 — DB 에도 CLI 에도 닿지 않는다.
+// 저장소 자신에 ingest 의 **스캔**(ingest.scan_tree)만 돌린다 — DB 에도 CLI 에도 닿지 않는다.
 // 그래서 ingest 스모크가 아니다. 저장소 자신을 실제로 색인하는 것은 plan.md §9 의 `sillok ingest` 줄이다.
+//
+// ingest 의 원천은 커밋 트리다 (D88). 여기서는 대상 커밋(origin/HEAD …) 대신 **체크아웃한 HEAD** 를 스캔 함수에 넘긴다 —
+// 게이트는 작업 트리를 읽으므로 둘이 같은 나무를 보려면 HEAD 여야 한다. 커밋하지 않은 수정이 있으면 먼저 커밋한다.
+// 검증 도구의 일이다 — CLI · HTTP 에는 커밋을 고르는 손잡이가 없다 (D88 ②).
+// 커밋 트리를 읽으므로 Docker 가 필요 없다 — 호스트의 uv 로 세 OS 에서 돈다.
 //
 // 사용: node scripts/check-index-parity.mjs
 
@@ -35,29 +40,21 @@ function gateList() {
   return found.sort()
 }
 
-// 컨테이너 안에서 ingest.scan 을 돌린다. 저장소를 workspace 로 마운트하되
-// **커밋된 compose 는 바꾸지 않는다** — 이 마운트는 이 명령 한 번짜리다 (D28).
 const PROBE = [
-  'import sys, pathlib',
-  'from sillok import ingest',
-  'files, skipped = ingest.scan(pathlib.Path("/workspace"))',
+  'import subprocess',
+  'from sillok import gitsource, ingest',
+  'root = gitsource.toplevel(".")',
+  'head = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "HEAD^{commit}"], capture_output=True, text=True, check=True).stdout.strip()',
+  'files, skipped = ingest.scan_tree(gitsource.list_entries(root, head))',
   'print("\\n".join(f.path for f in files))',
 ].join('\n')
 
 function ingestList() {
-  const out = execFileSync(
-    'docker',
-    [
-      'compose', '--profile', 'test', 'run', '--rm', '--no-deps',
-      '-v', `${ROOT}:/workspace:ro`,
-      'test', 'uv', 'run', '--no-sync', 'python', '-c', PROBE,
-    ],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, MSYS_NO_PATHCONV: '1' } },
-  )
+  const out = execFileSync('uv', ['run', '--no-sync', 'python', '-c', PROBE], { cwd: ROOT, encoding: 'utf8' })
   return out
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('Container ') && !l.startsWith('sillok-'))
+    .filter(Boolean)
     .sort()
 }
 

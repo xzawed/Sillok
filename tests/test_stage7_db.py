@@ -1,7 +1,7 @@
 """7단계의 DB·파일시스템 경로 (D35–D41).
 
-**여기는 D22 의 `--profile test` 에서만 돈다.** DB 가 필요하고, D36 의 걸음은
-`O_NOFOLLOW`·`O_DIRECTORY` 가 있는 플랫폼을 전제한다 — 호스트(Windows)에서 skip 되는 것이 정상이다.
+DB 가 필요하다 — 호스트에서는 skip 되는 것이 정상이다 (D16 · D22). 원문은 행의 커밋의 blob 이다 (D88) —
+작업 트리를 열지 않으므로 세 OS 에서 같은 검사가 돈다.
 
 허용 목록은 `kb_documents` 이므로 행은 **실제 ingest 로** 만든다. 손으로 INSERT 하면
 색인이 넣지 않는 모양의 행으로 검사가 통과할 수 있다.
@@ -16,19 +16,14 @@ import pytest
 from sillok import ingest as ingest_rules
 from sillok import service, workspace
 
+import gitrepo
 from dbcheck import DSN, needs_db
 
 PROJECT = "t_step7"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 ONE = FM + "# 하나\n\n본문 한 줄 가나다\n"
 
-pytestmark = [
-    needs_db,
-    pytest.mark.skipif(
-        not workspace.flags_supported(),
-        reason="O_NOFOLLOW / O_DIRECTORY 가 없는 플랫폼이다 (D36). --profile test 에서 돈다",
-    ),
-]
+pytestmark = [needs_db]
 
 
 @pytest.fixture
@@ -69,20 +64,20 @@ def ws(tmp_path, clean):
     # 루트 README* 는 front matter 를 갖지 않는다 (D29). 메타는 경로와 첫 H1 에서 나온다.
     (tmp_path / "README.md").write_text("# 루트 리드미\n\n본문\n", encoding="utf-8")
     (tmp_path / "README.empty.md").write_bytes(b"")
-    run = service.ingest(DSN, PROJECT, str(tmp_path))
+    run = gitrepo.ingest(DSN, PROJECT, tmp_path)
     assert run["status"] == "ok", run
     return tmp_path
 
 
 def read_file(ws, path, offset=0):
-    return service.get_file(DSN, PROJECT, path, offset, str(ws))
+    return service.get_file(DSN, PROJECT, path, offset, str(ws), PROJECT)
 
 
 def propose(ws, path, body, base_hash=None):
     request = {"project": PROJECT, "path": path, "body": body}
     if base_hash is not None:
         request["base_hash"] = base_hash
-    return service.save_doc(DSN, request, str(ws))["proposal"]
+    return service.save_doc(DSN, request, str(ws), PROJECT)["proposal"]
 
 
 # --- get_file (D36) ----------------------------------------------------------
@@ -156,21 +151,6 @@ def test_windows_tile_the_whole_file(ws):
     assert all(len(part) <= workspace.WINDOW_CHARS for part in parts)
 
 
-def test_a_row_that_became_a_symlink_is_not_found(ws, db):
-    """행은 낡을 수 있다 (D36). 걸음이 열지 못할 뿐 **행은 남는다**."""
-    (ws / "secret.txt").write_text("비밀", encoding="utf-8")
-    target = ws / "docs" / "one.md"
-    target.unlink()
-    target.symlink_to(ws / "secret.txt")
-    with pytest.raises(service.NotFound):
-        read_file(ws, "docs/one.md")
-    row = db.execute(
-        "SELECT path FROM kb_documents WHERE project = %s AND path = %s",
-        (PROJECT, "docs/one.md"),
-    ).fetchone()
-    assert row is not None, "D36 이 말한 낡은 행이다 — 404 와 행이 없는 것은 다르다"
-
-
 def test_a_valid_md_that_was_never_indexed_is_not_found(ws):
     """허용 목록은 경로 규칙이 아니라 **행**이다 (D36).
 
@@ -185,7 +165,7 @@ def test_a_valid_md_that_was_never_indexed_is_not_found(ws):
 def test_another_projects_path_is_not_found(ws):
     """허용 목록은 `(project, path)` 쌍이다 (D36). path 하나로 남의 나무를 읽지 않는다."""
     with pytest.raises(service.NotFound):
-        service.get_file(DSN, PROJECT + "_other", "docs/one.md", 0, str(ws))
+        service.get_file(DSN, PROJECT + "_other", "docs/one.md", 0, str(ws), PROJECT + "_other")
 
 
 def test_root_readme_and_adr_open_too(ws):
@@ -207,38 +187,93 @@ def test_zero_byte_file_is_the_end_not_an_error(ws):
     }
 
 
-def test_an_indexed_path_that_became_a_directory_is_not_found(ws):
-    """신원은 경로가 아니라 서술자다 (D36 4번) — 디렉터리는 열린 뒤 `fstat` 에서 걸린다."""
+def _commit_without(ws, rel) -> str:
+    """`rel` 을 지운 커밋을 하나 더 만들고, 작업 트리의 파일은 되돌려 둔다 — 원천은 커밋이다 (D88)."""
+    data = (ws / rel).read_bytes()
+    (ws / rel).unlink()
+    sha = gitrepo.commit_all(ws, "drop")
+    (ws / rel).write_bytes(data)
+    return sha
+
+
+@pytest.mark.parametrize("change", ["edit", "delete", "directory", "symlink"])
+def test_the_work_tree_does_not_change_the_answer(ws, change):
+    """원문은 행의 커밋의 blob 이다 (D88). 작업 트리를 고치거나 지우거나 링크로 바꿔도 답은 커밋된 내용이다 —
+    옛 D36 의 걸음이 막던 링크·디렉터리·경합은 열 자리가 없다."""
     target = ws / "docs" / "one.md"
-    target.unlink()
-    target.mkdir()
+    if change == "edit":
+        target.write_text("커밋하지 않은 수정\n", encoding="utf-8")
+    elif change == "delete":
+        target.unlink()
+    elif change == "directory":
+        target.unlink()
+        target.mkdir()
+    else:
+        (ws / "secret.txt").write_text("비밀", encoding="utf-8")
+        target.unlink()
+        try:
+            target.symlink_to(ws / "secret.txt")
+        except OSError:
+            pytest.skip("이 환경에서는 심볼릭 링크를 만들 수 없다")
+    assert read_file(ws, "docs/one.md")["text"] == ONE
+
+
+def test_get_file_row_commit_missing_is_not_found(ws, db):
+    """이 저장소에 행의 커밋이 없으면(얕은 클론 · fetch 안 된 PC) 열 수 없다 — 500 이 아니라 404 다 (D88 ⑤).
+    행은 남는다 — 404 와 행이 없는 것은 다르다."""
+    db.execute(
+        "UPDATE kb_documents SET commit_sha = %s WHERE project = %s AND path = %s",
+        ("0123456789abcdef0123456789abcdef01234567", PROJECT, "docs/one.md"),
+    )
     with pytest.raises(service.NotFound):
         read_file(ws, "docs/one.md")
+    assert db.execute(
+        "SELECT 1 FROM kb_documents WHERE project = %s AND path = %s", (PROJECT, "docs/one.md")
+    ).fetchone() is not None
 
 
-def test_a_symlinked_directory_component_is_not_found(ws):
-    """**성분마다 내려가는 이유다.** 마지막만 막는 방어는 여기서 통과한다 (D36)."""
-    (ws / "elsewhere").mkdir()
-    (ws / "elsewhere" / "one.md").write_text("남의 본문", encoding="utf-8")
-    real = ws / "docs"
-    (ws / "docs_moved").mkdir()
-    for item in real.iterdir():
-        item.rename(ws / "docs_moved" / item.name)
-    real.rmdir()
-    real.symlink_to(ws / "elsewhere", target_is_directory=True)
+def test_get_file_reads_the_rows_commit_not_the_newest(ws):
+    """행의 커밋이 원천이다 (D88 ⑤) — 기본값 브랜치가 앞서도 다음 색인까지는 색인한 내용을 돌려준다.
+    검색이 돌려준 조각과 원문이 같은 blob 이다."""
+    (ws / "docs" / "one.md").write_text(ONE + "뒤에 커밋한 줄\n", encoding="utf-8")
+    gitrepo.commit_all(ws, "later")
+    assert read_file(ws, "docs/one.md")["text"] == ONE
+
+
+def test_get_file_other_instance_label_is_not_found(ws):
+    """인스턴스는 자기 라벨만 연다 (D89 ⑤). 행이 있어도 다른 라벨의 인스턴스는 열지 않는다."""
     with pytest.raises(service.NotFound):
-        read_file(ws, "docs/one.md")
-
-
-def test_a_deleted_file_is_not_found_but_the_row_stays(ws, db):
-    (ws / "docs" / "one.md").unlink()
+        service.get_file(DSN, PROJECT, "docs/one.md", 0, str(ws), "a")
     with pytest.raises(service.NotFound):
-        read_file(ws, "docs/one.md")
-    row = db.execute(
-        "SELECT path FROM kb_documents WHERE project = %s AND path = %s",
-        (PROJECT, "docs/one.md"),
-    ).fetchone()
-    assert row is not None, "get_file 의 404 와 행이 없는 것은 다르다 (D36)"
+        service.get_file(DSN, PROJECT, "docs/one.md", 0, str(ws), None)
+
+
+def test_get_file_returns_blob_bytes_not_worktree(tmp_path, clean):
+    """`core.autocrlf=true` 로 꺼낸 Windows 작업 트리는 CRLF 다. 원문은 blob(LF)이고 세 숫자는 blob 의 바이트다 (D88) —
+    PC 마다 `offset` 이 다른 자리를 가리키지 않는다."""
+    origin = tmp_path / "origin"
+    (origin / "docs").mkdir(parents=True)
+    (origin / "docs" / "lf.md").write_bytes((FM + "# 엘에프\n\n줄 하나\n줄 둘\n").encode("utf-8"))
+    gitrepo.commit_all(origin)
+    clone = tmp_path / "clone"
+    gitrepo.git(tmp_path, "-c", "core.autocrlf=true", "clone", "-q", "--config", "core.autocrlf=true", str(origin), str(clone))
+    assert b"\r\n" in (clone / "docs" / "lf.md").read_bytes(), "검사의 전제 — 작업 트리가 CRLF 여야 한다"
+    run = service.ingest(DSN, PROJECT, str(clone))
+    assert run["status"] == "ok", run
+    got = service.get_file(DSN, PROJECT, "docs/lf.md", 0, str(clone), PROJECT)
+    assert "\r" not in got["text"]
+    assert got["total_bytes"] == len((FM + "# 엘에프\n\n줄 하나\n줄 둘\n").encode("utf-8"))
+
+
+def test_korean_space_path_round_trips(tmp_path, clean):
+    """`-z` 로 읽은 한글·공백 경로가 검색의 `path` 그대로 `get_file` 까지 간다 (D88)."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "한글 이름.md").write_text(FM + "# 한글\n\n고유낱말쿠쿠\n", encoding="utf-8")
+    assert gitrepo.ingest(DSN, PROJECT, tmp_path)["status"] == "ok"
+    hits = service.search_docs(DSN, {"project": PROJECT, "query": "고유낱말쿠쿠"}, client="http")["results"]
+    assert [h["path"] for h in hits] == ["docs/한글 이름.md"]
+    assert len(hits[0]["commit_sha"]) == 40
+    assert "고유낱말쿠쿠" in service.get_file(DSN, PROJECT, hits[0]["path"], 0, str(tmp_path), PROJECT)["text"]
 
 
 # --- save_doc (D38 · D40 · D41) ----------------------------------------------
@@ -282,19 +317,38 @@ def test_bom_and_lone_cr_are_the_same_content(ws, path):
     assert got["diff"] == "", path
 
 
-def test_a_symlinked_file_is_absence_too(ws):
-    """부재는 사라진 것만이 아니다 — 걸음이 열지 못하는 것도 부재다 (D41)."""
-    (ws / "secret.txt").write_text("비밀", encoding="utf-8")
-    target = ws / "docs" / "one.md"
-    target.unlink()
-    target.symlink_to(ws / "secret.txt")
+def test_save_doc_base_hash_is_the_committed_content(ws):
+    """현재 내용은 행의 커밋의 blob 이다 — 커밋하지 않은 수정은 보지 않는다 (D88)."""
+    (ws / "docs" / "one.md").write_text("커밋하지 않은 수정\n", encoding="utf-8")
+    got = propose(ws, "docs/one.md", ONE, f"sha256:{ingest_rules.content_hash(ONE)}")
+    assert got["exists"] is True and got["diff"] == ""
 
-    got = propose(ws, "docs/one.md", "새 본문\n")
-    assert got["exists"] is False
-    assert got["diff"].startswith("--- /dev/null\n")
-    assert "비밀" not in got["diff"], "링크 너머의 내용이 제안에 실리면 안 된다"
-    with pytest.raises(service.BaseHashMismatch):
-        propose(ws, "docs/one.md", "새 본문\n", f"sha256:{ingest_rules.content_hash(ONE)}")
+
+def test_save_doc_row_commit_missing_is_not_found(ws, db):
+    """행의 커밋이 이 저장소에 없으면 행을 열 수 없다 (D88 ⑤) — 부재(`exists: false`)가 아니다."""
+    db.execute(
+        "UPDATE kb_documents SET commit_sha = %s WHERE project = %s AND path = %s",
+        ("0123456789abcdef0123456789abcdef01234567", PROJECT, "docs/one.md"),
+    )
+    with pytest.raises(service.NotFound):
+        propose(ws, "docs/one.md", "새 본문\n")
+
+
+def test_a_blob_this_repository_lacks_is_not_found_not_absent(ws):
+    """트리에는 있는데 blob 이 없으면(부분 클론) 부재가 아니다 — 둘 다 `NOT_FOUND` 다 (D88 ⑤).
+    부재로 읽으면 `save_doc` 이 있는 문서를 `/dev/null` 에서의 추가로 제안했다 (4라운드 리뷰 실측)."""
+    head = gitrepo.git(ws, "rev-parse", "HEAD")
+    gitrepo.drop_blob(ws, head, "docs/one.md")
+    with pytest.raises(service.NotFound):
+        read_file(ws, "docs/one.md")
+    with pytest.raises(service.NotFound):
+        propose(ws, "docs/one.md", "새 본문\n")
+
+
+def test_save_doc_other_instance_label_is_not_found(ws):
+    """인스턴스는 자기 라벨만 연다 (D89 ⑤)."""
+    with pytest.raises(service.NotFound):
+        service.save_doc(DSN, {"project": PROJECT, "path": "docs/one.md", "body": "x"}, str(ws), "a")
 
 
 def test_the_skill_heuristic_is_not_a_rejection_rule(ws):
@@ -339,45 +393,52 @@ def test_matching_base_hash_passes(ws):
 
 
 def test_stale_base_hash_is_a_conflict(ws):
+    # 누군가 먼저 고쳐 기본값 브랜치에 올렸고 다시 색인됐다 — 행의 커밋이 그 내용이다 (D88).
     (ws / "docs" / "one.md").write_text(ONE + "누군가 먼저 고쳤다\n", encoding="utf-8")
+    assert gitrepo.ingest(DSN, PROJECT, ws)["status"] == "ok"
     with pytest.raises(service.BaseHashMismatch) as exc:
         propose(ws, "docs/one.md", ONE, f"sha256:{ingest_rules.content_hash(ONE)}")
     assert str(exc.value) == service.BASE_HASH_MESSAGE
     assert service.LOCKED_MESSAGE != service.BASE_HASH_MESSAGE
 
 
-def test_base_hash_is_compared_against_the_file_not_the_row(ws, db):
-    """행은 낡을 수 있다 (D36). 비교 상대는 **지금 파일**이다 (D41)."""
-    changed = ONE + "색인 뒤에 바뀌었다\n"
-    (ws / "docs" / "one.md").write_text(changed, encoding="utf-8")
-    row = db.execute(
-        "SELECT content_hash FROM kb_documents WHERE project = %s AND path = %s",
-        (PROJECT, "docs/one.md"),
-    ).fetchone()
-    assert row["content_hash"] == ingest_rules.content_hash(ONE), "전제: 행은 옛 해시를 들고 있다"
-
-    got = propose(ws, "docs/one.md", changed, f"sha256:{ingest_rules.content_hash(changed)}")
+def test_base_hash_is_compared_against_the_blob_not_the_hash_column(ws, db):
+    """비교 상대는 행의 커밋의 **blob** 을 정규화한 내용이다 (D41 · D88) — `content_hash` 컬럼이 아니다.
+    컬럼만 보는 구현은 컬럼을 어지럽히면 여기서 CONFLICT 를 낸다."""
+    db.execute(
+        "UPDATE kb_documents SET content_hash = %s WHERE project = %s AND path = %s",
+        ("0" * 64, PROJECT, "docs/one.md"),
+    )
+    got = propose(ws, "docs/one.md", ONE, f"sha256:{ingest_rules.content_hash(ONE)}")
     assert got["diff"] == ""
 
 
-def test_missing_file_is_absence_not_empty(ws):
-    """행은 있는데 파일이 없다 — `exists: false` 이고 `/dev/null` 에서의 추가다 (D41)."""
-    (ws / "docs" / "one.md").unlink()
+def _absent(ws, db) -> None:
+    """행의 커밋을 그 경로가 없는 커밋으로 옮긴다 — 행의 커밋에 경로가 없는 부재다 (D41 · D88 ⑤)."""
+    sha = _commit_without(ws, "docs/one.md")
+    db.execute(
+        "UPDATE kb_documents SET commit_sha = %s WHERE project = %s AND path = %s", (sha, PROJECT, "docs/one.md")
+    )
+
+
+def test_missing_file_is_absence_not_empty(ws, db):
+    """행은 있는데 그 커밋에 경로가 없다 — `exists: false` 이고 `/dev/null` 에서의 추가다 (D41)."""
+    _absent(ws, db)
     got = propose(ws, "docs/one.md", "새 본문\n")
     assert got["exists"] is False
     assert got["diff"].startswith("--- /dev/null\n+++ b/docs/one.md\n")
 
 
-def test_missing_file_and_an_empty_body_is_an_empty_diff(ws):
+def test_missing_file_and_an_empty_body_is_an_empty_diff(ws, db):
     """`exists: false` 가 같아서 빈 diff(D38)와 가른다 — 옛 diff 꼴에는 빈 새 파일을 나타낼 줄이 없다 (D41)."""
-    (ws / "docs" / "one.md").unlink()
+    _absent(ws, db)
     got = propose(ws, "docs/one.md", "")
     assert (got["exists"], got["diff"]) == (False, "")
 
 
-def test_missing_file_with_a_base_hash_is_a_conflict(ws):
+def test_missing_file_with_a_base_hash_is_a_conflict(ws, db):
     """사라진 것은 바뀐 것의 부분집합이다 (D41)."""
-    (ws / "docs" / "one.md").unlink()
+    _absent(ws, db)
     with pytest.raises(service.BaseHashMismatch):
         propose(ws, "docs/one.md", "새 본문\n", f"sha256:{ingest_rules.content_hash(ONE)}")
 

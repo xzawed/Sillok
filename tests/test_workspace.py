@@ -1,27 +1,10 @@
-"""D36 의 걸음과 창.
-
-창 계산은 순수 함수라 어디서나 돈다. **걸음은 그렇지 않다** —
-`O_NOFOLLOW`·`O_DIRECTORY` 가 없는 호스트(Windows)에서는 D36 이 읽기를 금지하므로,
-그쪽에서는 "읽지 않고 실패하는가" 만 확인하고 나머지는 `--profile test` 에서 돈다 (D22).
-"""
+"""D36 의 창 — 원본은 커밋의 blob 바이트다 (D88). 순수 함수라 세 OS 에서 돈다."""
 
 from __future__ import annotations
-
-import os
-import signal
-from contextlib import contextmanager
 
 import pytest
 
 from sillok import workspace
-
-posix_only = pytest.mark.skipif(
-    not workspace.flags_supported(),
-    reason="O_NOFOLLOW / O_DIRECTORY 가 없는 플랫폼이다 (D36). D22 의 --profile test 에서 돈다",
-)
-windows_only = pytest.mark.skipif(
-    workspace.flags_supported(), reason="이 플랫폼은 D36 의 걸음을 지원한다"
-)
 
 
 # --- 창 (순수) --------------------------------------------------------------
@@ -106,221 +89,42 @@ def test_window_bytes_leaves_room_for_a_split_sequence():
     assert workspace.WINDOW_BYTES == workspace.WINDOW_CHARS * 4 + 3
 
 
-# --- 걸음 -------------------------------------------------------------------
+# --- 창 (blob 바이트, D88) --------------------------------------------------
 
 
-@windows_only
-def test_platform_without_the_flags_refuses_to_read(tmp_path):
-    """방어가 꺼진 채 도는 것보다 꺼진 줄 모르는 것이 나쁘다 (D36)."""
-    (tmp_path / "a.md").write_text("본문", encoding="utf-8")
-    with pytest.raises(workspace.PlatformUnsupported):
-        workspace.open_regular(str(tmp_path), "a.md")
-
-
-@posix_only
-def test_reads_a_regular_file_through_the_walk(tmp_path):
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "a.md").write_text("본문 한 줄\n", encoding="utf-8")
-    fd = workspace.open_regular(str(tmp_path), "docs/a.md")
-    try:
-        assert workspace.read_all(fd).decode("utf-8") == "본문 한 줄\n"
-    finally:
-        os.close(fd)
-
-
-@posix_only
-def test_a_failing_close_of_a_walk_descriptor_does_not_change_the_answer(tmp_path, monkeypatch):
-    """D36 — 걸음에 쓴 디렉터리 서술자의 **닫기 실패는 버린다** (감사 F122).
-
-    읽기 전용 서술자라 close 실패가 알려 주는 것이 없다. 그것이 원래 답(연 파일 · 거절)을 바꾸거나
-    남은 서술자를 닫지 못하게 하면 안 된다 — 뿌리·`docs`·`sub` 셋을 다 닫으려 해야 한다.
-    """
-    (tmp_path / "docs" / "sub").mkdir(parents=True)
-    (tmp_path / "docs" / "sub" / "a.md").write_text("본문", encoding="utf-8")
-    real_close = os.close
-    tried: list[int] = []
-
-    def failing_close(fd: int) -> None:
-        tried.append(fd)
-        real_close(fd)
-        raise OSError(5, "close failed")
-
-    monkeypatch.setattr(workspace.os, "close", failing_close)
-    try:
-        fd = workspace.open_regular(str(tmp_path), "docs/sub/a.md")
-    finally:
-        monkeypatch.undo()
-    try:
-        assert workspace.read_all(fd).decode("utf-8") == "본문"
-    finally:
-        os.close(fd)
-    assert len(tried) == 3
-
-    tried.clear()
-    monkeypatch.setattr(workspace.os, "close", failing_close)
-    try:
-        with pytest.raises(workspace.OpenFailed):
-            workspace.open_regular(str(tmp_path), "docs/sub/none.md")
-    finally:
-        monkeypatch.undo()
-    assert len(tried) == 3
-
-
-@posix_only
-def test_missing_file_fails_to_open(tmp_path):
-    with pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "docs/none.md")
-
-
-@posix_only
-def test_symlink_as_the_last_component_is_refused(tmp_path):
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "secret").write_text("비밀", encoding="utf-8")
-    (tmp_path / "docs" / "a.md").symlink_to(tmp_path / "secret")
-    with pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "docs/a.md")
-
-
-@posix_only
-def test_symlink_as_an_inner_component_is_refused(tmp_path):
-    """**이것이 성분마다 내려가는 이유다.** 마지막만 막는 방어는 여기서 통과한다 (D36)."""
-    (tmp_path / "real").mkdir()
-    (tmp_path / "real" / "a.md").write_text("본문", encoding="utf-8")
-    (tmp_path / "docs").symlink_to(tmp_path / "real", target_is_directory=True)
-    with pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "docs/a.md")
-
-
-@posix_only
-def test_directory_is_not_a_regular_file(tmp_path):
-    """신원은 경로가 아니라 **서술자**에서 얻는다 (D36 4번)."""
-    (tmp_path / "docs").mkdir()
-    with pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "docs")
-
-
-@posix_only
-def test_dotdot_component_never_walks_up(tmp_path):
-    """`openat(dirfd, "..")` 는 커널이 허락하는 걸음이다. 색인이 그런 행을 넣지 않아도 막는다."""
-    (tmp_path / "docs").mkdir()
-    outside = tmp_path.parent / "outside.md"
-    outside.write_text("밖", encoding="utf-8")
-    with pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "docs/../../outside.md")
-
-
-@posix_only
-def test_absolute_path_is_refused(tmp_path):
-    """앞의 빈 성분에서 걸린다 — 뿌리 밖 절대 경로가 들어올 자리가 없다."""
-    with pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "/etc/hostname")
-
-
-@posix_only
-def test_failed_opens_do_not_leak_descriptors(tmp_path):
-    """거절된 요청 하나가 서술자를 남기면 장수 프로세스(`serve`)에서 그것이 쌓인다.
-
-    Grok 이 짚은 자리다. 여기 오는 다섯 경로는 **fd 를 연 뒤 거절되는 것**을 포함한다 —
-    디렉터리는 열리고 나서 `fstat` 에서 걸린다.
-    """
-    fd_dir = "/proc/self/fd"
-    if not os.path.isdir(fd_dir):
-        pytest.skip("/proc 가 없어 서술자를 셀 수 없다")
-
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "sub").mkdir()
-    (tmp_path / "docs" / "link.md").symlink_to(tmp_path / "docs" / "sub")
-
-    before = len(os.listdir(fd_dir))
-    for path in ("docs/none.md", "docs/sub", "docs/link.md", "docs/../docs/sub", "/etc/hostname"):
-        with pytest.raises(workspace.OpenFailed):
-            workspace.open_regular(str(tmp_path), path)
-    assert len(os.listdir(fd_dir)) == before, "거절 경로가 서술자를 남긴다"
-
-
-class _Stuck(Exception):
-    """`TimeoutError` 를 쓰지 않는다 — `OSError` 의 하위라 `open_regular` 가 `OpenFailed` 로 접어
-    **고치기 전 코드에서도 초록이었다** (2026-09-26 주입으로 확인)."""
-
-
-@contextmanager
-def _deadline(seconds: int):
-    """회귀하면 `open` 이 영영 멈춘다. 멈춤을 실패로 바꾼다 — 검사가 대신 멈추면 아무것도 증명하지 못한다."""
-
-    def fire(signum, frame):
-        raise _Stuck("FIFO 의 open 에서 멈췄다")
-
-    previous = signal.signal(signal.SIGALRM, fire)
-    signal.alarm(seconds)
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
-
-
-@posix_only
-def test_a_fifo_does_not_block_the_open(tmp_path):
-    """FIFO 는 쓰는 쪽이 올 때까지 `open` 에서 멈춰 4번(`S_ISREG`)에 닿지 못했다 (D36 3번 · D70).
-    `get_file` 의 작업 스레드와 ingest 의 락이 그렇게 묶였다."""
-    (tmp_path / "docs").mkdir()
-    os.mkfifo(tmp_path / "docs" / "x.md")
-    with _deadline(5), pytest.raises(workspace.OpenFailed):
-        workspace.open_regular(str(tmp_path), "docs/x.md")
-
-
-@posix_only
-def test_the_returned_descriptor_is_blocking_again(tmp_path):
-    """`O_NONBLOCK` 은 FIFO 를 거르려고 건 것이다. 돌려주는 서술자에는 남기지 않는다."""
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "a.md").write_text("본문\n", encoding="utf-8")
-    fd = workspace.open_regular(str(tmp_path), "docs/a.md")
-    try:
-        assert os.get_blocking(fd) is True
-    finally:
-        os.close(fd)
-
-
-@posix_only
-def test_the_refusal_names_the_reason_not_the_path(tmp_path):
-    """경로는 호출자가 갖고 있다. 사유에 또 넣으면 ingest 의 오류가 `경로: 경로: 사유` 가 됐다."""
-    with pytest.raises(workspace.OpenFailed) as caught:
-        workspace.open_regular(str(tmp_path), "docs/none.md")
-    assert "docs/none.md" not in str(caught.value)
-    assert str(caught.value)
-
-
-@posix_only
-def test_require_flags_passes_where_the_walk_is_supported():
-    workspace.require_flags()
-
-
-@windows_only
-def test_require_flags_refuses_where_the_walk_is_not_supported():
-    """ingest 도 이 걸음으로 읽는다 — 플래그가 없으면 스캔 전에 실패한다 (D70 ③)."""
-    with pytest.raises(workspace.PlatformUnsupported):
-        workspace.require_flags()
-
-
-@posix_only
-def test_window_walks_the_whole_file_in_order(tmp_path):
-    """창을 이어 붙이면 파일 전체다 — `next_offset` 이 건너뛰지 않는다는 증거다."""
-    (tmp_path / "docs").mkdir()
-    text = "".join(f"{i}번째 줄 가나다\n" for i in range(900))
-    (tmp_path / "docs" / "big.md").write_text(text, encoding="utf-8")
-
-    fd = workspace.open_regular(str(tmp_path), "docs/big.md")
-    try:
-        offset, parts = 0, []
-        while True:
-            window = workspace.read_window(fd, offset)
-            parts.append(window["text"])
-            if not window["truncated"]:
-                break
-            assert window["next_offset"] > offset, "창이 전진하지 않는다"
-            offset = window["next_offset"]
-    finally:
-        os.close(fd)
-
-    assert "".join(parts) == text
+def test_window_walks_the_whole_blob_in_order():
+    """창을 이어 붙이면 blob 전체다 — `next_offset` 이 건너뛰지 않는다는 증거다."""
+    raw = "".join(f"{i}번째 줄 가나다\n" for i in range(900)).encode("utf-8")
+    offset, parts = 0, []
+    while True:
+        got = workspace.window(raw, offset)
+        parts.append(got["text"])
+        assert got["total_bytes"] == len(raw)
+        if not got["truncated"]:
+            break
+        assert got["next_offset"] > offset, "창이 전진하지 않는다"
+        offset = got["next_offset"]
+    assert "".join(parts).encode("utf-8") == raw
     assert len(parts) > 1, "한 창에 다 들어가면 이 검사가 아무것도 보지 않는다"
+
+
+def test_window_keeps_the_blobs_bytes():
+    """`text` 는 원본 바이트를 그대로 푼 것이다 — CR 을 접지 않는다 (D41). 세 숫자는 blob 의 바이트다 (D88)."""
+    got = workspace.window(b"a\r\nb", 0)
+    assert got["text"] == "a\r\nb" and got["total_bytes"] == 4 and got["next_offset"] == 4
+
+
+def test_window_offset_rules_are_the_same():
+    with pytest.raises(workspace.OffsetInvalid):
+        workspace.window(b"abc", 4)
+    with pytest.raises(workspace.OffsetInvalid):
+        workspace.window(b"abc", -1)
+    with pytest.raises(workspace.OffsetInvalid):
+        workspace.window("가".encode(), 1)
+    assert workspace.window(b"abc", 3)["text"] == ""
+
+
+def test_the_filesystem_walk_is_gone():
+    """D88 — 작업 트리의 파일을 여는 길이 남지 않는다."""
+    for name in ("open_regular", "require_flags", "flags_supported", "PlatformUnsupported", "read_window", "read_all"):
+        assert not hasattr(workspace, name), name

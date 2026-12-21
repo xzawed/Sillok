@@ -328,6 +328,8 @@ def test_ingest_cli_prints_a_non_ok_run_without_crashing(capsys, monkeypatch, st
     """
     from sillok import cli
 
+    # 라벨을 맞춘다 — 아니면 CLI 가 Service 앞에서 거절한다 (D89 ⑤).
+    monkeypatch.setenv("SILLOK_PROJECT", "t_cli")
     run: dict = {
         "run_id": 1,
         "project": "t_cli",
