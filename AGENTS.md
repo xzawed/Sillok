@@ -154,12 +154,12 @@ node scripts/evidence.mjs
 DECIDED: Python FastAPI
 DECIDED: no embedding provider (D86); search is keyword only; vector(1536) columns stay unused
 DECIDED: save_doc = proposal only
-DECIDED: get_file = workspace path
+DECIDED: get_file / save_doc = blob at the row's commit in the workspace repo, own label only (D88, D89)
 DECIDED: MCP = stdio + HTTP, same Service functions (HTTP in the serve process; stdio = `sillok mcp`, D45)
 DECIDED: ingest CLI; docs/** + root README* + adr/**
 DECIDED: no web UI in v1 (JSON status API only)
 DECIDED: python 3.12 + uv + pytest
-DECIDED: env = DATABASE_URL + SILLOK_{HOST,PORT,WORKSPACE,BEARER_TOKEN,MIGRATION_DATABASE_URL} (D16, D80, D86)
+DECIDED: env = DATABASE_URL + SILLOK_{HOST,PORT,WORKSPACE,BEARER_TOKEN,MIGRATION_DATABASE_URL,PROJECT,AUTO_INGEST} (D16, D80, D86, D90)
 DECIDED: api serves requests as a non-owner role that can only SELECT/INSERT kb_events; only the migration runner
          connects as the table owner, and it refuses to start if the service role belongs to any other role, owns
          anything (large objects, its default privileges and temp objects aside), has CREATE on the database or any
@@ -175,7 +175,8 @@ DECIDED: every body the app sends outside /mcp is the {ok, data|error} envelope 
 DECIDED: no token -> loopback Host/Origin gate on every path, VALIDATION (D67); token -> bearer only
 DECIDED: client values never become INTERNAL; ceilings on fields, search query, 4 MiB body (D68)
 DECIDED: unknown keys -> VALIDATION on both faces; filters stripped, enums checked, [since, until) (D69)
-DECIDED: ingest reads through the D36 walk (no O_NOFOLLOW -> failed); .md FIFO/socket/device -> skipped not-regular;
+DECIDED: ingest reads the default-branch commit tree, not the work tree (D88; was the D36 walk — implementation status: plan.md §7);
+         symlink/submodule -> skipped; .md FIFO/socket/device -> skipped not-regular;
          unstorable .md name -> failed in sort order (D70)
 DECIDED: kb_documents.rules_version + RULES_VERSION: same hash but older rules -> re-chunk, indexed_at kept (D71)
 DECIDED: license = Apache-2.0; the copyright notice lives only in NOTICE (D72 amends D27)

@@ -57,11 +57,11 @@ AI는 MCP로 행 몇 개만 읽고 쓴다. 문서를 대화에 통째로 넣지 
 | DB | PostgreSQL 16+, 확장 `vector`(pgvector) · `pg_trgm` — 둘 다 선언만 있고 쓰지 않는다 (D34 · D86) |
 | 임베딩 | **없다 (D86).** 검색은 `tsv` 만. `embedding vector(1536)` 컬럼은 채우는 코드 없이 스키마에 남는다 |
 | Git 쓰기 | `save_doc`는 제안 본문만. 커밋 없음 |
-| 원문 | workspace 경로에서 `get_file` |
-| 프로젝트 | `project` 문자열 필수 |
+| 원문 | 행의 커밋에서 `get_file` — 작업 트리를 열지 않는다 (D88) |
+| 프로젝트 | `project` 문자열 필수 — CLI `ingest` 만 빼면 인스턴스의 라벨 (D90) |
 | MCP | stdio + Streamable HTTP, 같은 앱 |
 | 인증 | 로컬 없음(루프백 `Host`·`Origin`·교차 사이트 게이트, D67·D77). 외부 HTTP면 Bearer |
-| 색인 | CLI `sillok ingest` |
+| 색인 | CLI `sillok ingest`, 그리고 `sillok mcp` 가 뜰 때 자동으로 (D90). 원천은 원격 기본값 브랜치의 커밋이다 (D88) |
 | 색인 경로 | `docs/**`, 루트 `README*`, `adr/**` |
 | 이벤트 | 필수 필드 없으면 거절 |
 | 승격 | `repeat_causes` 통계와 제안까지만 |
@@ -70,7 +70,7 @@ AI는 MCP로 행 몇 개만 읽고 쓴다. 문서를 대화에 통째로 넣지 
 | 본문 언어 | 한·영 혼용, tsvector `simple` |
 | 공개 | 공개 저장소 (D26). `개인 도구`라는 성격은 그대로다 |
 | 런타임 | CPython 3.12, uv, pytest (D18) |
-| 환경변수 | `DATABASE_URL` 하나 + `SILLOK_*` 5개 (D16·D80 — `OPENAI_API_KEY` 는 D86 이 뺐다) → [.env.example](../.env.example) |
+| 환경변수 | `DATABASE_URL` 하나 + `SILLOK_*` 7개 (D16·D80·D90 — `OPENAI_API_KEY` 는 D86 이 뺐다) → [.env.example](../.env.example) |
 | 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전에 멱등 적용 (D17) |
 | ingest 경로 | CLI가 Service 함수를 인프로세스 호출. **CLI는 자기 SQL을 갖지 않는다** (D19) |
 
@@ -165,6 +165,17 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 10. 스모크: 필드 없는 이벤트 거절, ingest 후 검색, stats
 
 웹 UI, n8n, GitHub App, 자동 승격은 이 목록 밖이다.
+
+**열 단계 뒤의 작업 — 실사용 1단계 (D88–D90, 2026-12-21 계약).** 문서를 커밋 트리에서 읽고, 한 DB 를 여러 PC 가 커밋 순서로 같이 쓰며,
+`sillok mcp` 가 뜨면 색인한다. Windows·macOS·Linux 에서 Docker 없이 돈다. 진행 상태:
+
+- [x] 계약 — D88–D90 · Q53
+- [ ] 커밋 트리에서 읽기 (D88) — 함께 고칠 사본: README 두 개의 빈 `commit_sha`, operations 의 `O_NOFOLLOW`, conventions 와 게이트의 사유 셋(`submodule`),
+  `scripts/check-index-parity.mjs`(체크아웃한 `HEAD` 로 대조)
+- [ ] 순서 가드 · `force` (D89) — D19 블록의 `--force`, README · operations 의 D66 사본(`스택 전체를 복제한다`)과 "`0` 은 `ok` 일 때만" 사본(건너뜀도 `0`)을 함께 고친다
+- [ ] 라벨 · 세션 시작 자동 색인 (D90) — 함께 고칠 사본: `.env.example`(`tests/test_config.py` 의 이름 목록), compose `api` 의 `environment`,
+  README 두 개의 환경변수 표, 파서의 `--project` `required=True`(`src/sillok/cli.py`)
+- [ ] 세 OS 네이티브 CI
 
 ## 8. 협업
 

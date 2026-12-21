@@ -10,8 +10,8 @@ module: null
 # Sillok Skill — 저장 위치 규칙
 
 > **배포용 산출물.** 이 폴더를 대상 프로젝트로 복사해서 쓴다.
-> 원본: `Sillok:docs/skills/sillok-storage/SKILL.md` · 기준일 2026-12-10
-> 본문 해시: sha256:2d5ff8abf3ab (게이트가 지킨다, D63)
+> 원본: `Sillok:docs/skills/sillok-storage/SKILL.md` · 기준일 2026-12-21
+> 본문 해시: sha256:6b77ea836b4e (게이트가 지킨다, D63)
 > 사본을 고치지 말고 원본을 고친 뒤 다시 복사한다.
 > 상위 계약: `Sillok:docs/plan.md` §4
 
@@ -54,7 +54,7 @@ AI가 프로젝트 운영 중 생성·정리한 글을 어디에 둘지 이 파�
 
 필수:
 
-- `project` (문자열, 64자 이하. 공백·슬래시·역슬래시·제어문자 불가)
+- `project` (문자열, 64자 이하. 공백·슬래시·역슬래시·제어문자 불가) — 그 저장소의 라벨이다. `SILLOK_PROJECT` 가 없으면 `origin` 저장소 이름을 소문자로 접은 것(`xzawed/Sillok` → `sillok`)
 - `kind` : `success` | `failure` | `incident` | `decision`
 - `title` (짧은 한 줄, **200자 초과 금지**. 공백뿐이면 없는 것)
 - `summary` (200~400자 권장, 2000자 초과 금지. 공백뿐이면 없는 것)

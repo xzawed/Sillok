@@ -61,6 +61,10 @@ CREATE TABLE kb_documents (
 );
 ```
 
+`commit_sha` 는 그 행을 마지막으로 쓴 run 의 커밋이다 — 본문도 유도 규칙의 판도 바뀌지 않고 커밋이 새 커밋의 조상인 행은 옛 커밋을 그대로 갖는다 (D88 ④).
+`get_file`·`save_doc` 은 행의 커밋에서 그 경로의 blob 을 읽는다. `source_mtime` 은 그 커밋의 committer 시각이다 (D88).
+D88 이전에 쓴 행의 `commit_sha` 는 빈 문자열이고, `RULES_VERSION` 4 의 첫 run 이 스캔이 받아들인 행을 모두 다시 쓰며 채운다 (D71). 링크 · 서브모듈로 건너뛰어 남긴 행은 빈 채로 남는다 (D88 대가).
+
 ## 청크
 
 ```sql
@@ -152,6 +156,9 @@ CREATE TABLE kb_query_logs (
   latency_ms  int         -- D49. Service 진입부터 로그 쓰기 직전까지
 );
 ```
+
+`kb_ingest_runs.commit_sha` 는 그 run 이 읽은 커밋이다 (D88). 순서 가드가 건너뛴 ingest 는 행을 남기지 않는다 —
+`skipped` 는 응답에만 있는 상태다 (D89).
 
 ## 인덱스
 

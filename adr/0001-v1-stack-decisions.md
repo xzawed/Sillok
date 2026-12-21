@@ -40,6 +40,7 @@ module: null
 · D85 **2026-12-19 확정** (Q48 — 배포 SKILL 의 해시는 제 값 12자리만 빼고 파일 전체를 덮는다. D63 의 범위를 넓힌다)
 · D86 **2026-12-20 확정** (소유자 결정 — 임베딩 제공자를 부르는 코드를 걷어낸다. D2 · D16 · D31 · D33 · D65 의 임베딩 갈래를 개정하고 스키마는 그대로 둔다)
 · D87 **2026-12-20 확정** (D86 이 남긴 스키마의 임베딩 흔적을 지우지 않는다 — 옛 원장 덤프가 그대로 복원되어야 한다)
+· D88–D90 **2026-12-21 확정** (Q53 — 문서는 원격 기본값 브랜치의 커밋 트리에서 읽고, 한 DB 를 여러 PC 가 커밋 순서로 같이 쓰며, `sillok mcp` 가 뜨면 색인한다. D30 §3 · D36 의 걸음 · D66 · D70 ③ 을 개정한다)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -58,8 +59,8 @@ module: null
 | D1 | A | Python FastAPI + MCP Python SDK |
 | D2 | A | OpenAI `text-embedding-3-small`, 차원 **1536**. 키 없으면 키워드만 (`embedding` NULL) — **D86(2026-12-20)이 임베딩 호출을 걷어냈다.** 검색은 키워드만이고 `vector(1536)` 컬럼은 채우는 코드 없이 남는다 |
 | D3 | A | `save_doc`는 제안만. Git 직접 커밋 없음 |
-| D4 | A | `get_file`은 설정된 workspace / 로컬 클론 경로를 읽음 |
-| D5 | A | `project` 필수. 멀티 프로젝트 |
+| D4 | A | `get_file`은 설정된 workspace / 로컬 클론 경로를 읽음 (→ 2026-12-21 D88 ⑤ — 그 저장소에서 행의 커밋의 blob 을 읽는다) |
+| D5 | A | `project` 필수. 멀티 프로젝트 (→ 2026-12-21 D90 ⑤ — CLI `ingest` 만 빼면 인스턴스의 라벨이다. HTTP 와 MCP 는 그대로 필수) |
 | D6 | C | MCP stdio + Streamable HTTP. **같은 Service 프로세스** → HTTP 전송만 그렇다. stdio 는 같은 앱의 별도 프로세스 `sillok mcp` 다 (D45) |
 | D7 | A (노출 시 B) | 로컬 무인증. HTTP를 외부에 열면 `Authorization: Bearer <token>`. 로컬 모드의 브라우저 경계는 D67 |
 | D8 | A | 색인은 CLI `sillok ingest` |
@@ -78,7 +79,7 @@ module: null
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D16 | A | 환경변수: 앱은 단일 DSN `DATABASE_URL`, 나머지는 `SILLOK_*` 접두, 키는 `OPENAI_API_KEY` 그대로 (→ 2026-12-20 D86 이 키를 뺐다) | Q1 |
+| D16 | A | 환경변수: 앱은 단일 DSN `DATABASE_URL`, 나머지는 `SILLOK_*` 접두, 키는 `OPENAI_API_KEY` 그대로 (→ 2026-12-20 D86 이 키를 뺐다 · → 2026-12-21 D90 이 `SILLOK_PROJECT`·`SILLOK_AUTO_INGEST` 를 더했다) | Q1 |
 | D17 | A | 마이그레이션: 버전 붙인 raw `.sql`을 `sillok serve` 기동 시 bind 전에 적용. **세 번째 컨테이너 없음** | Q2 |
 | D18 | A | 실행 환경: CPython **3.12**, 의존성·실행은 **uv**, 테스트는 **pytest** | Q3 |
 | D19 | C | `sillok ingest`는 **같은 앱의 Service 함수를 인프로세스 호출**. CLI는 독자 SQL 계층을 갖지 않는다 | Q4 |
@@ -91,13 +92,16 @@ module: null
 | `DATABASE_URL` | `postgresql://sillok:sillok@127.0.0.1:5432/sillok` | 앱 DSN. **분할하지 않는다** |
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 `api`는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
-| `SILLOK_WORKSPACE` | `.` | workspace 루트 (D4). ~~Q20의 project→경로 매핑은 닫지 않는다~~ — **D37이 "매핑을 만들지 않는다"로 닫았다.** 이 값 하나가 뿌리이고 한 인스턴스는 한 workspace를 섬긴다 |
+| `SILLOK_WORKSPACE` | `.` | workspace 루트 (D4). ~~Q20의 project→경로 매핑은 닫지 않는다~~ — **D37이 "매핑을 만들지 않는다"로 닫았다.** 이 값 하나가 뿌리이고 한 인스턴스는 한 workspace를 섬긴다 (→ 2026-12-21 D88 ⑦ — 뿌리는 이 값을 git 최상위로 올린 것이다) |
 | `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 러너(D17)의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값이 있으면 `DATABASE_URL` 은 Service 의 역할이다 (D80) |
+| `SILLOK_PROJECT` | 빈 값 | 인스턴스의 라벨(D90). 빈 값이면 `origin` 이름을 소문자로 접은 것, 원격이 없으면 최상위 디렉터리 이름을 접은 것 |
+| `SILLOK_AUTO_INGEST` | 빈 값 | `0` 이면 `sillok mcp` 의 자동 색인을 끈다(D90). 그 밖의 값은 켠다 |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 D7의 로컬 무인증. 값이 있으면 `Authorization: Bearer` 요구 — 헤더는 정확히 하나다. 둘 이상이면 하나가 맞아도 `UNAUTHORIZED` |
 | ~~`OPENAI_API_KEY`~~ | ~~빈 값~~ | ~~빈 값이면 D2대로 `embedding` NULL, `tsv`만. 레포에 넣지 않는다~~ — **D86 이 뺐다** |
 
 → **2026-12-20** (D86): **`OPENAI_API_KEY` 는 더 이상 계약의 이름이 아니다** — 앱이 읽지 않고 compose 가 넘기지 않으며 `.env.example` 에 없다.
 이름은 여섯이다(위 표의 다섯 + D80 의 하나).
+→ **2026-12-21** (D90): 둘을 더해 여덟이다 — `SILLOK_PROJECT` · `SILLOK_AUTO_INGEST`.
 
 → **2026-12-10** (D80): **DSN 이 둘일 수 있다** — `SILLOK_MIGRATION_DATABASE_URL` 은 러너만 쓴다. 둘 다 URL 하나이고
 `PG*` 로 쪼개지 않는다는 이 결정은 그대로다. 비면 DSN 하나다.
@@ -225,8 +229,8 @@ sillok serve [--host HOST] [--port PORT]
     기본값은 SILLOK_HOST / SILLOK_PORT
     같은 프로세스에서 FastAPI + MCP Streamable HTTP (D6)
 
-sillok ingest --project PROJECT [--workspace PATH]
-    --project    필수 (D5). 기본값 없음
+sillok ingest [--project PROJECT] [--workspace PATH]
+    --project    빼면 인스턴스의 라벨 (D5 → D90 ⑤). 주면 라벨과 같아야 한다 (D89 ⑤)
     --workspace  기본값 SILLOK_WORKSPACE
     색인 경로는 플래그가 아니다 — 항상 D9
 
@@ -236,6 +240,10 @@ sillok migrate
 sillok mcp
     인자 없음. stdio 전송 (D45)
 ```
+
+→ **2026-12-21** (D89 · D90): `ingest` 의 `--project` 는 선택이고 기본값은 인스턴스의 라벨(D90)이다. 라벨과 다르거나 라벨이 없으면
+다른 거절과 같이 stderr 한 줄과 종료 코드 `1` 이다(D32). 블록의 플래그 집합은 지금 파서와 같다(필수 여부는 D90 ⑤ 를 구현하는 PR 이 파서에 맞춘다) — `--force`(D89 ④)는 그 구현과 같은 PR 이 블록에 더한다
+([plan.md](../docs/plan.md) §7 의 실사용 1단계 목록). `POST /v1/ingest` 는 같은 뜻의 `force` 를 받는다(D20). `sillok mcp` 는 뜬 뒤 뒤에서 한 번 색인한다(D90).
 
 → **2026-12-09** (감사 F015·F017): **위 블록이 명령과 플래그의 전부다.** `migrate`·`mcp` 두 줄을 더했다 — 둘 다 인자가 없다.
 러너에 있던 `--migrations-dir` 은 이 블록 밖의 발명이라 뺐다. 블록과 파서는 `tests/test_documented_surface.py` 가 대조한다.
@@ -813,7 +821,7 @@ gh api repos/xzawed/Sillok/readme -H "Accept: application/vnd.github.html+json"
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D30 | A | `.md` 만 · 정규화한 텍스트의 SHA-256 · `commit_sha` 는 비운다 · 전체 스캔이 곧 삭제 판정 · 헤딩 다음 블록 경계로 청크 | Q6 |
+| D30 | A | `.md` 만 · 정규화한 텍스트의 SHA-256 · `commit_sha` 는 비운다 (→ 2026-12-21 D88 이 채운다 — 행을 마지막으로 쓴 run 의 커밋) · 전체 스캔이 곧 삭제 판정 · 헤딩 다음 블록 경계로 청크 | Q6 |
 
 **같은 커밋을 두 OS 에서 색인하면 문서 전부가 `변경`으로 판정된다.** 이 저장소의 마크다운은
 인덱스가 LF 이고, `core.autocrlf=true` 로 꺼낸 Windows 작업 트리에서는 CRLF 다 — `.gitattributes` 가 `*.py`·`*.sql`·`*.yml` 은 LF 로 고정하는데
@@ -893,7 +901,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
   D9 경로가 이미 사람이 쓴 문서로 범위를 좁히고 있다.
 - **먹지 않은 파일은 조용히 사라지지 않는다.** D9 경로 안에서 제외한 것은
   `skipped[]`(경로 + 이유)로 응답과 CLI 출력에 실린다. 이유는 `not-md` 와 `symlink` 둘뿐이다.
-  → **D70 이 셋째 `not-regular`(FIFO·소켓·장치)를 더했다**
+  → **D70 이 셋째 `not-regular`(FIFO·소켓·장치)를 더했다** → **D88 이 넷째 `submodule` 을 더했다**
 - **제외(skip)는 삭제 후보가 아니다.** 삭제 판정은 `.md` 인데 사라진 것만 본다.
   이 한 줄이 없으면 파일 하나를 심볼릭 링크로 바꾸는 것만으로 그 문서가 인덱스에서 지워진다.
   → **2026-09-26**: 링크로 건너뛴 경로 **아래**의 행도 지우지 않는다 — `path` 가 `링크 + '/'` 로 시작하는 행이다.
@@ -927,11 +935,12 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
 - 해시가 같으면 그 문서에 아무 쓰기도 하지 않는다. 그래서 `indexed_at` 은 "마지막으로 스캔한 시각"이 아니라
   **"마지막으로 내용이 바뀌어 다시 색인한 시각"** 이다.
   → **D71**: 유도 규칙의 판(`rules_version`)이 낡은 행은 예외다 — 메타와 청크를 다시 만들되 `indexed_at` 은 그대로다
+  → **2026-12-21 D88 ④**: 판이 낡지 않았고 행의 커밋이 새 커밋의 조상이 아닌 행도 예외다 — `commit_sha` · `source_mtime` 만 새 커밋의 것으로 바꾸고 청크 · `indexed_at` 은 그대로다 (판이 낡았으면 D71 이 먼저다)
 - 해시가 다르면 문서 행을 `INSERT … ON CONFLICT (project, repo, path) DO UPDATE` 로 갱신하면서
   **`indexed_at = now()` 를 명시한다.** `DEFAULT now()` 는 INSERT 에만 걸린다 —
   빠뜨리면 최초 색인 시각으로 굳는다. 이 upsert 형태 자체가 계약이다:
   D21 의 `CONFLICT` 표가 바로 그 upsert 를 근거로 이 표면을 `CONFLICT` 에서 뺐다.
-- `source_mtime` 에는 스캔 시점의 파일 mtime 을 **UTC 로** 넣는다. 컬럼이 `timestamptz` 라
+- `source_mtime` 에는 스캔 시점의 파일 mtime 을 **UTC 로** 넣는다(→ 2026-12-21 D88 ④ — 그 run 의 커밋의 committer 시각이다). 컬럼이 `timestamptz` 라
   naive datetime 을 넣으면 세션 시간대로 해석돼 환경마다 값이 달라진다(D23 결정성 선례).
   **판정에 쓰지 않는 진단값이다.**
 - `token_count` 는 문서·청크 둘 다 **NULL 로 둔다.** 토크나이저를 v1 에 들이지 않는다.
@@ -940,6 +949,9 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
   그 run 은 `failed` 로 끝나고 **삭제 반영을 하지 않는다** — 못 읽은 파일과 사라진 파일을 구분할 수 없다.
 
 ### 3. `commit_sha` — v1 은 채우지 않는다
+
+> → **2026-12-21** D88 ④ 가 이 절을 뒤집었다 — 원천은 커밋의 blob 이므로 아래의 "없는 사실" 이 생기지 않는다.
+> 두 컬럼 모두 채운다. 아래는 그 전의 근거로 남긴다.
 
 - **ingest 는 `commit_sha` 를 채우지 않는다.** `kb_documents.commit_sha` 는 INSERT 컬럼 목록에 넣지 않아
   DDL 기본값인 빈 문자열로 남고, `kb_ingest_runs.commit_sha` 는 NULL 이다.
@@ -968,7 +980,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
   재색인 경로에서는 발화하지 않는다. 이것이 `(project, repo, path)` 단위 재색인의 실제 모양이다.
 - 순서를 못 박는다: **스캔 → `path` 오름차순으로 문서 upsert → 마지막에 삭제.**
 - **`POST /v1/ingest` 는 변경 파일 목록을 받지 않는다.** 본문은 CLI 의 인자와 같다 —
-  `project` 필수, `workspace` 선택. 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지
+  `project` 필수, `workspace` 선택(→ 2026-12-21 D89 ④ 가 `force` 를 더한다. CLI 의 `--project` 만 선택이다 — D90 ⑤). 부분 목록에서는 "목록에 없다"가 *안 바뀌었다*인지 *사라졌다*인지
   구분되지 않아 삭제 판정이 성립하지 않는다. [service-and-mcp.md](../docs/service-and-mcp.md) §색인의
   옛 한 줄을 이 결정이 좁힌다. **옛 문구는 게이트의 `RETIRED` 에 등록한다.**
 
@@ -1016,7 +1028,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
   → **D71**: 판만 낡아 다시 만든 문서도 세지 않는다 — 그 청크는 `chunks_upserted` 가 센다
 - `chunks_upserted` 는 이번 run 이 INSERT 한 청크 수다. 지운 청크는 세지 않는다.
 - `chunks_embedded`·`chunks_pending` 은 D31 이 소유한다. → 2026-12-20 D86 이 응답에서 뺐다.
-- `commit_sha` 는 v1 내내 빈 문자열이다 (D30 §3).
+- `commit_sha` 는 v1 내내 빈 문자열이다 (D30 §3). → 2026-12-21 D88 ④ — 그 run 의 커밋이다.
 - **`files_deleted` 는 `kb_ingest_runs` 의 새 컬럼이다.** `migrations/003_ingest_counters.sql` 에
   `ADD COLUMN IF NOT EXISTS` 로 더한다 (D17 멱등). [data-model.md](../docs/data-model.md) 를 먼저 고친다.
   `002` 를 고치지 않는 이유는 러너가 적용 이력을 갖지 않고 매 기동마다 전부 재실행하기 때문이다 —
@@ -1094,7 +1106,7 @@ D28 이 정한 대로, **통과 출력만으로는 규칙이 살아 있는지 �
   → **그 후보는 들어왔다.** 게이트가 `색인 제외` 줄로 D9 경로 안의 먹지 않은 파일을
   사유(`not-md`·`symlink`)와 함께 출력한다 — 실패가 아니라 출력이다. → **D70 이 셋째 `not-regular` 를 더했다**
   확장자 없는 `README` 가 생기면 이제 조용히 빠지지 않는다
-- **`token_count` 는 v1 내내 NULL 이고 `commit_sha` 는 v1 내내 빈 문자열이다.** 네 컬럼이 정의만 있고 값이 없다
+- **`token_count` 는 v1 내내 NULL 이고 `commit_sha` 는 v1 내내 빈 문자열이다.** 네 컬럼이 정의만 있고 값이 없다 (→ 2026-12-21 D88 ④ 가 `commit_sha` 둘을 채운다)
 - **Q22 는 열려 있다.** `repo` 를 비워 두는 것은 의미를 정한 것이 아니라 정하지 않기로 한 것이다.
   삭제 판정의 범위가 그 컬럼에 걸려 있으므로, Q22 를 닫는 결정은 기존 행을 어떻게 옮길지 함께 정해야 한다
   → **D60 이 그 문장을 뒤집었다** — 비워 두는 것이 결정이다
@@ -1402,7 +1414,7 @@ ingest 는 그동안 프로젝트 락을 쥔다 (감사 F013). 재시도를 두�
   다음 run 의 백필이 `content_hash` 와 무관하게 `embedding IS NULL` 을 다시 집기 때문이다.
 - 파일은 workspace 상대 경로의 **오름차순**으로 처리한다. 로케일 정렬이 아니라 코드포인트 순이다.
   파일 단위로 커밋하므로 중단된 run 이 남긴 상태가 곧 관측 대상이고, 그것이 실행마다 같아야 한다.
-- `commit_sha` 의 *출처*는 D30 이 정한다(v1 은 채우지 않는다). 여기서 정하는 것은 **읽는 횟수**다 —
+- `commit_sha` 의 *출처*는 D30 이 정한다(v1 은 채우지 않는다 → 2026-12-21 D88 이 채운다). 여기서 정하는 것은 **읽는 횟수**다 —
   값이 생기면 run 시작 시 한 번 읽고 그 run 이 쓰는 모든 행에 같은 값을 넣는다.
   파일마다 다시 읽으면 run 도중의 커밋이 문서마다 다른 sha 로 박힌다.
 - run 행은 서로 독립된 쓰기다 — 시작 INSERT(`running`) → 파일 루프 → **삭제 반영** → 백필 → 종료 UPDATE.
@@ -1497,7 +1509,7 @@ SELECT pg_try_advisory_lock(hashtext('sillok:ingest'), hashtext(%(project)s));
 
 CLI 와 HTTP 얼굴:
 
-- `sillok ingest` 는 `ok` 에만 `0` 을 돌려준다. `partial`·`failed`·락 거절은 `1` 이다.
+- `sillok ingest` 는 `ok` 에만 `0` 을 돌려준다. `partial`·`failed`·락 거절은 `1` 이다. (→ 2026-12-21 D89 ③ — 순서 가드의 건너뜀도 `0` 이다)
   셋의 구분은 종료 코드가 아니라 stderr 문구와 run 행이 한다 — 종료 코드 관용구를 늘리지 않는다.
 - `POST /v1/ingest` 는 **run 행이 생긴 모든 경우에 `ok: true` 와 `data.status` 를 돌려준다** —
   `ok` 도 `partial` 도 `failed` 도 그렇다. 봉투의 `ok: false` 는 요청이 처리되지 못했다는 뜻이고,
@@ -1893,7 +1905,7 @@ D31이 남긴 숙제와 같은 자리에서 함께 열린다.
   파서 선택은 오히려 D21이 `INTERNAL` 로 접을 일을 없앤다.
 - **D23 그대로.** `event_stats` 는 벡터를 쓰지 않고 이 결정은 통계 경로를 건드리지 않는다.
 - **D25 그대로.** `top_k` 범위와 빈 `query` 검증은 서비스에 두고 DDL 에 CHECK 를 더하지 않는다.
-- **D30·D31·D32 그대로.** `commit_sha` 는 v1 내내 빈 문자열로 응답에 남고,
+- **D30·D31·D32 그대로.** `commit_sha` 는 v1 내내 빈 문자열로 응답에 남고(→ 2026-12-21 D88 이 채운다),
   부분 임베딩이 정상 상태라는 D31의 선언이 D33 §2의 `IS NOT NULL` 규칙의 근거다.
 - **새 마이그레이션이 없다.** 실측에서 190행 질의는 밀리초이고 플래너는 GIN 조차 쓰지 않는다.
   **이 규모에서 느려서 틀리는 것은 없다 — 틀려서 틀린다.**
@@ -2200,7 +2212,7 @@ CREATE INDEX IF NOT EXISTS kb_events_tsv ON kb_events USING gin (tsv);
   그 이름으로 지은 이유가 이것이다. 세면 그 수가 언제나 `events` 와 같고,
   **정상 상태가 상시 경보로 보인다** — D32가 `partial` 과 `ok` 를 가른 것과 같은 논지다.
 - 그래서 `kb_events.embedding` 은 `token_count`·`commit_sha` 와 같은 부류가 된다 —
-  **정의만 있고 v1 내내 값이 없다.** 다른 점은 하나다: 이 컬럼은 **비어 있는 이유가 결정으로 적혀 있다.**
+  **정의만 있고 v1 내내 값이 없다**(→ 2026-12-21 D88 이 `commit_sha` 를 채운다). 다른 점은 하나다: 이 컬럼은 **비어 있는 이유가 결정으로 적혀 있다.**
 - **무엇이 이것을 뒤집는가.** 이벤트 벡터를 채우는 결정은 **쓰기 시점의 채움 경로와
   `embedding IS NULL` 백필 경로를 같은 결정에서** 정해야 한다. 저장 경로만 정하는 결정은
   그 이전 이벤트를 영구히 NULL 로 남기므로 Q7의 함정이 이벤트에서 재발한다.
@@ -2301,8 +2313,8 @@ D34는 순서도 `score` 도 정하지 않는다 — **D33 이 이벤트 정렬�
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
 | D35 | A | 단건 조회는 없으면 404, 집합 질의는 빈 결과. `get_event`는 `project`를 요구하고 불일치도 404 | Q12 |
-| D36 | C | `get_file`은 **색인된 행만** 연다. 파일은 뿌리 fd에서 한 성분씩 `openat`으로 내려가고, 응답은 4000자 창이다 | Q19 |
-| D37 | B | **매핑을 만들지 않는다.** `project`는 원장의 라벨이고 한 인스턴스는 한 workspace를 섬긴다 | Q20 |
+| D36 | C | `get_file`은 **색인된 행만** 연다. 파일은 뿌리 fd에서 한 성분씩 `openat`으로 내려가고, 응답은 4000자 창이다 (→ 2026-12-21 D88 이 걸음을 걷어냈다 — 행의 커밋에서 blob 을 읽는다. 창은 그대로) | Q19 |
+| D37 | B | **매핑을 만들지 않는다.** `project`는 원장의 라벨이고 한 인스턴스는 한 workspace를 섬긴다 (→ 2026-12-21 D89 · D90 — 인스턴스는 자기 라벨 하나만 연다) | Q20 |
 | D38 | A | `save_doc`은 `{project, path, body, base_hash?}` → 제안 본문 + unified diff. 판정 불가능한 휴리스틱은 계약에서 뺀다 | Q15 |
 
 ### D35 404 대 빈 결과, 그리고 `get_event`의 프로젝트 경계
@@ -2330,6 +2342,9 @@ D7이 로컬 무인증이라 이것은 권한 문제가 아니지만, 그렇다�
 D21의 코드 표에 `FORBIDDEN`을 새로 만들지 않는 이유이기도 하다 — **없는 id와 남의 id는 같은 응답이다.**
 
 ### D36 `get_file`은 색인된 것만 연다
+
+> → **2026-12-21** D88 이 이 절의 `openat` 걸음을 걷어냈다 — 원천은 행의 커밋의 blob 이고 작업 트리를 열지 않는다.
+> 허용 목록(색인된 행) · 4000자 창 · strict 디코드는 그대로다. 아래의 걸음 · 플랫폼 서술은 그 전의 근거로 남긴다.
 
 `GET /v1/files?project=&path=&offset=`.
 
@@ -2410,7 +2425,7 @@ Q20이 매핑 문제로 되살아난다 — **Q22는 열어 둔다.**
 여러 저장소의 **파일**까지 한 인스턴스로 섬길 수 없다. 그러려면 인스턴스를 여럿 띄운다.
 ~~막히는 것은 `get_file` 하나다~~ — **둘이다: `get_file` 과 `save_doc`.** 같은 날 정한 D38 의 `save_doc` 도
 현재 본문을 같은 뿌리에서 읽는다 (`_read_current`). 이벤트 원장도 문서 검색도 여전히 멀티 프로젝트다 (D5).
-**`여럿 띄운다` 의 단위는 D66 이 정했다 — 스택 전체다.**
+**`여럿 띄운다` 의 단위는 D66 이 정했다 — 스택 전체다.** (→ 2026-12-21 D89 — 같은 DSN 을 여럿이 같이 쓴다. 인스턴스는 자기 라벨만 연다)
 v1이 노리는 배치는 "작업 중인 저장소 하나 + 그 저장소의 지식"이고, 그것은 이 형태로 충분하다.
 
 → **2026-09-27** (감사 F111): **`api` 프로세스는 이 나무 전체를 읽는다.**
@@ -2481,7 +2496,7 @@ API는 그것으로 거절하지 않는다. `save_event`의 필수 필드 거절
 
 **`save_doc`의 `diff`는 파일 전체를 본다.** D36의 4000자 창은 `get_file`의 응답 규칙이지
 읽기 상한이 아니다 — 창으로 diff를 뜨면 창 밖의 줄이 전부 삭제로 보인다.
-`save_doc`은 같은 `openat` 절차로 열되 **끝까지 읽는다.**
+`save_doc`은 같은 `openat` 절차로 열되 **끝까지 읽는다.** (→ 2026-12-21 D88 ⑤ — 둘 다 행의 커밋의 blob 을 읽는다)
 `body`가 현재 내용과 같으면 `diff`는 **빈 문자열**이고 `exists: true`다. 오류가 아니다 —
 "바꿀 것이 없다"는 답이고, 그것을 오류로 만들면 모델이 같은 제안을 반복하게 된다.
 
@@ -2510,7 +2525,7 @@ CLI는 0이 아닌 종료 코드와 사람이 읽는 메시지로 거절한다.
 - **`GET /v1/docs`도 지목 조회다** (D35 표). 그 표면은 `plan.md` §7이 어느 단계에도 넣지 않았다 —
   D35는 규칙만 주고 언제 붙일지는 정하지 않는다
   → **D64 가 닫았다** — 만들지 않는다. 소비자가 없다
-- **`openat` 걸음은 Linux를 전제한다.** 호스트(Windows) pytest 에서는 이 경로를 돌릴 수 없다.
+- **`openat` 걸음은 Linux를 전제한다.** 호스트(Windows) pytest 에서는 이 경로를 돌릴 수 없다. (→ 2026-12-21 D88 이 걸음을 걷어냈다)
   D22의 `test` 프로필에서 검사한다 — 호스트에서 skip 되는 것이 정상이다 (D16과 같은 이유)
   → **D70**: ingest 도 그 걸음을 탄다. ingest 의 걸음 검사도 `test` 프로필에서 돈다
 - **낡은 행 자체는 남는다.** D30의 삭제 패스는 성공한 실행에서 사라진 파일만 지우고,
@@ -2534,7 +2549,7 @@ D36·D38 이 가장자리 절을 따로 둔 이유와 같은 부류이고, 이�
 |---|---|---|---|
 | D39 | A | `get_event` 응답 `data` 는 그 행 자체다 — `save_event` 가 받는 필드 + `id` + `created_at`. `embedding`·`tsv` 는 싣지 않는다 | Q27 |
 | D40 | A | `base_hash` 는 `sha256:` + 소문자 16진 64자다. 콜론 뒤는 D30 `content_hash` 와 같은 문자열이고, 다른 형식은 `VALIDATION` | Q28 |
-| D41 | A | `save_doc` 이 보는 **현재 내용**은 D30 정규화를 거친 텍스트다. 해시와 diff 가 같은 텍스트를 본다. 파일이 없으면 빈 내용이 아니라 **부재**다 | Q29 |
+| D41 | A | `save_doc` 이 보는 **현재 내용**은 D30 정규화를 거친 텍스트다. 해시와 diff 가 같은 텍스트를 본다. 파일이 없으면 빈 내용이 아니라 **부재**다 (→ 2026-12-21 D88 ⑤ — 현재 내용은 행의 커밋의 blob 이고, 부재는 그 커밋에 경로가 없는 것이다) | Q29 |
 
 ### D39 `get_event` 의 응답 필드
 
@@ -2620,7 +2635,7 @@ C 인용, 공백이 든 경로는 끝에 탭, 비ASCII 는 날것. 그대로 쓰
 | `offset` 이 문자 경계가 아님 | `VALIDATION` (D36). 창 **첫 바이트**에서 난 디코드 실패만 이것이다 |
 | `NOT_FOUND` 의 문구 | service 가 소유한 세 상수(`event`·`file`·`document not found`)만 나간다. 그 밖의 문구는 버리고 `not found` 로 접는다 — 이 핸들러만 `str(exc)` 를 흘리므로 D21 이 `INTERNAL` 에 건 이유(**호출자를 믿지 않는다**)가 여기에도 걸린다 |
 | `path` 에 NUL 이 들어옴 | `VALIDATION`. 정규화가 아니라 **물어볼 수 없는 질문**을 거절하는 것이다 — Postgres 의 `text` 는 NUL 을 담지 못해 그런 행이 존재할 수 없고, 그대로 넘기면 드라이버 예외가 `INTERNAL 500` 이 된다. D25 가 `project` 에서 이미 막은 것과 같은 부류다 |
-| `O_NOFOLLOW`·`O_DIRECTORY` 가 없는 플랫폼 | 읽지 않고 실패한다 (D36). 코드는 `INTERNAL` 이다 — 서버 쪽 사정이지 클라이언트 입력 문제가 아니다 |
+| `O_NOFOLLOW`·`O_DIRECTORY` 가 없는 플랫폼 | 읽지 않고 실패한다 (D36). 코드는 `INTERNAL` 이다 — 서버 쪽 사정이지 클라이언트 입력 문제가 아니다 (→ 2026-12-21 D88 이 이 줄을 없앴다 — 플래그를 쓰지 않는다. 그 자리의 서버 쪽 사정인 "git 이 PATH 에 없다" 도 `INTERNAL` 이다) |
 
 ### D39–D41 선택지
 
@@ -3345,8 +3360,8 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 - Service 기본 `http://127.0.0.1:8080`
 - 검색 기본 `top_k` 8, 최대 12
 - CPython 3.12, uv, pytest (D18)
-- 환경변수 이름 여섯 — `DATABASE_URL`, `SILLOK_HOST`, `SILLOK_PORT`, `SILLOK_WORKSPACE`, `SILLOK_BEARER_TOKEN` (D16),
-  `SILLOK_MIGRATION_DATABASE_URL` (D80). D16 의 `OPENAI_API_KEY` 는 D86 이 뺐다
+- 환경변수 이름 여덟 — `DATABASE_URL`, `SILLOK_HOST`, `SILLOK_PORT`, `SILLOK_WORKSPACE`, `SILLOK_BEARER_TOKEN` (D16),
+  `SILLOK_MIGRATION_DATABASE_URL` (D80), `SILLOK_PROJECT`, `SILLOK_AUTO_INGEST` (D90). D16 의 `OPENAI_API_KEY` 는 D86 이 뺐다
 - 마이그레이션은 `serve` 기동 시 bind 전에 적용, 멱등 (D17)
 - 색인 진입점은 `sillok ingest`. CLI는 자기 SQL을 갖지 않는다 (D19·D20)
 - ingest 확장자 필터 `.md`, 청크 소프트 상한 1200자·하드 상한 4000자, overlap 없음 (D30)
@@ -3371,15 +3386,15 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 |---|---|
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
 | [docs/spec.md](../docs/spec.md) | 목표·세 층·비목표·미룸에 든 결정 — `save_doc` 는 제안만(D3), 자동 승격 없음(D11), 웹 UI·n8n 은 v1 밖(D12 · `나중에 바꿔도 되는 것`), `DB를 만지는 유일한 문` 의 단위는 함수(D19·D45·D46), 목록 API 없음(D58) 등. 이 목록은 완결이 아니다 — 무엇을 꼽는가는 spec 이, 꼽힌 항목 중 이 파일이 정한 값은 이 파일이 소유한다 |
-| [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙 셋(D65 · D48·D49 · D66), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
+| [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙 셋(D86 · D48–D52 · D88–D90), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71) |
-| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 셋(D70), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식과 요청·응답 JSON 예시는 그쪽이 정본** (감사 F042) — D21 의 `INTERNAL` 봉투와 D48 의 질의 로그 예는 이 파일의 값이다 |
+| [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 넷(D70 · D88), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76). **`heading_path` 형식과 요청·응답 JSON 예시는 그쪽이 정본** (감사 F042) — D21 의 `INTERNAL` 봉투와 D48 의 질의 로그 예는 이 파일의 값이다 |
 | [docs/skills/sillok-storage/SKILL.md](../docs/skills/sillok-storage/SKILL.md) | 이벤트 필드 천장의 수 (D25·D58·D68). 수의 정본은 이 파일이고, 거절 규칙의 서술은 SKILL 이 소유한다 |
-| [scripts/check-layout.mjs](../scripts/check-layout.mjs) | ingest 확장자 필터 `.md` (D30 이 정본), `skipped[]` 사유 셋의 출력 (D30 · D70) |
-| [docs/conventions.md](../docs/conventions.md) | 게이트의 색인 제외 사유 셋 (D30 · D70) |
+| [scripts/check-layout.mjs](../scripts/check-layout.mjs) | ingest 확장자 필터 `.md` (D30 이 정본), `skipped[]` 사유 셋의 출력 (D30 · D70 → 2026-12-21 D88 이 넷째 `submodule` 을 더한다 — 게이트는 그 구현 PR 이 고친다) |
+| [docs/conventions.md](../docs/conventions.md) | 게이트의 색인 제외 사유 셋 (D30 · D70 → 2026-12-21 D88 이 넷째를 더한다 — 그 구현 PR 이 고친다) |
 | [migrations/002_schema.sql](../migrations/002_schema.sql) | `kb_ingest_runs.status` 값 주석 (D32) |
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
-| [docs/operations.md](../docs/operations.md) | 절차가 기대는 값 — `5432` 미게시(D16), 기동 시 마이그레이션(D17), 덤프는 저장소 밖(D37), 백업 대상은 `kb_events` 뿐(D54), 복제 단위는 스택 전체(D66), 원장의 주인 역할(D80) 등. 이 목록은 완결이 아니다 — 절차의 정본은 그 파일이다 (D54) |
+| [docs/operations.md](../docs/operations.md) | 절차가 기대는 값 — `5432` 미게시(D16), 기동 시 마이그레이션(D17), 덤프는 저장소 밖(D37), 백업 대상은 `kb_events` 뿐(D54), 복제 단위는 스택 전체(D66 → 2026-12-21 D89), 원장의 주인 역할(D80) 등. 이 목록은 완결이 아니다 — 절차의 정본은 그 파일이다 (D54) |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
 | [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기려면 스택 전체를 복제한다는 것(D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
@@ -3480,7 +3495,7 @@ SQL 이 거르는 단위는 **필터를 통과한 청크의 비NULL 임베딩**�
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D66 | B | D37 의 `인스턴스를 여럿` 은 **자체 `DATABASE_URL` 을 갖는 스택 전체**다. 같은 DSN 에 `api` 만 여럿 두지 않는다. 기본 `up` 은 `db`+`api` 둘 그대로이고 **D13 을 개정하지 않는다** | Q34 |
+| D66 | B | D37 의 `인스턴스를 여럿` 은 **자체 `DATABASE_URL` 을 갖는 스택 전체**다. 같은 DSN 에 `api` 만 여럿 두지 않는다 (→ 2026-12-21 D89 가 개정한다 — 커밋 순서 가드 아래 같은 DSN 을 같이 쓴다). 기본 `up` 은 `db`+`api` 둘 그대로이고 **D13 을 개정하지 않는다** | Q34 |
 
 ### 선택지
 
@@ -3533,7 +3548,7 @@ SQL 이 거르는 단위는 **필터를 통과한 청크의 비NULL 임베딩**�
 → **2026-09-13 에 그 메커니즘을 쟀다.** 막은 것은 락이 아니라 **`POST /v1/ingest` 가 `await` 없이
 `async def` 라 그 run 동안 이벤트 루프를 잡은 사고**였다. `/mcp` 의 도구는 원래 `def` 라 루프만 비면 답한다.
 업무 라우트 아홉을 `def` 로 두니 같은 인스턴스의 다른 표면이 ingest 중에도 평시 속도로 답했다.
-**D66 을 개정하지 않는다** — 여러 저장소를 섬기려면 여전히 스택 전체를 복제한다. 이 막힘은 그 이유가 아니었다.
+**D66 을 개정하지 않는다** — 여러 저장소를 섬기려면 여전히 스택 전체를 복제한다(→ 2026-12-21 D89 가 개정했다). 이 막힘은 그 이유가 아니었다.
 
 ### 락은 그대로다
 
@@ -3769,7 +3784,7 @@ SDK 의 `extra='forbid'` 는 쓰지 않는다 — 그 실패는 봉투가 아니
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D70 | A | ① `skipped[].reason` 에 셋째 값 **`not-regular`** — D9 경로 안에서 이름이 `.md` 로 끝나는데 정규 파일도 디렉터리도 아닌 것(FIFO·소켓·장치)이다. 열지 않고, 삭제 후보가 아니다. `.md` 가 아니면 그대로 `not-md` 다. ② 이름이 유니코드로 담기지 않으면(비-UTF-8 바이트, 짝 없는 서로게이트) 문서로 받을 **정규 파일 `.md`** 는 **run 이 실패한다**(경로는 표시형). 링크·`not-regular`·`not-md` 는 표시형 경로로 `skipped[]` 에 싣고, **표시형은 삭제 판정의 키가 아니다.** ③ ingest 는 **D36 의 걸음으로 읽는다** — 성분마다 `O_NOFOLLOW`, 서술자에서 `S_ISREG` 와 `mtime`. 그 플래그가 없는 플랫폼에서는 스캔 전에 run 이 `failed` 로 끝난다 | Q38 |
+| D70 | A | ① `skipped[].reason` 에 셋째 값 **`not-regular`** — D9 경로 안에서 이름이 `.md` 로 끝나는데 정규 파일도 디렉터리도 아닌 것(FIFO·소켓·장치)이다. 열지 않고, 삭제 후보가 아니다. `.md` 가 아니면 그대로 `not-md` 다. ② 이름이 유니코드로 담기지 않으면(비-UTF-8 바이트, 짝 없는 서로게이트) 문서로 받을 **정규 파일 `.md`** 는 **run 이 실패한다**(경로는 표시형). 링크·`not-regular`·`not-md` 는 표시형 경로로 `skipped[]` 에 싣고, **표시형은 삭제 판정의 키가 아니다.** ③ ingest 는 **D36 의 걸음으로 읽는다** — 성분마다 `O_NOFOLLOW`, 서술자에서 `S_ISREG` 와 `mtime`. 그 플래그가 없는 플랫폼에서는 스캔 전에 run 이 `failed` 로 끝난다 (→ 2026-12-21 D88 이 ③ 을 개정한다 — 걸음 대신 커밋 트리를 읽는다. ① 의 `not-regular` 는 생기지 않고 ② 는 그대로다) | Q38 |
 
 ### 왜 — 감사가 잰 것
 
@@ -3804,6 +3819,8 @@ FIFO·소켓·장치는 **받아들인 내용이 아니다** — 링크와 같�
 정렬은 이름의 파일시스템 바이트다 — UTF-8 로 담기는 이름에서는 D30 §1 의 순서와 같다.
 
 ### ③ 읽는 걸음
+
+> → **2026-12-21** D88 이 이 걸음을 걷어냈다 — ingest 는 커밋 트리의 blob 을 읽고 세 OS 에서 돈다. 아래는 그 전의 근거다.
 
 D36 의 다섯 단계를 그대로 탄다. `source_mtime` 도 그 서술자의 `fstat` 이다 — 경로를 다시 `stat` 하면 TOCTOU 가 돌아온다.
 스캔이 받아들인 파일이 읽을 때 걸음을 통과하지 못하면(링크로 바뀌었다, 사라졌다) **run 이 실패한다**(경로 포함) —
@@ -3844,7 +3861,7 @@ run 행이 생긴 뒤라서 D32 의 한 길(`failed` · 정상 반환 · CLI 가
 
 | ID | 선택 | 결정 내용 | 닫은 질문 |
 |---|---|---|---|
-| D71 | B | ① `kb_documents.rules_version int NOT NULL DEFAULT 0`(마이그레이션 `006`, `ADD COLUMN IF NOT EXISTS`, `UPDATE` 없음)과 ingest 의 상수 `RULES_VERSION`. ② 해시가 같고 `rules_version >= RULES_VERSION` 이면 쓰지 않는다(D30 §2 그대로). 해시가 같고 **판만 낡았으면** 메타와 청크를 다시 만들고 판을 올린다 — `content_hash`·`indexed_at`·`source_mtime` 은 그대로이고, `files_changed` 에 세지 않고 `chunks_upserted` 에는 센다. 청크가 새로 들어가므로 벡터는 NULL 이 되고 백필이 채운다(D31). ③ 청크·`heading_path`·메타 유도가 바뀌면 상수를 올린다. **올리지 않고 바꾸면 검사가 운다** — 고정 표본의 유도 결과 digest 를 판에 묶어 둔다 | Q39 |
+| D71 | B | ① `kb_documents.rules_version int NOT NULL DEFAULT 0`(마이그레이션 `006`, `ADD COLUMN IF NOT EXISTS`, `UPDATE` 없음)과 ingest 의 상수 `RULES_VERSION`. ② 해시가 같고 `rules_version >= RULES_VERSION` 이면 쓰지 않는다(D30 §2 그대로 — → 2026-12-21 D88 ④: 행의 커밋이 새 커밋의 조상이 아니면 `commit_sha` · `source_mtime` 만 바꾼다). 해시가 같고 **판만 낡았으면** 메타와 청크를 다시 만들고 판을 올린다 — `content_hash`·`indexed_at`·`source_mtime` 은 그대로이고(→ 2026-12-21 D88 ④ — `source_mtime` 은 `commit_sha` 와 함께 그 run 의 커밋 것으로 바뀐다), `files_changed` 에 세지 않고 `chunks_upserted` 에는 센다. 청크가 새로 들어가므로 벡터는 NULL 이 되고 백필이 채운다(D31). ③ 청크·`heading_path`·메타 유도가 바뀌면 상수를 올린다. **올리지 않고 바꾸면 검사가 운다** — 고정 표본의 유도 결과 digest 를 판에 묶어 둔다 | Q39 |
 
 ### 왜 — 감사가 잰 것
 
@@ -3862,7 +3879,7 @@ run 행이 생긴 뒤라서 D32 의 한 길(`failed` · 정상 반환 · CLI 가
 마이그레이션은 `ADD COLUMN IF NOT EXISTS … DEFAULT 0` 하나다. 러너는 매 기동 모든 `.sql` 을 다시 돌리므로(D17)
 `UPDATE … SET rules_version = 0` 을 두면 `serve` 마다 판이 되돌아가 매번 전량 재색인한다.
 
-판만 낡은 행을 다시 만들 때 **`indexed_at`·`source_mtime` 을 건드리지 않는다** — "마지막으로 내용이 바뀌어 다시 색인한 시각"
+판만 낡은 행을 다시 만들 때 **`indexed_at`·`source_mtime` 을 건드리지 않는다** (→ 2026-12-21 D88 ④ — `commit_sha` 와 `source_mtime` 은 짝으로 그 run 의 커밋과 그 시각으로 바뀐다. `indexed_at` 은 그대로다) — "마지막으로 내용이 바뀌어 다시 색인한 시각"
 (D30 §2)이고 내용은 바뀌지 않았다. `files_changed` 도 같은 이유로 세지 않는다. 그 run 이 한 일은 `chunks_upserted` 와 run 행에 남는다.
 
 ### 올리는 것을 잊지 않게
@@ -4668,6 +4685,116 @@ Q48 의 실측 그대로였다 — `description` 을 뜻이 반대인 문장으�
 - **덤프 형식을 바꾸는 일** — 덤프가 열 목록을 싣는 한 이 컬럼은 계약의 일부다. 덤프 형식을 바꾸면 그때 이 결정을 다시 본다
 - **열린 Q 를 만들지 않았다.** 소유자가 판정을 맡겼고 Grok 과 함께 정했다
 
+## D88 — 문서는 원격 기본값 브랜치의 커밋 트리에서 읽는다. 작업 트리의 파일을 열지 않는다 (2026-12-21 확정)
+
+[open-questions.md](../docs/open-questions.md) W절 Q53 을 D89 · D90 과 함께 닫는다. **단계를 막지 않는다** — 열 단계는 이미 구현됐다.
+
+| ID | 선택 | 결정 내용 | 개정 대상 |
+|---|---|---|---|
+| D88 | B | ① 색인 · `get_file` · `save_doc` 의 원천은 **커밋 트리의 blob** 이다. 대상 커밋은 `refs/remotes/origin/HEAD` → `origin/main` → `origin/master` → (원격 `origin` 이 없으면) `HEAD` 가운데 처음 있는 것이고, 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다. `origin` 은 있는데 셋 다 없으면(받아 온 적이 없거나 기본값 브랜치가 다른 이름이다) `HEAD` 로 물러서지 않고 run 이 `failed` 다 — 사유는 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다. ② 나열은 `git ls-tree -z` 로 `docs`·`adr` 아래와 뿌리 한 층을 읽고, 경로 · `.md` · D47 목록은 지금 규칙으로 판정한다. 모드 `100644`·`100755` 는 문서, `120000` 은 `symlink`, `160000` 은 새 사유 `submodule` 이다. 서브모듈도 링크처럼 그 경로와 그 아래의 행을 지우지 않는다(D30 §1). 자기 색인 대조(`scripts/check-index-parity.mjs`)는 대상 커밋 대신 체크아웃한 `HEAD` 를 스캔 함수에 직접 넘긴다 — 검증 도구의 일이고, CLI · HTTP 에는 손잡이가 없다. ③ blob 바이트는 `git cat-file --batch` 로 읽고, 그 바이트가 정규화 입력 · `get_file` 창의 원본 · `save_doc` 의 현재 본문이다. ④ `kb_ingest_runs.commit_sha` 는 그 run 의 커밋이고, `kb_documents.commit_sha` 는 그 행을 마지막으로 쓴 run 의 커밋이다. `source_mtime` 은 그 커밋의 committer 시각이다 — 둘은 언제나 짝으로 바뀐다. D71 의 판만 낡은 재작성도 행을 쓰는 것이라 둘을 그 run 의 것으로 바꾸고, `content_hash` · `indexed_at` 은 그대로 둔다. 판이 낡지 않았고(`rules_version >= RULES_VERSION`) 본문이 같은데 행의 커밋이 N(그 run 의 커밋)의 조상이 아니면(빈 값 · 버려진 기록 · `force` 로 되돌린 기록 · 이 저장소에 없는 커밋 — 없는 커밋은 조상이 아닌 것으로 보고 run 을 실패시키지 않는다) 둘만 N 의 것으로 바꾸고 `content_hash` · `indexed_at` · 청크는 그대로 둔다 — 버려진 커밋은 새 클론에 없고 gc 가 지워, 그대로 두면 그 행을 열 수 없다. 이것도 `files_changed` 에 세지 않는다. 판이 낡은 행은 커밋과 무관하게 D71 재작성이 먼저다 — 청크도 다시 만든다. `RULES_VERSION` 을 4 로 올려 첫 run 이 스캔이 받아들인 모든 행의 커밋을 채운다(D71). ⑤ `get_file` · `save_doc` 은 행의 `commit_sha` 에서 그 경로의 blob 을 읽는다 — 이 PC 에 그 커밋이 없거나 행의 `commit_sha` 가 비었으면(D88 전의 행) `NOT_FOUND` 다. 커밋은 있는데 그 경로가 없으면 `get_file` 은 `NOT_FOUND`, `save_doc` 은 D41 의 부재다(행의 커밋은 그 경로를 읽은 run 의 것이라 정상 경로에서는 생기지 않는다). 경로가 있는지는 그 커밋의 **트리**(`ls-tree`)로 가른다 — 부재는 `ls-tree` 가 성공하고 그 경로가 없을 때뿐이다 — 트리를 읽지 못했거나(트리 필터 부분 클론) 트리에는 있는데 blob 을 이 PC 가 갖지 않았으면(부분 클론) 둘 다 `NOT_FOUND` 다. `cat-file` 은 blob 이 없는 것과 경로가 없는 것을 같은 실패로 답한다(실측). ⑥ git 은 인자 배열로만 부르고 자격 증명 프롬프트와 지연 fetch 를 끈다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never` · `GIT_NO_LAZY_FETCH=1`, fetch 는 표준 입력을 닫고 시한(D90 ①)으로 끊는다. 저장된 자격 증명 helper 는 그대로 쓴다(비공개 원격을 받으려면 필요하다). git 이 없거나 저장소가 아니거나 커밋이 없거나 그 커밋의 트리를 읽지 못하면(트리 필터 부분 클론) run 은 그 사유로 `failed` 다. ⑦ 뿌리는 workspace(`SILLOK_WORKSPACE` · `--workspace` · 요청의 `workspace`)를 git 최상위로 올린 것이다 — `serve` · `ingest` · `mcp` 가 같다. 경로는 그 뿌리 기준이고(D30 §1), D37 의 같은 나무 판정도 올린 뒤에 한다. Git 저장소가 아니면 올리지 않고 ingest 는 ⑥ 으로 `failed` 다 | D30 §2 의 `source_mtime` 과 해시가 같으면 쓰지 않는 규칙 · D30 §3 의 빈 `commit_sha` · D36 의 `openat` 걸음 · D41 의 현재 본문 · D70 ③ · D71 ② 의 `source_mtime` 과 쓰지 않는 규칙 |
+
+### 왜
+
+2026-12-20·21 에 이 저장소를 실제로 쓰려는 조건(여러 프로젝트 · 번갈아 쓰는 PC 둘 이상 · 주 사용자는 AI · Windows·macOS·Linux)으로 다시 쟀다. 막힌 곳이 셋이었다.
+
+- **Windows 에서 바로 돌지 않는다** — 호스트의 `sillok ingest` 가 D70 ③ 의 플래그 검사에서 `failed` 로 끝났다. 원천 코드의 POSIX 전용 호출은 D36 의 걸음 하나였다
+- **PC 마다 같은 문서의 바이트가 다르다** — `core.autocrlf=true` 로 클론한 작업 트리에서 D9 문서의 바이트가 blob 과 하나도 같지 않았다. D30 의 정규화가 해시는 맞추지만 `get_file` 의 `offset` 은 원본 바이트라 PC 마다 다른 자리를 가리킨다
+- **나무가 다르면 한 DB 를 같이 쓸 수 없다** — D66 의 색인 파괴는 같은 project 에 서로 다른 작업 트리가 들어온 것이 원인이었다. 작업 트리는 PC 마다 · 브랜치마다 · 커밋하지 않은 수정마다 다르다
+
+커밋 트리는 셋을 함께 푼다. blob 은 OS 와 체크아웃 설정에 매이지 않고, 같은 SHA 는 어느 PC 에서나 같은 바이트이며, 파일을 열지 않으니 OS 별 방어 코드가 필요 없다.
+같은 날 이 저장소에서 쟀다 — 기본값 브랜치의 D9 문서를 `cat-file --batch` 로 읽은 바이트가 `git show` 와 모두 같았고 바이트에서 다시 계산한 blob OID 도 모두 같았다.
+작업 트리가 없는 bare 클론에서도 같은 결과였다 — 작업 트리를 열지 않는다는 증거다. 링크(`120000`)와 서브모듈(`160000`)은 모드로 갈렸고,
+최상위 `adr` 가 링크인 트리는 `docs/`·`adr/` 접두 필터에 걸리지 않아 뿌리 항목을 따로 판정해야 했다(②).
+
+D30 §3 이 `commit_sha` 를 비운 까닭은 "해시하는 것은 디스크의 내용인데 붙이는 것은 커밋된 내용의 이름" 이었다. 이제 해시하는 것이 그 커밋의 blob 이라 그 까닭이 사라졌다.
+행의 커밋을 "마지막으로 쓴 run" 의 것으로 두는 것은 "바뀐 것이 없으면 쓰지 않는다"(D30)를 지키기 위해서다 — 행의 커밋의 blob 은 해시하고 청크한 것과 **정규화한 텍스트가 같다**. 커밋만 새로 찍은 행(④)은 청크가 옛 blob 에서 나왔으므로 원본 바이트(CRLF · BOM)는 다를 수 있다.
+`get_file` 이 run 의 커밋이 아니라 행의 커밋에서 읽는 것은, 실패한 run 이 일부 행을 앞질러 고쳤어도 검색과 원문이 같은 커밋의 같은 정규화 텍스트를 보게 하려는 것이다(Grok 판정).
+
+### D88 선택지
+
+| A | B | C | 버린 이유 |
+|---|---|---|---|
+| D36 의 걸음을 Windows 로 옮긴다 — 재분석 지점을 거절하고 핸들의 신원을 비교한다 | **커밋 트리의 blob 을 읽는다** | 세 OS 모두 Docker 로 돈다 | A 는 OS 마다 보안 코드를 두고, 작업 트리가 PC 마다 달라 공유 색인이 뒤바뀌는 문제는 그대로다. C 는 스택 하나가 메모리를 수 GB 쥐고 "Docker 없이" 라는 조건에 어긋난다 |
+
+### D88 이 받아들이는 대가
+
+- **기본값 브랜치에 머지되기 전의 문서 변경은 보이지 않는다** — 커밋하지 않은 수정도, 다른 브랜치의 수정도 색인 · `get_file` · `save_doc` 에 나타나지 않는다
+- **원문은 다음 색인까지 행의 커밋에 머문다** — `save_doc` 의 `base_hash` 는 행의 커밋 내용의 해시다. 기본값 브랜치가 앞서 나가도, 거기서 문서가 지워져도 다시 색인하기 전까지는 색인한 내용이 기준이고 `exists: true` 다. 검색이 돌려준 조각과 원문이 같은 정규화 텍스트를 보는 값이다 — 커밋만 새로 찍은 행(④)은 원본 바이트(CRLF · BOM)까지 같다고 말하지 않는다
+- **`get_file` 은 그 PC 에 행의 커밋과 그 blob 이 있어야 한다** — 세션 시작의 fetch(D90)가 대개 채운다. 얕은 클론에서 옛 커밋을 가리키는 행, 부분 클론에서 받지 않은 blob 은 `NOT_FOUND` 이고 이유는 서버 로그에만 남긴다. 얕은 클론의 그런 행(D30 §1 로 건너뛴 행은 빼고 — 아래)은 run 이 돌면 고쳐진다 — 이 저장소에 없는 커밋은 조상이 아닌 것으로 보아 N 으로 다시 찍는다(④). 자동 색인의 빠른 끝(D89)은 run 을 하지 않으므로 고치지 않는다. 손으로 부른 ingest 도 D89 ② 의 가드를 지나야 한다 — S 도 이 PC 에 없으면 `unknown-base` 로 건너뛰고 `force` 가 있어야 고친다
+- **git 이 PATH 에 있어야 한다** — Docker 이미지에 `git` 을 넣고 시스템 gitconfig 로 `/workspace` 를 `safe.directory` 로 건다. 코드는 `safe.directory` 를 걸지 않는다
+- ingest 는 부분 클론에서 읽을 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다 — `get_file` · `save_doc` 은 같은 경우에 `NOT_FOUND` 다(⑤). 막는 것은 git 판에 기댄다 — 이 변수를 모르는 git 은 그 blob 을 `origin` 에서 받아 온다
+- 링크 · 서브모듈로 건너뛰어 남긴 행(D30 §1)은 다시 쓰지도 커밋을 새로 찍지도 않는다 — 그 커밋이 버려진 기록이거나 이 PC 에 없거나 D88 전의 빈 값이면 그 경로가 다시 문서가 되어 색인될 때까지 그 행은 `NOT_FOUND` 다. 그 행의 판이 낡았으면(`rules_version < RULES_VERSION`) 낡은 채 남으므로 그런 행이 있는 project 는 D89 의 빠른 끝이 서지 않고 세션마다 run 이 돈다(바뀌는 것은 없다)
+- `git worktree` 로 만든 작업 디렉터리를 컨테이너에 마운트하면 `.git` 파일이 가리키는 호스트 경로를 컨테이너가 풀지 못한다 — 저장소가 아니라는 사유로 `failed` 다. 마운트는 주 클론이어야 한다
+
+### D88 이 바꾸지 않는 것
+
+- D9 의 세 경로 · D30 의 정규화와 해시 · 청크 · 삭제 판정 · D47 목록 · D36 의 4000자 창과 strict 디코드 · D41 의 "정규화하지 않는다"
+- D30 §1 — 링크로 건너뛴 경로와 그 아래의 행은 지우지 않는다. 최상위 `docs`·`adr` 가 링크여도 같다
+- D70 ② — 이름이 유니코드로 담기지 않는 문서 경로는 run 을 실패시킨다. `not-regular` 는 Git 트리에 생기지 않지만 사유 목록에는 남긴다
+- D78 — UNC·장치 경로인 `workspace` 는 git 을 부르기 전에 거절한다
+
+## D89 — 한 DB 를 여러 PC · 여러 저장소가 같이 쓴다. 색인은 커밋 순서로만 앞으로 간다 (2026-12-21 확정)
+
+| ID | 선택 | 결정 내용 | 개정 대상 |
+|---|---|---|---|
+| D89 | A | ① 같은 DSN 을 여러 인스턴스가 같이 써도 된다 — 원천은 커밋이고(D88) 아래 순서 가드가 D66 의 색인 파괴를 막는다. ② 같은 project 의 `commit_sha` 가 있는 마지막 `ok` run 의 커밋을 S(D88 전의 run 은 S 가 아니다), 새로 색인할 커밋을 N 이라 할 때, D32 의 advisory 락 **안에서** 위부터 판정한다: `force` 면 진행 · 그 project 의 행에 이 프로그램보다 큰 `rules_version` 이 있으면 건너뜀 `outdated-software` · S 가 없으면 진행 · S = N 이면 진행(자동 색인은 아래 빠른 끝) · S 가 이 저장소에 없으면 건너뜀 `unknown-base` · S 가 N 의 조상이면 진행 · N 이 S 의 조상이면 건너뜀 `behind` · 그 밖은 건너뜀 `diverged`. ③ 건너뜀은 run 행을 만들지 않는다. 응답은 `status: "skipped"` · 새 필드 `skip_reason` · `run_id: null` · `commit_sha: N` 이고 CLI 는 사유를 stderr 한 줄에 쓰고 0 으로 끝난다. ④ `sillok ingest --force` 와 `POST /v1/ingest` 의 `force: true` 가 가드를 건너뛴다 — 두 얼굴에 같이 둔다(D20). `force` 가 `null` 이면 없는 것이고, 그 밖의 불리언이 아닌 값은 `VALIDATION` 이다. ingest 의 거절은 모르는 키(D69) → `workspace`(D78 → D37) → `project` 형식(D25 · D75) → 라벨(⑤) → `force` 순으로 본다. ⑤ 인스턴스는 자기 라벨(D90) 하나만 연다 — `get_file` · `save_doc` 은 요청의 `project` 가 라벨과 다르면 `NOT_FOUND` 이고, ingest 는 `VALIDATION`(CLI 는 종료 코드 `1`)이다. 라벨이 없는 인스턴스(D90 ③)는 둘 다 `NOT_FOUND` 이고 ingest 는 `VALIDATION` 이다. `search_docs` · `search_events` · `save_event` · `get_event` · `event_stats` · `kb_status` 는 지금처럼 어느 project 든 받는다 — 원장과 검색 색인은 공유가 목적이다 | D66 의 `같은 DSN 에 api 만 여럿 두지 않는다` · D37 · D69 의 ingest 키 · D32 의 응답 상태와 종료 코드 |
+
+### 왜
+
+D66 이 같은 DSN 을 막은 근거는 셋이었다 — 색인 파괴 · 검색과 원문의 분열 · 동시 최초 마이그레이션의 `UniqueViolation`.
+
+- **색인 파괴**는 같은 project 에 서로 다른 나무가 번갈아 들어온 것이다. 이제 나무는 커밋이고, 가드가 옛 커밋 · 모르는 커밋 · 갈라진 기록을 건너뛴다. 남은 것은 앞으로 가는 run 뿐이다
+- **검색과 원문의 분열**은 `get_file` 이 행과 다른 나무를 연 것이다. 이제 `get_file` 은 행의 커밋에서 읽는다(D88 ⑤) — 다른 PC 의 인스턴스도 같은 바이트를 본다
+- **동시 최초 마이그레이션**은 D80 러너의 advisory 락이 이미 줄 세운다
+
+`diverged` 를 진행이 아니라 건너뜀으로 두는 것은 fetch 에 실패한 PC 의 낡은 `origin/main` 이 다시 쓴 기록(force push)을 되돌리는 길을 막기 위해서다. 의도한 재작성은 `force` 로 한다(Grok 판정).
+`outdated-software` 는 새 판이 쓴 색인을 옛 판이 옛 규칙으로 덮는 것을 막는다. 이 가드가 없는 옛 판은 막지 못한다 — 모든 PC 를 같은 판으로 올리는 것이 운영 규칙이다.
+건너뜀이 run 행을 만들지 않는 것은 `kb_ingest_runs` 의 상태 집합과 "마지막 `ok` run" 판정을 그대로 두기 위해서다.
+
+**S = N 의 빠른 끝.** 자동 색인(D90)만, 그리고 둘이 함께 참일 때만 run 없이 `up-to-date` 로 끝난다 —
+그 project 의 가장 최근 run(상태 불문)이 N 에서 끝난 `ok` 이고, 그 project 의 모든 행이 이 프로그램의 `RULES_VERSION` 이다. 링크 · 서브모듈로 건너뛰어 남긴 행(D30 §1)도 센다 — 판정은 스캔 없이 행만 본다.
+그 뒤 실패한 run 이 행을 고쳤을 수 있고, 판이 오른 행은 다시 만들어야 하기 때문이다(Grok 판정). 손으로 부른 ingest 는 S = N 이어도 run 을 돈다.
+
+Grok 과 닫힌 물음으로 판정했다 — 이 순서는 `force` 없이 색인을 **마지막 `ok` run 의 커밋보다** 오래된 커밋으로 되돌리지 않는다.
+실패한 run 이 앞질러 쓴 행은 그 기준이 아니다 — S 와 N2 사이의 N1 run 이 그 행을 N1 로 다시 쓸 수 있다. 그것은 D32 의 "실패한 run 이 남긴 상태" 이고, 다음 `ok` run 이 앞으로 맞춘다.
+
+### D89 선택지
+
+| A | B | C | 버린 이유 |
+|---|---|---|---|
+| **커밋 순서 가드를 두고 DSN 공유를 허용한다** | D66 그대로 — PC 마다 · 저장소마다 스택 전체 | 가드 없이 마지막 run 이 이긴다 | B 는 PC 둘 이상을 번갈아 쓰면 기억이 PC 마다 갈린다 — 원장(`kb_events`)도 함께 갈린다. C 는 fetch 를 못 한 PC 하나가 공유 색인을 옛 커밋으로 되돌린다 |
+
+### D89 이 받아들이는 대가
+
+- **같은 라벨을 쓰는 다른 저장소는 먼저 색인한 쪽이 이긴다** — 뒤엣것은 `unknown-base` 로 건너뛴다. 라벨이 겹치면 `SILLOK_PROJECT`(D90)로 가른다
+- `diverged` 와 `unknown-base` 는 사람이 보고 `force` 를 줘야 풀린다
+
+## D90 — `sillok mcp` 가 뜨면 그 저장소를 가져와 색인한다. 라벨은 저장소에서 유도한다 (2026-12-21 확정)
+
+| ID | 선택 | 결정 내용 | 개정 대상 |
+|---|---|---|---|
+| D90 | A | ① `sillok mcp` 는 마이그레이션 뒤 stdio 를 바로 섬기고, 백그라운드에서 `git fetch --quiet --no-tags origin`(시한 20초, 실패해도 계속) → 대상 커밋(D88) → 가드(D89) → ingest 를 한 번 돈다. 결과는 stderr 한 줄이고, 락에 걸리면 건너뛴다. 도구는 그 결과와 무관하게 응답한다. ② workspace 를 git 최상위로 올리는 규칙은 D88 ⑦ 이다 — 기본 `.` 이면 현재 디렉터리의 저장소 뿌리다. Git 저장소가 아니면 자동 색인이 꺼진다. ③ 인스턴스의 라벨은 `SILLOK_PROJECT`, 없으면 `remote.origin.url` 의 마지막 성분(끝의 `/` 를 떼고 `/` · `\` · `:` 로 자른 마지막 조각)에서 `.git` 을 떼고 **소문자로 접은 것**, `origin` 이 없으면 최상위 디렉터리(저장소가 아니면 workspace 디렉터리) 이름을 소문자로 접은 것이다 — 저장소가 아니어도 라벨은 있고 ingest 는 D88 ⑥ 의 `failed` 다. D25 · D75 검증을 통과하지 못하면 **라벨이 없는 인스턴스**다 — 자동 색인이 꺼지고 D89 ⑤ 가 그 인스턴스의 `get_file` · `save_doc` · ingest 를 막는다. `SILLOK_PROJECT` 로 푼다. ④ 새 환경변수 둘 — `SILLOK_PROJECT`(빈 값) · `SILLOK_AUTO_INGEST`(빈 값, `0` 이면 끔). ⑤ `sillok ingest` 의 `--project` 는 선택이고 기본값은 라벨이다. `POST /v1/ingest` 의 `project` 는 지금처럼 필수다 — 기본값은 사람이 치는 얼굴의 편의이고, 값은 두 얼굴 모두 라벨과 같아야 한다(D89 ⑤) | D5 · D16 의 변수 목록 · D19 의 CLI 계약(`ingest --project` 필수) |
+
+### 왜
+
+주 사용자는 AI 세션이고, 사람이 색인을 잊으면 AI 가 낡은 문서를 본다. 세션이 뜨는 순간이 "지금 이 PC 가 그 저장소를 쓴다" 는 가장 확실한 신호다.
+stdio 를 먼저 섬기고 뒤에서 도는 것은 fetch 나 색인이 세션 시작을 막지 않게 하려는 것이다. 자격 증명을 묻는 원격에서도 git 이 프롬프트로 멈추지 않는다(D88 ⑥).
+`serve` 는 자동 색인을 하지 않는다 — 떠 있는 서버의 색인 진입점은 지금처럼 CLI 와 `POST /v1/ingest` 다(D20).
+
+라벨을 소문자로 접는 것은 원격 이름(`xzawed/Sillok`)과 이 저장소의 문서 · 원장이 써 온 라벨(`sillok`)을 갈라지지 않게 하려는 것이다.
+D25 는 `project` 의 대소문자를 구분한다 — 유도한 값만 접고, `SILLOK_PROJECT` 와 `--project` 로 직접 준 값은 그대로 쓴다.
+
+### D90 선택지
+
+| A | B | C | 버린 이유 |
+|---|---|---|---|
+| **세션 시작에 뒤에서 fetch · 색인** | 사람이 `sillok ingest` 를 돌린다(지금) | 주기적으로 도는 감시 프로세스 | B 는 잊으면 낡는다 — 주 사용자가 AI 다. C 는 늘 켜진 프로세스를 PC 마다 둬야 하고 세 OS 의 서비스 등록이 따로다 |
+
+### D90 이 닫지 않는 것
+
+- 세션 중에 기본값 브랜치가 움직이면 다음 세션까지 색인이 따라가지 않는다 — 손으로 `sillok ingest` 를 돌린다
+- **열린 Q 를 남기지 않았다.** Q53 은 D88 · D89 · D90 이 함께 닫는다
+
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
 - 임베딩을 다시 들이기(D86 이 걷어냈다) → **새 결정 + 스키마 확인 + 전체 재색인**이 따라온다
@@ -4678,5 +4805,5 @@ Q48 의 실측 그대로였다 — `description` 을 뜻이 반대인 문장으�
 
 ## 미기록
 
-D88 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
+D91 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
 어느 Q 가 열려 있고 어느 Q 가 어느 D 로 닫혔는지는 그 파일이 소유한다 — 여기에 사본을 두지 않는다 (감사 F040).
