@@ -117,40 +117,32 @@ def tls_params(dsn: str, env: Mapping[str, str] | None = None) -> dict[str, str]
     return {"sslmode": "verify-full", "sslrootcert": root_ca_path()}
 
 
-def root_ca_path(env: Mapping[str, str] | None = None, *, windows: bool | None = None) -> str:
-    """D95. libpq 에 넘길 동봉 루트의 경로. Windows 에서 경로에 ASCII 밖 글자가 있으면(사용자 폴더가 한글 등) libpq 가 열지 못해
-    Supabase 에 아예 붙지 못했다(2026-12-22 실측, PR #167 리뷰) — 그때는 같은 바이트의 사본을 ASCII 경로에 두고 그것을 준다.
-    둘 곳이 없으면 할 일을 알리는 `OperationalError` 다 — 두 연결 길이 그 형을 이미 가려 감싼다."""
+def root_ca_path(*, windows: bool | None = None) -> str:
+    """D95 ④. libpq 에 넘길 동봉 루트의 경로. Windows 의 libpq 는 ASCII 밖 경로의 파일을 열지 못한다(2026-12-22 실측 —
+    psycopg 는 UTF-8 로 넘기고 libpq 는 ANSI 로 연다. 한글 폴더의 같은 파일로 'root certificate file does not exist').
+    그때는 붙지 않고 할 일을 알린다. 사본을 공유 폴더(`ProgramData`)에 두던 판은 다른 로컬 사용자가 그 폴더를 먼저 차지하거나
+    파일을 바꿔치울 수 있었고 처음 복사가 동시 호출에 깨졌다(PR #167 2차 리뷰) — 사본은 사용자가 제 경로에 둔다."""
     own = str(SUPABASE_ROOT_CA)
     if own.isascii() or not (os.name == "nt" if windows is None else windows):
         return own
-    folder = config.ascii_cert_dir(env)
-    if folder is None:
-        raise psycopg.OperationalError(
-            "동봉한 Supabase 루트 인증서의 경로에 ASCII 밖 글자가 있어 libpq 가 열지 못하고, 사본을 둘 ProgramData 도 없다 — "
-            "그 파일을 ASCII 경로에 복사해 PGSSLROOTCERT 로 주고 PGSSLMODE=verify-full 을 둔다 (D95)"
-        )
-    data = SUPABASE_ROOT_CA.read_bytes()
-    target = Path(folder) / SUPABASE_ROOT_CA.name
-    try:
-        if not target.is_file() or target.read_bytes() != data:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            staging = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-            staging.write_bytes(data)
-            os.replace(staging, target)
-        if target.read_bytes() != data:  # 쓴 뒤 다른 것이 바꿔치웠으면 쓰지 않는다
-            raise OSError("copy differs")
-    except OSError:
-        raise psycopg.OperationalError(
-            f"동봉한 Supabase 루트 인증서를 ASCII 경로({folder})에 두지 못했다 — 그 파일을 ASCII 경로에 복사해 "
-            "PGSSLROOTCERT 로 주고 PGSSLMODE=verify-full 을 둔다 (D95)"
-        ) from None
-    return str(target)
+    raise psycopg.OperationalError(
+        "동봉한 Supabase 루트 인증서의 경로에 ASCII 밖 글자가 있어 Windows 의 libpq 가 열지 못한다 — "
+        f"{own} 을 ASCII 경로(예: C:\\sillok\\supabase-root-2021.crt)에 복사하고 환경변수 "
+        "PGSSLROOTCERT 에 그 경로를, PGSSLMODE 에 verify-full 을 둔다 (D95 ④)"
+    )
 
 
 def _hosts(params: Mapping[str, object]) -> list[str]:
     """DSN 의 호스트들 — 소문자, 끝의 `.`(FQDN 꼴) 없이. 끝에 점을 붙여 Supabase 판정을 비켜 가지 못하게 한다 (PR #167 리뷰)."""
     return [h.strip().lower().rstrip(".") for h in str(params.get("host") or "").split(",")]
+
+
+def _port_number(raw: str) -> int | None:
+    """libpq 처럼 읽는다 — `+6543` · `06543` 도 6543 이다(strtol). 읽지 못하면 None (PR #167 2차 리뷰)."""
+    try:
+        return int(raw.strip())
+    except ValueError:
+        return None
 
 
 def transaction_pooler(dsn: str) -> str | None:
@@ -170,7 +162,7 @@ def transaction_pooler(dsn: str) -> str | None:
     if len(ports) == 1:
         ports = ports * len(hosts)
     for host, port in zip(hosts, ports):
-        if host.endswith(_SUPABASE_HOSTS) and port.isdigit() and int(port) == 6543:
+        if host.endswith(_SUPABASE_HOSTS) and _port_number(port) == 6543:
             return (
                 "Supabase 의 트랜잭션 모드 포트(6543)로는 붙지 않는다 — 세션 advisory 락과 SET 이 "
                 "백엔드 사이에서 갈라진다. 같은 호스트의 세션 모드 포트 5432 를 쓴다 (D93)"

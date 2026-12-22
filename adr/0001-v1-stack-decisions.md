@@ -4961,7 +4961,7 @@ Supabase 는 `postgres` 가 `public` 에 만드는 표·시퀀스에 기본 권�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D95 | A | ① Supabase 의 루트 인증서(`Supabase Root 2021 CA`, 2031-04-26 만료)를 패키지에 넣고 SHA-256 지문을 검사가 고정한다. ② DSN 의 호스트가 모두 `.supabase.com` 또는 `.supabase.co` 로 끝나고(대소문자를 가리지 않는다), DSN 에 `sslmode`·`sslrootcert` 가 없고, 환경에 `PGSSLMODE`·`PGSSLROOTCERT` 가 없으면(빈 값도 있는 것이다) 러너와 Service 의 모든 연결에 `sslmode=verify-full` 과 그 파일을 더한다. 넷 중 하나라도 있으면 아무것도 더하지 않는다 — 그 사이의 우선은 libpq 의 것이다(DSN 의 값이 환경을 이긴다). ③ 다른 호스트는 손대지 않는다 — Compose 의 `db` 는 TLS 가 없다. ④ Windows 에서 동봉한 루트의 경로에 ASCII 밖 글자가 있으면(사용자 폴더가 한글 등) libpq 가 그 파일을 열지 못한다(2026-12-22 실측) — 같은 바이트의 사본을 `ProgramData\sillok` 에 두고 그 경로를 준다. 바이트가 다르면 다시 쓰고, 둘 곳이 없으면 `PGSSLROOTCERT` · `PGSSLMODE=verify-full` 을 두라는 문구로 붙지 않는다 | — |
+| D95 | A | ① Supabase 의 루트 인증서(`Supabase Root 2021 CA`, 2031-04-26 만료)를 패키지에 넣고 SHA-256 지문을 검사가 고정한다. ② DSN 의 호스트가 모두 `.supabase.com` 또는 `.supabase.co` 로 끝나고(대소문자를 가리지 않는다), DSN 에 `sslmode`·`sslrootcert` 가 없고, 환경에 `PGSSLMODE`·`PGSSLROOTCERT` 가 없으면(빈 값도 있는 것이다) 러너와 Service 의 모든 연결에 `sslmode=verify-full` 과 그 파일을 더한다. 넷 중 하나라도 있으면 아무것도 더하지 않는다 — 그 사이의 우선은 libpq 의 것이다(DSN 의 값이 환경을 이긴다). ③ 다른 호스트는 손대지 않는다 — Compose 의 `db` 는 TLS 가 없다. ④ Windows 에서 동봉한 루트의 경로에 ASCII 밖 글자가 있으면(사용자 폴더가 한글 등) libpq 가 그 파일을 열지 못한다(2026-12-22 실측) — 그때는 붙지 않고, 그 파일을 ASCII 경로에 복사해 `PGSSLROOTCERT` 로 주고 `PGSSLMODE=verify-full` 을 두라고 알린다(② 의 "정한 것이 이긴다"). 사본을 공유 폴더(`ProgramData`)에 두는 안은 다른 로컬 사용자가 그 폴더를 먼저 차지하거나 파일을 바꿔치울 수 있어 버렸다(PR #167 2차 리뷰) | — |
 
 ### 왜
 

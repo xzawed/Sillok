@@ -76,10 +76,3 @@ def libpq_tls_set(env: Mapping[str, str] | None = None) -> bool:
     src = os.environ if env is None else env
     return any(name in src for name in LIBPQ_TLS_ENV)
 
-
-def ascii_cert_dir(env: Mapping[str, str] | None = None) -> str | None:
-    """D95. Windows 에서 동봉한 루트의 경로에 ASCII 밖 글자가 있으면 libpq 가 그 파일을 열지 못한다(2026-12-22 실측 —
-    psycopg 는 UTF-8 로 넘기고 libpq 는 ANSI 로 연다). 그때 사본을 둘 곳 — `ProgramData` 가 ASCII 이면 그 아래 `sillok`."""
-    src = os.environ if env is None else env
-    base = src.get("ProgramData") or src.get("PROGRAMDATA") or ""
-    return os.path.join(base, "sillok") if base and base.isascii() else None

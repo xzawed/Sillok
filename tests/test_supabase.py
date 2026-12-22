@@ -173,6 +173,7 @@ def test_pooler_owner_shaped_service_dsn_is_refused_as_the_owner(monkeypatch):
         ("postgresql://u@[unclosed", False),
         ("host=127.0.0.1,db.ref.supabase.co port=6543", True),  # 포트 하나는 모든 호스트의 것 (PR #167 리뷰)
         ("postgresql://u.ref@x.pooler.supabase.com:06543/postgres", True),  # 수로 비교한다
+        ("host=x.pooler.supabase.com port=+6543 user=u.ref", True),  # libpq 의 strtol 처럼 (2차 리뷰)
         ("host=x.pooler.supabase.com. port=6543 user=u.ref", True),  # 끝의 점
     ],
 )
@@ -258,23 +259,21 @@ def test_an_ascii_root_path_is_used_as_is(tmp_path, monkeypatch):
     monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", ascii_copy)
     if not str(ascii_copy).isascii():
         pytest.skip("이 머신의 임시 경로가 ASCII 가 아니다")
-    assert migrations.root_ca_path(env={}, windows=True) == str(ascii_copy)
+    assert migrations.root_ca_path(windows=True) == str(ascii_copy)
 
 
-def test_a_non_ascii_root_path_on_windows_is_copied_to_program_data(tmp_path, monkeypatch):
-    """D95 · PR #167 리뷰 — Windows 의 libpq 는 ASCII 밖 경로의 루트를 열지 못한다(2026-12-22 실측: 한글 폴더의
-    같은 파일로 `verify-full` 이 'root certificate file does not exist'). 같은 바이트의 사본을 ASCII 경로에 둔다."""
+def test_a_non_ascii_root_path_on_windows_is_refused_with_the_fix(tmp_path, monkeypatch):
+    """D95 ④ — Windows 의 libpq 는 ASCII 밖 경로의 루트를 열지 못한다(2026-12-22 실측). 붙지 않고 할 일을 알린다.
+    공유 폴더에 사본을 두지 않는다 — 다른 로컬 사용자가 차지하거나 바꿔치울 수 있다(PR #167 2차 리뷰)."""
     korean = tmp_path / "한글" / "supabase-root-2021.crt"
-    korean.parent.mkdir()
-    korean.write_bytes(migrations.SUPABASE_ROOT_CA.read_bytes())
     monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", korean)
-    data = tmp_path / "pd"
-    got = migrations.root_ca_path(env={"ProgramData": str(data)}, windows=True)
-    assert got == str(data / "sillok" / "supabase-root-2021.crt")
-    assert (data / "sillok" / "supabase-root-2021.crt").read_bytes() == korean.read_bytes()
-    (data / "sillok" / "supabase-root-2021.crt").write_bytes(b"tampered")  # 바뀐 사본은 다시 쓴다
-    migrations.root_ca_path(env={"ProgramData": str(data)}, windows=True)
-    assert (data / "sillok" / "supabase-root-2021.crt").read_bytes() == korean.read_bytes()
-    assert migrations.root_ca_path(env={}, windows=False) == str(korean)  # Windows 밖은 그대로 연다
-    with pytest.raises(psycopg.OperationalError, match="PGSSLROOTCERT"):
-        migrations.root_ca_path(env={}, windows=True)  # 둘 곳이 없으면 할 일을 알린다
+    with pytest.raises(psycopg.OperationalError, match="PGSSLROOTCERT.*verify-full.*D95") as info:
+        migrations.root_ca_path(windows=True)
+    assert str(korean) in str(info.value)  # 어느 파일을 복사할지 알린다
+    assert migrations.root_ca_path(windows=False) == str(korean)  # Windows 밖의 libpq 는 그대로 연다
+
+
+def test_tls_params_hands_libpq_the_root_ca_path(monkeypatch):
+    """연결 인자가 `root_ca_path` 를 지난다 — 경로를 그대로 넘기면 ④ 가 꺼진다 (PR #167 2차 리뷰)."""
+    monkeypatch.setattr(migrations, "root_ca_path", lambda **kw: "SENTINEL")
+    assert migrations.tls_params("postgresql://u@x.supabase.co/postgres", env={})["sslrootcert"] == "SENTINEL"
