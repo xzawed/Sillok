@@ -13,6 +13,10 @@ DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrati
 버전 추적 테이블은 두지 않는다. D17 이 멱등(IF NOT EXISTS)을 재기동 안전의
 수단으로 정했기 때문이다. 되돌릴 수 없는 변경이 필요해지면 그때 결정하고 ADR 에 기록한다.
 
+**남의 권한을 걷는다 (D94).** 파일마다 그 트랜잭션 안에서 `public` 의 `kb_` 표·시퀀스에 표의 주인과 `sillok_service`
+밖의 권한이 있으면 걷는다 — Supabase 는 새 표에 기본 권한으로 `anon` 등에게 전부를 준다. 걷고도 남으면 멈춘다.
+**연결 (D93 · D95).** Supabase 호스트는 동봉한 루트로 `verify-full` 이고(`tls_params`), 풀러의 트랜잭션 모드에는 붙지 않는다.
+
 **그 방식의 천장:** `IF NOT EXISTS` 는 같은 이름의 객체가 *다른 모양*으로 이미 있으면
 고치지 않고 그냥 넘어간다. 예를 들어 `kb_chunks_tsv` 가 btree 로 이미 있으면 GIN 으로
 바꿔 주지 않는다. 이 러너는 그때도 성공을 보고한다. 컬럼·인덱스 정의를 바꾸는 변경이
@@ -22,7 +26,9 @@ DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrati
 from __future__ import annotations
 
 import logging
+import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
@@ -80,6 +86,67 @@ LEDGER_WRITES = ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES")
 # (2026-12-10 리뷰 실측 — 4 프로세스 × 25 회에 16 번). 적용과 넣기를 주인의 연결에서 세션 advisory 락 하나로 줄 세운다.
 # 키 하나(bigint)의 공간은 ingest 의 키 둘(int4 둘, D32)의 공간과 겹치지 않는다. 값은 "SILLOK" 의 ASCII 다.
 MIGRATION_LOCK_KEY = 0x53494C4C4F4B
+
+# D95. Supabase 의 서버 인증서는 Supabase 자체 루트로 서명돼 있다 — 시스템 루트로는 검증이 실패했다(2026-12-21 실측).
+# Supabase 가 배포하는 `prod-ca-2021.crt` 를 그대로 둔다. 지문은 `tests/test_supabase.py` 가 고정한다.
+SUPABASE_ROOT_CA = Path(__file__).resolve().parent / "certs" / "supabase-root-2021.crt"
+_SUPABASE_HOSTS = (".supabase.com", ".supabase.co")
+# D93. Supavisor 의 사용자 이름은 `<역할>.<프로젝트 ref>` 다. 이 호스트일 때만 뗀다.
+_SUPABASE_POOLER = ".pooler.supabase.com"
+
+
+def tls_params(dsn: str, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """D95. 호스트가 모두 Supabase 이고 TLS 를 정한 곳(DSN 의 `sslmode`·`sslrootcert`, 환경의 `PGSSLMODE`·`PGSSLROOTCERT`)이
+    하나도 없으면 동봉한 루트로 끝까지 검증하는 연결 인자를 돌려준다. 아니면 빈 dict — 정한 것이 이긴다.
+
+    psycopg 는 키워드 인자가 DSN 의 같은 키를 덮으므로 DSN 에 그 키가 있으면 아무것도 더하지 않는다.
+    """
+    env = os.environ if environ is None else environ
+    if "PGSSLMODE" in env or "PGSSLROOTCERT" in env:
+        return {}
+    try:
+        params = psycopg.conninfo.conninfo_to_dict(dsn)
+    except psycopg.ProgrammingError:
+        return {}  # 읽지 못하는 DSN 은 붙는 쪽이 고정 문구로 거절한다
+    if "sslmode" in params or "sslrootcert" in params:
+        return {}
+    hosts = [h.strip().lower() for h in str(params.get("host") or "").split(",")]
+    if not all(h.endswith(_SUPABASE_HOSTS) for h in hosts):
+        return {}  # 빈 호스트("")도 여기서 걸린다
+    return {"sslmode": "verify-full", "sslrootcert": str(SUPABASE_ROOT_CA)}
+
+
+def transaction_pooler(dsn: str) -> str | None:
+    """D93 ④. Supabase 풀러의 트랜잭션 모드(`6543`)이면 거절 문구, 아니면 None.
+
+    그 모드는 트랜잭션마다 다른 백엔드를 준다 — 한 연결이 잡은 세션 advisory 락을 그 연결이 풀지 못해 락이 남았다
+    (2026-12-22 실측). 러너의 줄(D80)과 ingest 의 락(D32)·순서 가드(D89)와 세션의 `SET`(D80·D81)이 다 세션에 기댄다.
+    호스트와 포트는 libpq 처럼 짝짓는다 — 포트가 하나면 모든 호스트의 것이다.
+    """
+    try:
+        params = psycopg.conninfo.conninfo_to_dict(dsn)
+    except psycopg.ProgrammingError:
+        return None
+    hosts = [h.strip().lower() for h in str(params.get("host") or "").split(",")]
+    ports = [p.strip() for p in str(params.get("port") or "").split(",")]
+    if len(ports) == 1:
+        ports = ports * len(hosts)
+    for host, port in zip(hosts, ports):
+        if host.endswith(_SUPABASE_POOLER) and port == "6543":
+            return (
+                f"Supabase 풀러의 트랜잭션 모드(포트 6543, {host})로는 붙지 않는다 — 세션 advisory 락과 SET 이 "
+                "백엔드 사이에서 갈라진다. 같은 호스트의 세션 모드 포트 5432 를 쓴다 (D93)"
+            )
+    return None
+
+
+def service_role_name(params: Mapping[str, object]) -> str:
+    """D93. Service 의 DSN 이 붙을 역할 이름. 호스트가 Supabase 풀러 하나이면 사용자의 마지막 `.` 앞, 아니면 사용자 그대로다."""
+    user = str(params.get("user") or "")
+    hosts = str(params.get("host") or "").split(",")
+    if len(hosts) == 1 and hosts[0].strip().lower().endswith(_SUPABASE_POOLER) and "." in user:
+        return user.rsplit(".", 1)[0]
+    return user
 
 
 class ConnectionFailed(RuntimeError):
@@ -234,8 +301,11 @@ def discover(directory: Path | None = None) -> list[Migration]:
 
 def _connect(dsn: str, name: str) -> psycopg.Connection:
     """붙는다. 실패는 `ConnectionFailed` 이고 문구에 암호가 없다. `name` 은 그 DSN 을 준 환경변수다."""
+    refused = transaction_pooler(dsn)
+    if refused:
+        raise ConnectionFailed(f"DB 에 붙지 않는다: {name} — {refused}")
     try:
-        return psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS)
+        return psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls_params(dsn))
     except psycopg.ProgrammingError:
         # 형식이 틀린 DSN 의 구문 오류 문구는 DSN 조각(때로 URI 전체)을 따옴표로 되읊는다 — 싣지 않는다.
         # `from None` 으로 사슬도 끊는다 — 트레이스백을 찍는 로거가 원인을 다시 내보낸다 (2026-09-27 감사 F061).
@@ -295,9 +365,63 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
             try:
                 with conn.transaction():
                     conn.execute(text)
+                    _revoke_foreign(conn)  # D94 — 같은 트랜잭션이다. 새 표가 남의 권한을 가진 채 커밋되지 않는다
             except psycopg.Error as exc:
                 raise MigrationFailed(f"{migration.name} 을 적용하지 못했다: {_scrub(exc, dsn)} (D17)") from None
+        try:
+            left = _foreign_grants(conn)
+            conn.commit()
+        except psycopg.Error as exc:
+            raise MigrationFailed(f"원장 표의 권한을 재지 못했다: {_scrub(exc, dsn)} (D94)") from None
+        if left:
+            raise MigrationFailed(
+                "원장 표에 주인과 sillok_service 밖의 권한이 남았다: "
+                + ", ".join(f"{rel} → {', '.join(names)}" for rel, _, names in left)
+                + " — 그 권한을 준 쪽(grantor)이 표의 주인이 아니면 러너가 걷지 못한다 (D94)"
+            )
     return migrations
+
+
+# D94. `public` 의 `kb_` 표·시퀀스에서 표의 주인과 `sillok_service` 말고 권한을 가진 이(`PUBLIC` 은 grantee 0, 컬럼 권한 포함).
+# Supabase 는 `postgres` 가 만드는 표에 기본 권한으로 `anon`·`authenticated`·`service_role` 에게 전부를 준다(2026-12-21 실측).
+# 함수는 `pg_catalog.` 로 적는다 — 러너는 `search_path = public` 으로 돈다(D80).
+_FOREIGN_GRANTS = r"""
+    SELECT c.relname, c.relkind, g.grantee, r.rolname
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL (
+        SELECT (pg_catalog.aclexplode(c.relacl)).grantee
+        UNION
+        SELECT (pg_catalog.aclexplode(a.attacl)).grantee
+        FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attacl IS NOT NULL
+    ) g
+    LEFT JOIN pg_catalog.pg_roles r ON r.oid = g.grantee
+    WHERE n.nspname = 'public' AND c.relname LIKE 'kb\_%' AND c.relkind IN ('r', 'p', 'S')
+      AND g.grantee <> c.relowner
+      AND (g.grantee = 0 OR r.rolname IS DISTINCT FROM 'sillok_service')
+    ORDER BY c.relname, r.rolname NULLS FIRST
+"""
+
+
+def _foreign_grants(conn: psycopg.Connection) -> list[tuple[str, str, list[str]]]:
+    """`(표, relkind, [받은 이])` — 받은 이는 이름이고 `PUBLIC` 은 `PUBLIC` 이다."""
+    found: dict[str, tuple[str, list[str]]] = {}
+    for relname, relkind, grantee, rolname in conn.execute(_FOREIGN_GRANTS).fetchall():
+        found.setdefault(relname, (relkind, []))[1].append("PUBLIC" if grantee == 0 else rolname)
+    return [(rel, kind, names) for rel, (kind, names) in found.items()]
+
+
+def _revoke_foreign(conn: psycopg.Connection) -> None:
+    """D94. 남의 권한을 한 문장으로 걷는다 — 표 단위 `REVOKE ALL` 은 컬럼 권한도 걷고, 받은 이가 다시 준 권한의 사슬은
+    `CASCADE` 가 걷는다(PG17 실측). 걷을 것이 없으면 문장을 내지 않는다 (D81)."""
+    for rel, kind, names in _foreign_grants(conn):
+        grantees = sql.SQL(", ").join(sql.SQL("PUBLIC") if n == "PUBLIC" else sql.Identifier(n) for n in names)
+        conn.execute(
+            sql.SQL("REVOKE ALL ON {} {} FROM {} CASCADE").format(
+                sql.SQL("SEQUENCE" if kind == "S" else "TABLE"), sql.Identifier("public", rel), grantees
+            )
+        )
+        log.info("권한을 걷었다 %s: %s (D94)", rel, ", ".join(names))
 
 
 # 확인은 superuser 일 수 있는 주인의 세션에서 돈다. 이름 공간을 묶지 않으면 형이 정해지지 않은 인자를 받는 내장 함수
@@ -331,13 +455,17 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
        (`PQencryptPasswordConn`) — 문장이 서버 로그에 남아도 평문이 없다. 묶음에는 `INHERIT TRUE` 로 넣는다 —
        NOINHERIT 역할이면 묶음의 권한이 닿지 않아 Service 가 permission denied 로 죽었다(리뷰 실측)
     5. 커밋 전에 그 역할을 잰다(`_service_role_problems`) — 하나라도 걸리면 되돌리고 멈춘다
-    6. 커밋한 뒤 그 DSN 으로 붙어 본다 — DSN 의 암호가 걸렸는지, 러너와 같은 DB 인지다. 서버가 같은지는 보지 않는다
+    6. 커밋한 뒤 그 DSN 으로 붙어 본다 — DSN 의 암호가 걸렸는지, 붙은 역할이 넣은 역할인지(D93), 러너와 같은 DB 인지다.
+       서버가 같은지는 보지 않는다
+
+    역할 이름은 DSN 의 사용자다 — Supabase 풀러 호스트이면 `.<ref>` 를 뗀 것이다 (D93, `service_role_name`).
     """
     try:
         params = psycopg.conninfo.conninfo_to_dict(service_dsn)
     except psycopg.ProgrammingError:
         raise ConnectionFailed("DB 에 붙을 수 없다: DATABASE_URL 형식을 읽을 수 없다") from None
-    user = params.get("user")
+    # D93. Supabase 풀러의 사용자는 `<역할>.<ref>` 다 — 역할은 뗀 이름이고, 아래의 거절·만들기·확인이 다 그 이름으로 한다.
+    user = service_role_name(params)
     if not user:
         raise RoleRefused(
             "DATABASE_URL 에 사용자가 없다 — SILLOK_MIGRATION_DATABASE_URL 을 두면 DATABASE_URL 이 Service 의 역할을 "
@@ -377,7 +505,12 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
         raise RoleRefused(f"Service 의 역할 {user!r} 을 넣지 못했다: {_scrub(exc, owner_dsn, service_dsn)} (D80)") from None
     log.info("Service 역할 %s", user)
     with _connect(service_dsn, "DATABASE_URL") as conn:
-        seen = conn.execute("SELECT current_database()").fetchone()[0]
+        whom, seen = conn.execute("SELECT current_user, current_database()").fetchone()
+    if whom != user:
+        # D93. 떼는 규칙이 틀렸거나(다른 풀러의 다른 꼴) 풀러가 다른 역할로 붙였다 — 넣은 역할이 요청을 처리하지 않는다.
+        raise RoleRefused(
+            f"DATABASE_URL 로 붙은 역할 {whom!r} 이 러너가 넣은 역할 {user!r} 과 다르다 (D93)"
+        )
     if seen != database:
         raise RoleRefused(
             f"DATABASE_URL 의 DB {seen!r} 가 러너의 DB {database!r} 와 다르다 — 원장이 있는 DB 에 붙지 않는다 (D80)"

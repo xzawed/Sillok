@@ -246,12 +246,16 @@ def _open(dsn: str, autocommit: bool) -> _Counted:
     암묵 트랜잭션을 열어 이후 트랜잭션 블록이 전부 세이브포인트가 된다 —
     run 전체가 한 트랜잭션이 되는데 **실패가 아니라 통과로 나온다.**
     """
+    refused = migrations.transaction_pooler(dsn)
+    if refused:
+        raise psycopg.OperationalError(refused)  # D93 ④ — 붙기 전에 거절한다. 문구에 DSN 이 없다
     try:
         return _Counted.connect(
             dsn,
             row_factory=dict_row,
             connect_timeout=migrations.CONNECT_TIMEOUT_SECONDS,
             autocommit=autocommit,
+            **migrations.tls_params(dsn),  # D95
         )
     except psycopg.ProgrammingError:
         # 형식이 틀린 DSN 의 구문 오류 문구는 DSN 을 되읊는다 — `sillok ingest` 는 러너를 거치지 않아

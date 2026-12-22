@@ -13,3 +13,6 @@ Dockerfile*     text eol=lf
 
 # uv 가 관리한다. 사람이 손으로 고치지 않는다.
 uv.lock text eol=lf -diff
+
+# D95. 동봉한 루트 인증서 — 지문 검사가 바이트가 아니라 DER 을 재지만, 사본이 OS 마다 같은 바이트이게 둔다.
+*.crt           text eol=lf
