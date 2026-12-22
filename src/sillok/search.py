@@ -51,6 +51,10 @@ KO_TAILS: tuple[str, ...] = tuple(
     )
 )
 
+# 꼬리만으로 된 렉심은 질의에서 뺀다 (D96 ①). 파서는 `` `타임아웃`을 `` · `docs/plan.md를` 에서 `을` · `를` 을 따로 낸다 —
+# 두면 색인에 없는 낱말로 세어져 앞의 낱말을 덮는다. 명사이기도 한 넷은 남긴다.
+KO_LONE_TAILS = frozenset(KO_TAILS) - frozenset("인가 하나 이란 인지".split())
+
 # 떼면 한글 한 자가 남을 때 떼는 한 자 꼬리 (D96 ①). 나머지 한 자 꼬리는 낱말의 끝소리이기도 하다 —
 # `평가` · `추가` · `차이` · `회의` · `수요` 를 `평` · `추` · `차` 로 줄이면 머리가 같은 남의 낱말이 걸린다.
 KO_AFTER_ONE_SYLLABLE = frozenset("은 는 을 를 에 와 엔 랑".split())
@@ -105,13 +109,22 @@ class Term:
 def query_terms(lexemes: list[str]) -> list[Term]:
     """질의의 렉심 → 낱말 (D96 ①). 순서를 지키며 겹치는 것을 접는다.
 
-    의문사는 빼되, 다 빠지면 그대로 둔다 — `어디` 만 묻는 질의를 0건이 아니라 그 낱말로 찾는다.
+    의문사와 꼬리만으로 된 것은 빼되, 다 빠지면 그대로 둔다 — `어디` 만 묻는 질의를 0건이 아니라 그 낱말로 찾는다.
     """
     folded: dict[str, list[str]] = {}
     for lexeme in lexemes:
         folded.setdefault(strip_tail(lexeme), []).append(lexeme)
     terms = [Term(text, tuple(raw)) for text, raw in folded.items()]
-    return [term for term in terms if term.text not in KO_QUESTION_WORDS] or terms
+    return [term for term in terms if not _says_nothing(term)] or terms
+
+
+def _says_nothing(term: Term) -> bool:
+    """의문사이거나 꼬리만으로 된 낱말인가. `에서만` 은 떼면 `에서` 가 되고, `하는` 은 떼면 `하` 가 되어 적힌 꼴로도 본다."""
+    return (
+        term.text in KO_QUESTION_WORDS
+        or term.text in KO_LONE_TAILS
+        or all(lexeme in KO_LONE_TAILS for lexeme in term.lexemes)
+    )
 
 
 def _quoted(lexeme: str) -> str:

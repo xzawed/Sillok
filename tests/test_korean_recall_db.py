@@ -263,6 +263,25 @@ def test_ts_rank_breaks_ties_of_equal_weight(tmp_path, clean, db):
     assert [r["id"] for r in events({"query": "알파낱말"})] == [old, new]
 
 
+@pytest.mark.parametrize("query", ["`타임아웃`을", "(타임아웃)으로", "docs/plan.md를", "docs/plan.md에서만", "v1.2.3으로"])
+def test_a_particle_the_parser_splits_off_is_not_a_missing_word(tmp_path, clean, db, query):
+    """코드 스팬 · 경로 · 버전 뒤의 조사는 따로 선 렉심이 된다 — 없는 낱말로 세면 있는 행을 0건으로 답한다 (D96 ①)."""
+    text = "타임아웃 docs/plan.md v1.2.3"
+    ids = {_add_event(db, f"{text} {i}") for i in range(3)}
+    _add_event(db, "다른 이야기")
+    assert {r["id"] for r in events({"query": query})} == ids
+    _index(tmp_path, {f"docs/t{i}.md": ("other", f"# 제목{i}\n\n{text}\n") for i in range(3)})
+    assert len(docs({"query": query})) == 3
+
+
+def test_the_pool_is_cut_by_ts_rank(tmp_path, clean):
+    """무게가 같은 청크가 60 을 넘으면 `ts_rank` 가 높은 것이 후보에 남는다 (D96 ⑤) — 경로 순이 먼저면 여기서 사라진다."""
+    filler = " ".join(f"채움{i}" for i in range(20))
+    thin = "\n\n".join(f"## 절 {i}\n\n{filler} 알파낱말" for i in range(70))
+    _index(tmp_path, {"docs/a.md": ("other", f"# 옅다\n\n{thin}\n"), "docs/z.md": ("other", "# 짙다\n\n알파낱말\n")})
+    assert docs({"query": "알파낱말"})[0]["path"] == "docs/z.md"
+
+
 def test_the_floor_is_not_a_ceiling(clean, db):
     """300 은 바닥이다 (D96 ③) — 행이 그보다 많으면 실제 수로 센다. 네 행에 있는 낱말 하나와 한 행에 있는 낱말 하나의
     질의는 행이 약 630 을 넘어야 앞의 낱말만으로 0.45 를 덮는다."""
@@ -271,26 +290,26 @@ def test_the_floor_is_not_a_ceiling(clean, db):
     assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "전제: 적을 때는 못 미친다"
     many = (
         "INSERT INTO kb_events (project, kind, title, summary, result, occurred_at)"
-        " SELECT %s, 'failure', '다른 이야기 ' || g, '요약', 'failure', '2024-01-01T00:00:00Z' FROM generate_series(1, 800) AS g"
+        " SELECT %s, 'failure', %s || g, '요약', 'failure', '2024-01-01T00:00:00Z' FROM generate_series(1, 800) AS g"
     )
-    db.execute(many, (OTHER,))
+    db.execute(many, (OTHER, "베타낱말 "))  # `N` 에도 `df` 에도 들어오지 않아야 한다
     assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "다른 project 의 행은 세지 않는다"
-    db.execute(many, (PROJECT,))
+    db.execute(many, (PROJECT, "다른 이야기 "))
     assert {r["id"] for r in events({"query": "알파낱말 베타낱말"})} == {rare, *common}
 
 
 def test_other_projects_do_not_change_document_weights(tmp_path, clean, db):
-    """문서의 `N` 도 그 project 의 청크만 센다 (D96 ③) — 한 DB 를 여러 저장소가 같이 쓴다 (D89)."""
+    """문서의 `N` · `df` 도 그 project 의 청크만 센다 (D96 ③) — 한 DB 를 여러 저장소가 같이 쓴다 (D89)."""
     files = {f"docs/a{i}.md": ("other", f"# 가{i}\n\n알파낱말 {i}\n") for i in range(4)}
     _index(tmp_path, {**files, "docs/b.md": ("other", "# 나\n\n베타낱말\n")})
     many = (
-        "INSERT INTO kb_chunks (document_id, chunk_idx, content) SELECT id, 1000 + g, '다른 이야기 ' || g"
+        "INSERT INTO kb_chunks (document_id, chunk_idx, content) SELECT id, 1000 + g, %s || g"
         " FROM (SELECT min(id) AS id FROM kb_documents WHERE project = %s) AS d, generate_series(1, 800) AS g"
     )
     db.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/x.md', 'x')", (OTHER,))
-    db.execute(many, (OTHER,))
+    db.execute(many, ("베타낱말 ", OTHER))
     assert [r["path"] for r in docs({"query": "알파낱말 베타낱말"})] == ["docs/b.md"]
-    db.execute(many, (PROJECT,))
+    db.execute(many, ("다른 이야기 ", PROJECT))
     assert len(docs({"query": "알파낱말 베타낱말"})) == 5, "대조: 같은 수가 이 project 에 있으면 문턱을 넘는다"
 
 

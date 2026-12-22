@@ -75,6 +75,20 @@ def test_query_terms_fold_duplicates_after_stripping():
     ]
 
 
+@pytest.mark.parametrize(
+    ("lexemes", "kept"),
+    [
+        (["타임아웃", "을"], ["타임아웃"]),          # `타임아웃`을 — 파서가 둘로 낸다
+        (["docs/plan.md", "에서만"], ["docs/plan.md"]),  # 떼고 나면 `에서` 다
+        (["migrate", "하는", "하면"], ["migrate"]),  # 떼면 `하` 라 적힌 꼴로 본다
+        (["토큰", "인가", "하나", "이란", "인지"], ["토큰", "인가", "하나", "이란", "인지"]),  # 명사이기도 하다
+        (["을", "어디"], ["을", "어디"]),            # 다 빠지면 둔다
+    ],
+)
+def test_lone_tails_are_dropped_unless_they_are_all_there_is(lexemes, kept):
+    assert _texts(lexemes) == kept
+
+
 def test_exact_lexemes_are_the_stem_and_the_lexemes_as_written():
     """순서의 둘째 열쇠 (D96 ⑤) — 줄기와 질의에 적힌 꼴이고, 머리 일치(`:*`)가 아니다."""
     assert search.exact_lexemes(search.Term("백업", ("백업을", "백업은"))) == "'백업' | '백업을' | '백업은'"
