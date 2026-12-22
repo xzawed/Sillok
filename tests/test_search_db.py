@@ -393,7 +393,7 @@ def test_excerpt_is_clipped_with_a_mark(indexed, tmp_path):
         _, picked = _picked(cur, "길다")
         assert picked, "후보가 없으면 이 검사는 아무것도 보지 못한다"
         # 키워드 히트로 보지 않는다 → ts_headline 대신 본문 앞머리를 가져온다.
-        rows = service._decorate(cur, picked, ["길다"], set())
+        rows = service._decorate(cur, picked, search.query_terms(["길다"]), set())
 
     clipped = [r for r in rows if r["excerpt"].endswith(search.ELLIPSIS)]
     assert clipped, "잘린 행이 하나도 없다 — clip_excerpt 가 도는지 보지 못한다"
@@ -430,7 +430,7 @@ def test_a_chunk_deleted_under_us_is_dropped_not_a_500(indexed, db):
         assert len(picked) >= 2, "지울 행과 남을 행이 함께 있어야 한다"
         # **다른 연결의 커밋이다.** autocommit 인 `db` 픽스처라 다음 문장이 그것을 본다.
         db.execute("DELETE FROM kb_chunks WHERE id = %s", (picked[0]["id"],))
-        rows = service._decorate(cur, picked, ["검색"], {r.key for r in keyword})
+        rows = service._decorate(cur, picked, search.query_terms(["검색"]), {r.key for r in keyword})
 
     assert [r["path"] for r in rows] == [p["path"] for p in picked[1:]]
     assert [r["score"] for r in rows] == [p["score"] for p in picked[1:]]

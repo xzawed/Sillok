@@ -469,8 +469,10 @@ At most two rows come from one document — 8 rows by default and 12 at most.
 A query does not require every word.
 Korean particles and endings are stripped from each word, words match by prefix,
 and only rows that cover 45% of the query's weight come back — rarer words weigh more (D96).
-A topic missing from the index usually returns no rows.
-A query with more than 16 distinct words is rejected with `VALIDATION`.
+So a question works as a query, and a topic missing from the index usually returns no rows.
+If nothing comes back, try again with the one word that matters most.
+A query with more than 16 distinct words is rejected with `VALIDATION`;
+a hyphenated word counts as the whole and as each of its parts.
 
 `search_events` applies its filters first — `project`, `kind`, `module`, `since` and `until` —
 and the keyword over `title`, `summary`, `root_cause` and `resolution` only narrows what is left.

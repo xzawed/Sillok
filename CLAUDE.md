@@ -59,7 +59,7 @@ U절의 Q48(D63 해시 범위)을 D85가 닫았다.
   도장(`kb_schema.version`)만 읽는다 — 적용은 주인의 DSN 으로 `sillok migrate` 를 한 번. 옛 마이그레이션 파일은 스키마를 바꾸지 않고만 고친다 (D92).
   러너는 파일마다 `kb_` 표의 남의 권한을 걷고(D94), Supabase 호스트는 동봉한 루트로 `verify-full` 이고 포트 `6543`(트랜잭션 모드)에는 붙지 않는다 (D93·D95). 구현 상태는 `plan.md` §7 의 실사용 2단계 목록
 - **D96** — 키워드 질의는 AND 가 아니다. `plainto_tsquery` 의 렉심에서 조사·어미를 떼고(목록은 코드 상수) 머리 일치(`:*`)로 맞추며,
-  질의 무게(IDF)의 45% 를 덮는 청크·이벤트만 낸다. 낱말이 열여섯을 넘으면 `VALIDATION`. 연산자(`"` · `or` · `-낱말`)를 쓴 이벤트 질의는 websearch 그대로
+  질의 무게(IDF — 행 수는 적어도 300 으로 본다)의 45% 를 덮는 청크·이벤트만 낸다. 그대로 맞힌 행이 머리만 맞힌 행보다 먼저다. 낱말이 열여섯을 넘으면 `VALIDATION`. 연산자(`"` · `or` · `-낱말`)를 쓴 이벤트 질의는 websearch 그대로
 
 ## 핵심 불변식
 
@@ -154,7 +154,7 @@ MCP에 노출하지 않는 HTTP: `POST /v1/ingest` 하나다 (D64).
 - `kind`: `success` | `failure` | `incident` | `decision`
 - `result`: `success` | `failure` | `partial` | `unknown`
 - `severity`(선택): `low` | `medium` | `high` | `critical`
-- `summary` 2000자 초과 거절. 나머지 필드·검색 질의·요청 본문의 천장은 D25·D58·D68
+- `summary` 2000자 초과 거절. 나머지 필드·검색 질의·요청 본문의 천장은 D25·D58·D68·D96
 
 ## 검색 규칙
 

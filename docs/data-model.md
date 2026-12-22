@@ -235,7 +235,7 @@ GRANT SELECT ON kb_schema TO sillok_service;
 
 ## 검색
 
-문서: `tsv` 키워드 팔 하나이고 `score` 는 그 목록 위의 **RRF(`k=60`)** 다. 정의는 D33 · D86 이 소유한다.  
+문서: `tsv` 키워드 팔 하나이고 `score` 는 그 목록 위의 **RRF(`k=60`)** 다. 정의는 D33 · D86 · D96 이 소유한다.  
 이벤트: 필터(project, kind, module, 기간)를 먼저 걸고, 남은 집합에 **키워드만** 건다 —
 v1 은 이벤트를 임베딩하지 않는다 (D34).
 

@@ -96,7 +96,7 @@ Knowledge Service FastAPI. DB의 유일한 문 — 단위는 함수지 HTTP가 �
 이벤트 필수: `project`, `kind`, `title`, `summary`, `occurred_at`, `result`
 `kind`: success | failure | incident | decision
 `result`: success | failure | partial | unknown
-`summary` 2000자 초과 거절 — 나머지 필드·검색 질의·요청 본문의 천장은 ADR D25·D58·D68
+`summary` 2000자 초과 거절 — 나머지 필드·검색 질의·요청 본문의 천장은 ADR D25·D58·D68·D96
 
 ## 5. 구현해야 하는 표면
 
@@ -229,7 +229,7 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
       `hit_paths` 에 `README.md` 가 **두 번** 들어온다 — 문서당 상한이 2이고 중복을 접지 않기 때문이다 (D49).
       MCP 얼굴로 같은 인자를 보내면 `client` 만 `mcp` 로 다르고 `filters`·`hit_count` 는 같다.
       ~~**문서 벡터가 있으면 조건이 붙는다** (D65)~~ — D86 이후로는 벡터 팔이 없어 그 조건이 없다.
-      `search_docs` 의 0건은 다시 키워드가 찾지 못한 질의다
+      `search_docs` 의 0건은 다시 키워드가 찾지 못한 질의다 — D96 이후로는 질의 무게의 45% 를 덮는 청크가 없는 질의다
 
 이 저장소 자신이 색인 경로 규칙을 따르므로, **첫 ingest 스모크는 이 레포를 대상으로 돌린다.**
 

@@ -31,6 +31,8 @@ SCORE_DIGITS = 6
 TERM_MAX = 16               # 접은 낱말이 이보다 많으면 VALIDATION (D96 ②)
 COVER_MIN = 0.45            # 행이 맞힌 낱말 무게 합 ≥ 이 값 × 전체 무게 합 (D96 ④)
 STRIP_ROUNDS = 3            # 조사·어미를 되풀이해 떼는 횟수 (D96 ①)
+WEIGHT_FLOOR = 300          # 무게를 셀 때 project 의 행 수는 적어도 이만큼으로 본다 (D96 ③)
+WEIGHT_DIGITS = 9           # 무게 합을 접는 자리 — 수학적으로 같은 합이 끝자리로 갈리지 않는다 (D96 ⑤)
 
 # 낱말 끝에서 떼는 한글 조사·어미 (D96 ①). 사전이 아니라 손으로 고른 목록이다 — 고르는 셋으로 쟀다.
 # 가장 긴 것부터 본다. 같은 길이의 둘이 한 낱말의 꼬리가 될 수는 없으므로 길이 다음 순서는 판정을 바꾸지 않는다.
@@ -49,8 +51,12 @@ KO_TAILS: tuple[str, ...] = tuple(
     )
 )
 
-# 묻는 말에만 있고 문서에는 거의 없는 낱말 (D96 ①). 떼기를 마친 꼴로 비교한다.
-KO_QUESTION_WORDS = frozenset("어디서 어떻게 왜 무엇 뭐 뭘 무슨 어디 어느 어떤 누가 누구 언제 몇 얼마나 그 이 저 것 수 때".split())
+# 떼면 한글 한 자가 남을 때 떼는 한 자 꼬리 (D96 ①). 나머지 한 자 꼬리는 낱말의 끝소리이기도 하다 —
+# `평가` · `추가` · `차이` · `회의` · `수요` 를 `평` · `추` · `차` 로 줄이면 머리가 같은 남의 낱말이 걸린다.
+KO_AFTER_ONE_SYLLABLE = frozenset("은 는 을 를 에 와 엔 랑".split())
+
+# 묻는 말에만 있고 문서에는 거의 없는 낱말 (D96 ①). 떼는 중에 이 꼴이 되면 더 떼지 않는다 — `누가` 는 `누` 가 되지 않는다.
+KO_QUESTION_WORDS = frozenset("어디서 어떻게 왜 무엇 뭐 뭘 무슨 어디 어느 어떤 누가 누구 언제 몇 얼마 얼마나 그 이 저 것 수 때 뭐가 것이 것도 때가 때도".split())
 
 # tsquery 글의 렉심 하나 — 따옴표 안이고 `''` 는 따옴표 하나다. 연산자를 찾기 전에 이것을 지운다.
 _TSQUERY_LEXEME = re.compile(r"'(?:[^']|'')*'")
@@ -61,9 +67,12 @@ def strip_tail(lexeme: str) -> str:
 
     한 번에는 가장 긴 꼬리 하나를 뗀다. 떼면 아무것도 남지 않는 꼬리는 건너뛰고 더 짧은 꼬리를 본다
     (`에서` 한 낱말은 그대로다). 떼고 남는 것이 `으` 로 끝나면 그 낱말은 더 떼지 않는다 —
-    `으로` 한 낱말에서 `로` 만 떼어 `으` 를 만들지 않는다.
+    `으로` 한 낱말에서 `로` 만 떼어 `으` 를 만들지 않는다. 남는 것이 한글 한 자면 한 자 꼬리는
+    `KO_AFTER_ONE_SYLLABLE` 만 뗀다. 의문사가 되면 거기서 멈춘다.
     """
     for _ in range(STRIP_ROUNDS):
+        if lexeme in KO_QUESTION_WORDS:
+            break
         stripped = _strip_once(lexeme)
         if stripped == lexeme:
             break
@@ -79,30 +88,48 @@ def _strip_once(lexeme: str) -> str:
                 continue
             if stem.endswith("으"):
                 return lexeme
+            if len(stem) == len(tail) == 1 and "가" <= stem <= "힣" and tail not in KO_AFTER_ONE_SYLLABLE:
+                return lexeme
             return stem
     return lexeme
 
 
-def query_terms(lexemes: list[str]) -> list[str]:
+@dataclass(frozen=True)
+class Term:
+    """질의의 낱말 하나 (D96 ①). `text` 는 머리 일치로 맞추는 줄기, `lexemes` 는 그 줄기로 접힌 질의의 렉심들이다."""
+
+    text: str
+    lexemes: tuple[str, ...]
+
+
+def query_terms(lexemes: list[str]) -> list[Term]:
     """질의의 렉심 → 낱말 (D96 ①). 순서를 지키며 겹치는 것을 접는다.
 
     의문사는 빼되, 다 빠지면 그대로 둔다 — `어디` 만 묻는 질의를 0건이 아니라 그 낱말로 찾는다.
     """
-    stripped: list[str] = []
+    folded: dict[str, list[str]] = {}
     for lexeme in lexemes:
-        term = strip_tail(lexeme)
-        if term not in stripped:
-            stripped.append(term)
-    kept = [term for term in stripped if term not in KO_QUESTION_WORDS]
-    return kept or stripped
+        folded.setdefault(strip_tail(lexeme), []).append(lexeme)
+    terms = [Term(text, tuple(raw)) for text, raw in folded.items()]
+    return [term for term in terms if term.text not in KO_QUESTION_WORDS] or terms
 
 
-def prefix_lexeme(term: str) -> str:
-    """낱말 하나를 머리 일치 tsquery 로 (D96 ①). `::tsquery` 로 바꿀 글이다 — 사전을 다시 거치지 않는다.
+def _quoted(lexeme: str) -> str:
+    """렉심 하나를 `::tsquery` 로 바꿀 글로 — 사전을 다시 거치지 않는다.
 
     따옴표 안에서 tsquery 는 `\\` 를 다음 글자의 탈출로, `''` 를 따옴표 하나로 읽는다.
     """
-    return "'" + term.replace("\\", "\\\\").replace("'", "''") + "':*"
+    return "'" + lexeme.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def prefix_lexeme(term: str) -> str:
+    """줄기 하나를 머리 일치 tsquery 로 (D96 ①)."""
+    return _quoted(term) + ":*"
+
+
+def exact_lexemes(term: Term) -> str:
+    """그 낱말의 줄기나 질의의 렉심 그대로에만 맞는 tsquery (D96 ⑤) — `d9` 가 `d90` 보다 먼저 나온다."""
+    return " | ".join(_quoted(lexeme) for lexeme in dict.fromkeys((term.text, *term.lexemes)))
 
 
 def reads_operators(query: str, websearch: str) -> bool:

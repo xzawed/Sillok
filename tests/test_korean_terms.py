@@ -7,6 +7,10 @@ import pytest
 from sillok import search
 
 
+def _texts(lexemes):
+    return [term.text for term in search.query_terms(lexemes)]
+
+
 @pytest.mark.parametrize(
     ("lexeme", "term"),
     [
@@ -16,7 +20,19 @@ from sillok import search
         ("이벤트인지는", "이벤트"),
         ("검증하나요", "검증"),
         ("남나요", "남"),              # 한 자 줄기도 뗀다 — 두 자를 요구하던 안은 버렸다 (D96 구현에서 버린 것)
-        ("뭐가", "뭐"),
+        ("뭐를", "뭐"),
+        ("값을", "값"),                # 한 자가 남아도 은 · 는 · 을 · 를 … 은 뗀다
+        ("평가", "평가"),              # 한 자가 남는 한 자 꼬리는 낱말의 끝소리로 본다 — `평` 이 되면 `평소` 가 걸린다
+        ("추가", "추가"),
+        ("차이", "차이"),
+        ("회의", "회의"),
+        ("수요", "수요"),              # `수` 가 되면 의문사 목록에 걸려 질의에서 사라진다
+        ("찾으려면", "찾으려면"),      # `으` 로 끝나는 줄기를 만들지 않는다 — 두 자 넘는 꼬리도 같다
+        ("평가는", "평가"),            # 두 자가 남으면 뗀다 — 그다음 차례에 `평` 이 되지도 않는다
+        ("c가", "c"),                  # 한글 한 자일 때만이다
+        ("누가", "누가"),              # 의문사에서 멈춘다 — `누` 가 되면 목록을 비켜 간다
+        ("얼마나", "얼마나"),
+        ("누가는", "누가"),            # 떼다가 의문사가 되어도 멈춘다
         ("api를", "api"),              # 영문 머리에 붙은 조사
         ("층으로", "층"),
         ("으로", "으로"),              # `으로` 를 다 떼면 빈다 — `로` 만 떼어 `으` 를 만들지 않는다
@@ -45,13 +61,25 @@ def test_tails_are_tried_longest_first():
 
 
 def test_question_words_are_dropped_unless_they_are_all_there_is():
-    assert search.query_terms(["백업은", "어떻게", "뜨나요"]) == ["백업", "뜨"]
-    assert search.query_terms(["어디", "왜"]) == ["어디", "왜"]
+    assert _texts(["백업은", "어떻게", "뜨나요"]) == ["백업", "뜨"]
+    assert _texts(["누가", "얼마나", "뭐가", "학교"]) == ["학교"]
+    assert _texts(["수요", "예측"]) == ["수요", "예측"]  # 내용 낱말을 의문사로 버리지 않는다
+    assert _texts(["어디", "왜"]) == ["어디", "왜"]
 
 
 def test_query_terms_fold_duplicates_after_stripping():
     """겹침은 떼고 나서 접는다 — `백업 백업을 백업은` 은 낱말 하나다 (D96 ② 가 세는 단위)."""
-    assert search.query_terms(["백업", "백업을", "백업은", "방법"]) == ["백업", "방법"]
+    assert search.query_terms(["백업", "백업을", "백업은", "방법"]) == [
+        search.Term("백업", ("백업", "백업을", "백업은")),
+        search.Term("방법", ("방법",)),
+    ]
+
+
+def test_exact_lexemes_are_the_stem_and_the_lexemes_as_written():
+    """순서의 둘째 열쇠 (D96 ⑤) — 줄기와 질의에 적힌 꼴이고, 머리 일치(`:*`)가 아니다."""
+    assert search.exact_lexemes(search.Term("백업", ("백업을", "백업은"))) == "'백업' | '백업을' | '백업은'"
+    assert search.exact_lexemes(search.Term("d9", ("d9",))) == "'d9'"
+    assert search.exact_lexemes(search.Term("it's", ("it's",))) == "'it''s'"
 
 
 @pytest.mark.parametrize(
@@ -97,3 +125,6 @@ def test_the_pinned_values():
     assert search.TERM_MAX == 16
     assert search.COVER_MIN == 0.45
     assert search.STRIP_ROUNDS == 3
+    assert search.WEIGHT_FLOOR == 300
+    assert search.WEIGHT_DIGITS == 9
+    assert search.KO_AFTER_ONE_SYLLABLE == frozenset("은 는 을 를 에 와 엔 랑".split())

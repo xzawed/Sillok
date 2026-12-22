@@ -71,11 +71,11 @@ def _expected(db, query, *, doc_type=None):
         "SELECT d.path, d.doc_type, c.tsv::text AS tsv,"
         " array(SELECT i FROM unnest(%s::text[]) WITH ORDINALITY AS u(q, i) WHERE c.tsv @@ u.q::tsquery) AS hits"
         " FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.project = %s",
-        ([search.prefix_lexeme(t) for t in terms], PROJECT),
+        ([search.prefix_lexeme(t.text) for t in terms], PROJECT),
     ).fetchall()
     n = len(rows)
     df = {i: sum(1 for r in rows if i in r["hits"]) for i in range(1, len(terms) + 1)}
-    w = {i: math.log((n + 1) / (df[i] + 0.5)) for i in df}
+    w = {i: math.log((max(n, search.WEIGHT_FLOOR) + 1) / (df[i] + 0.5)) for i in df}
     total = sum(w.values())
     return {
         r["path"]
@@ -142,11 +142,66 @@ def test_an_off_topic_query_is_empty(corpus):
     assert docs({"query": "쿠버네티스 파드 재시작"}) == []
 
 
-def test_a_missing_term_outweighs_a_present_one(corpus, db):
-    """어디에도 없는 낱말이 가장 무겁다 (D96 ③) — 한 낱말만 맞은 청크는 덮음에 못 미친다."""
-    assert _expected(db, "백업 쿠버네티스") == set(), "전제: 이 색인에서 백업 하나로는 0.45 에 못 미친다"
-    assert docs({"query": "백업 쿠버네티스"}) == []
-    assert docs({"query": "백업"}), "대조: 백업 하나로는 찾는다"
+def test_a_missing_term_outweighs_a_present_one(clean, db):
+    """어디에도 없는 낱말이 가장 무겁다 (D96 ③) — 두 행에 있는 낱말 하나로는 없는 낱말 하나를 이기지 못한다."""
+    for i in range(2):
+        _add_event(db, f"백업 이야기 {i}")
+    assert events({"query": "백업 쿠버네티스"}) == []
+    assert len(events({"query": "백업"})) == 2, "대조: 백업 하나로는 찾는다"
+
+
+def test_a_small_project_still_finds_by_one_of_two_words(clean, db):
+    """행이 적은 project 도 두 낱말 가운데 하나를 맞힌 하나뿐인 행을 낸다 (D96 ③ 의 바닥).
+    바닥이 없으면 행이 약 209 에 못 미치는 동안 0건이다 — 새 project 의 문장 질의가 거의 다 그렇다."""
+    hit = _add_event(db, "백업 절차를 정했다")
+    for i in range(5):
+        _add_event(db, f"다른 이야기 {i}")
+    assert [r["id"] for r in events({"query": "백업 방법"})] == [hit]
+    assert [r["id"] for r in events({"query": "백업은 어떻게 뜨나요"})] == [hit]
+
+
+def test_the_exact_word_comes_before_its_longer_namesakes(tmp_path, clean, db):
+    """`D9` 는 `D90` 보다 먼저다 (D96 ⑤). 머리 일치만 보면 덮은 무게가 같아 `ts_rank` 가 긴 이름들을 앞세운다."""
+    many = "\n\n".join(f"## 절 {i}\n\nD90 D91 D92 D93" for i in range(12))
+    filler = " ".join(f"채움{i}" for i in range(60))
+    _index(
+        tmp_path,
+        {
+            **{f"docs/n{i}.md": ("other", f"# 번호\n\n{many}\n") for i in range(6)},
+            "docs/exact.md": ("other", f"# 하나\n\n{filler} D9 를 정했다\n"),
+        },
+    )
+    got = docs({"query": "D9"})
+    assert got[0]["path"] == "docs/exact.md"
+    assert len(got) > 1, "대조: 머리가 같은 낱말도 히트다 — 순서만 바뀐다"
+
+    exact = _add_event(db, f"{filler} D9 를 정했다", occurred_at="2025-01-01T00:00:00Z")
+    for _ in range(3):
+        _add_event(db, "D90 D91 D92")
+    assert events({"query": "D9"})[0]["id"] == exact
+
+
+def test_a_noun_that_ends_like_a_particle_is_not_cut_to_one_syllable(clean, db):
+    """`평가` 는 `평` + `가` 가 아니다 (D96 ①) — 자르면 `평소` 가 걸려 없는 것을 있다고 말한다."""
+    _add_event(db, "평소처럼 돌았다")
+    assert events({"query": "평가"}) == []
+
+
+def test_equal_weights_tie_whatever_the_order_of_addition(clean, db):
+    """무게 합이 수학적으로 같으면 동점이고 최근 것이 먼저다 (D96 ⑤⑥). 접지 않으면 더한 순서의 끝자리가 순서를 정한다."""
+    rare, common = (
+        db.execute("SELECT ln(301::float8 / %s) AS w", (df + 0.5,)).fetchone()["w"] for df in (1, 2)
+    )
+    first, second = rare + rare + common, common + rare + rare
+    assert first != second, "전제: 더하는 순서가 끝자리를 바꾼다"
+    # 끝자리가 큰 쪽을 오래된 행으로 둔다 — 접지 않으면 그것이 앞선다.
+    old, new = "2025-01-01T00:00:00Z", "2026-01-01T00:00:00Z"
+    a = _add_event(db, "가갸낱말 나냐낱말 다댜낱말", occurred_at=old if first > second else new)
+    b = _add_event(db, "라랴낱말 마먀낱말 바뱌낱말", occurred_at=new if first > second else old)
+    _add_event(db, "다댜낱말", occurred_at=old)
+    _add_event(db, "라랴낱말", occurred_at=old)
+    got = [r["id"] for r in events({"query": "가갸낱말 나냐낱말 다댜낱말 라랴낱말 마먀낱말 바뱌낱말"})]
+    assert got == ([b, a] if first > second else [a, b])
 
 
 def test_covering_more_weight_ranks_first(tmp_path, clean):
@@ -165,14 +220,71 @@ def test_covering_more_weight_ranks_first(tmp_path, clean):
     assert "docs/one.md" in got
 
 
+def test_covered_weight_outranks_exact_matches(tmp_path, clean, db):
+    """덮은 무게가 그대로 맞힌 무게보다 먼저다 (D96 ⑤). 둘 다 머리로만 맞힌 청크가 하나를 그대로 맞힌 청크 여든보다 앞선다 —
+    후보 60행을 고르는 정렬과 `rank()` 둘 다 그래야 한다."""
+    ones = "\n\n".join(f"## 절 {i}\n\n{'알파낱말' if i % 2 else '베타낱말'} {i}" for i in range(80))
+    _index(
+        tmp_path,
+        {
+            "docs/a-ones.md": ("other", f"# 하나씩\n\n{ones}\n"),
+            "docs/z-both.md": ("other", "# 둘\n\n알파낱말집 베타낱말집\n"),
+        },
+    )
+    got = [r["path"] for r in docs({"query": "알파낱말 베타낱말"})]
+    assert got[0] == "docs/z-both.md"
+    assert "docs/a-ones.md" in got, "전제: 하나만 맞힌 청크도 히트다"
+
+    both = _add_event(db, "알파낱말집 베타낱말집", occurred_at="2025-01-01T00:00:00Z")
+    for word in ("알파낱말", "베타낱말"):
+        _add_event(db, word)
+    got = [r["id"] for r in events({"query": "알파낱말 베타낱말"})]
+    assert got[0] == both and len(got) == 3
+
+
+def test_ts_rank_breaks_ties_of_equal_weight(tmp_path, clean, db):
+    """무게가 같으면 `ts_rank` 가 가른다 (D96 ⑤⑥) — 경로 순이나 최근 순보다 먼저다."""
+    filler = " ".join(f"채움{i}" for i in range(60))
+    dense = "알파낱말 " * 5
+    _index(
+        tmp_path,
+        {
+            "docs/a-thin.md": ("other", f"# 옅다\n\n{filler} 알파낱말\n"),
+            "docs/z-dense.md": ("other", f"# 짙다\n\n{dense}\n"),
+        },
+    )
+    got = docs({"query": "알파낱말"})
+    assert [r["path"] for r in got] == ["docs/z-dense.md", "docs/a-thin.md"]
+    assert got[0]["score"] > got[1]["score"], "동점이 아니다"
+
+    old = _add_event(db, dense, occurred_at="2025-01-01T00:00:00Z")
+    new = _add_event(db, f"{filler} 알파낱말", occurred_at="2026-01-01T00:00:00Z")
+    assert [r["id"] for r in events({"query": "알파낱말"})] == [old, new]
+
+
+def test_the_floor_is_not_a_ceiling(clean, db):
+    """300 은 바닥이다 (D96 ③) — 행이 그보다 많으면 실제 수로 센다. 네 행에 있는 낱말 하나와 한 행에 있는 낱말 하나의
+    질의는 행이 약 630 을 넘어야 앞의 낱말만으로 0.45 를 덮는다."""
+    common = [_add_event(db, f"알파낱말 {i}") for i in range(4)]
+    rare = _add_event(db, "베타낱말")
+    assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "전제: 적을 때는 못 미친다"
+    db.execute(
+        "INSERT INTO kb_events (project, kind, title, summary, result, occurred_at)"
+        " SELECT %s, 'failure', '다른 이야기 ' || g, '요약', 'failure', '2024-01-01T00:00:00Z' FROM generate_series(1, 800) AS g",
+        (PROJECT,),
+    )
+    assert {r["id"] for r in events({"query": "알파낱말 베타낱말"})} == {rare, *common}
+
+
 def test_filters_do_not_change_the_weights(tmp_path, clean, db):
     """무게는 project 전체에서 센다 (D96 ③). 필터 안에서 세면 필터 밖에 흔한 낱말이 무거워져 히트가 사라진다."""
-    files = {f"docs/common{i}.md": ("runbook", f"# 흔함{i}\n\n공통낱말 이야기 {i}\n") for i in range(8)}
+    common = "\n\n".join(f"## 절 {i}\n\n공통낱말 흔한낱말 {i}" for i in range(40))
+    files = {"docs/common.md": ("runbook", f"# 흔함\n\n{common}\n")}
     files["adr/target.md"] = ("adr", "# 표적\n\n드문낱말 하나만 있다\n")
     _index(tmp_path, files)
-    got = docs({"query": "공통낱말 드문낱말", "doc_type": "adr"})
+    got = docs({"query": "공통낱말 흔한낱말 드문낱말", "doc_type": "adr"})
     assert [r["path"] for r in got] == ["adr/target.md"]
-    assert _expected(db, "공통낱말 드문낱말", doc_type="adr") == {"adr/target.md"}
+    assert _expected(db, "공통낱말 흔한낱말 드문낱말", doc_type="adr") == {"adr/target.md"}
 
 
 def test_the_excerpt_highlights_by_the_prefix_query(tmp_path, clean):
@@ -239,10 +351,10 @@ def test_an_event_query_with_operators_keeps_websearch(clean, db):
 
 def test_event_filters_narrow_but_do_not_reweigh(clean, db):
     """이벤트의 무게도 project 전체에서 센다 — `kind` 필터 안에서 세면 표적이 덮음을 넘지 못한다."""
-    for i in range(8):
-        _add_event(db, f"공통낱말 성공 {i}", kind="success")
+    for i in range(40):
+        _add_event(db, f"공통낱말 흔한낱말 {i}", kind="success")
     target = _add_event(db, "드문낱말 실패", kind="failure")
-    assert [r["id"] for r in events({"query": "공통낱말 드문낱말", "kind": "failure"})] == [target]
+    assert [r["id"] for r in events({"query": "공통낱말 흔한낱말 드문낱말", "kind": "failure"})] == [target]
 
 
 def test_event_order_after_coverage_is_newest_first(clean, db):
