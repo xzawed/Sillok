@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 DEFAULT_DATABASE_URL = "postgresql://sillok:sillok@127.0.0.1:5432/sillok"
@@ -64,3 +65,14 @@ def load(env: dict[str, str] | None = None) -> Config:
         project=src.get("SILLOK_PROJECT", ""),
         auto_ingest=src.get("SILLOK_AUTO_INGEST", "") != "0",
     )
+
+
+# D95 ②. libpq 가 스스로 읽는 TLS 환경 둘. Sillok 의 설정이 아니라 D16 표에 없다 — 있는지만 본다(빈 값도 있는 것).
+# 있으면 운영자가 TLS 를 정한 것이라 Supabase 호스트에도 아무것도 더하지 않는다. 환경을 읽는 곳은 이 모듈 하나다.
+LIBPQ_TLS_ENV = ("PGSSLMODE", "PGSSLROOTCERT")
+
+
+def libpq_tls_set(env: Mapping[str, str] | None = None) -> bool:
+    src = os.environ if env is None else env
+    return any(name in src for name in LIBPQ_TLS_ENV)
+
