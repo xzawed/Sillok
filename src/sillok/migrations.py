@@ -823,7 +823,7 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
             if left:
                 raise RoleRefused(
                     "원장 표에 주인과 sillok_service 밖의 권한이 있다: "
-                    + ", ".join(f"{rel} → {', '.join(names)}" for rel, _, names in left)
+                    + ", ".join(f"{rel} → {_grantee_names(grantees)}" for rel, _, grantees in left)
                     + " — 주인이 걷어야 한다 (D94). " + MIGRATE_HINT
                 )
             stray = [row[0] for row in conn.execute(_STRAY_TABLES).fetchall()]
