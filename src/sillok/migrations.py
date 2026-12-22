@@ -26,7 +26,6 @@ DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrati
 from __future__ import annotations
 
 import logging
-import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -36,6 +35,8 @@ from urllib.parse import unquote
 import psycopg
 import psycopg.conninfo
 from psycopg import sql
+
+from . import config
 
 log = logging.getLogger(__name__)
 
@@ -95,14 +96,13 @@ _SUPABASE_HOSTS = (".supabase.com", ".supabase.co")
 _SUPABASE_POOLER = ".pooler.supabase.com"
 
 
-def tls_params(dsn: str, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+def tls_params(dsn: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
     """D95. 호스트가 모두 Supabase 이고 TLS 를 정한 곳(DSN 의 `sslmode`·`sslrootcert`, 환경의 `PGSSLMODE`·`PGSSLROOTCERT`)이
     하나도 없으면 동봉한 루트로 끝까지 검증하는 연결 인자를 돌려준다. 아니면 빈 dict — 정한 것이 이긴다.
 
     psycopg 는 키워드 인자가 DSN 의 같은 키를 덮으므로 DSN 에 그 키가 있으면 아무것도 더하지 않는다.
     """
-    env = os.environ if environ is None else environ
-    if "PGSSLMODE" in env or "PGSSLROOTCERT" in env:
+    if config.libpq_tls_set(env):
         return {}
     try:
         params = psycopg.conninfo.conninfo_to_dict(dsn)

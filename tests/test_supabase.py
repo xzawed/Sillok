@@ -49,7 +49,7 @@ VERIFY = {"sslmode": "verify-full", "sslrootcert": str(migrations.SUPABASE_ROOT_
     ],
 )
 def test_supabase_hosts_get_full_verification(dsn):
-    assert migrations.tls_params(dsn, environ={}) == VERIFY
+    assert migrations.tls_params(dsn, env={}) == VERIFY
 
 
 @pytest.mark.parametrize(
@@ -68,14 +68,14 @@ def test_supabase_hosts_get_full_verification(dsn):
     ],
 )
 def test_other_hosts_and_explicit_settings_are_left_alone(dsn):
-    assert migrations.tls_params(dsn, environ={}) == {}
+    assert migrations.tls_params(dsn, env={}) == {}
 
 
 @pytest.mark.parametrize("name", ["PGSSLMODE", "PGSSLROOTCERT"])
 def test_environment_setting_wins(name):
     dsn = "postgresql://u@x.supabase.co/postgres"
-    assert migrations.tls_params(dsn, environ={name: "require"}) == {}
-    assert migrations.tls_params(dsn, environ={"PGHOST": "x"}) == VERIFY
+    assert migrations.tls_params(dsn, env={name: "require"}) == {}
+    assert migrations.tls_params(dsn, env={"PGHOST": "x"}) == VERIFY
 
 
 def _capture(monkeypatch, target, attr):
