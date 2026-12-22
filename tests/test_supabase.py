@@ -278,6 +278,7 @@ def test_a_non_ascii_root_path_on_windows_is_refused_with_the_fix(tmp_path, monk
     text = str(info.value)
     assert "/inheritance:r" in text and "(OI)(CI)F" in text  # 상속을 끊고 새 파일까지 본인 것으로 (4차 리뷰)
     assert text.index("잠근 뒤") < text.index("복사하고")  # 복사 뒤에 잠그면 파일의 ACL 이 비어 본인도 못 읽는다
+    assert '"${env:USERNAME}:(OI)(CI)F"' in text  # PowerShell 은 따옴표 없는 (OI) 를 식으로 읽는다 (5차 리뷰, 실측)
     monkeypatch.setattr(migrations, "_short_path", lambda path: "C:\\Users\\HONGGI~1\\SUPABA~1.CRT")
     assert migrations.root_ca_path(windows=True) == "C:\\Users\\HONGGI~1\\SUPABA~1.CRT"  # 짧은 경로가 ASCII 면 그것
     assert migrations.root_ca_path(windows=False) == str(korean)  # Windows 밖의 libpq 는 그대로 연다

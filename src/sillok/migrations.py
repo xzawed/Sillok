@@ -147,7 +147,8 @@ def root_ca_path(*, windows: bool | None = None) -> str:
     raise psycopg.OperationalError(
         "동봉한 Supabase 루트 인증서의 경로에 ASCII 밖 글자가 있어 Windows 의 libpq 가 열지 못한다 — "
         "새 ASCII 경로의 폴더를 만들어 본인만 쓰게 잠근 뒤(남이 쓸 수 있는 폴더면 그 파일을 바꿔 검증을 속인다 — cmd 에서 "
-        "icacls <폴더> /inheritance:r /grant:r %USERNAME%:(OI)(CI)F, PowerShell 이면 %USERNAME% 대신 $env:USERNAME) "
+        "icacls <폴더> /inheritance:r /grant:r %USERNAME%:(OI)(CI)F, PowerShell 에서는 괄호를 식으로 읽으니 "
+        '마지막 인자를 "${env:USERNAME}:(OI)(CI)F" 로) '
         f"{own} 을 그 폴더에 복사하고 환경변수 PGSSLROOTCERT 에 그 파일을, PGSSLMODE 에 verify-full 을 둔다 (D95 ④)"
     )
 
