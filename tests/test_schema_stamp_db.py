@@ -186,6 +186,19 @@ def test_a_new_grant_on_a_known_table_at_the_same_stamp_names_the_upgrade(svc):
         owner("REVOKE DELETE ON kb_ingest_runs FROM sillok_service")
 
 
+
+def test_the_right_to_grant_onward_on_a_known_table_gets_no_upgrade_hint(svc):
+    """PR #168 3차 리뷰 — 줄 권리는 어느 판의 마이그레이션도 주지 않는다. 적용 중이라는 안내 없이 거두라고만 한다."""
+    owner("GRANT INSERT ON kb_ingest_runs TO sillok_service WITH GRANT OPTION")
+    try:
+        set_stamp(LATEST)
+        with pytest.raises(migrations.RoleRefused, match="kb_ingest_runs INSERT WITH GRANT OPTION") as exc:
+            migrations.check_service_only(svc)
+        assert "원장 밖의 표" not in str(exc.value)
+        assert "그 권한을 거둔다" in str(exc.value)
+    finally:
+        owner("REVOKE GRANT OPTION FOR INSERT ON kb_ingest_runs FROM sillok_service CASCADE")
+
 def test_maintain_on_a_ledger_stops_the_start_on_pg17(svc):
     """PR #166 5차 리뷰 — PG17 의 `MAINTAIN` 은 원장에 배타 락을 쥐게 한다. 판이 그 이름을 알 때만 잰다(PG16 은 모른다)."""
     if int(owner("SHOW server_version_num")[0][0]) < 170000:

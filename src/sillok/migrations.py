@@ -828,7 +828,8 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                         # oid 로 넘긴다 — 이름 글자는 식별자로 다시 풀려 `"kb_Foo"` 가 소문자로 접혔다 (PR #168 1차 리뷰)
                         if conn.execute(sql, (user, oid, asked)).fetchone()[0]:
                             extra.append(f"{rel} {asked}")
-                            if rel not in _ALWAYS_COMPARED:
+                            # 줄 권리는 어느 판도 주지 않는다 — 적용 중이라는 안내가 맞지 않는다 (PR #168 3차 리뷰)
+                            if rel not in _ALWAYS_COMPARED and "GRANT OPTION" not in asked:
                                 pending.add(rel)
                             break
             if extra:
