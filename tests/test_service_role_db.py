@@ -256,6 +256,17 @@ def test_the_runner_refuses_a_member_of_any_other_role(role, grant):
     assert not bundled(ROLE)
 
 
+def test_the_runner_refuses_a_role_that_can_hand_the_bundle_on(role):
+    """D92 — 묶음을 남에게 줄 권리(`ADMIN OPTION`)는 구성원 목록이 묶음을 빼서 보이지 않았다. 두 DSN 의 러너도
+    Service 전용 기동과 같은 확인으로 멈춘다 (PR #168 2차 리뷰)."""
+    dsn, password = role
+    owner(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(ROLE)))
+    owner(sql.SQL("GRANT {} TO {} WITH ADMIN OPTION").format(sql.Identifier(migrations.SERVICE_ROLE), sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused, match="ADMIN OPTION") as exc:
+        migrations.grant_service(DSN, dsn)
+    assert password not in str(exc.value)
+
+
 def test_a_refused_role_is_left_as_it_was(role):
     """거절은 원자적이다 — 로그인하지 않던 역할에 로그인도 DSN 의 암호도 구성원 자격도 남기지 않는다.
     첫 판은 넣고 커밋한 뒤에 재서, 거절한 그 역할이 DSN 의 암호로 열려 있었다(리뷰 실측)."""

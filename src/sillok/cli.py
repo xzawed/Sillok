@@ -164,17 +164,34 @@ def _ingest(args: argparse.Namespace) -> int:
     return 0 if run["status"] == "ok" else 1
 
 
-def _migrate(cfg: config.Config) -> list:
-    """D17 의 러너 하나를 세 진입점이 같이 쓴다. D80 — 소유자로 적용하고, 역할이 둘이면 Service 의 역할을 넣는다."""
-    if not cfg.migration_database_url:
-        return migrations.apply(cfg.database_url)
-    applied = migrations.apply(cfg.migration_database_url, name="SILLOK_MIGRATION_DATABASE_URL")
-    migrations.grant_service(cfg.migration_database_url, cfg.database_url)
-    return applied
+def _migrate(cfg: config.Config, *, apply_only: bool = False) -> str:
+    """D17 의 러너 하나를 세 진입점이 같이 쓴다. 보고 한 줄을 돌려준다.
+
+    D80 — 소유자로 적용하고, 역할이 둘이면 Service 의 역할을 넣는다. D92 ② — 그다음 도장을 찍는다.
+    D92 ③④ — `SILLOK_MIGRATION_DATABASE_URL` 이 비고 `DATABASE_URL` 의 역할이 Service 전용이면 적용하지 않고 잰다.
+    `apply_only`(`sillok migrate`)이면 그때 적용을 시도하지 않고 멈춘다 (⑤).
+    """
+    if not cfg.migration_database_url and migrations.service_only(cfg.database_url):
+        if apply_only:
+            raise migrations.SchemaStale(migrations.MIGRATE_HINT)
+        version = migrations.check_service_only(cfg.database_url)
+        return f"Service 전용 — 적용하지 않는다. 스키마 도장 {version} (D92)"
+    owner = cfg.migration_database_url or cfg.database_url
+    name = "SILLOK_MIGRATION_DATABASE_URL" if cfg.migration_database_url else "DATABASE_URL"
+    applied = migrations.apply(owner, name=name)
+    if cfg.migration_database_url:
+        migrations.grant_service(cfg.migration_database_url, cfg.database_url)
+    version = migrations.stamp(owner, migrations.latest_version(), name=name)
+    return f"실행 {len(applied)}건: " + ", ".join(m.name for m in applied) + f" · 스키마 도장 {version}"
 
 
-# 러너가 거절을 알리는 세 꼴. 다 사람이 읽는 문구이고 암호가 없다.
-_MIGRATE_FAILED = (migrations.ConnectionFailed, migrations.RoleRefused, migrations.MigrationFailed)
+# 러너가 거절을 알리는 꼴. 다 사람이 읽는 문구이고 암호가 없다.
+_MIGRATE_FAILED = (
+    migrations.ConnectionFailed,
+    migrations.RoleRefused,
+    migrations.MigrationFailed,
+    migrations.SchemaStale,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         cfg = config.load()
         try:
-            applied = _migrate(cfg)
+            report = _migrate(cfg, apply_only=True)
         except _MIGRATE_FAILED as exc:
             # 스택 트레이스 대신 무엇을 어디로 시도했는지 보여준다.
             # 메시지는 러너가 이미 암호를 가려서 만든 것이다.
@@ -195,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         # "적용" 이 아니라 "실행" 이다. IF NOT EXISTS 라 대부분은 no-op 이고,
         # 러너는 무엇이 실제로 바뀌었는지 모른다. 아는 것보다 더 주장하지 않는다.
-        print(f"실행 {len(applied)}건: " + ", ".join(m.name for m in applied))
+        print(report)
         return 0
 
     if args.command == "serve":
@@ -220,11 +237,11 @@ def main(argv: list[str] | None = None) -> int:
         # D17: bind 전에 마이그레이션을 적용한다. 여기서 실패하면 뜨지 않는 것이 맞다 —
         # 스키마가 없는 채로 포트를 열면 첫 요청까지 결함이 숨는다.
         try:
-            applied = _migrate(cfg)
+            report = _migrate(cfg)
         except _MIGRATE_FAILED as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        print(f"마이그레이션 {len(applied)}건 실행", file=sys.stderr)
+        print(f"마이그레이션 — {report}", file=sys.stderr)
 
         uvicorn.run(create_app(cfg), host=host, port=port, log_level="info")
         return 0
@@ -242,11 +259,11 @@ def main(argv: list[str] | None = None) -> int:
         # D17 과 같은 이유로 먼저 적용한다 — 스키마 없이 도구를 여는 것은 같은 상태다.
         # **보고는 stderr 로만 간다.** stdout 은 JSON-RPC 채널이다 (D45).
         try:
-            applied = _migrate(cfg)
+            report = _migrate(cfg)
         except _MIGRATE_FAILED as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        print(f"마이그레이션 {len(applied)}건 실행", file=sys.stderr)
+        print(f"마이그레이션 — {report}", file=sys.stderr)
 
         # D90 ①. 서버를 먼저 짓고 자동 색인은 뒤의 스레드다 — fetch 나 색인이 세션 시작을 막지 않는다.
         server = mcp_server.build(cfg)

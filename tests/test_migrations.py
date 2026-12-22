@@ -47,6 +47,7 @@ def test_discover_orders_by_version():
         "005_query_log_index.sql",
         "006_rules_version.sql",
         "007_service_role.sql",
+        "008_schema_stamp.sql",
     ]
 
 
@@ -575,6 +576,7 @@ def test_apply_returns_what_it_applied(applied):
         "005_query_log_index.sql",
         "006_rules_version.sql",
         "007_service_role.sql",
+        "008_schema_stamp.sql",
     ]
 
 
@@ -921,3 +923,16 @@ def test_the_lock_timeout_does_not_cut_the_wait_for_another_runner(applied, monk
             assert time.monotonic() - started >= 0.9
         finally:
             unlock.join()  # 실패해도 락을 놓고 나서 연결을 닫는다 — 다음 검사의 러너가 매달리지 않게
+
+
+def test_declared_grants_follow_grant_and_revoke_in_order(tmp_path):
+    """D92 ④ — 나중 파일이 거둔 권한은 선언에서 빠진다. 더하기만 하던 판은 거둔 권한을 선언 안으로 보았다 (PR #168 1차 리뷰)."""
+    (tmp_path / "001_a.sql").write_text(
+        "GRANT SELECT, INSERT, DELETE ON kb_x TO sillok_service;\nGRANT USAGE ON SEQUENCE kb_x_id_seq TO sillok_service;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "002_b.sql").write_text("REVOKE DELETE ON kb_x FROM sillok_service;\n", encoding="utf-8")
+    assert migrations.declared_grants(tmp_path) == {
+        "kb_x": frozenset({"SELECT", "INSERT"}),
+        "kb_x_id_seq": frozenset({"USAGE"}),
+    }

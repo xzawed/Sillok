@@ -552,13 +552,13 @@ def test_prose_comments_are_not_enums():
     assert set(tables["t"]["columns"]) == {"e", "f"} and enums == {}
 
 
-def test_the_migrations_parse_to_the_five_tables():
+def test_the_migrations_parse_to_the_six_tables():
     """공허하지 않음을 먼저 본다 — 두 쪽이 다 `{}` 면 아래 대조가 초록이다.
 
-    `ADD COLUMN` 세 개가 실제로 자기 표에 붙었는지도 본다 (003·004·006).
+    `ADD COLUMN` 세 개가 실제로 자기 표에 붙었는지도 본다 (003·004·006). 여섯째는 D92 의 도장이다 (008).
     """
     tables, *_ = parse_schema(migration_sql())
-    assert set(tables) == {"kb_documents", "kb_chunks", "kb_events", "kb_ingest_runs", "kb_query_logs"}
+    assert set(tables) == {"kb_documents", "kb_chunks", "kb_events", "kb_ingest_runs", "kb_query_logs", "kb_schema"}
     assert "files_deleted" in tables["kb_ingest_runs"]["columns"]
     assert tables["kb_events"]["columns"]["tsv"].startswith("tsvector GENERATED ALWAYS AS")
     assert tables["kb_documents"]["columns"]["rules_version"] == "int NOT NULL DEFAULT 0"
@@ -637,6 +637,17 @@ def test_the_service_role_covers_every_table_and_never_changes_the_ledger():
     # 러너가 재는 것(`LEDGER_WRITES`)은 표 권한 중 읽기·더하기 말고 전부다 — 하나가 빠지면 그 권한은 재지 않는다
     assert set(migrations.LEDGER_WRITES) == _PRIVILEGES["TABLE"] - {"SELECT", "INSERT"}
     assert set(migrations.APPEND_ONLY) == {"kb_events", "kb_query_logs"}
+
+
+def test_the_startup_check_reads_the_same_grants_as_this_parser():
+    """D92 ④ — Service 전용 기동이 대조하는 선언(`declared_grants`)은 이 파서와 따로 GRANT 를 읽는다. 둘의 꼴이 갈라지면
+    (`ON TABLE` · 소문자 · 여러 표) 계약 검사는 지나도 기동은 제 판이 준 권한을 선언 밖으로 읽는다 (PR #168 2차 리뷰)."""
+    parsed: dict[str, set[str]] = {}
+    for _, target, grantee, privilege in parse_schema(migration_sql()).grants:
+        if grantee == migrations.SERVICE_ROLE:
+            parsed.setdefault(target, set()).add(privilege)
+    assert parsed, "묶음에 준 권한을 하나도 못 읽었다 — 대조가 공허하다"
+    assert migrations.declared_grants() == {t: frozenset(p) for t, p in parsed.items()}
 
 
 # --- 2. 마이그레이션 == 카탈로그 ---------------------------------------------------------

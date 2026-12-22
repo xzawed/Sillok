@@ -587,6 +587,7 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     CREATE 없이 만드는 것(큰 객체·기본 권한·임시 표)으로 Service 의 DSN 이 다음 기동을 막을 수 있었다.
     그래서 Service 의 역할은
     - 묶음 말고 **어떤 역할의 구성원도 아니다** — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
+      묶음을 남에게 줄 권리(`ADMIN OPTION`)도 없다 — 있으면 그 DSN 이 원장을 다른 역할에 연다 (D92)
     - **아무것의 주인도 아니다** — 이 DB 의 것도, 클러스터의 것(DB·테이블스페이스)도. 주인은 권한을 스스로 거두어도
       지우고 다시 줄 수 있다. 빼는 것은 CREATE 없이 만드는 셋뿐이다 — 큰 객체, 제 기본 권한, 임시 스키마의 객체.
       세면 Service 의 DSN 이 그것 하나로 다음 기동을 막는다. 표·스키마만 세던 판은 함수·타입·클러스터 소유를 놓쳤다
@@ -608,6 +609,13 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
         return (
             f"이 {', '.join(others)} 의 구성원이다 — Service 의 역할은 {SERVICE_ROLE} 말고 어떤 역할에도 들지 않는다 "
             "(SET ROLE 로 그 권한을 쓴다, D80)"
+        )
+    # 묶음을 남에게 줄 권리 — 위 목록은 묶음을 빼므로 따로 본다. 두 DSN 의 러너도 Service 전용 기동도 이 함수를 지난다
+    # (PR #168 1·2차 리뷰)
+    if conn.execute("SELECT pg_has_role(%s, %s, 'MEMBER WITH ADMIN OPTION')", (user, SERVICE_ROLE)).fetchone()[0]:
+        return (
+            f"이 {SERVICE_ROLE} 를 남에게 줄 권리(ADMIN OPTION)를 가진다 — 그 DSN 이 원장을 다른 역할에 연다. "
+            f"주인이 REVOKE ADMIN OPTION FOR {SERVICE_ROLE} FROM … 로 거둔다 (D92)"
         )
     owned = [
         r[0]
@@ -669,3 +677,194 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
             "따로 준 권한(컬럼 권한 포함)이 없는지 본다"
         )
     return None
+
+
+# --- D92. 스키마 도장과 Service 전용 ---------------------------------------------------------
+
+STAMP_TABLE = "kb_schema"
+
+
+class SchemaStale(RuntimeError):
+    """D92. Service 전용 PC 가 볼 때 이 DB 의 도장이 제 번호보다 낮거나 없다 — 주인이 `sillok migrate` 를 돌려야 한다."""
+
+
+MIGRATE_HINT = (
+    "주인의 DSN 을 SILLOK_MIGRATION_DATABASE_URL 에 두고(DATABASE_URL 은 그대로) `sillok migrate` 를 한 번 돌린다 — "
+    "이 PC 의 DATABASE_URL 은 Service 의 역할이라 스키마를 고치지 않는다 (D92)"
+)
+
+# D92 ③. 묶음을 **상속**하는지 본다 — 구성원 자격(MEMBER)이 아니다. Supabase 의 `postgres`(표의 주인)는 묶음의 직접
+# 구성원이되 상속하지 않는다(2026-12-22 실측). 묶음이 없으면 `pg_has_role` 이 오류라 CASE 로 먼저 거른다.
+# 로그인 역할(`session_user`)로 가른다 — 역할 설정 `role` 이 세션을 주인으로 바꾸면 `current_user` 는 주인이다(3차 리뷰).
+# 주인 조건은 **주인 그 자체**다 — 주인을 상속하는 것(`USAGE`)으로 두면 Service 의 역할이 실수로 주인을 상속하게 됐을 때
+# 적용으로 빠져 검사 없이 뜬다(PR #166 2차 리뷰). `kb_events` 가 없으면 주인 조건은 참이다(1차 리뷰).
+_SERVICE_ONLY = r"""
+    SELECT NOT r.rolsuper
+       AND CASE WHEN EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'sillok_service')
+                THEN pg_catalog.pg_has_role(session_user, 'sillok_service', 'USAGE') ELSE false END
+       AND NOT coalesce((SELECT c.relowner = r.oid
+                         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                         WHERE n.nspname = 'public' AND c.relname = 'kb_events' AND c.relkind IN ('r', 'p')), false)
+    FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
+"""
+_TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+_MAINTAIN_FROM = 170000  # PG17 의 `MAINTAIN` — PG16 의 `has_table_privilege` 는 그 이름을 모른다
+# 판 사이에 묶음 권한이 바뀌지 않는 것(D92 ⑦) — 도장과 상관없이 늘 대조한다 (PR #166 5차 리뷰)
+_ALWAYS_COMPARED = frozenset({"kb_events", "kb_query_logs", "kb_events_id_seq", "kb_query_logs_id_seq", STAMP_TABLE})
+_COLUMN_PRIVS = ("SELECT", "INSERT", "UPDATE", "REFERENCES")  # 컬럼에도 줄 수 있는 것 — 컬럼까지 잰다
+_SEQUENCE_PRIVS = ("USAGE", "SELECT", "UPDATE")
+_DECLARED = re.compile(
+    r"^(GRANT|REVOKE)\s+([A-Z, ]+?)\s+ON\s+(?:SEQUENCE\s+)?([a-z_][a-z0-9_]*)\s+(?:TO|FROM)\s+" + SERVICE_ROLE + r"\s*;",
+    re.M,
+)
+_KB_RELATIONS = r"""
+    SELECT c.relname, c.relkind = 'S', c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname LIKE 'kb\_%' AND c.relkind IN ('r', 'p', 'S') ORDER BY 1
+"""
+
+
+def declared_grants(directory: Path | None = None) -> dict[str, frozenset[str]]:
+    """마이그레이션 파일이 묶음에 준 권한 — 표·시퀀스 이름에서 권한 이름들로. D92 ④ 가 이것과 대조한다.
+    파일 순서·글 순서로 `GRANT` 는 더하고 `REVOKE` 는 뺀다 — 나중에 거둔 권한이 선언에 남지 않는다 (PR #168 1차 리뷰)."""
+    found: dict[str, set[str]] = {}
+    for m in discover(directory):
+        for verb, privs, rel in _DECLARED.findall(m.path.read_text(encoding="utf-8")):
+            names = {p.strip() for p in privs.split(",")}
+            if verb == "GRANT":
+                found.setdefault(rel, set()).update(names)
+            else:
+                found.setdefault(rel, set()).difference_update(names)
+    return {rel: frozenset(p) for rel, p in found.items()}
+
+
+def latest_version(directory: Path | None = None) -> int:
+    return max(m.version for m in discover(directory))
+
+
+def service_only(dsn: str, name: str = "DATABASE_URL") -> bool:
+    """D92 ③. `SILLOK_MIGRATION_DATABASE_URL` 이 빈 실행에서 이 DSN 이 Service 전용인가. 호출자가 그 변수를 먼저 본다."""
+    try:
+        with _connect(dsn, name) as conn:
+            conn.execute(_PINNED_PATH)
+            row = conn.execute(_SERVICE_ONLY).fetchone()
+    except psycopg.Error as exc:
+        raise ConnectionFailed(f"DB 에 붙어 역할을 재지 못했다: {_scrub(exc, dsn)} (D92)") from None
+    return bool(row and row[0])
+
+
+def stamp(owner_dsn: str, version: int, name: str = "DATABASE_URL") -> int:
+    """D92 ②. 문장 하나로 도장을 올린다 — 없으면 넣고 있으면 큰 쪽(`GREATEST`)이다. 러너 둘이 겹쳐도 낮아지지 않는다.
+    찍힌 값을 돌려준다."""
+    try:
+        with _connect(owner_dsn, name) as conn:
+            conn.execute(_PINNED_PATH)
+            value = conn.execute(
+                "INSERT INTO public.kb_schema AS s (id, version) VALUES (true, %s) "
+                "ON CONFLICT (id) DO UPDATE SET version = GREATEST(s.version, EXCLUDED.version) RETURNING s.version",
+                (version,),
+            ).fetchone()[0]
+            conn.commit()
+    except psycopg.Error as exc:
+        raise MigrationFailed(f"스키마 도장을 찍지 못했다: {_scrub(exc, owner_dsn)} (D92)") from None
+    return value
+
+
+def check_service_only(dsn: str, directory: Path | None = None) -> int:
+    """D92 ④. 적용하지 않고, 이름 공간을 `pg_catalog` 로 묶은 채 제 연결에서 잰다. 도장 값을 돌려준다.
+
+    - 제 역할 — D80 의 확인(`_service_role_problems`). 묶음 말고 어떤 역할의 구성원이어도 걸린다 — 주인을 상속하게 된
+      Service 의 역할이 여기서 멈춘다
+    - 세션이 제 이름으로 도는가(`current_user` = `session_user`)
+    - `public` 의 `kb_` 표·시퀀스마다 제 역할이 가진 권한(묶음에서 온 것과 직접 받은 것, 컬럼 포함)이 이 판의 파일이
+      묶음에 준 것(`declared_grants`) 안인가 — 원장 둘 밖의 표에 더 준 것도 걸린다 (Grok 2차). 도장이 이 판보다 크면
+      도장 표만 대조한다 — 새 판의 권한을 이 판은 모른다 (3차 리뷰)
+    - 그 표·시퀀스에 주인과 묶음 밖의 권한(D94 가 걷는 것)이 남았는가
+    - `public` 밖의 `kb_` 표(D80 의 러너가 적용 전에 보는 것)
+    걸리면 `RoleRefused`, 도장이 없거나 낮으면 `SchemaStale` 이다. 크면 로그 한 줄을 남기고 돌려준다.
+    """
+    mine = latest_version(directory)
+    declared = declared_grants(directory)
+    try:
+        with _connect(dsn, "DATABASE_URL") as conn:
+            conn.execute(_PINNED_PATH)
+            user, current = conn.execute("SELECT session_user, current_user").fetchone()
+            if current != user:
+                raise RoleRefused(
+                    f"DATABASE_URL 의 역할 {user!r} 의 세션이 {current!r} 로 돈다(역할 설정 role) — Service 의 역할은 "
+                    "제 이름으로만 돈다. ALTER ROLE … RESET role (D92)"
+                )
+            problem = _service_role_problems(conn, user)
+            if problem:
+                raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
+            present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
+            stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
+            # 도장이 없거나 낮으면 선언 대조 전에 멈춘다 — 새 판의 선언과 옛 도장의 권한이 다른 것은 업그레이드로 풀린다.
+            # 권한 문구로 먼저 멈추면 운영자는 할 일(`sillok migrate`)을 모른다 (6차 리뷰).
+            if stored is None:
+                raise SchemaStale(f"이 DB 에 스키마 도장이 없다 — 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
+            if stored[0] < mine:
+                raise SchemaStale(f"이 DB 의 스키마 도장은 {stored[0]} 이고 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
+            # 원장 둘 · 그 시퀀스 · 도장 표는 늘, 나머지는 도장이 이 판과 같을 때만 선언과 대조한다. 더 크면 새 판이
+            # 새 표에 준 권한을 이 판은 모른다 — 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(3차 리뷰).
+            same = stored is not None and stored[0] == mine
+            table_privs = _TABLE_PRIVS
+            if int(conn.execute("SHOW server_version_num").fetchone()[0]) >= _MAINTAIN_FROM:
+                table_privs += ("MAINTAIN",)
+            extra: list[str] = []
+            pending: set[str] = set()
+            for rel, is_seq, oid in conn.execute(_KB_RELATIONS).fetchall():
+                if not same and rel not in _ALWAYS_COMPARED:
+                    continue
+                allowed = declared.get(rel, frozenset())
+                for p in _SEQUENCE_PRIVS if is_seq else table_privs:
+                    if is_seq:
+                        sql = "SELECT has_sequence_privilege(%s, %s, %s)"
+                    elif p in _COLUMN_PRIVS:
+                        sql = "SELECT has_any_column_privilege(%s, %s, %s)"
+                    else:
+                        sql = "SELECT has_table_privilege(%s, %s, %s)"
+                    # 남에게 줄 권리는 마이그레이션이 주지 않는다 — 가지면 Service 의 DSN 이 원장을 남에게 연다 (6차 리뷰)
+                    for asked in ((f"{p} WITH GRANT OPTION",) if p in allowed else (p, f"{p} WITH GRANT OPTION")):
+                        # oid 로 넘긴다 — 이름 글자는 식별자로 다시 풀려 `"kb_Foo"` 가 소문자로 접혔다 (PR #168 1차 리뷰)
+                        if conn.execute(sql, (user, oid, asked)).fetchone()[0]:
+                            extra.append(f"{rel} {asked}")
+                            # 줄 권리는 어느 판도 주지 않는다 — 적용 중이라는 안내가 맞지 않는다 (PR #168 3차 리뷰)
+                            if rel not in _ALWAYS_COMPARED and "GRANT OPTION" not in asked:
+                                pending.add(rel)
+                            break
+            if extra:
+                # 원장 밖의 표에 더 준 권한은 새 판의 적용이 도는 중일 수 있다 — 도장은 적용 뒤에 오르고, ⑦ 은 새 파일이
+                # 그 표들에 권한을 더하는 것을 막지 않는다(새 표든 이 판이 아는 표든). 그때 "거둔다" 를 따르면 새 판에 필요한
+                # 권한을 걷는다 (PR #168 1·2차 리뷰). 원장 둘·그 시퀀스·도장 표는 ⑦ 이 미루므로 안내하지 않는다
+                # 안내가 "거둔다" 보다 먼저 온다 — 뒤에 두면 해로운 지시를 먼저 읽는다 (PR #168 2차 리뷰, Grok)
+                todo = " — 그 권한을 거둔다."
+                if pending:
+                    todo = (
+                        f" — 원장 밖의 표({', '.join(sorted(pending))})에 더 준 권한은 주인이 새 판을 적용하는 중일 수 있다. "
+                        "그렇다면 그것은 거두지 말고 적용이 끝난 뒤(도장이 오른 뒤) 다시 띄운다. 적용이 도장 전에 멈췄으면 "
+                        "주인이 `sillok migrate` 를 다시 돌린다. 그 밖의 권한은(적용 중이 아니면 전부) 거둔다."
+                    )
+                raise RoleRefused(
+                    f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션이 {SERVICE_ROLE} 에 준 것 밖의 권한을 가진다: "
+                    + ", ".join(extra)
+                    + todo
+                    + " 도장 표에 쓰면 모든 PC 를 세울 수 있고 원장에 쓰면 고칠 수 있다 (D92)"
+                )
+            left = _foreign_grants(conn)
+            if left:
+                raise RoleRefused(
+                    "원장 표에 주인과 sillok_service 밖의 권한이 있다: "
+                    + ", ".join(f"{rel} → {_grantee_names(grantees)}" for rel, _, grantees in left)
+                    + " — 주인이 걷어야 한다 (D94). " + MIGRATE_HINT
+                )
+            stray = [row[0] for row in conn.execute(_STRAY_TABLES).fetchall()]
+            if stray:
+                raise RoleRefused(
+                    f"public 밖에 kb_ 표가 있다: {', '.join(stray)} — 이름이 그쪽으로 풀리면 원장이 갈라진다. "
+                    "주인이 지우거나 옮긴다 (D80 · D92)"
+                )
+    except psycopg.Error as exc:
+        raise ConnectionFailed(f"DB 에 붙어 스키마를 재지 못했다: {_scrub(exc, dsn)} (D92)") from None
+    if stored[0] > mine:
+        log.info("이 DB 의 스키마 도장 %s 가 이 판(%s)보다 높다 — 그대로 뜬다. 이 PC 를 업그레이드한다 (D92)", stored[0], mine)
+    return stored[0]
