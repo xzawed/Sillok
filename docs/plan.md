@@ -175,6 +175,12 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 - [x] 세션 시작 자동 색인 (D90 ①②) — README 두 개의 환경변수 표에 `SILLOK_AUTO_INGEST` 를 함께 넣었다
 - [x] 세 OS 네이티브 CI (D91) — `native` 작업 · `scripts/native_smoke.py`
 
+**실사용 2단계 — 공유 DB(Supabase) 보강 (D92–D95, 2026-12-22 계약).** PC 는 Service 의 DSN 하나만 들고, 주인이 업그레이드 때 한 번 적용한다. 진행 상태:
+
+- [x] 계약 — D92–D95 · Q55
+- [ ] 풀러의 역할 이름 · `current_user` 확인 (D93) · 남의 권한 걷기 (D94) · Supabase 인증서 검증 (D95)
+- [ ] 도장 `kb_schema` · Service 전용 기동 (D92)
+
 ## 8. 협업
 
 규칙 전문: [AGENTS.md](../AGENTS.md).
