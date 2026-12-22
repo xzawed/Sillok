@@ -155,7 +155,7 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 1. Compose: Postgres + pgvector. `5432`는 호스트에 게시하지 않는다 (D16)
 2. 마이그레이션 — `001` 확장 → `002` 스키마, 전부 멱등 ([data-model.md](data-model.md) DDL, D17)
 3. FastAPI 골격, 공통 `{ok, data|error}`. 상태 매핑과 기본 응답 덮기는 D21.
-   `serve`는 bind 전에 마이그레이션을 돌린다 (D17). 업무 라우트는 아직 붙이지 않는다
+   `serve`는 bind 전에 마이그레이션을 돌린다 (D17 — 2026-12-22 D92 의 Service 전용은 도장만 읽는다). 업무 라우트는 아직 붙이지 않는다
 4. `save_event` / `event_stats` / `kb_status` (임베딩 없이도 동작)
 5. ingest: 경로 스캔, 해시, 청크, tsv. ~~키 있으면 임베딩~~ — 임베딩 패스는 D86 이 걷어냈다
 6. `search_docs` / `search_events` (키워드만 — D86 이 벡터 팔을 걷어냈다)
