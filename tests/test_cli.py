@@ -328,7 +328,7 @@ def test_a_stale_stamp_stops_a_service_only_pc_before_it_opens(command, capsys, 
 
 
 @pytest.mark.parametrize("command", ["migrate", "serve", "mcp"])
-@pytest.mark.parametrize("given", [None, ""])
+@pytest.mark.parametrize("given", [None, "", "  "])
 def test_the_owner_dsn_alone_never_makes_the_default_role(command, given, capsys, monkeypatch):
     """D97 ⑧. `DATABASE_URL` 이 없으면 D16 의 기본값(`sillok`/`sillok`)이 Service 의 DSN 이 되고, 러너가 그 로그인 역할을
     주인의 DB 에 커밋한 뒤에야 붙어 봤다 — 실패로 끝나도 역할은 남았다 (PR #170 리뷰 실측)."""

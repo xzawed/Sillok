@@ -107,7 +107,7 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 | Way in | Use it when | Where the data lives |
 |---|---|---|
 | [Claude Code plugin](#claude-code-plugin) | You open several repositories, or work from more than one PC | One Postgres every PC can reach, prepared once |
-| Docker stack — the numbered steps below | One PC, everything local | A container on that PC |
+| Docker stack — from [Prerequisites](#prerequisites) on | One PC, everything local | A container on that PC |
 
 ### Claude Code plugin
 
@@ -612,7 +612,7 @@ model to fill in.
 | Name | Default | Role |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://sillok:sillok@127.0.0.1:5432/sillok` | The app's DSN, as one URL |
-| `SILLOK_MIGRATION_DATABASE_URL` | empty | The migration runner's DSN, the table owner. Empty means the runner uses `DATABASE_URL`. When set, `DATABASE_URL` is the service role (D80) |
+| `SILLOK_MIGRATION_DATABASE_URL` | empty | The migration runner's DSN, the table owner. Empty means the runner uses `DATABASE_URL`. When set, `DATABASE_URL` is the service role and is required — its default is not used (D80 · D97) |
 | `SILLOK_HOST` | `127.0.0.1` | Bind host. The Compose api overrides it with `0.0.0.0` |
 | `SILLOK_PORT` | `8080` | Bind port |
 | `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace. It is lifted to the Git top level, and documents are read from the default branch's commits, not the working tree (D88) |

@@ -107,7 +107,7 @@ RAG 플랫폼이 **아닙니다.**
 | 길 | 이럴 때 | 데이터가 있는 곳 |
 |---|---|---|
 | [Claude Code 플러그인](#claude-code-플러그인) | 여러 저장소를 열거나 PC 여럿에서 일한다 | 모든 PC가 닿는 Postgres 하나. 한 번만 준비한다 |
-| Docker 스택 — 아래 번호 붙은 순서 | PC 한 대에서 전부 로컬로 쓴다 | 그 PC의 컨테이너 |
+| Docker 스택 — [준비물](#준비물)부터 | PC 한 대에서 전부 로컬로 쓴다 | 그 PC의 컨테이너 |
 
 ### Claude Code 플러그인
 
@@ -608,7 +608,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | 이름 | 기본값 | 역할 |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://sillok:sillok@127.0.0.1:5432/sillok` | 앱 DSN. URL 하나로 둔다 |
-| `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 마이그레이션 러너의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값을 두면 `DATABASE_URL` 은 Service 의 역할이다 (D80) |
+| `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 마이그레이션 러너의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값을 두면 `DATABASE_URL` 은 Service 의 역할이고 꼭 있어야 한다 — 기본값을 쓰지 않는다 (D80 · D97) |
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 api는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다. git 최상위로 올려 쓰고, 문서는 작업 트리가 아니라 기본값 브랜치의 커밋에서 읽는다 (D88) |

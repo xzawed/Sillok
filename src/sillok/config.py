@@ -66,7 +66,7 @@ def load(env: dict[str, str] | None = None) -> Config:
         migration_database_url=src.get("SILLOK_MIGRATION_DATABASE_URL", ""),
         project=src.get("SILLOK_PROJECT", ""),
         auto_ingest=src.get("SILLOK_AUTO_INGEST", "") != "0",
-        database_url_given=bool(src.get("DATABASE_URL")),
+        database_url_given=bool(src.get("DATABASE_URL", "").strip()),
     )
 
 

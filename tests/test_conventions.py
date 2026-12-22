@@ -190,6 +190,39 @@ def _truncate_is_chained(block: str) -> bool:
     return bool(targets) and all(line.startswith("&&") for line in targets)
 
 
+def _restore_problems(block: str) -> list[str]:
+    """`TRUNCATE` 가 든 **문장**이 빈 덤프 가드로 시작해 `&&` 로만 이어지는가 (PR #170 리뷰).
+
+    줄만 보면 컨테이너 안의 `&&` 에 걸린 `TRUNCATE` 도 이어진 것으로 읽힌다 — 가드와 `docker run` 을 갈라도 초록이었다.
+    `docker run` 으로 붓는 것은 비우기와 붓기가 한 트랜잭션이어야 한다.
+    """
+    problems = []
+    for code in (c.strip() for c in _statements(block) if "TRUNCATE" in c):
+        outside = " ".join(_outside_quotes(code).split())
+        if not outside.startswith("test -s @DUMP@ && ") or re.search(r"\|\||;", outside):
+            problems.append(f"빈 덤프 가드에 이어져 있지 않다: {code}")
+        if "docker run" in code and not ("--single-transaction" in code and "ON_ERROR_STOP=1" in code):
+            problems.append(f"비우기와 붓기가 한 트랜잭션이 아니다: {code}")
+    return problems
+
+
+@needs_repo_docs
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP"\n  docker run'),
+        ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP" \\\n    || docker run'),
+        ('test -s "$DUMP" \\\n  && docker compose', 'test -s "$DUMP"; docker compose'),
+        (" --single-transaction", ""),
+    ],
+)
+def test_the_restore_check_bites(old, new):
+    text = OPERATIONS.read_text(encoding="utf-8")
+    assert old in text, f"대조군의 앵커가 사라졌다: {old!r}"
+    assert not any(_restore_problems(b) for b in _bash_blocks(text))
+    assert any(_restore_problems(b) for b in _bash_blocks(text.replace(old, new, 1)))
+
+
 @needs_repo_docs
 def test_restore_runbook_chains_its_guard_to_the_truncate():
     """`TRUNCATE` 는 **빈 덤프 가드에 이어져 있어야** 한다 (D54).
@@ -210,6 +243,7 @@ def test_restore_runbook_chains_its_guard_to_the_truncate():
         assert _truncate_is_chained(block), (
             "복원 블록의 TRUNCATE 가 가드에 이어져 있지 않다 — `&&` 로 시작해야 한다"
         )
+        assert _restore_problems(block) == []
         # 잇는 대상이 실제로 빈 덤프 가드여야 한다. `&&` 만 보면 아무거나 이어도 통과한다.
         assert "test -s" in block, "TRUNCATE 가 있는 블록에 `test -s` 가드가 없다"
 
@@ -289,6 +323,10 @@ def dump_problems(blocks: list[str]) -> list[str]:
     for block in blocks:
         for code in _statements(block):
             found, rest = _assignments(code)
+            if re.search(r"\bpg_dump\b", rest):
+                before = _outside_quotes(_DUMP_SWAP.split(rest)[0])
+                if not _DUMP_SWAP.search(rest) or re.search(r"\|\||;", before):
+                    problems.append(f"덤프를 새 파일에 뜨고 성공했을 때만 옮기는 꼴이 아니다: {code}")
             rest = _DUMP_SWAP.sub('> "$DUMP"', rest)
             values += found
             if _DUMP_FILE.search(rest):
@@ -330,19 +368,20 @@ def test_the_event_dump_lives_outside_the_repository():
 
 
 _BASENAME = '$(basename "$PWD")'
+_SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
 
 
 @needs_repo_docs
 @pytest.mark.parametrize(
     "old, new, count",
     [
-        ('> "$DUMP"', "> kb_events.sql", 1),
+        (_SWAP, "> kb_events.sql", 1),
         ('test -s "$DUMP"', "test -s kb_events.sql", 1),
         ('< "$DUMP"', '<"$HOME/other.sql"', 1),
         ('< "$DUMP"', "\\\n  < ./backup.sql", 1),  # 리다이렉트를 다음 줄로 넘긴다
         ('< "$DUMP"', '< "$DUMP" \\\n  && cat kb_events.sql | psql', 1),
-        ('> "$DUMP"', '| tee "$DUMP"', 1),
-        ('> "$DUMP"', "-f /tmp/e", 1),
+        (_SWAP, '| tee "$DUMP"', 1),
+        (_SWAP, "-f /tmp/e", 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")" && cp "$DUMP" ./backup', 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")"; export DUMP=kb_events.sql', 1),
         ('mkdir -p "$(dirname "$DUMP")"', "readonly DUMP=kb_events.sql", 1),
@@ -353,10 +392,12 @@ _BASENAME = '$(basename "$PWD")'
         ('"$HOME/sillok-backup/', '"$HOME/../Sillok/', -1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")"; DUMP+="/../../in-repo"', 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")" && dd if="$DUMP" of=./backup', 1),
-        ('> "$DUMP"', '> "$DUMP" &>./backup', 1),
+        (_SWAP, _SWAP + " &>./backup", 1),
+        (_SWAP, '> "$DUMP"', 1),  # 실패한 덤프가 지난 덤프를 비운다 (PR #170 리뷰)
+        (_SWAP, "|| true " + _SWAP, 1),
         ('&& mv "$DUMP.new" "$DUMP"', '; mv "$DUMP.new" "$DUMP"', 1),  # 실패해도 옮긴다
         ('mv "$DUMP.new" "$DUMP"', 'mv "$DUMP.new" ./kb_events', 1),
-        ('> "$DUMP.new" && mv "$DUMP.new" "$DUMP"', '> "$DUMP.new"', 1),  # 옮기지 않아 지난 덤프가 새것처럼 남는다
+        (_SWAP, '> "$DUMP.new"', 1),  # 옮기지 않아 지난 덤프가 새것처럼 남는다
     ],
 )
 def test_the_dump_check_bites(old, new, count):
@@ -370,7 +411,7 @@ def test_the_dump_check_bites(old, new, count):
 @pytest.mark.parametrize(
     "old, new",
     [
-        ('> "$DUMP"', '> "$DUMP" || rm -f "$DUMP"'),
+        (_SWAP, '> "$DUMP.new" \\\n  && mv "$DUMP.new" "$DUMP"'),
         ('test -s "$DUMP"', 'test -s "$DUMP" || echo "empty dump" >&2'),
     ],
 )

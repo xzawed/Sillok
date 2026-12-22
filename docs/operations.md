@@ -30,7 +30,8 @@ module: null
 ## 이벤트 백업
 
 **셸은 POSIX 다.** 이 절부터 아래 셸 블록들은 `bash` 이고, Windows 에서는 Git Bash 로 돌린다 —
-PowerShell 에는 `test` 도, 그 뜻의 `<` 리다이렉션도 없다. Git Bash 의 `$HOME` 은 `C:\Users\<사용자>` 다.
+PowerShell 에는 `test` 도, 그 뜻의 `<` 리다이렉션도 없다. macOS 의 기본 셸은 zsh 라 `bash` 를 먼저 친다 —
+대화형 zsh 는 줄 끝의 `# …` 를 주석으로 읽지 않는다. Git Bash 의 `$HOME` 은 `C:\Users\<사용자>` 다.
 
 `5432`는 호스트에 게시되지 않는다 (D16). 그래서 컨테이너 안에서 뜬다.
 
@@ -47,8 +48,11 @@ D66 의 복제 스택은 **둘을 함께** 내보내고 같은 블록을 돌린�
 ```bash
 DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 저장소 밖, 스택마다. 아래 두 절도 이 줄을 쓴다
 mkdir -p "$(dirname "$DUMP")"
-docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events > "$DUMP"
+docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events \
+  > "$DUMP.new" && mv "$DUMP.new" "$DUMP"
 ```
+
+새 파일에 뜨고 성공했을 때만 옮긴다 — 닿지 못하거나 거절되거나 도중에 끊긴 덤프가 지난 덤프를 덮지 않는다.
 
 `--data-only`인 이유는 스키마를 마이그레이션이 세우기 때문이다 — 정본 DDL은 [data-model.md](data-model.md)다 (D17).
 DDL을 함께 뜨면 그 사본이 정본·마이그레이션과 갈라진다.
@@ -60,18 +64,19 @@ Service 의 역할로는 뜨지 못한다 — 시퀀스를 읽을 권한이 없�
 Sillok 을 클론한 폴더에서 돌린다 — 주인의 암호가 오가므로 동봉한 루트로 인증서를 끝까지 검증한다 (D95 와 같은 까닭).
 
 ```bash
-COMPOSE_PROJECT_NAME=shared   # 스택이 아니라 공유 DB 의 자리다
-DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"
-mkdir -p "$(dirname "$DUMP")"
-export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt
-read -rsp '주인의 DSN: ' OWNER && export OWNER
-docker run --rm -w /root -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17 \
-  sh -c 'echo "$CA" > ca.crt; pg_dump "$OWNER" --data-only --table=public.kb_events' \
-  > "$DUMP.new" && mv "$DUMP.new" "$DUMP"
-unset OWNER CA PGSSLMODE PGSSLROOTCERT COMPOSE_PROJECT_NAME
+(
+  COMPOSE_PROJECT_NAME=shared
+  DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"
+  mkdir -p "$(dirname "$DUMP")"
+  export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt OWNER
+  printf '주인의 DSN: '; read -rs OWNER; echo
+  docker run --rm -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17 \
+    sh -c 'echo "$CA" > ca.crt && pg_dump "$OWNER" --data-only --table=public.kb_events' \
+    > "$DUMP.new" && mv "$DUMP.new" "$DUMP"
+)
 ```
 
-새 파일에 뜨고 성공했을 때만 옮긴다 — 닿지 못하거나 거절되거나 도중에 끊긴 덤프가 지난 덤프를 덮지 않는다.
+`shared` 는 스택이 아니라 공유 DB 의 자리다. 괄호는 셸 하나를 따로 띄운다 — 비밀이 그 안에서 끝나고, 붙여넣은 다음 줄을 `read` 가 삼키지 않는다.
 
 ## 복원
 
@@ -128,18 +133,20 @@ docker compose exec -T api sillok ingest --project "$PROJECT"   # 문서 인덱�
 
 ## 공유 DB 의 원장 복원
 
-위 `복원` 절은 Compose 스택의 것이다. 두 덤프를 바꿔 붓지 않는다 — 17 의 덤프를 16 에 부으면 비운 뒤에 멈춘다(아래).
+위 `복원` 절은 Compose 스택의 것이다. 두 덤프를 바꿔 붓지 않는다 —
+17 의 `pg_dump` 는 16 이 모르는 설정을 머리에 적는다. 그 절은 비우기와 붓기가 따로라 비운 뒤에 멈춘다.
 **모든 PC 의 세션을 닫고** 돌린다. 붓는 사이에 들어온 `save_event` 가 시퀀스를 앞질러 간다.
 
 ```bash
-COMPOSE_PROJECT_NAME=shared
-DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"
-export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt
-read -rsp '주인의 DSN: ' OWNER && export OWNER
-test -s "$DUMP" \
-  && docker run --rm -i -w /root -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17 sh -c 'echo "$CA" > ca.crt \
-  && psql "$OWNER" -v ON_ERROR_STOP=1 --single-transaction -c "TRUNCATE public.kb_events" -f - -c "SELECT count(*) FROM public.kb_events"' < "$DUMP"
-unset OWNER CA PGSSLMODE PGSSLROOTCERT COMPOSE_PROJECT_NAME
+(
+  COMPOSE_PROJECT_NAME=shared
+  DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"
+  export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt OWNER
+  printf '주인의 DSN: '; read -rs OWNER; echo
+  test -s "$DUMP" \
+    && docker run --rm -i -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17 sh -c 'echo "$CA" > ca.crt \
+    && psql "$OWNER" -v ON_ERROR_STOP=1 --single-transaction -c "TRUNCATE public.kb_events" -f - -c "SELECT count(*) FROM public.kb_events"' < "$DUMP"
+)
 ```
 
 비우기와 붓기가 **한 트랜잭션**이다 — 도중에 멈추면 원장은 그대로다. 마지막 `count(*)` 가 이 절차의 증거다.
@@ -261,13 +268,16 @@ PC 여럿이 한 원장을 쓰려면 어디서나 닿는 Postgres 16 이상과 �
 3. DSN 은 둘이다. 주인은 `postgres.<프로젝트 ref>`, Service 는 `sillok_api.<프로젝트 ref>` 이고 호스트 · 포트 · DB 이름은 같다.
    Service 의 역할과 암호는 아래 명령이 만든다 — 암호는 주인의 것과 다르게 새로 정한다.
    암호에 영문과 숫자 밖의 글자가 있으면 DSN 에는 URL 인코딩해 적는다(`@` 는 `%40`)
-4. Sillok 을 클론한 폴더에서 한 번 적용한다. 비밀이 셸 기록에 남지 않게 `read` 로 받는다
+4. Sillok 을 클론한 폴더에서 한 번 적용한다. 셸은 `이벤트 백업` 절과 같다(Windows 에서는 Git Bash).
+   비밀이 셸 기록에 남지 않게 `read` 로 받는다
 
 ```bash
-read -rsp '주인의 DSN: ' SILLOK_MIGRATION_DATABASE_URL && export SILLOK_MIGRATION_DATABASE_URL
-read -rsp 'Service 의 DSN: ' DATABASE_URL && export DATABASE_URL
-uv run --frozen sillok migrate
-unset SILLOK_MIGRATION_DATABASE_URL DATABASE_URL
+(
+  export SILLOK_MIGRATION_DATABASE_URL DATABASE_URL
+  printf '주인의 DSN: '; read -rs SILLOK_MIGRATION_DATABASE_URL; echo
+  printf 'Service 의 DSN: '; read -rs DATABASE_URL; echo
+  test -n "$SILLOK_MIGRATION_DATABASE_URL" && uv run --frozen sillok migrate
+)
 ```
 
 끝에 `스키마 도장 N` 이 찍힌다. 그다음부터 PC 에는 **Service 의 DSN 만** 둔다 (D92) — 플러그인은 그것을 `SILLOK_DATABASE_URL` 로 받는다 (D97).
@@ -280,14 +290,15 @@ unset SILLOK_MIGRATION_DATABASE_URL DATABASE_URL
 적용할 파일이 거기 있다.
 
 ```bash
-# 주인의 DSN 은 이 셸에만 둔다 — 파일에도 다른 PC 에도 남기지 않는다
-read -rsp '주인의 DSN: ' SILLOK_MIGRATION_DATABASE_URL && export SILLOK_MIGRATION_DATABASE_URL
-read -rsp 'Service 의 DSN: ' DATABASE_URL && export DATABASE_URL
-uv run --frozen sillok migrate
-unset SILLOK_MIGRATION_DATABASE_URL DATABASE_URL
+(
+  export SILLOK_MIGRATION_DATABASE_URL DATABASE_URL
+  printf '주인의 DSN: '; read -rs SILLOK_MIGRATION_DATABASE_URL; echo
+  printf 'Service 의 DSN: '; read -rs DATABASE_URL; echo
+  test -n "$SILLOK_MIGRATION_DATABASE_URL" && uv run --frozen sillok migrate
+)
 ```
 
-둘 다 준다 — `DATABASE_URL` 이 없으면 러너가 멈춘다 (D97).
+주인의 DSN 은 파일에도 다른 PC 에도 남기지 않는다. 둘 다 준다 — `DATABASE_URL` 이 없으면 러너가 멈춘다 (D97).
 끝에 `스키마 도장 N` 이 찍힌다. 다른 PC 는 업그레이드한 뒤 그대로 뜬다.
 플러그인으로 깐 PC 는 `claude plugin update sillok@sillok` 이 업그레이드다 (D97). **적용이 먼저다** — 먼저 올린 PC 는 적용할 때까지 뜨지 않는다.
 도장보다 오래된 판의 PC 는 로그 한 줄을 남기고 뜨고, 도장보다 새 판의 PC 는 `sillok migrate` 를 하라며 종료 코드 1 이다.
