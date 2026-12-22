@@ -1,0 +1,15 @@
+{
+  "name": "sillok",
+  "description": "Eight MCP tools over one shared Postgres ledger, and the skill that decides what is stored where",
+  "author": { "name": "xzawed" },
+  "homepage": "https://github.com/xzawed/Sillok",
+  "license": "Apache-2.0",
+  "skills": "./docs/skills/",
+  "mcpServers": {
+    "sillok": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--frozen", "--no-dev", "--project", "${CLAUDE_PLUGIN_ROOT}", "sillok", "mcp"],
+      "env": { "DATABASE_URL": "${SILLOK_DATABASE_URL}" }
+    }
+  }
+}

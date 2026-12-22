@@ -176,6 +176,9 @@ def _migrate(cfg: config.Config, *, apply_only: bool = False) -> str:
             raise migrations.SchemaStale(migrations.MIGRATE_HINT)
         version = migrations.check_service_only(cfg.database_url)
         return f"Service 전용 — 적용하지 않는다. 스키마 도장 {version} (D92)"
+    if cfg.migration_database_url and not cfg.database_url_given:
+        # 기본값의 역할과 암호(`sillok`)를 주인의 DB 에 만들고 커밋하던 길이다 — 붙어 보는 확인은 그 뒤라 되돌리지 못했다 (PR #170 리뷰).
+        raise migrations.RoleRefused(migrations.NO_SERVICE_DSN)
     owner = cfg.migration_database_url or cfg.database_url
     name = "SILLOK_MIGRATION_DATABASE_URL" if cfg.migration_database_url else "DATABASE_URL"
     applied = migrations.apply(owner, name=name)

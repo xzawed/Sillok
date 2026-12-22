@@ -42,7 +42,7 @@ The agent gets a few rows, not a pile of files.
 
 - [Overview](#overview) — what Sillok keeps, and where
 - [Why Sillok](#why-sillok) — the problems it is built against
-- [Quick start](#quick-start) — install, check, index, stop
+- [Quick start](#quick-start) — the plugin, or a Docker stack: install, check, index, stop
 - [Connect an AI agent](#connect-an-ai-agent) — Claude Code, any stdio client, the storage skill
 - [Usage](#usage) — three calls, and what each tool promises
 - [How it works](#how-it-works) — architecture, deployment, requests, indexing, search, data model
@@ -84,7 +84,7 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 | **One door to the database** | Only the Service queries the database; the migration runner only builds the schema. HTTP, MCP and the CLI call the same functions |
 | **Refuse, don't fill in** | A request missing a required field is rejected and **not stored** |
 | **Counting is SQL** | Statistics are filters plus `COUNT` / `AVG`. Vectors are never used to count |
-| **No outside calls** | Search is keyword only. Nothing is sent to an embedding provider (D86) |
+| **No model calls** | Search is keyword only. Nothing is sent to an embedding provider (D86). Sillok stores documents and events only in your own Postgres |
 | **Proposals, not commits** | `save_doc` returns a diff. Nothing writes to Git |
 | **Documents beat code** | If behaviour and the contract disagree, the code is wrong |
 
@@ -103,6 +103,62 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 > it counts them and leaves the proposal to you.
 
 ## Quick start
+
+| Way in | Use it when | Where the data lives |
+|---|---|---|
+| [Claude Code plugin](#claude-code-plugin) | You open several repositories, or work from more than one PC | One Postgres every PC can reach, prepared once |
+| Docker stack — from [Prerequisites](#prerequisites) on | One PC, everything local | A container on that PC |
+
+### Claude Code plugin
+
+One command brings the eight tools and the storage skill to every repository you open (D97).
+Each PC needs [uv](https://docs.astral.sh/uv/) and Git; uv fetches Python itself.
+The database is not part of the plugin —
+[docs/operations.md](docs/operations.md#공유-db-를-처음-세울-때) sets one up, once for all PCs.
+
+**1. Give the PC the database address.** It is the service role's DSN, in a user environment
+variable named `SILLOK_DATABASE_URL`. In Windows PowerShell, the line below asks for it,
+so it stays out of the shell history:
+
+```powershell
+[Environment]::SetEnvironmentVariable('SILLOK_DATABASE_URL', (Read-Host 'DSN'), 'User')
+```
+
+On macOS and Linux, put `export SILLOK_DATABASE_URL='…'` in your shell's startup file.
+Then open a new terminal.
+
+**2. Install.**
+
+```bash
+claude plugin install sillok --marketplace xzawed/Sillok
+```
+
+**3. Check.** Start Claude Code in a repository and run `/mcp` — `sillok` is connected.
+The first start installs the dependencies, so it takes longer than the rest.
+
+> [!IMPORTANT]
+> The plugin works in **every trusted Git repository you open**. When a session starts,
+> the `docs/**`, `adr/**` and root `README*` of that repository are indexed into your database.
+> If its documents must not go there, turn the plugin off **before** you open it in Claude Code —
+> run this in that repository's folder:
+>
+> ```bash
+> claude plugin disable sillok@sillok --scope local
+> ```
+
+Claude Code does not update a third-party plugin by itself.
+Turn on auto-update for `sillok` in the Marketplaces tab of `/plugin`,
+or run this on every PC — an older Sillok stops indexing once a newer one changed the rules.
+When a release adds a migration, the owner applies it first; until then the updated PCs
+do not connect ([how](docs/operations.md#공유-db-를-올릴-때-service-전용-pc)):
+
+```bash
+claude plugin update sillok@sillok
+```
+
+Grok CLI reads the same manifest: `grok plugin install xzawed/Sillok`.
+
+The rest of this section is the Docker stack.
 
 ### Prerequisites
 
@@ -236,6 +292,8 @@ A call by hand sends two headers —
 claude mcp add --transport http sillok http://127.0.0.1:8080/mcp
 ```
 
+This is for the Docker stack. The [plugin](#claude-code-plugin) registers its own server.
+
 ### Any MCP client over stdio
 
 For a client configured with an `mcpServers` JSON block.
@@ -257,7 +315,7 @@ Replace the path with the absolute path of your clone.
 
 [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md) is the storage decision
 tree — which writing becomes a document and which becomes an event.
-It is a distributable file: copy the folder into the project your agent works on,
+The plugin carries it. Without the plugin, copy the folder into the project your agent works on,
 and edit the original here rather than the copy.
 
 ```mermaid
@@ -554,7 +612,7 @@ model to fill in.
 | Name | Default | Role |
 |---|---|---|
 | `DATABASE_URL` | `postgresql://sillok:sillok@127.0.0.1:5432/sillok` | The app's DSN, as one URL |
-| `SILLOK_MIGRATION_DATABASE_URL` | empty | The migration runner's DSN, the table owner. Empty means the runner uses `DATABASE_URL`. When set, `DATABASE_URL` is the service role (D80) |
+| `SILLOK_MIGRATION_DATABASE_URL` | empty | The migration runner's DSN, the table owner. Empty means the runner uses `DATABASE_URL`. When set, `DATABASE_URL` is the service role and is required — its default is not used (D80 · D97) |
 | `SILLOK_HOST` | `127.0.0.1` | Bind host. The Compose api overrides it with `0.0.0.0` |
 | `SILLOK_PORT` | `8080` | Bind port |
 | `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace. It is lifted to the Git top level, and documents are read from the default branch's commits, not the working tree (D88) |
@@ -567,12 +625,14 @@ model to fill in.
 Under Compose, `.env` changes only `SILLOK_BEARER_TOKEN` and `POSTGRES_*`;
 the other five are set by `docker-compose.yml` itself.
 Secrets come from the environment only — see [.env.example](.env.example).
+The plugin passes `SILLOK_DATABASE_URL` to its server as `DATABASE_URL`, so the `DATABASE_URL`
+of the project you are working on is never used. Sillok itself does not read that name (D97).
 
 ## Security
 
 | Layer | Control |
 |---|---|
-| Network | Only `127.0.0.1:8080` is published. Postgres is reachable on the internal network only |
+| Network | In Compose, only `127.0.0.1:8080` is published and Postgres stays on the internal network. The plugin publishes nothing and connects out to your Postgres; a Supabase host is verified with the bundled root certificate (D95) |
 | Database role | In Compose, `api` serves requests as `sillok_api`, which can only read and append to the event ledger. Only the migration runner connects as the table owner, and it refuses to start if the service role belongs to another role, owns anything besides large objects, default privileges or temporary objects, has CREATE in the database, or holds any ledger privilege beyond read and append |
 | Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` is refused too, unless it is a top-level navigation such as a clicked link. Every response the app sends, in both modes, carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin` |
 | Exposed mode | With `SILLOK_BEARER_TOKEN` set, every HTTP request — `/mcp` included — needs the bearer header. Set it **before** publishing beyond `127.0.0.1`. Without it, `sillok serve --host` refuses an address beyond loopback |
@@ -634,6 +694,7 @@ Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저�
 | An ingest run ends `failed` with no files seen | The tree has none of `docs/**`, `adr/**`, a root `README*` | Index a tree that has them. See [docs/operations.md](docs/operations.md) |
 | Search returns `"results": []` | The label was never indexed, or no row matched enough of the query | Check the label with `kb_status`, then search again with the one word that matters most. If it is still empty, that is the correct answer |
 | `422` with `host not allowed` | The request reached the api under a non-loopback name in local mode | Use `127.0.0.1` or `localhost`, or set a token for exposed mode |
+| Claude Code shows `sillok` as failed to connect | `SILLOK_DATABASE_URL` is missing from the terminal that started it, the database cannot be reached, or an update needs a migration the owner has not applied | Open a new terminal after setting it, or [apply the migration](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). The reason is the `Server stderr` line in Claude Code's MCP log — on Windows under `%LOCALAPPDATA%\claude-cli-nodejs\Cache`, in `mcp-logs-plugin-sillok-sillok` |
 | A JSON body fails to parse from PowerShell | PowerShell rewrites the quoting on its way to `curl.exe` | Use the `Invoke-Sillok` helper above, Git Bash or WSL |
 
 <details>
@@ -696,6 +757,7 @@ How a change ships, and what counts as evidence, is in [AGENTS.md](AGENTS.md).
 | Path | Role |
 |---|---|
 | `docker-compose.yml` · `Dockerfile` | `db` + `api`. A `test` service sits behind a Compose profile |
+| `.claude-plugin/` | The Claude Code plugin: marketplace entry, server command, skill folder |
 | `migrations/` | Versioned raw SQL, applied before the server binds |
 | `src/sillok/service.py` | The only door to the database. Validation lives here, not in DDL constraints |
 | `src/sillok/api.py` | The HTTP adapter — the common envelope, the loopback host gate and the bearer gate. Holds no SQL |
@@ -705,7 +767,7 @@ How a change ships, and what counts as evidence, is in [AGENTS.md](AGENTS.md).
 | `scripts/` | Documentation gate, its fault-injection harness, evidence collector, index-list parity check, stage-10 smoke and its fault injection |
 | `.github/workflows/evidence.yml` | CI. Runs the evidence collector and nothing else |
 | `.github/workflows/native.yml` | CI. Windows · macOS · Linux without Docker — full pytest on Postgres 17 and the native smoke (D91) |
-| `scripts/native_smoke.py` | Native smoke: temp repo → `sillok ingest` → `sillok mcp` stdio tools and the auto-ingest line |
+| `scripts/native_smoke.py` | Native smoke: temp repo → `sillok ingest` → `sillok mcp` stdio tools and the auto-ingest line, then the same from the plugin manifest |
 | `.github/assets/` | The images on this page |
 | `tests/` | pytest |
 

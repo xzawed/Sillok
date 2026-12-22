@@ -174,7 +174,7 @@ def one_doc(db):
 
 @pytest.mark.parametrize("query", UNPARSABLE, ids=["dash33", "spaced", "paren", "then-word", "ceiling"])
 def test_doc_search_does_not_read_operators_at_all(clean, one_doc, query):
-    """문서 검색은 `plainto_tsquery` 다 (D33) — `-` 를 연산자로 읽지 않아 같은 입력이 결과다.
+    """문서 검색은 연산자를 읽지 않는다 (D96 ①) — `-` 를 부정으로 읽지 않아 같은 입력이 결과다.
     낱말이 끼면 그 낱말로 찾는다. D76 은 이벤트 검색만의 결정이다."""
     got = service.search_docs(DSN, {"project": PROJECT, "query": query})["results"]
     assert [r["path"] for r in got] == (["docs/d76.md"] if "낱말" in query else [])

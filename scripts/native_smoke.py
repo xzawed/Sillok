@@ -3,6 +3,7 @@
 임시 Git 저장소(한글 경로의 문서 하나)를 만들어 커밋하고, `sillok ingest` 로 색인한 뒤
 `sillok mcp` 를 stdio 로 띄워 `initialize` · `search_docs` · `get_file` 을 부른다.
 세션 시작 자동 색인(D90)이 같은 커밋을 `up-to-date` 로 건너뛰는지도 본다.
+그다음 추적 파일만 옮긴 사본에서 플러그인 매니페스트의 명령과 환경으로 서버를 띄워 같은 것을 다시 본다 (D97 ⑥).
 실패하면 무엇이 틀렸는지 한 줄을 쓰고 1 로 끝난다.
 
 `DATABASE_URL` 이 마이그레이션을 마친 DB 를 가리켜야 한다 (CI 의 `native` 작업이 `sillok migrate` 뒤에 부른다).
@@ -14,6 +15,8 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,7 @@ import time
 import uuid
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parents[1]
 REL = "docs/한글 문서.md"
 FM = "---\ntitle: 네이티브 스모크\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 _IDENTITY = [
@@ -61,10 +65,34 @@ def _ingest(env: dict[str, str], root: Path) -> None:
         raise SmokeFailed(f"sillok ingest 실패 (종료 {done.returncode}): {done.stdout.strip()} {done.stderr.strip()}")
 
 
+def _plugin_copy(base: Path) -> Path:
+    """설치 폴더의 대역 — Claude Code 는 저장소를 통째로 옮긴다. 추적 파일만 옮겨, 로컬에만 있는 파일에 기대면 여기서 드러난다."""
+    dest = base / "plugin root"  # 공백 든 경로 — 홈 폴더에 공백이 있는 PC 가 있다
+    listed = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], check=True, capture_output=True).stdout
+    for name in filter(None, listed.decode("utf-8").split("\0")):
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / name, target)
+    return dest
+
+
+def plugin_server(plugin_root: Path, shell: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """매니페스트의 서버 명령과 환경. Claude Code 처럼 `${이름}` 을 셸의 값으로 바꾼다 — 없는 이름은 글자 그대로 남는다 (D97 ③)."""
+    manifest = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    server = manifest["mcpServers"]["sillok"]
+    values = {**shell, "CLAUDE_PLUGIN_ROOT": str(plugin_root)}
+
+    def expand(text: str) -> str:
+        return re.sub(r"\$\{(\w+)\}", lambda m: values.get(m[1], m[0]), text)
+
+    command = [expand(x) for x in (server["command"], *server["args"])]
+    return command, {**shell, **{k: expand(v) for k, v in server["env"].items()}}
+
+
 class _Stdio:
-    def __init__(self, env: dict[str, str], root: Path):
+    def __init__(self, command: list[str], env: dict[str, str], root: Path):
         self.proc = subprocess.Popen(
-            _sillok("mcp"), env=env, cwd=str(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command, env=env, cwd=str(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         self.lines: queue.Queue[bytes] = queue.Queue()
         self.err: list[str] = []
@@ -75,10 +103,14 @@ class _Stdio:
 
     def ask(self, request_id: int, method: str, params: dict) -> dict:
         self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        deadline = time.monotonic() + TIMEOUT
         while True:
+            dead = self.proc.poll() is not None  # 큐를 보기 전에 잰다 — 죽기 직전에 낸 줄을 놓치지 않는다
             try:
-                line = self.lines.get(timeout=TIMEOUT)
+                line = self.lines.get(timeout=0.5)
             except queue.Empty:
+                if not dead and time.monotonic() < deadline:
+                    continue
                 raise SmokeFailed(f"{method} 이 답하지 않았다. stderr: {''.join(self.err)[-500:]}") from None
             try:
                 reply = json.loads(line)  # stdout 은 프로토콜 채널이다 — JSON 이 아닌 줄은 D45 위반이다
@@ -109,8 +141,8 @@ class _Stdio:
                 self.proc.kill()
 
 
-def _session(env: dict[str, str], root: Path, label: str, token: str) -> None:
-    stdio = _Stdio(env, root)
+def _session(command: list[str], env: dict[str, str], root: Path, label: str, token: str) -> None:
+    stdio = _Stdio(command, env, root)
     try:
         init = stdio.ask(1, "initialize", {
             "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "native-smoke", "version": "1"},
@@ -157,7 +189,16 @@ def main() -> int:
             root = _repo(Path(tmp), token)
             env["SILLOK_WORKSPACE"] = str(root)
             _ingest(env, root)
-            _session(env, root, label, token)
+            _session(_sillok("mcp"), env, root, label, token)
+            # 남의 프로젝트에서 뜨는 꼴이다 — 뿌리는 작업 폴더가 정하고, 그 셸의 DATABASE_URL 은 그 프로젝트의 것이다.
+            # 다른 `sillok` 을 물려주지 않는다 — 매니페스트가 뿌리를 잘못 짚어도 바깥 `uv run` 의 것이 대신 떴다 (PR #170 리뷰).
+            shell = {k: v for k, v in env.items() if k not in ("SILLOK_WORKSPACE", "VIRTUAL_ENV")}
+            shell["PATH"] = os.pathsep.join(
+                p for p in env.get("PATH", "").split(os.pathsep) if not shutil.which("sillok", path=p or os.curdir)
+            )
+            shell.update({"DATABASE_URL": "postgresql://other@127.0.0.1:1/other", "SILLOK_DATABASE_URL": dsn})
+            command, plugin_env = plugin_server(_plugin_copy(Path(tmp)), shell)
+            _session(command, plugin_env, root, label, token)
     except (SmokeFailed, subprocess.SubprocessError, OSError) as exc:
         print(f"native smoke: FAIL — {exc}", file=sys.stderr)
         return 1

@@ -82,7 +82,7 @@ Knowledge Service FastAPI. DB의 유일한 문 — 단위는 함수지 HTTP가 �
 출구              MCP 도구 + Skill + JSON 현황
 ```
 
-상세: [spec.md](spec.md). n8n은 v1에서 안 만든다. Plugin도 안 만든다.
+상세: [spec.md](spec.md). n8n은 v1에서 안 만든다. Claude Code 플러그인은 D97 이 만든다.
 
 ## 4. 저장 규칙 (모델이 매 저장에 적용)
 
@@ -185,6 +185,12 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 
 - [x] 계약 — D96 · Q56
 - [x] `search_docs` · `search_events` 의 덮음 규칙과 낱말 상한 (D96 ①–⑥)
+
+**실사용 4단계 — 설치 한 줄 (D97, 2026-12-23 계약).** 저장소 뿌리가 Claude Code 플러그인이다. 진행 상태:
+
+- [x] 계약 — D97 · Q57
+- [x] 매니페스트 둘 · 매니페스트로 띄우는 스모크 (D97 ①–④ · ⑥)
+- [x] README 의 설치 절 · operations 의 공유 DB 세우기와 백업 (D97 ⑤ · ⑦)
 
 ## 8. 협업
 

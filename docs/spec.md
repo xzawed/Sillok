@@ -73,7 +73,7 @@ Sillok의 이벤트 테이블이 기사 원장이고, Git 문서가 편찬된 �
 CLI `sillok ingest`도 같은 앱의 [2] 함수를 인프로세스로 호출한다. 금지되는 것은 CLI가 자기 SQL 계층을 갖는 것이다.
 계약 전문은 [service-and-mcp.md](service-and-mcp.md), 결정은 [adr/0001](../adr/0001-v1-stack-decisions.md) §D19.
 
-Plugin은 특정 IDE 포장이다. v1에서 만들지 않는다.
+Plugin은 출구가 아니라 MCP와 Skill을 한 번에 까는 포장이다. Claude Code 것 하나만 둔다 (D97).
 
 n8n은 색인·배치 보조로 쓸 수 있으나 v1에서는 만들지 않는다 ([ADR](../adr/0001-v1-stack-decisions.md#나중에-바꿔도-되는-것-v1-비범위)). AI 질의의 본체가 아니다.
 
@@ -92,4 +92,4 @@ n8n은 색인·배치 보조로 쓸 수 있으나 v1에서는 만들지 않는�
 
 ## 명시적으로 미룸
 
-자동 승격(D11), 다중 조직 권한, IDE Plugin, GitHub App, 복잡한 대시보드, PDF/스캔 ingest.
+자동 승격(D11), 다중 조직 권한, 다른 IDE의 Plugin, GitHub App, 복잡한 대시보드, PDF/스캔 ingest.

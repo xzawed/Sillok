@@ -19,6 +19,14 @@ def test_defaults_match_the_adr():
     assert cfg.migration_database_url == ""
 
 
+def test_a_blank_database_url_is_the_same_as_none():
+    for blank in ("", "  ", "\t"):
+        cfg = config.load({"DATABASE_URL": blank})
+        assert (cfg.database_url, cfg.database_url_given) == (config.DEFAULT_DATABASE_URL, False)
+        assert config.load({"SILLOK_MIGRATION_DATABASE_URL": blank}).migration_database_url == ""
+    assert config.load({"DATABASE_URL": "postgresql://a@h/d"}).database_url_given
+
+
 def test_the_runner_dsn_is_read_as_given():
     """D80. 비었을 때 무엇으로 도는지는 `cli._migrate` 한 곳이 정한다(`tests/test_cli.py`) — 여기는 값을 옮기기만 한다."""
     two = config.load({"DATABASE_URL": "postgresql://a@h/d", "SILLOK_MIGRATION_DATABASE_URL": "postgresql://o@h/d"})

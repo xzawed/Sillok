@@ -1,0 +1,12 @@
+{
+  "name": "sillok",
+  "description": "Sillok — a knowledge ledger for AI agents",
+  "owner": { "name": "xzawed" },
+  "plugins": [
+    {
+      "name": "sillok",
+      "source": "./",
+      "description": "Eight MCP tools over one shared Postgres ledger, and the skill that decides what is stored where"
+    }
+  ]
+}

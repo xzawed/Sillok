@@ -689,8 +689,12 @@ class SchemaStale(RuntimeError):
 
 
 MIGRATE_HINT = (
-    "주인의 DSN 을 SILLOK_MIGRATION_DATABASE_URL 에 두고(DATABASE_URL 은 그대로) `sillok migrate` 를 한 번 돌린다 — "
+    "주인의 DSN 을 SILLOK_MIGRATION_DATABASE_URL 에, Service 의 DSN 을 DATABASE_URL 에 두고 `sillok migrate` 를 한 번 돌린다 — "
     "이 PC 의 DATABASE_URL 은 Service 의 역할이라 스키마를 고치지 않는다 (D92)"
+)
+NO_SERVICE_DSN = (
+    "SILLOK_MIGRATION_DATABASE_URL 이 있는데 DATABASE_URL 이 없다 — Service 의 DSN 을 DATABASE_URL 에 둔다. "
+    "기본값의 역할을 이 DB 에 만들지 않는다 (D97)"
 )
 
 # D92 ③. 묶음을 **상속**하는지 본다 — 구성원 자격(MEMBER)이 아니다. Supabase 의 `postgres`(표의 주인)는 묶음의 직접
