@@ -64,7 +64,7 @@ def load(env: dict[str, str] | None = None) -> Config:
         workspace=src.get("SILLOK_WORKSPACE") or DEFAULT_WORKSPACE,
         # 빈 문자열이 의미를 갖는 값들이다. or 로 기본값을 덮지 않는다.
         bearer_token=src.get("SILLOK_BEARER_TOKEN", ""),
-        migration_database_url=src.get("SILLOK_MIGRATION_DATABASE_URL", ""),
+        migration_database_url=(src.get("SILLOK_MIGRATION_DATABASE_URL") or "").strip(),
         project=src.get("SILLOK_PROJECT", ""),
         auto_ingest=src.get("SILLOK_AUTO_INGEST", "") != "0",
         database_url_given=bool(given),

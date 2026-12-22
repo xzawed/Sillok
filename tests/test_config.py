@@ -23,6 +23,7 @@ def test_a_blank_database_url_is_the_same_as_none():
     for blank in ("", "  ", "\t"):
         cfg = config.load({"DATABASE_URL": blank})
         assert (cfg.database_url, cfg.database_url_given) == (config.DEFAULT_DATABASE_URL, False)
+        assert config.load({"SILLOK_MIGRATION_DATABASE_URL": blank}).migration_database_url == ""
     assert config.load({"DATABASE_URL": "postgresql://a@h/d"}).database_url_given
 
 

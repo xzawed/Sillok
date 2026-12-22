@@ -209,6 +209,9 @@ def _restore_problems(block: str) -> list[str]:
             problems.append(f"빈 덤프 가드에 이어져 있지 않다: {code}")
         if "docker run" in code and not ("--single-transaction" in code and "ON_ERROR_STOP=1" in code):
             problems.append(f"비우기와 붓기가 한 트랜잭션이 아니다: {code}")
+        # `-i` 가 없으면 `< "$DUMP"` 가 컨테이너에 닿지 않는다 — psql 은 빈 입력을 읽고 비우기만 커밋한다.
+        if "docker run" in code and not re.search(r"docker run(?: --rm)? -i ", code):
+            problems.append(f"덤프가 컨테이너의 표준입력에 닿지 않는다: {code}")
     return problems
 
 
@@ -222,6 +225,7 @@ def _restore_problems(block: str) -> list[str]:
         ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP" \\\n    && true & docker run'),
         ('> ca.crt \\\n    && psql', '> ca.crt \\\n    ; psql'),
         (" --single-transaction", ""),
+        ("docker run --rm -i -e", "docker run --rm -e"),
     ],
 )
 def test_the_restore_check_bites(old, new):
@@ -355,7 +359,9 @@ def dump_problems(blocks: list[str]) -> list[str]:
                 if t not in {"@DUMP@", "/dev/null"} and not t.startswith("&")
             ]
         # 공유 DB 의 덤프는 제 자리가 있다 — 이름이 빠지면 Compose 스택의 덤프를 덮는다.
-        if "docker run" in block and re.search(r"\$\{?DUMP\b", block) and "COMPOSE_PROJECT_NAME=shared\n" not in block:
+        codes = [c.strip() for c in _statements(block)]
+        place = next((k for k, c in enumerate(codes) if _DUMP_ASSIGN.search(c)), 0)
+        if any("docker run" in c and "$DUMP" in c for c in codes) and "COMPOSE_PROJECT_NAME=shared" not in codes[:place]:
             problems.append(f"공유 DB 의 덤프가 `shared` 자리가 아니다: {block}")
         # 블록마다 제 줄로 정한다 — 앞 절이 남긴 셸 변수에 기대면 다른 셸에서 빈 이름이 된다.
         if re.search(r"\$\{?DUMP\b", block) and not _DUMP_ASSIGN.search(block):
@@ -404,9 +410,9 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")"; export DUMP=kb_events.sql', 1),
         ('mkdir -p "$(dirname "$DUMP")"', "readonly DUMP=kb_events.sql", 1),
         ("${COMPOSE_PROJECT_NAME:-" + _BASENAME + "}", "Sillok", 1),  # 절끼리 갈라진다
-        ('"$HOME/sillok-backup/', '"$HOME/', -1),  # 셋 다 같지만 저장소가 `~/Sillok` 이면 그 뿌리다
+        ('"$HOME/sillok-backup/', '"$HOME/', -1),  # 모두 같지만 저장소가 `~/Sillok` 이면 그 뿌리다
         ("sillok-backup", "src/Sillok", -1),
-        (_BASENAME, "default", -1),  # 셋 다 같지만 스택끼리 한 자리다
+        (_BASENAME, "default", -1),  # 모두 같지만 스택끼리 한 자리다
         ('"$HOME/sillok-backup/', '"$HOME/../Sillok/', -1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")"; DUMP+="/../../in-repo"', 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")" && dd if="$DUMP" of=./backup', 1),
@@ -417,6 +423,8 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
         ("--table=public.kb_events'", "--table=public.kb_events || true'", 1),  # 안쪽 셸이 실패를 삼킨다
         ("--table=public.kb_events'", "--table=public.kb_events; true'", 1),
         ("  COMPOSE_PROJECT_NAME=shared\n", "", 1),  # Compose 스택의 덤프를 덮는다
+        ("  COMPOSE_PROJECT_NAME=shared\n", "  # COMPOSE_PROJECT_NAME=shared\n", 1),
+        ("  COMPOSE_PROJECT_NAME=shared\n  " + _DUMP_LINE, "  " + _DUMP_LINE + "\n  COMPOSE_PROJECT_NAME=shared", 1),
         (_DUMP_LINE + "   # 위 백업 절이 둔 곳", "# 위 백업 절이 둔 곳", 1),
         (_DUMP_LINE + "   # 가져온 덤프를", "# 가져온 덤프를", 1),
         ('&& mv "$DUMP.new" "$DUMP"', '; mv "$DUMP.new" "$DUMP"', 1),  # 실패해도 옮긴다
@@ -425,7 +433,7 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
     ],
 )
 def test_the_dump_check_bites(old, new, count):
-    """대조군. 리뷰가 초록으로 통과시킨 모양들이다. `count` 1 은 앞의 절만, -1 은 세 절 모두를 바꾼다."""
+    """대조군. 리뷰가 초록으로 통과시킨 모양들이다. `count` 1 은 앞의 절만, -1 은 모든 절을 바꾼다."""
     text = OPERATIONS.read_text(encoding="utf-8")
     assert old in text, f"대조군의 앵커가 사라졌다: {old!r}"
     assert dump_problems(_bash_blocks(text.replace(old, new, count))), (old, new)
