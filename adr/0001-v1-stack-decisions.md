@@ -44,6 +44,7 @@ module: null
 · D91 **2026-12-22 확정** (Q54 — 세 OS 에서 네이티브로 도는 작업을 CI 에 둔다. D74 ① 의 `워크플로 하나` 를 둘로, D76 의 접는 부류를 `XX000`·`54000` 으로 개정한다)
 · D92–D95 **2026-12-22 확정** (Q55 — PC 는 Service 의 DSN 하나만 들고 스키마는 도장으로 확인하며, 풀러의 역할 이름을 떼고, 원장 표의 남의 권한을 걷고, Supabase 호스트는 인증서를 검증한다. D17 의 bind 전 적용과 D80 의 세 진입점 적용을 Service 전용에서, D80 의 역할 이름을 Supabase 풀러에서 개정하고, D80 의 역할 확인에 묶음을 남에게 줄 권리를 더한다. 적용 이력은 여전히 두지 않는다)
 · D96 **2026-12-22 확정** (Q56 — 키워드 질의는 조사·어미를 떼고 낱말 머리로 맞추며, 질의 무게(IDF)의 45% 를 덮는 행만 낸다. D33 의 `search_docs` 파서 · 순위와 D34 의 연산자 없는 이벤트 질의를 개정하고, D65 의 `AND 재현율은 계측하지 않는다` 를 닫는다. 스키마는 그대로다)
+· D97 **2026-12-23 확정** (Q57 — 저장소 뿌리가 Claude Code 플러그인이다. 한 줄로 깔면 MCP 서버와 저장 규칙 SKILL 이 모든 저장소에 들어온다. 비목표 `Plugin` 을 뒤집고, D91 ① 의 스모크와 경로 목록을 넓힌다. 프로그램의 환경변수 계약은 그대로다)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -3402,7 +3403,7 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 |---|---|
 | [docs/plan.md](../docs/plan.md) §2 | 확정 스택 표 전체 |
 | [docs/spec.md](../docs/spec.md) | 목표·세 층·비목표·미룸에 든 결정 — `save_doc` 는 제안만(D3), 자동 승격 없음(D11), 웹 UI·n8n 은 v1 밖(D12 · `나중에 바꿔도 되는 것`), `DB를 만지는 유일한 문` 의 단위는 함수(D19·D45·D46), 목록 API 없음(D58) 등. 이 목록은 완결이 아니다 — 무엇을 꼽는가는 spec 이, 꼽힌 항목 중 이 파일이 정한 값은 이 파일이 소유한다 |
-| [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙(D86 · D48–D52 · D88–D90 · D92–D96), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34 · D96) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
+| [CLAUDE.md](../CLAUDE.md) | 도구 컨텍스트용 미러 — 확정 스택 표, 지금 도는 규칙(D86 · D48–D52 · D88–D90 · D92–D97), 에러 코드 ↔ HTTP(D21), 이벤트 거절 규칙(D10 · D25 · D58 · D68), 검색 규칙(D33 · D34 · D96) 등. 이 목록은 완결이 아니다 — CLAUDE.md 는 정본을 갖지 않는다 |
 | [docs/data-model.md](../docs/data-model.md) | `vector(1536)`, 모델 ID, 확장 목록, 질의 로그 컬럼 의미 (D48–D52), 자유 텍스트·`query` 천장 주석 (D68), `rules_version` (D71), 낱말의 무게를 세는 범위 (D96) |
 | [docs/service-and-mcp.md](../docs/service-and-mcp.md) | 서비스 주소, 인증, `top_k`, 색인 경로, `kb_status` 가 로그를 쓰지 않는다는 것(D48), 입력 천장(D68), 모르는 키·되풀이 키 문구와 기간 `[since, until)`·필터 벗김(D69), `skipped[]` 사유 넷(D70 · D88), `Authorization` 헤더는 정확히 하나(D16), `project` 제어문자 거절 문구(D75), 파싱되지 않는 이벤트 질의의 문구(D76), 질의의 덮음 규칙 · 순서 · 낱말 상한과 그 문구(D96). **`heading_path` 형식과 요청·응답 JSON 예시는 그쪽이 정본** (감사 F042) — D21 의 `INTERNAL` 봉투와 D48 의 질의 로그 예는 이 파일의 값이다 |
 | [docs/skills/sillok-storage/SKILL.md](../docs/skills/sillok-storage/SKILL.md) | 이벤트 필드 천장의 수 (D25·D58·D68). 수의 정본은 이 파일이고, 거절 규칙의 서술은 SKILL 이 소유한다 |
@@ -3412,10 +3413,11 @@ D35 의 표는 *만들었다면* 의 규칙으로 남는다 — 그 표도 단�
 | [AGENTS.md](../AGENTS.md) | 확정 전제 요약 블록 |
 | [docs/operations.md](../docs/operations.md) | 절차가 기대는 값 — `5432` 미게시(D16), 기동 시 마이그레이션(D17), 덤프는 저장소 밖(D37), 백업 대상은 `kb_events` 뿐(D54), 복제 단위는 스택 전체(D66 → 2026-12-21 D89), 원장의 주인 역할(D80) 등. 이 목록은 완결이 아니다 — 절차의 정본은 그 파일이다 (D54) |
 | [.env.example](../.env.example) | D16 환경변수 이름과 기본값 |
-| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기는 두 길(DB 공유 D89 · 스택 복제 D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 질의의 덮음 규칙과 낱말 상한(D96), 라이선스 배지와 라이선스 절(D72) |
+| [README.md](../README.md) · [README.ko.md](../README.ko.md) | `5432` 미게시(D16), CLI 이름, 상태표, 다른 저장소를 섬기는 두 길(DB 공유 D89 · 스택 복제 D66), 오류 코드 표의 `UNAUTHORIZED`(D16)·`VALIDATION`(D67) 설명, 질의의 덮음 규칙과 낱말 상한(D96), 플러그인의 설치 명령 · 변수 이름 · 끄는 길(D97), 라이선스 배지와 라이선스 절(D72) |
 | [docker-compose.yml](../docker-compose.yml) | 서비스 둘(D13), `5432` 미게시(D16), `test` 프로파일(D22), db digest·`api` 의 uid·권한·command(D18) |
 | [Dockerfile](../Dockerfile) | 파이썬 버전과 digest·uv 의 판과 digest(D18), runtime 의 PATH·CMD |
 | [pyproject.toml](../pyproject.toml) | 빌드 백엔드와 그 의존성의 판(D18). `uv lock` 이 `uv.lock` 에 옮겨 적는다. 패키지 메타데이터의 `license`(D72) |
+| [.claude-plugin/plugin.json](../.claude-plugin/plugin.json) · [.claude-plugin/marketplace.json](../.claude-plugin/marketplace.json) | 서버 명령 · 변수 이름 · SKILL 폴더(D97) |
 | [LICENSE](../LICENSE) · [NOTICE](../NOTICE) | 라이선스 전문과 저작권 표시(D72). **저작권 표시 문자열은 `NOTICE` 가 정본이다** |
 | [compose.override.example.yml](../compose.override.example.yml) | 호스트에서 `5432` 를 여는 예 (D16 의 예외) |
 
@@ -4824,6 +4826,8 @@ D25 는 `project` 의 대소문자를 구분한다 — 유도한 값만 접고, 
 **D74 ① 의 `워크플로 하나` 를 개정한다.** D74 의 나머지(증거 명령 하나 · 기대 본문 · 엄격 모드 · 필수 검사 `evidence`)는 그대로다.
 **D76 의 접는 부류(`XX000` 하나)에 `54000` 을 더한다** (⑤). D76 의 나머지(파싱 문장 하나 · 고정 문구 · 원장에 남기지 않음)는 그대로다.
 
+> **2026-12-23 D97 이 ① 을 넓혔다** — 경로 목록에 `.claude-plugin/**` 이 들고, 스모크가 플러그인 매니페스트의 명령으로 서버를 한 번 더 띄운다.
+
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
 | D91 | A | ① `.github/workflows/native.yml` 이 코드(`src` · `tests` · `migrations` · `pyproject.toml` · `uv.lock` · `.python-version` · `.gitattributes` · `scripts/native_smoke.py` · 그 워크플로)를 바꾼 PR 마다 Windows · macOS · Linux 러너에서 Docker 없이 돈다 — Postgres 17 과 pgvector 를 깔고 `sillok migrate` → pytest 전체(DB 검사 포함 — DB 검사가 skip 되면 그 단계가 실패한다, Q26 과 같은 판정 문자열) → `scripts/native_smoke.py`(임시 저장소 → `sillok ingest` → `sillok mcp` stdio 의 `initialize` · `search_docs` · `get_file` · 자동 색인 한 줄). ② 작업 이름은 `native` 다 — `evidence` 를 쓰지 않는다. ③ 증거 명령을 나열하지 않는다. D74 의 증거는 그대로 `evidence.yml` 이 돈다. 워크플로 파일은 작업 트리에도 index 에도 그 둘뿐이고(`scripts/evidence.test.mjs` S5 · S8), `native.yml` 에는 `evidence` 라는 낱말이 주석 밖에 없다(S9 · S10). ④ `native` 를 필수 상태 검사로 걸지는 소유자가 정한다 — 경로 필터 때문에 돌지 않는 PR 이 있다. ⑤ D76 의 파싱 문장에서 난 `54000`(`program_limit_exceeded` — psycopg 의 `ProgramLimitExceeded`, 하위 클래스가 없어 `54001` 등은 섞이지 않는다)도 `VALIDATION` `query could not be parsed` 다. 그 문장은 질의 하나만 처리하므로 그 한도 초과는 질의의 것으로 본다(D76 과 같은 입장 — 보장은 아니다, D76 이 닫지 않는 것) | D74 ① 의 `워크플로 하나` · D76 의 접는 부류 |
@@ -5118,6 +5122,63 @@ OR · 두 조각                  536                     541                   
 - **연산자를 쓴 이벤트 질의** — 지금 길 그대로라 조사가 붙은 낱말은 여전히 다른 낱말이다
 - **큰 `project`** — 흔한 낱말이 많은 질의는 후보가 커져 느려진다. 위 합성 실측 밖의 크기는 재지 않았다
 
+## D97 — Q57 의 답: 저장소 뿌리가 Claude Code 플러그인이다 (2026-12-23 확정)
+
+[open-questions.md](../docs/open-questions.md) W절 Q57 을 닫는다. **단계를 막지 않는다.**
+**비목표 `Plugin` 을 뒤집는다** — [spec.md](../docs/spec.md) 와 [plan.md](../docs/plan.md) §3 이 "만들지 않는다" 고 적던 것이고, 소유자가 2026-12-23 에 골랐다.
+**D91 ① 의 스모크와 경로 목록을 넓힌다** (⑥). D16 의 변수 목록과 D45 의 stdio 는 그대로다.
+
+| ID | 선택 | 결정 내용 | 개정 대상 |
+|---|---|---|---|
+| D97 | A | ① 저장소 뿌리가 마켓플레이스이자 플러그인이다 — `.claude-plugin/marketplace.json` 이 `source: "./"` 로 플러그인 `sillok` 하나를 싣고, `.claude-plugin/plugin.json` 이 MCP 서버 `sillok` 하나와 배포 SKILL 의 폴더(`./docs/skills/`)를 싣는다. 훅 · 명령 · 에이전트는 싣지 않는다. ② 서버 명령은 `uv run --quiet --frozen --no-dev --project ${CLAUDE_PLUGIN_ROOT} sillok mcp` 다 — 의존성은 `uv.lock` 그대로이고 가상환경은 판마다 따로인 설치 폴더 안에 생긴다. 작업 폴더는 세션의 프로젝트라 뿌리와 라벨은 D88 ⑦ · D90 ③ 이 정한다. ③ 매니페스트는 셸의 `SILLOK_DATABASE_URL` 을 서버의 `DATABASE_URL` 로 넘긴다. 이 이름은 매니페스트만 읽는다 — 프로그램의 변수가 아니다(D16 의 목록 밖). 기본값(`:-`)을 두지 않는다 — 비우면 서버가 뜨지 않는다. ④ 두 매니페스트에 `version` 을 적지 않는다 — 판은 커밋 SHA 다. ⑤ 사용자 범위로 깔면 Claude Code 로 여는 Git 저장소마다 D90 의 자동 색인이 돈다. 저장소 하나에서 끄는 길은 `claude plugin disable sillok@sillok --scope local` 이고 README 가 설치 절에 함께 적는다. ⑥ `scripts/native_smoke.py` 가 추적 파일만 옮긴 사본에서 매니페스트의 명령과 환경으로 서버를 한 번 더 띄우고, `native.yml` 의 경로 목록에 `.claude-plugin/**` 을 더한다. ⑦ 지원하는 설치 길은 셋이다 — 플러그인 · Compose · 클론에서 `uv run --frozen`. 휠(`uv tool install`)은 설치 길이 아니다 | 비목표 `Plugin`(`spec.md` · `plan.md` §3) · D91 ① 의 스모크와 경로 목록 |
+
+매니페스트가 읽는 이름이다 — D16 의 표에 들지 않는다.
+
+| 이름 | 기본값 | 역할 |
+|---|---|---|
+| `SILLOK_DATABASE_URL` | 없다 — 비면 서버가 뜨지 않는다 | 플러그인의 서버가 받을 `DATABASE_URL`. 공유 DB 면 Service 의 DSN 이다 (D92) |
+
+### 왜
+
+D88–D95 뒤에도 PC 하나를 붙이려면 저장소를 클론하고, 클라이언트에 절대 경로로 서버를 등록하고, SKILL 폴더를 프로젝트마다 손으로 복사해야 했다.
+주 사용자는 여러 PC 에서 여러 저장소를 여는 AI 세션이다. 손이 가는 자리는 빠지고, 빠진 저장소는 조용히 원장 밖에 남는다.
+비목표 `Plugin` 의 까닭은 "특정 IDE 포장" 이었다. 이 결정이 더하는 것은 매니페스트 두 개다 — 도구와 규칙은 그대로이고, 다른 클라이언트의 길(stdio · HTTP)도 그대로 남는다.
+
+2026-12-23 에 Windows 의 Claude Code 2.1.355 에서 설정 폴더를 떼어 놓고 쟀다.
+
+- 설치는 명령 하나이고 약 2초다. 서버의 작업 폴더가 세션의 프로젝트라 라벨이 저절로 정해졌다
+- 첫 기동은 빈 uv 캐시에서 Python 내려받기까지 약 16초였고(Claude Code 의 기동 시한은 30초다), 그 뒤는 약 1.6초다. 처음 넷을 나란히 띄워도 모두 떴다
+- `${SILLOK_DATABASE_URL}` 이 비면 글자 그대로 넘어가 `DATABASE_URL 형식을 읽을 수 없다` 로 종료 코드 1 이다. `:-` 를 두면 프로그램의 기본값인 `127.0.0.1:5432` 에 붙는다 — 설정을 잊은 PC 가 그 PC 의 다른 원장에 조용히 쓰는 길이라 두지 않는다
+- 휠은 `migrations/` 를 싣지 않아 `uv tool install` 로 깐 `sillok mcp` 가 뜨지 않았고, 잠금을 보지 않아 더 새 판의 의존성이 깔렸다
+- Grok CLI 1.0.104 도 같은 매니페스트로 도구를 다 열었다
+
+`DATABASE_URL` 을 그대로 쓰지 않는 까닭 — 서버는 남의 프로젝트에서 뜬다. 그 셸의 `DATABASE_URL` 은 그 프로젝트의 DB 이기 쉽고, 역할이 주인이면 러너가 거기에 `kb_` 표를 만든다.
+
+### D97 선택지
+
+| A | B | C | 버린 이유 |
+|---|---|---|---|
+| **저장소 뿌리가 플러그인** | 클론 + `claude mcp add` | 휠을 고쳐 `uv tool install` | B 는 PC 마다 클론 · 등록 · SKILL 복사 · `git pull` 이 손에 남는다. C 는 등록과 SKILL 복사가 남고 잠금을 보지 않아 PC 마다 의존성이 갈린다 |
+
+| 구현에서 버린 것 | 까닭 |
+|---|---|
+| DSN 을 매니페스트의 `userConfig`(`sensitive`)로 받는다 | Claude Code 만 읽는다. Windows · Linux 에서는 그것도 홈의 파일에 평문으로 남는다 — 환경변수보다 나은 보관이 아니다 |
+| 가상환경을 `${CLAUDE_PLUGIN_DATA}` 에 둔다 | 판이 바뀌어도 한 폴더라, 옛 판의 세션이 떠 있는 Windows 에서 쓰고 있는 파일을 갈아야 한다 |
+| 매니페스트에 `version` 을 적는다 | 올리기를 잊은 머지가 PC 에 가지 않는다 |
+
+### D97 이 받아들이는 대가
+
+- **여는 저장소의 D9 문서가 공유 DB 로 간다.** 남의 저장소나 회사 저장소도 가리지 않는다. 끄는 것은 사람이 저장소마다 한다(⑤)
+- **저절로 올라가지 않는다.** Claude Code 는 제3자 마켓플레이스의 자동 업데이트를 기본으로 끈다 — PC 마다 켜거나 `claude plugin update sillok@sillok` 을 돌린다. 옛 판의 PC 는 새 판이 쓴 색인을 건너뛴다(D89 ② 의 `outdated-software`)
+- **PC 마다 uv 와 git 이 있어야 한다.** Python 은 uv 가 받는다
+- **실패의 까닭이 화면에 없다.** Claude Code 는 `Failed to connect` 만 보이고 서버의 stderr 는 그 MCP 로그에 남는다
+- 저장소 전체가 판마다 설치 폴더에 복사된다. 검사와 문서도 딸려 간다
+- DB 는 따로 세운다 — 플러그인은 DB 를 띄우지 않는다. 절차는 [operations.md](../docs/operations.md) 가 갖는다
+
+### D97 이 닫지 않는 것
+
+- `claude` 명령 자체는 CI 에서 돌지 않는다 — 스모크는 매니페스트를 스스로 읽어 치환한다. 매니페스트 꼴의 검증(`claude plugin validate`)은 손으로 한다
+
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
 - 임베딩을 다시 들이기(D86 이 걷어냈다) → **새 결정 + 스키마 확인 + 전체 재색인**이 따라온다
@@ -5128,5 +5189,5 @@ OR · 두 조각                  536                     541                   
 
 ## 미기록
 
-D97 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
+D98 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
 어느 Q 가 열려 있고 어느 Q 가 어느 D 로 닫혔는지는 그 파일이 소유한다 — 여기에 사본을 두지 않는다 (감사 F040).

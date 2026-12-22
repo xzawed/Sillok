@@ -19,6 +19,7 @@ on:
       - 'tests/**'
       - 'migrations/**'
       - 'scripts/native_smoke.py'
+      - '.claude-plugin/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.python-version'

@@ -223,7 +223,7 @@ def test_events_survive_a_query_that_would_break_to_tsquery(clean, db, bad):
 def test_docs_negation_does_not_match_the_whole_index(indexed):
     """D33 비명 표의 다른 반쪽 — `색인 전체가 매칭된다`. 위 생존 검사는 모양만 봐서 이것을 물지 못했다.
 
-    `plainto_tsquery` 는 `-` 를 부정으로 읽지 않는다 — 어디에도 없는 낱말이면 0건이다.
+    문서 검색은 `-` 를 부정으로 읽지 않는다 (D96 ①) — 어디에도 없는 낱말이면 0건이다.
     `websearch_to_tsquery` 로 바꾸면 `!'낱말'` 이 되어 그 낱말이 없는 청크 **전부**가 걸린다 (2026-12-09 리뷰).
     """
     assert docs({"query": "어디에도없는낱말zq"}) == []  # 대조군 — 부정 없이도 0건이어야 아래가 뜻을 갖는다

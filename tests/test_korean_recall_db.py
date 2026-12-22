@@ -121,7 +121,7 @@ def test_a_keyword_query_finds_words_with_particles(corpus):
 
 
 def test_a_question_finds_its_section(corpus):
-    """묻는 말의 `어떻게` 는 빼고 `되나요` 는 뗀다."""
+    """묻는 말의 `어떻게` 와 `되나요` 는 뺀다 — `되나요` 는 꼬리만으로 된 낱말이다 (D96 ①)."""
     got = docs({"query": "포트가 충돌하면 어떻게 되나요"})
     assert got and got[0]["path"] == "docs/port.md"
 

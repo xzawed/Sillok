@@ -42,7 +42,7 @@
 
 - [개요](#개요) — Sillok이 무엇을 어디에 두는가
 - [왜 Sillok인가](#왜-sillok인가) — 무엇을 막으려고 만들었는가
-- [빠른 시작](#빠른-시작) — 설치, 확인, 색인, 정지
+- [빠른 시작](#빠른-시작) — 플러그인, 또는 Docker 스택의 설치·확인·색인·정지
 - [AI 에이전트 연결](#ai-에이전트-연결) — Claude Code, stdio 클라이언트, 저장 위치 스킬
 - [사용법](#사용법) — 호출 셋과 도구마다의 약속
 - [동작 방식](#동작-방식) — 구조, 배포, 요청 경로, 색인, 검색, 데이터 모델
@@ -103,6 +103,59 @@ RAG 플랫폼이 **아닙니다.**
 > 세어 주기만 하고 제안은 사람에게 맡깁니다.
 
 ## 빠른 시작
+
+| 길 | 이럴 때 | 데이터가 있는 곳 |
+|---|---|---|
+| [Claude Code 플러그인](#claude-code-플러그인) | 여러 저장소를 열거나 PC 여럿에서 일한다 | 모든 PC가 닿는 Postgres 하나. 한 번만 준비한다 |
+| Docker 스택 — 아래 번호 붙은 순서 | PC 한 대에서 전부 로컬로 쓴다 | 그 PC의 컨테이너 |
+
+### Claude Code 플러그인
+
+명령 하나로 도구 여덟과 저장 위치 스킬이 여는 저장소마다 들어옵니다 (D97).
+PC마다 [uv](https://docs.astral.sh/uv/)와 Git이 있어야 합니다. 파이썬은 uv가 받습니다.
+DB는 플러그인에 들어 있지 않습니다 —
+모든 PC를 통틀어 한 번, [docs/operations.md](docs/operations.md#공유-db-를-처음-세울-때)의 절차로 세웁니다.
+
+**1. PC에 DB 주소를 넣습니다.** Service 역할의 DSN을
+사용자 환경변수 `SILLOK_DATABASE_URL`에 둡니다.
+Windows PowerShell에서는 아래 줄이 값을 물어보므로 셸 기록에 남지 않습니다.
+
+```powershell
+[Environment]::SetEnvironmentVariable('SILLOK_DATABASE_URL', (Read-Host 'DSN'), 'User')
+```
+
+macOS와 Linux에서는 셸의 시작 파일에 `export SILLOK_DATABASE_URL='…'`을 적습니다.
+그다음 터미널을 새로 엽니다.
+
+**2. 설치합니다.**
+
+```bash
+claude plugin install sillok --marketplace xzawed/Sillok
+```
+
+**3. 확인합니다.** 저장소에서 Claude Code를 띄우고 `/mcp`를 실행하면 `sillok`이 연결돼 있습니다.
+처음 뜰 때는 의존성을 설치하느라 그다음보다 오래 걸립니다.
+
+> [!IMPORTANT]
+> 플러그인은 **신뢰하고 여는 모든 Git 저장소**에서 돕니다. 세션이 뜨면 그 저장소의
+> `docs/**`·`adr/**`·루트 `README*`가 그 저장소의 라벨로 DB에 색인됩니다.
+> 문서가 거기로 가면 안 되는 저장소에서는 끄십시오:
+>
+> ```bash
+> claude plugin disable sillok@sillok --scope local
+> ```
+
+Claude Code는 제3자 플러그인을 스스로 올리지 않습니다.
+`/plugin`의 Marketplaces 탭에서 `sillok`의 자동 업데이트를 켜거나, PC마다 아래를 돌리십시오 —
+더 새 Sillok이 색인 규칙을 바꾸면 옛 Sillok은 색인을 멈춥니다.
+
+```bash
+claude plugin update sillok@sillok
+```
+
+Grok CLI도 같은 매니페스트를 읽습니다: `grok plugin install xzawed/Sillok`.
+
+이 절의 나머지는 Docker 스택입니다.
 
 ### 준비물
 
@@ -235,6 +288,8 @@ HTTP 위의 도구 호출에는 세션이 필요 없습니다. HTTP 얼굴과 �
 claude mcp add --transport http sillok http://127.0.0.1:8080/mcp
 ```
 
+Docker 스택의 명령입니다. [플러그인](#claude-code-플러그인)은 자기 서버를 스스로 등록합니다.
+
 ### stdio로 붙는 MCP 클라이언트
 
 `mcpServers` JSON 블록으로 설정하는 클라이언트용입니다.
@@ -256,7 +311,7 @@ claude mcp add --transport http sillok http://127.0.0.1:8080/mcp
 
 [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md)는 결정 트리입니다 —
 어떤 글이 문서가 되고 어떤 글이 이벤트가 되는지, 저장 위치를 정합니다.
-배포용 파일이므로 에이전트가 일하는 프로젝트로 폴더째 복사해 쓰고,
+플러그인에는 이 폴더가 들어 있습니다. 플러그인 없이 쓰면 에이전트가 일하는 프로젝트로 폴더째 복사하고,
 고칠 때는 사본이 아니라 여기의 원본을 고치십시오.
 
 ```mermaid
@@ -561,6 +616,9 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 Compose에서 `.env`가 바꾸는 것은 `SILLOK_BEARER_TOKEN`·`POSTGRES_*`뿐이고,
 나머지 다섯은 `docker-compose.yml`이 직접 정합니다.
 비밀은 환경변수로만 옵니다 — [.env.example](.env.example)을 보십시오.
+플러그인은 `SILLOK_DATABASE_URL`을 자기 서버의 `DATABASE_URL`로 넘깁니다.
+그래서 작업 중인 프로젝트의 `DATABASE_URL`은 쓰이지 않습니다.
+Sillok 자신은 그 이름을 읽지 않습니다 (D97).
 
 ## 보안
 
@@ -627,6 +685,7 @@ Claude Code에는 `claude mcp add`에 `--header "Authorization: Bearer <token>"`
 | ingest run이 본 파일 없이 `failed`로 끝난다 | 나무에 `docs/**`·`adr/**`·루트 `README*`가 하나도 없다 | 그것이 있는 나무를 색인한다. [docs/operations.md](docs/operations.md) 참조 |
 | 검색이 `"results": []`를 돌려준다 | 그 라벨을 색인한 적이 없거나, 질의를 충분히 맞힌 행이 없다 | `kb_status`로 라벨을 확인하고 핵심 낱말 하나로 다시 찾는다. 그래도 비면 그것이 올바른 답이다 |
 | `host not allowed`와 함께 `422` | 로컬 모드에서 루프백이 아닌 이름으로 api에 닿았다 | `127.0.0.1`·`localhost`를 쓰거나, 노출 모드라면 토큰을 둔다 |
+| Claude Code에 `sillok`이 연결 실패로 나온다 | Claude Code를 띄운 터미널에 `SILLOK_DATABASE_URL`이 없거나 DB에 닿지 않는다 | 변수를 넣은 뒤 터미널을 새로 연다. 까닭은 Claude Code의 MCP 로그의 `Server stderr` 줄에 있다 — Windows에서는 `%LOCALAPPDATA%\claude-cli-nodejs\Cache` 아래의 `mcp-logs-plugin-sillok-sillok` |
 | PowerShell에서 JSON 본문이 파싱되지 않는다 | PowerShell이 `curl.exe`로 넘기는 인용을 바꾼다 | 위의 `Invoke-Sillok` 도우미, 또는 Git Bash·WSL을 쓴다 |
 
 <details>
@@ -690,6 +749,7 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 | 경로 | 역할 |
 |---|---|
 | `docker-compose.yml` · `Dockerfile` | `db` + `api`. `test` 서비스는 Compose 프로필 뒤에 있다 |
+| `.claude-plugin/` | Claude Code 플러그인. 마켓플레이스 항목 · 서버 명령 · 스킬 폴더 |
 | `migrations/` | 버전 붙인 raw SQL. 서버가 bind하기 전에 적용된다 |
 | `src/sillok/service.py` | DB를 만지는 유일한 문. 검증은 DDL 제약이 아니라 여기 있다 |
 | `src/sillok/api.py` | HTTP 어댑터 — 공통 봉투, 루프백 Host 게이트, Bearer 게이트. SQL을 갖지 않는다 |
@@ -699,7 +759,7 @@ GitHub Actions가 PR마다 같은 명령을 Ubuntu에서 돌립니다.
 | `scripts/` | 문서 게이트, 그 게이트의 고장 주입, 증거 수집기, 색인 목록 대조, 10단계 스모크와 그 고장 주입 |
 | `.github/workflows/evidence.yml` | CI. 증거 수집기 하나만 돈다 |
 | `.github/workflows/native.yml` | CI. Docker 없이 Windows · macOS · Linux 에서 Postgres 17 로 pytest 전체와 네이티브 스모크를 돈다 (D91) |
-| `scripts/native_smoke.py` | 네이티브 스모크. 임시 저장소 → `sillok ingest` → `sillok mcp` stdio 도구와 자동 색인 한 줄 |
+| `scripts/native_smoke.py` | 네이티브 스모크. 임시 저장소 → `sillok ingest` → `sillok mcp` stdio 도구와 자동 색인 한 줄, 그다음 플러그인 매니페스트로 같은 것을 한 번 더 |
 | `.github/assets/` | 이 페이지의 그림 |
 | `tests/` | pytest |
 
