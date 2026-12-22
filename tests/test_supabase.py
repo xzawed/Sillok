@@ -6,6 +6,7 @@ DB 에 닿는 D94 는 `test_foreign_grants_db.py` 다. Supabase 에 실제로 �
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import ssl
 
@@ -46,6 +47,7 @@ VERIFY = {"sslmode": "verify-full", "sslrootcert": str(migrations.SUPABASE_ROOT_
         "postgresql://postgres:pw@db.abcdefghijklmnopqrst.supabase.co:5432/postgres",
         "host=DB.ABCDEFGHIJKLMNOPQRST.SUPABASE.CO user=postgres dbname=postgres",
         "postgresql://u@a.pooler.supabase.com,b.pooler.supabase.com/postgres",
+        "host=x.pooler.supabase.com. user=u.ref",  # 끝의 점(FQDN) 으로 비켜 가지 않는다 (PR #167 리뷰)
     ],
 )
 def test_supabase_hosts_get_full_verification(dsn):
@@ -64,6 +66,7 @@ def test_supabase_hosts_get_full_verification(dsn):
         "postgresql://u@x.supabase.co/postgres?sslmode=require",  # DSN 이 정했다
         "postgresql://u@x.supabase.co/postgres?sslrootcert=/etc/ca.pem",
         "host=x.supabase.co sslmode=disable",
+        "host=x.supabase.co sslmode=",  # 빈 값도 정한 것이다 (D95 ②)
         "postgresql://u@[unclosed",  # 읽지 못하는 DSN
     ],
 )
@@ -75,6 +78,7 @@ def test_other_hosts_and_explicit_settings_are_left_alone(dsn):
 def test_environment_setting_wins(name):
     dsn = "postgresql://u@x.supabase.co/postgres"
     assert migrations.tls_params(dsn, env={name: "require"}) == {}
+    assert migrations.tls_params(dsn, env={name: ""}) == {}  # 빈 값도 있는 것이다 (D95 ②, PR #167 리뷰)
     assert migrations.tls_params(dsn, env={"PGHOST": "x"}) == VERIFY
 
 
@@ -167,6 +171,9 @@ def test_pooler_owner_shaped_service_dsn_is_refused_as_the_owner(monkeypatch):
         ("postgresql://postgres@db.ref.supabase.co:5432/postgres", False),  # 직접 주소
         ("postgresql://sillok@127.0.0.1:6543/sillok", False),
         ("postgresql://u@[unclosed", False),
+        ("host=127.0.0.1,db.ref.supabase.co port=6543", True),  # 포트 하나는 모든 호스트의 것 (PR #167 리뷰)
+        ("postgresql://u.ref@x.pooler.supabase.com:06543/postgres", True),  # 수로 비교한다
+        ("host=x.pooler.supabase.com. port=6543 user=u.ref", True),  # 끝의 점
     ],
 )
 def test_transaction_mode_pooler_is_refused(dsn, refused):
@@ -186,3 +193,88 @@ def test_both_connection_paths_refuse_the_transaction_pooler(monkeypatch):
     with pytest.raises(psycopg.OperationalError, match=r"6543.*\(D93\)") as info:
         service._open(dsn, False)
     assert "pw" not in str(info.value)
+
+
+def test_the_transaction_pooler_refusal_never_carries_the_host():
+    """PR #167 리뷰 — 암호에 `@` 가 날것으로 들면 libpq 는 그 뒤를 호스트로 읽는다. 문구가 호스트를 실으면 암호 조각이
+    (소문자로 바뀌어 가리기도 비켜) 나갔다."""
+    message = migrations.transaction_pooler("postgresql://u.ref:Pa@SeCrEt9@x.pooler.supabase.com:6543/postgres")
+    assert message is not None
+    assert "secret9" not in message.lower() and "pooler" not in message
+
+
+def test_a_service_dsn_that_lands_on_another_role_is_refused(monkeypatch):
+    """D93 ③ — 넣은 뒤 그 DSN 으로 붙은 `current_user` 가 뗀 이름이 아니면 거절한다. 풀러가 다른 역할로 데려가면
+    Service 가 그 역할로 돈다. 가짜 연결이 주인 쪽에는 주인을, Service 쪽에는 다른 이름을 돌려준다."""
+
+    class PG:
+        def encrypt_password(self, password, user):
+            return b"md5x"
+
+    class Conn:
+        pgconn = PG()
+
+        def __init__(self, who):
+            self.who = who
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, query, params=None):
+            who = self.who
+
+            class Cur:
+                def fetchone(_self):
+                    return (who, "postgres") if "current_user" in str(query) else (False,)
+
+                def fetchall(_self):
+                    return []
+
+            return Cur()
+
+        def commit(self):
+            pass
+
+        def transaction(self):
+            return contextlib.nullcontext()
+
+    owner = "postgresql://postgres.ref:pw@aws-1-ap-northeast-2.pooler.supabase.com/postgres"
+    svc = "postgresql://sillok_api.ref:pw@aws-1-ap-northeast-2.pooler.supabase.com/postgres"
+    monkeypatch.setattr(migrations, "_service_role_problems", lambda conn, user: None)
+    monkeypatch.setattr(migrations, "_connect", lambda dsn, name: Conn("postgres" if dsn == owner else "sillok_api_x"))
+    with pytest.raises(migrations.RoleRefused, match=r"sillok_api_x.*\(D93\)"):
+        migrations.grant_service(owner, svc)
+    monkeypatch.setattr(migrations, "_connect", lambda dsn, name: Conn("postgres" if dsn == owner else "sillok_api"))
+    assert migrations.grant_service(owner, svc) == "sillok_api"
+
+
+def test_an_ascii_root_path_is_used_as_is(tmp_path, monkeypatch):
+    ascii_copy = tmp_path / "ca" / "supabase-root-2021.crt"
+    ascii_copy.parent.mkdir()
+    ascii_copy.write_bytes(migrations.SUPABASE_ROOT_CA.read_bytes())
+    monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", ascii_copy)
+    if not str(ascii_copy).isascii():
+        pytest.skip("이 머신의 임시 경로가 ASCII 가 아니다")
+    assert migrations.root_ca_path(env={}, windows=True) == str(ascii_copy)
+
+
+def test_a_non_ascii_root_path_on_windows_is_copied_to_program_data(tmp_path, monkeypatch):
+    """D95 · PR #167 리뷰 — Windows 의 libpq 는 ASCII 밖 경로의 루트를 열지 못한다(2026-12-22 실측: 한글 폴더의
+    같은 파일로 `verify-full` 이 'root certificate file does not exist'). 같은 바이트의 사본을 ASCII 경로에 둔다."""
+    korean = tmp_path / "한글" / "supabase-root-2021.crt"
+    korean.parent.mkdir()
+    korean.write_bytes(migrations.SUPABASE_ROOT_CA.read_bytes())
+    monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", korean)
+    data = tmp_path / "pd"
+    got = migrations.root_ca_path(env={"ProgramData": str(data)}, windows=True)
+    assert got == str(data / "sillok" / "supabase-root-2021.crt")
+    assert (data / "sillok" / "supabase-root-2021.crt").read_bytes() == korean.read_bytes()
+    (data / "sillok" / "supabase-root-2021.crt").write_bytes(b"tampered")  # 바뀐 사본은 다시 쓴다
+    migrations.root_ca_path(env={"ProgramData": str(data)}, windows=True)
+    assert (data / "sillok" / "supabase-root-2021.crt").read_bytes() == korean.read_bytes()
+    assert migrations.root_ca_path(env={}, windows=False) == str(korean)  # Windows 밖은 그대로 연다
+    with pytest.raises(psycopg.OperationalError, match="PGSSLROOTCERT"):
+        migrations.root_ca_path(env={}, windows=True)  # 둘 곳이 없으면 할 일을 알린다

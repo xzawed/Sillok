@@ -26,6 +26,7 @@ DDL 정본은 docs/data-model.md 다. 여기서 SQL 을 만들지 않고 migrati
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -110,10 +111,46 @@ def tls_params(dsn: str, env: Mapping[str, str] | None = None) -> dict[str, str]
         return {}  # 읽지 못하는 DSN 은 붙는 쪽이 고정 문구로 거절한다
     if "sslmode" in params or "sslrootcert" in params:
         return {}
-    hosts = [h.strip().lower() for h in str(params.get("host") or "").split(",")]
+    hosts = _hosts(params)
     if not all(h.endswith(_SUPABASE_HOSTS) for h in hosts):
         return {}  # 빈 호스트("")도 여기서 걸린다
-    return {"sslmode": "verify-full", "sslrootcert": str(SUPABASE_ROOT_CA)}
+    return {"sslmode": "verify-full", "sslrootcert": root_ca_path()}
+
+
+def root_ca_path(env: Mapping[str, str] | None = None, *, windows: bool | None = None) -> str:
+    """D95. libpq 에 넘길 동봉 루트의 경로. Windows 에서 경로에 ASCII 밖 글자가 있으면(사용자 폴더가 한글 등) libpq 가 열지 못해
+    Supabase 에 아예 붙지 못했다(2026-12-22 실측, PR #167 리뷰) — 그때는 같은 바이트의 사본을 ASCII 경로에 두고 그것을 준다.
+    둘 곳이 없으면 할 일을 알리는 `OperationalError` 다 — 두 연결 길이 그 형을 이미 가려 감싼다."""
+    own = str(SUPABASE_ROOT_CA)
+    if own.isascii() or not (os.name == "nt" if windows is None else windows):
+        return own
+    folder = config.ascii_cert_dir(env)
+    if folder is None:
+        raise psycopg.OperationalError(
+            "동봉한 Supabase 루트 인증서의 경로에 ASCII 밖 글자가 있어 libpq 가 열지 못하고, 사본을 둘 ProgramData 도 없다 — "
+            "그 파일을 ASCII 경로에 복사해 PGSSLROOTCERT 로 주고 PGSSLMODE=verify-full 을 둔다 (D95)"
+        )
+    data = SUPABASE_ROOT_CA.read_bytes()
+    target = Path(folder) / SUPABASE_ROOT_CA.name
+    try:
+        if not target.is_file() or target.read_bytes() != data:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staging = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+            staging.write_bytes(data)
+            os.replace(staging, target)
+        if target.read_bytes() != data:  # 쓴 뒤 다른 것이 바꿔치웠으면 쓰지 않는다
+            raise OSError("copy differs")
+    except OSError:
+        raise psycopg.OperationalError(
+            f"동봉한 Supabase 루트 인증서를 ASCII 경로({folder})에 두지 못했다 — 그 파일을 ASCII 경로에 복사해 "
+            "PGSSLROOTCERT 로 주고 PGSSLMODE=verify-full 을 둔다 (D95)"
+        ) from None
+    return str(target)
+
+
+def _hosts(params: Mapping[str, object]) -> list[str]:
+    """DSN 의 호스트들 — 소문자, 끝의 `.`(FQDN 꼴) 없이. 끝에 점을 붙여 Supabase 판정을 비켜 가지 못하게 한다 (PR #167 리뷰)."""
+    return [h.strip().lower().rstrip(".") for h in str(params.get("host") or "").split(",")]
 
 
 def transaction_pooler(dsn: str) -> str | None:
@@ -121,20 +158,21 @@ def transaction_pooler(dsn: str) -> str | None:
 
     그 모드는 트랜잭션마다 다른 백엔드를 준다 — 한 연결이 잡은 세션 advisory 락을 그 연결이 풀지 못해 락이 남았다
     (2026-12-22 실측). 러너의 줄(D80)과 ingest 의 락(D32)·순서 가드(D89)와 세션의 `SET`(D80·D81)이 다 세션에 기댄다.
-    호스트와 포트는 libpq 처럼 짝짓는다 — 포트가 하나면 모든 호스트의 것이다.
+    호스트와 포트는 libpq 처럼 짝짓는다 — 포트가 하나면 모든 호스트의 것이고, 없으면 5432 다. 포트는 수로 비교한다(`06543`).
+    문구에 호스트를 싣지 않는다 — 암호에 `@` 가 날것으로 들면 libpq 는 그 뒤를 호스트로 읽는다 (PR #167 리뷰).
     """
     try:
         params = psycopg.conninfo.conninfo_to_dict(dsn)
     except psycopg.ProgrammingError:
         return None
-    hosts = [h.strip().lower() for h in str(params.get("host") or "").split(",")]
-    ports = [p.strip() for p in str(params.get("port") or "").split(",")]
+    hosts = _hosts(params)
+    ports = [p.strip() or "5432" for p in str(params.get("port") or "").split(",")]
     if len(ports) == 1:
         ports = ports * len(hosts)
     for host, port in zip(hosts, ports):
-        if host.endswith(_SUPABASE_HOSTS) and port == "6543":
+        if host.endswith(_SUPABASE_HOSTS) and port.isdigit() and int(port) == 6543:
             return (
-                f"Supabase 의 트랜잭션 모드 포트(6543, {host})로는 붙지 않는다 — 세션 advisory 락과 SET 이 "
+                "Supabase 의 트랜잭션 모드 포트(6543)로는 붙지 않는다 — 세션 advisory 락과 SET 이 "
                 "백엔드 사이에서 갈라진다. 같은 호스트의 세션 모드 포트 5432 를 쓴다 (D93)"
             )
     return None
@@ -143,8 +181,8 @@ def transaction_pooler(dsn: str) -> str | None:
 def service_role_name(params: Mapping[str, object]) -> str:
     """D93. Service 의 DSN 이 붙을 역할 이름. 호스트가 Supabase 풀러 하나이면 사용자의 마지막 `.` 앞, 아니면 사용자 그대로다."""
     user = str(params.get("user") or "")
-    hosts = str(params.get("host") or "").split(",")
-    if len(hosts) == 1 and hosts[0].strip().lower().endswith(_SUPABASE_POOLER) and "." in user:
+    hosts = _hosts(params)
+    if len(hosts) == 1 and hosts[0].endswith(_SUPABASE_POOLER) and "." in user:
         return user.rsplit(".", 1)[0]
     return user
 
@@ -376,7 +414,7 @@ def apply(dsn: str, directory: Path | None = None, name: str = "DATABASE_URL") -
         if left:
             raise MigrationFailed(
                 "원장 표에 주인과 sillok_service 밖의 권한이 남았다: "
-                + ", ".join(f"{rel} → {', '.join(names)}" for rel, _, names in left)
+                + ", ".join(f"{rel} → {_grantee_names(grantees)}" for rel, _, grantees in left)
                 + " — 그 권한을 준 쪽(grantor)이 표의 주인이 아니면 러너가 걷지 못한다 (D94)"
             )
     return migrations
@@ -393,7 +431,7 @@ _FOREIGN_GRANTS = r"""
         SELECT (pg_catalog.aclexplode(c.relacl)).grantee
         UNION
         SELECT (pg_catalog.aclexplode(a.attacl)).grantee
-        FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attacl IS NOT NULL
+        FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attacl IS NOT NULL AND NOT a.attisdropped
     ) g
     LEFT JOIN pg_catalog.pg_roles r ON r.oid = g.grantee
     WHERE n.nspname = 'public' AND c.relname LIKE 'kb\_%' AND c.relkind IN ('r', 'p', 'S')
@@ -403,25 +441,31 @@ _FOREIGN_GRANTS = r"""
 """
 
 
-def _foreign_grants(conn: psycopg.Connection) -> list[tuple[str, str, list[str]]]:
-    """`(표, relkind, [받은 이])` — 받은 이는 이름이고 `PUBLIC` 은 `PUBLIC` 이다."""
-    found: dict[str, tuple[str, list[str]]] = {}
+def _foreign_grants(conn: psycopg.Connection) -> list[tuple[str, str, list[tuple[int, str]]]]:
+    """`(표, relkind, [(받은 이의 oid, 이름)])` — oid 0 이 `PUBLIC` 이다. 이름으로 가르지 않는다 — `"PUBLIC"` 이라는
+    역할이 있으면 키워드 `PUBLIC` 으로 걷어 그 역할의 권한이 영영 남았다 (PR #167 리뷰)."""
+    found: dict[str, tuple[str, list[tuple[int, str]]]] = {}
     for relname, relkind, grantee, rolname in conn.execute(_FOREIGN_GRANTS).fetchall():
-        found.setdefault(relname, (relkind, []))[1].append("PUBLIC" if grantee == 0 else rolname)
-    return [(rel, kind, names) for rel, (kind, names) in found.items()]
+        found.setdefault(relname, (relkind, []))[1].append((grantee, "PUBLIC" if grantee == 0 else rolname))
+    return [(rel, kind, grantees) for rel, (kind, grantees) in found.items()]
+
+
+def _grantee_names(grantees: list[tuple[int, str]]) -> str:
+    """사람이 읽는 받은 이 목록 — 역할은 식별자로 인용한다(`"PUBLIC"` 역할과 `PUBLIC` 이 갈린다)."""
+    return ", ".join("PUBLIC" if oid == 0 else sql.Identifier(name).as_string() for oid, name in grantees)
 
 
 def _revoke_foreign(conn: psycopg.Connection) -> None:
     """D94. 남의 권한을 한 문장으로 걷는다 — 표 단위 `REVOKE ALL` 은 컬럼 권한도 걷고, 받은 이가 다시 준 권한의 사슬은
     `CASCADE` 가 걷는다(PG17 실측). 걷을 것이 없으면 문장을 내지 않는다 (D81)."""
-    for rel, kind, names in _foreign_grants(conn):
-        grantees = sql.SQL(", ").join(sql.SQL("PUBLIC") if n == "PUBLIC" else sql.Identifier(n) for n in names)
+    for rel, kind, grantees in _foreign_grants(conn):
+        who = sql.SQL(", ").join(sql.SQL("PUBLIC") if oid == 0 else sql.Identifier(name) for oid, name in grantees)
         conn.execute(
             sql.SQL("REVOKE ALL ON {} {} FROM {} CASCADE").format(
-                sql.SQL("SEQUENCE" if kind == "S" else "TABLE"), sql.Identifier("public", rel), grantees
+                sql.SQL("SEQUENCE" if kind == "S" else "TABLE"), sql.Identifier("public", rel), who
             )
         )
-        log.info("권한을 걷었다 %s: %s (D94)", rel, ", ".join(names))
+        log.info("권한을 걷었다 %s: %s (D94)", rel, _grantee_names(grantees))
 
 
 # 확인은 superuser 일 수 있는 주인의 세션에서 돈다. 이름 공간을 묶지 않으면 형이 정해지지 않은 인자를 받는 내장 함수

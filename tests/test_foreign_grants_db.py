@@ -125,3 +125,31 @@ def test_grant_the_owner_cannot_revoke_stops_the_runner(roles):
             migrations.apply(DSN)
     finally:
         owner(sql.SQL("REVOKE GRANT OPTION FOR SELECT ON kb_documents FROM sillok_service CASCADE"))
+
+
+UPPER = "PUBLIC"  # 역할 이름 — 키워드 PUBLIC(받은 이 0)과 다른 것이다
+
+
+def test_a_role_literally_named_public_is_revoked_by_oid(roles):
+    """PR #167 리뷰 — 받은 이를 이름으로 가르면 `"PUBLIC"` 역할을 키워드 `PUBLIC` 으로 걷어 그 권한이 남고, 적용이 매번
+    `MigrationFailed` 로 끝났다. oid 로 가른다."""
+    try:
+        owner(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(UPPER)))
+    except psycopg.errors.ReservedName:
+        pytest.skip("이 서버는 그 이름을 받지 않는다")
+    try:
+        owner(sql.SQL("GRANT SELECT ON kb_events TO {}").format(sql.Identifier(UPPER)))
+        migrations.apply(DSN)
+        assert [rel for rel, _, _ in foreign()] == []
+    finally:
+        owner(sql.SQL("DROP OWNED BY {} CASCADE").format(sql.Identifier(UPPER)))
+        owner(sql.SQL("DROP ROLE {}").format(sql.Identifier(UPPER)))
+
+
+def test_a_dropped_column_s_grant_does_not_stop_the_runner(roles):
+    """PR #167 리뷰 — 지운 컬럼은 표 단위 `REVOKE ALL` 이 건너뛴다. 그 컬럼의 ACL 을 세면 영영 남는다."""
+    owner(sql.SQL("CREATE TABLE {} (id int, gone int)").format(sql.Identifier(PROBE)))
+    owner(sql.SQL("GRANT SELECT (gone) ON {} TO {}").format(sql.Identifier(PROBE), sql.Identifier(COLUMN)))
+    owner(sql.SQL("ALTER TABLE {} DROP COLUMN gone").format(sql.Identifier(PROBE)))
+    migrations.apply(DSN)
+    assert [rel for rel, _, _ in foreign() if rel.startswith(PROBE)] == []
