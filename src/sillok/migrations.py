@@ -784,6 +784,12 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                 raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
             present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
             stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
+            # 도장이 없거나 낮으면 선언 대조 전에 멈춘다 — 새 판의 선언과 옛 도장의 권한이 다른 것은 업그레이드로 풀린다.
+            # 권한 문구로 먼저 멈추면 운영자는 할 일(`sillok migrate`)을 모른다 (6차 리뷰).
+            if stored is None:
+                raise SchemaStale(f"이 DB 에 스키마 도장이 없다 — 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
+            if stored[0] < mine:
+                raise SchemaStale(f"이 DB 의 스키마 도장은 {stored[0]} 이고 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
             # 원장 둘 · 그 시퀀스 · 도장 표는 늘, 나머지는 도장이 이 판과 같을 때만 선언과 대조한다. 더 크면 새 판이
             # 새 표에 준 권한을 이 판은 모른다 — 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(3차 리뷰).
             same = stored is not None and stored[0] == mine
@@ -796,16 +802,17 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                     continue
                 allowed = declared.get(rel, frozenset())
                 for p in _SEQUENCE_PRIVS if is_seq else table_privs:
-                    if p in allowed:
-                        continue
                     if is_seq:
                         sql = "SELECT has_sequence_privilege(%s, %s, %s)"
                     elif p in _COLUMN_PRIVS:
                         sql = "SELECT has_any_column_privilege(%s, %s, %s)"
                     else:
                         sql = "SELECT has_table_privilege(%s, %s, %s)"
-                    if conn.execute(sql, (user, f"public.{rel}", p)).fetchone()[0]:
-                        extra.append(f"{rel} {p}")
+                    # 남에게 줄 권리는 마이그레이션이 주지 않는다 — 가지면 Service 의 DSN 이 원장을 남에게 연다 (6차 리뷰)
+                    for asked in ((f"{p} WITH GRANT OPTION",) if p in allowed else (p, f"{p} WITH GRANT OPTION")):
+                        if conn.execute(sql, (user, f"public.{rel}", asked)).fetchone()[0]:
+                            extra.append(f"{rel} {asked}")
+                            break
             if extra:
                 raise RoleRefused(
                     f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션이 {SERVICE_ROLE} 에 준 것 밖의 권한을 가진다: "
@@ -827,10 +834,6 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                 )
     except psycopg.Error as exc:
         raise ConnectionFailed(f"DB 에 붙어 스키마를 재지 못했다: {_scrub(exc, dsn)} (D92)") from None
-    if stored is None:
-        raise SchemaStale(f"이 DB 에 스키마 도장이 없다 — 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
-    if stored[0] < mine:
-        raise SchemaStale(f"이 DB 의 스키마 도장은 {stored[0]} 이고 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
     if stored[0] > mine:
         log.info("이 DB 의 스키마 도장 %s 가 이 판(%s)보다 높다 — 그대로 뜬다. 이 PC 를 업그레이드한다 (D92)", stored[0], mine)
     return stored[0]

@@ -62,6 +62,7 @@ def svc():
         "REVOKE UPDATE ON kb_schema FROM sillok_service",
         "REVOKE UPDATE (version) ON kb_schema FROM sillok_service",
         "REVOKE UPDATE ON SEQUENCE kb_events_id_seq FROM sillok_service",
+        "REVOKE GRANT OPTION FOR SELECT ON kb_events FROM sillok_service CASCADE",
     ):
         owner(stmt)
     drop(ROLE, OTHER)
@@ -113,6 +114,8 @@ def test_the_service_role_cannot_write_the_stamp(svc):
         ("GRANT DELETE ON kb_ingest_runs TO sillok_service", "kb_ingest_runs DELETE"),  # 원장 둘 밖의 표 (Grok 2차)
         ("GRANT UPDATE ON kb_schema TO sillok_service", "kb_schema UPDATE"),  # 도장을 내려 모든 PC 를 세운다
         ("GRANT UPDATE (version) ON kb_schema TO sillok_service", "kb_schema UPDATE"),  # 컬럼 권한도
+        # 6차 리뷰 — 선언 안의 권한이라도 남에게 줄 권리는 선언 밖이다(원장을 anon 에 열 수 있다)
+        ("GRANT SELECT ON kb_events TO sillok_service WITH GRANT OPTION", "kb_events SELECT WITH GRANT OPTION"),
     ],
 )
 def test_a_privilege_beyond_the_migrations_stops_the_start(svc, grant, named):
@@ -170,6 +173,14 @@ def test_maintain_on_a_ledger_stops_the_start_on_pg17(svc):
             migrations.check_service_only(svc)
     finally:
         owner("REVOKE MAINTAIN ON kb_events FROM sillok_service")
+
+
+def test_a_lower_stamp_names_the_upgrade_before_any_grant_check(svc):
+    """6차 리뷰 — 새 판이 원장 권한을 바꾸면 옛 도장의 DB 에서 선언과 다르다. 권한 문구가 아니라 할 일을 알린다."""
+    owner("GRANT DELETE ON kb_ingest_runs TO sillok_service")
+    set_stamp(LATEST - 1)
+    with pytest.raises(migrations.SchemaStale, match="sillok migrate"):
+        migrations.check_service_only(svc)
 
 
 def test_a_session_that_runs_as_the_owner_stays_service_only_and_stops(svc):
