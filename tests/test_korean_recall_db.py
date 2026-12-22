@@ -16,6 +16,7 @@ import gitrepo
 from dbcheck import DSN, needs_db
 
 PROJECT = "t_korean"
+OTHER = "t_korean_other"  # 같은 DB 를 쓰는 다른 project (D89) — 무게에 들어오지 않아야 한다
 FM = "---\ntitle: T\ndoc_type: {doc_type}\nstatus: current\nmodule: null\n---\n\n"
 
 pytestmark = [needs_db]
@@ -25,7 +26,7 @@ pytestmark = [needs_db]
 def clean(db):
     def wipe():
         for table in ("kb_query_logs", "kb_ingest_runs", "kb_documents", "kb_events"):
-            db.execute(f"DELETE FROM {table} WHERE project = %s", (PROJECT,))
+            db.execute(f"DELETE FROM {table} WHERE project = ANY(%s)", ([PROJECT, OTHER],))
 
     wipe()
     yield PROJECT
@@ -245,7 +246,7 @@ def test_covered_weight_outranks_exact_matches(tmp_path, clean, db):
 def test_ts_rank_breaks_ties_of_equal_weight(tmp_path, clean, db):
     """무게가 같으면 `ts_rank` 가 가른다 (D96 ⑤⑥) — 경로 순이나 최근 순보다 먼저다."""
     filler = " ".join(f"채움{i}" for i in range(60))
-    dense = "알파낱말 " * 5
+    dense = "알파낱말 하나"  # 낱말 수는 같고 짧다 — `ts_rank` 의 길이 정규화(인자 1)만이 둘을 가른다 (D33 §1)
     _index(
         tmp_path,
         {
@@ -268,12 +269,46 @@ def test_the_floor_is_not_a_ceiling(clean, db):
     common = [_add_event(db, f"알파낱말 {i}") for i in range(4)]
     rare = _add_event(db, "베타낱말")
     assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "전제: 적을 때는 못 미친다"
-    db.execute(
+    many = (
         "INSERT INTO kb_events (project, kind, title, summary, result, occurred_at)"
-        " SELECT %s, 'failure', '다른 이야기 ' || g, '요약', 'failure', '2024-01-01T00:00:00Z' FROM generate_series(1, 800) AS g",
-        (PROJECT,),
+        " SELECT %s, 'failure', '다른 이야기 ' || g, '요약', 'failure', '2024-01-01T00:00:00Z' FROM generate_series(1, 800) AS g"
     )
+    db.execute(many, (OTHER,))
+    assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "다른 project 의 행은 세지 않는다"
+    db.execute(many, (PROJECT,))
     assert {r["id"] for r in events({"query": "알파낱말 베타낱말"})} == {rare, *common}
+
+
+def test_other_projects_do_not_change_document_weights(tmp_path, clean, db):
+    """문서의 `N` 도 그 project 의 청크만 센다 (D96 ③) — 한 DB 를 여러 저장소가 같이 쓴다 (D89)."""
+    files = {f"docs/a{i}.md": ("other", f"# 가{i}\n\n알파낱말 {i}\n") for i in range(4)}
+    _index(tmp_path, {**files, "docs/b.md": ("other", "# 나\n\n베타낱말\n")})
+    many = (
+        "INSERT INTO kb_chunks (document_id, chunk_idx, content) SELECT id, 1000 + g, '다른 이야기 ' || g"
+        " FROM (SELECT min(id) AS id FROM kb_documents WHERE project = %s) AS d, generate_series(1, 800) AS g"
+    )
+    db.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/x.md', 'x')", (OTHER,))
+    db.execute(many, (OTHER,))
+    assert [r["path"] for r in docs({"query": "알파낱말 베타낱말"})] == ["docs/b.md"]
+    db.execute(many, (PROJECT,))
+    assert len(docs({"query": "알파낱말 베타낱말"})) == 5, "대조: 같은 수가 이 project 에 있으면 문턱을 넘는다"
+
+
+def test_the_weight_adds_a_half_to_the_row_count(clean, db):
+    """무게의 분모는 `df + 0.5` 다 (D96 ③). 없는 낱말 둘 · 한 행의 낱말 · 두 행의 낱말로 된 질의에서 있는 둘은 0.441 만 덮는다 —
+    1 을 더했다면 0.457 로 문턱을 넘는다."""
+    _add_event(db, "감마낱말 델타낱말")
+    _add_event(db, "델타낱말")
+    assert events({"query": "카타낱말 파하낱말 감마낱말 델타낱말"}) == []
+    assert events({"query": "카타낱말 감마낱말 델타낱말"}), "대조: 없는 낱말이 하나면 덮는다"
+
+
+def test_a_word_as_written_counts_as_exact(clean, db):
+    """`재시도` 의 줄기는 `재시` 지만 적힌 그대로 맞힌 행이 `재시작` 보다 먼저다 (D96 ⑤)."""
+    written = _add_event(db, "재시도 횟수", occurred_at="2025-01-01T00:00:00Z")
+    _add_event(db, "재시작 재시작 재시작", occurred_at="2026-01-01T00:00:00Z")
+    got = [r["id"] for r in events({"query": "재시도"})]
+    assert got[0] == written and len(got) == 2
 
 
 def test_filters_do_not_change_the_weights(tmp_path, clean, db):
@@ -361,7 +396,8 @@ def test_event_order_after_coverage_is_newest_first(clean, db):
     """덮음과 `ts_rank` 가 같으면 `occurred_at DESC` · `id DESC` 다 (D96 ⑥)."""
     older = _add_event(db, "배포 실패", occurred_at="2025-01-01T00:00:00Z")
     newer = _add_event(db, "배포 실패", occurred_at="2026-01-01T00:00:00Z")
-    assert [r["id"] for r in events({"query": "배포 실패"})] == [newer, older]
+    same_time = _add_event(db, "배포 실패", occurred_at="2026-01-01T00:00:00Z")
+    assert [r["id"] for r in events({"query": "배포 실패"})] == [same_time, newer, older]
 
 
 @pytest.mark.parametrize("term", ["백업", "it's", "a\\b", "a:b", "x'y\\'z", "&|!", "(", "d80:*"])
