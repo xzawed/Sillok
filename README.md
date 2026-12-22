@@ -281,7 +281,8 @@ Lines worth putting in the agent's instructions, from the contract:
 
 ```text
 If the evidence array is empty, say "not in Sillok" and do not guess.
-If there are rows, check that the excerpt answers the query — a row may match only part of it.
+If there are rows, check that the excerpt (for events, the body from get_event) answers the query —
+a row may match only part of it.
 Use only documents with status: current as current rules.
 Trust event_stats alone for numbers.
 ```
