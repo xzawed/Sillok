@@ -163,7 +163,8 @@ def test_pooler_owner_shaped_service_dsn_is_refused_as_the_owner(monkeypatch):
         ("postgresql://u.ref@x.pooler.supabase.com:5432,y.pooler.supabase.com:6543/postgres", True),  # 짝지은 둘째
         ("postgresql://u.ref@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres", False),
         ("postgresql://u.ref@aws-1-ap-northeast-2.pooler.supabase.com/postgres", False),  # 기본 5432
-        ("postgresql://postgres@db.ref.supabase.co:6543/postgres", False),  # 전용 풀러는 Supavisor 가 아니다
+        ("postgresql://postgres@db.ref.supabase.co:6543/postgres", True),  # 전용 풀러도 트랜잭션 모드다
+        ("postgresql://postgres@db.ref.supabase.co:5432/postgres", False),  # 직접 주소
         ("postgresql://sillok@127.0.0.1:6543/sillok", False),
         ("postgresql://u@[unclosed", False),
     ],

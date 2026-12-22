@@ -117,7 +117,7 @@ def tls_params(dsn: str, environ: Mapping[str, str] | None = None) -> dict[str, 
 
 
 def transaction_pooler(dsn: str) -> str | None:
-    """D93 ④. Supabase 풀러의 트랜잭션 모드(`6543`)이면 거절 문구, 아니면 None.
+    """D93 ④. Supabase 호스트의 트랜잭션 모드 포트(`6543` — Supavisor 와 전용 풀러)이면 거절 문구, 아니면 None.
 
     그 모드는 트랜잭션마다 다른 백엔드를 준다 — 한 연결이 잡은 세션 advisory 락을 그 연결이 풀지 못해 락이 남았다
     (2026-12-22 실측). 러너의 줄(D80)과 ingest 의 락(D32)·순서 가드(D89)와 세션의 `SET`(D80·D81)이 다 세션에 기댄다.
@@ -132,9 +132,9 @@ def transaction_pooler(dsn: str) -> str | None:
     if len(ports) == 1:
         ports = ports * len(hosts)
     for host, port in zip(hosts, ports):
-        if host.endswith(_SUPABASE_POOLER) and port == "6543":
+        if host.endswith(_SUPABASE_HOSTS) and port == "6543":
             return (
-                f"Supabase 풀러의 트랜잭션 모드(포트 6543, {host})로는 붙지 않는다 — 세션 advisory 락과 SET 이 "
+                f"Supabase 의 트랜잭션 모드 포트(6543, {host})로는 붙지 않는다 — 세션 advisory 락과 SET 이 "
                 "백엔드 사이에서 갈라진다. 같은 호스트의 세션 모드 포트 5432 를 쓴다 (D93)"
             )
     return None
