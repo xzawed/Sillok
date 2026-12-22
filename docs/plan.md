@@ -181,6 +181,11 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 - [x] 풀러의 역할 이름 · `current_user` 확인 (D93) · 남의 권한 걷기 (D94) · Supabase 인증서 검증 (D95)
 - [x] 도장 `kb_schema` · Service 전용 기동 (D92)
 
+**실사용 3단계 — 한국어 질의 (D96, 2026-12-22 계약).** 질의 쪽에서 조사·어미를 떼고, 질의 무게의 45% 를 덮는 행만 낸다. 스키마는 그대로다. 진행 상태:
+
+- [x] 계약 — D96 · Q56
+- [x] `search_docs` · `search_events` 의 덮음 규칙과 낱말 상한 (D96 ①–⑥)
+
 ## 8. 협업
 
 규칙 전문: [AGENTS.md](../AGENTS.md).

@@ -1177,24 +1177,79 @@ def _doc_filters(body: dict[str, Any], project: str) -> tuple[str, dict[str, Any
     return " AND ".join(where), params
 
 
-def _keyword_arm(cur, where: str, params: dict[str, Any], query: str) -> list[search.Ranked]:
-    """정렬이 총순서가 아니면 순위가 실행마다 다르고, 그 순위가 곧 점수다 (D33 §2)."""
+def _query_terms(cur, query: str) -> list[str]:
+    """질의의 낱말 (D96 ①②). 렉심은 `plainto_tsquery` 가 읽던 것과 같은 파서·사전의 `to_tsvector` 에서 꺼낸다.
+
+    tsquery 의 글을 다시 파싱하지 않으려고 `to_tsvector` 를 쓴다 — 두 함수의 렉심 집합은 같다
+    (2026-12-22 실측, 무작위 입력 3,120 에서 어긋남 0). 순서는 질의에 처음 나온 자리다.
+    """
+    lexemes = cur.execute(
+        f"SELECT coalesce(array_agg(lexeme ORDER BY positions[1], lexeme COLLATE \"C\"), '{{}}') AS l"
+        f" FROM unnest(to_tsvector('{TS_CONFIG}', %(query)s))",
+        {"query": query},
+    ).fetchone()["l"]
+    terms = search.query_terms(lexemes)
+    if len(terms) > search.TERM_MAX:
+        # D96 ②. 넘는 낱말을 조용히 버리면 남은 낱말만 덮은 행이 질의 전체를 덮은 것처럼 읽힌다.
+        raise ValidationFailed(f"query has more than {search.TERM_MAX} terms")
+    return terms
+
+
+def _cover_params(terms: list[str]) -> dict[str, Any]:
+    """덮음 규칙의 인자 (D96). `any` 는 낱말들을 OR 로 이은 질의다 — 후보 · `ts_rank` · 발췌가 같이 쓴다."""
+    prefixed = [search.prefix_lexeme(term) for term in terms]
+    return {"terms": prefixed, "any": " | ".join(prefixed), "cover": search.COVER_MIN}
+
+
+# D96 ③④. 무게와 덮은 무게를 세는 공통 꼴. `{source}` 는 후보 행을 내는 SELECT 이고 `id` · `tsv` · `keep` 을 낸다.
+# - 후보는 OR 에 걸리는 행 전부다 — 낱말마다 GIN 을 따로 타면 흔한 낱말이 같은 행을 낱말 수만큼 다시 읽는다.
+# - `df` 와 `N` 은 project 전체에서 센다. 필터(`keep`)는 무게를 바꾸지 않는다.
+# - 합은 낱말 번호 순으로 더한다 — 같은 낱말 집합을 맞힌 행은 같은 값이 되어 `rank()` 에서 동점이다 (D33 §2).
+_COVER_CTE = """
+    t AS MATERIALIZED (
+        SELECT u.i, u.q::tsquery AS q FROM unnest(%(terms)s::text[]) WITH ORDINALITY AS u(q, i)),
+    cand AS MATERIALIZED ({source}),
+    m AS MATERIALIZED (SELECT cand.id, t.i FROM cand JOIN t ON cand.tsv @@ t.q),
+    w AS (
+        SELECT t.i, ln((n.n + 1)::float8 / (count(m.id) + 0.5)) AS w
+        FROM t CROSS JOIN ({total}) AS n(n) LEFT JOIN m ON m.i = t.i
+        GROUP BY t.i, n.n),
+    covered AS (
+        SELECT m.id, sum(w.w ORDER BY w.i) AS covered
+        FROM m JOIN w ON w.i = m.i GROUP BY m.id),
+    hit AS (
+        SELECT cand.*, covered.covered, ts_rank(cand.tsv, %(any)s::tsquery, 1) AS tr
+        FROM cand JOIN covered ON covered.id = cand.id
+        WHERE cand.keep
+          AND covered.covered >= %(cover)s * (SELECT sum(w.w ORDER BY w.i) FROM w))
+"""
+
+
+def _keyword_arm(cur, where: str, params: dict[str, Any], terms: list[str]) -> list[search.Ranked]:
+    """정렬이 총순서가 아니면 순위가 실행마다 다르고, 그 순위가 곧 점수다 (D33 §2). 히트와 순서는 D96 이다."""
+    if not terms:
+        return []
+    source = (
+        f"SELECT c.id, d.repo, d.path, c.chunk_idx, d.id AS document_id, c.tsv, ({where}) AS keep"
+        " FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
+        " WHERE d.project = %(project)s AND c.tsv @@ %(any)s::tsquery"
+    )
+    total = (
+        "SELECT count(*) FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id"
+        " WHERE d.project = %(project)s"
+    )
     rows = cur.execute(
-        f"""
-        SELECT c.id, d.repo, d.path, c.chunk_idx, d.id AS document_id,
+        "WITH " + _COVER_CTE.format(source=source, total=total) + f"""
+        SELECT id, repo, path, chunk_idx, document_id,
                -- rank() 는 점수 식만 본다. 타이브레이크를 여기 넣으면 rank() 가
                -- row_number() 와 같아져 알파벳 순서가 그대로 점수가 된다 (D33 §2).
-               rank() OVER (ORDER BY ts_rank(c.tsv, tq.q, 1) DESC) AS rk
-        FROM kb_chunks c
-        JOIN kb_documents d ON d.id = c.document_id,
-             plainto_tsquery('{TS_CONFIG}', %(query)s) AS tq(q)
-        WHERE {where} AND c.tsv @@ tq.q
+               rank() OVER (ORDER BY covered DESC, tr DESC) AS rk
+        FROM hit
         -- 풀에 들어갈 60행을 고르는 정렬은 총순서여야 한다.
-        ORDER BY ts_rank(c.tsv, tq.q, 1) DESC,
-                 d.repo COLLATE "C", d.path COLLATE "C", c.chunk_idx
+        ORDER BY covered DESC, tr DESC, repo COLLATE "C", path COLLATE "C", chunk_idx
         LIMIT {search.CANDIDATE_POOL}
         """,
-        {**params, "query": query},
+        {**params, **_cover_params(terms)},
     ).fetchall()
     return [
         search.Ranked((r["repo"], r["path"], r["chunk_idx"]), r["document_id"], r["rk"], dict(r))
@@ -1299,6 +1354,7 @@ def search_docs(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict
     """문서 검색 (D33 · D86). 빈 결과는 오류가 아니다 — 200 에 `{"results": []}` 다 (D21).
 
     **키워드 팔 하나다 (D86).** 벡터 팔은 없다 — 점수는 한 목록 위의 RRF 라 키 없던 설치의 값 그대로다.
+    그 팔은 AND 가 아니라 덮음 규칙이다 (D96) — 빈 결과는 "질의 무게의 45% 를 덮는 청크가 없다" 이다.
 
     `client` 는 **키워드 전용**이다 (D49). 값은 `http`·`mcp` 둘뿐이고 검증하지 않는다 —
     클라이언트 입력이 아니라 호출자가 자기를 밝히는 값이다.
@@ -1318,11 +1374,12 @@ def search_docs(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict
     where, params = _doc_filters(body, project)
 
     with connect(dsn) as conn, conn.cursor() as cur:
-        keyword = _keyword_arm(cur, where, params, query)
+        terms = _query_terms(cur, query)
+        keyword = _keyword_arm(cur, where, params, terms)
         # 목록 하나 위의 RRF 는 그 순위의 단조 재표기다 (D33 §7 · D86).
         picked = search.order_and_cut(search.rrf(keyword), top_k)
         matched = {r.key for r in keyword}
-        results = _decorate(cur, picked, query, matched)
+        results = _decorate(cur, picked, terms, matched)
 
     data = {"results": results}
     # D50. 쓰는 자리는 하나다 — `with` 가 닫히고 **돌려줄 dict 가 만들어진 뒤**다.
@@ -1342,7 +1399,7 @@ def search_docs(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict
     return data
 
 
-def _decorate(cur, picked: list[dict], query: str, matched: set) -> list[dict[str, Any]]:
+def _decorate(cur, picked: list[dict], terms: list[str], matched: set) -> list[dict[str, Any]]:
     """`excerpt` 는 `LIMIT` 뒤에만 만든다. 후보 풀에 걸면 원문을 그만큼 다시 파싱한다.
 
     **한 질의로 모아 온다.** 행마다 부르면 최대 열두 번이고, `WHERE c.id = ANY(…)` 는
@@ -1362,8 +1419,9 @@ def _decorate(cur, picked: list[dict], query: str, matched: set) -> list[dict[st
         f"""
         SELECT c.id, c.heading_path, d.commit_sha, d.status,
                CASE WHEN c.id = ANY(%(hit)s)
+                    -- 발췌는 히트를 고른 것과 같은 질의(낱말들의 OR)로 강조한다 (D96 ⑤).
                     THEN ts_headline('{TS_CONFIG}', {CHUNK_TEXT_SQL},
-                           plainto_tsquery('{TS_CONFIG}', %(query)s), %(opts)s)
+                           %(any)s::tsquery, %(opts)s)
                     -- 상한보다 한 글자 더 가져온다. 그래야 clip_excerpt 가 잘렸는지 알고
                     -- 말줄임표를 붙인다 — left(…, 800) 이면 절단과 짧은 청크가 같아 보인다.
                     ELSE left(c.content, %(n)s)
@@ -1374,7 +1432,7 @@ def _decorate(cur, picked: list[dict], query: str, matched: set) -> list[dict[st
         {
             "ids": ids,
             "hit": keyword_ids,
-            "query": query,
+            "any": _cover_params(terms)["any"],
             "opts": HEADLINE_OPTS,
             "n": search.EXCERPT_MAX + 1,
         },
@@ -1433,8 +1491,10 @@ def _event_search_filters(body: dict[str, Any], project: str) -> tuple[str, dict
     return " AND ".join(where), params
 
 
-def _parse_event_query(cur: psycopg.Cursor, query: str) -> None:
-    """질의만 먼저 파싱한다 — Postgres 가 해석하지 못하는 질의는 입력 오류다 (D76).
+def _event_query_reads_operators(cur: psycopg.Cursor, query: str) -> bool:
+    """질의만 먼저 파싱하고, websearch 가 연산자를 읽었는지 돌려준다 (D76 · D96 ⑥).
+
+    Postgres 가 해석하지 못하는 질의는 입력 오류다 (D76).
 
     `websearch_to_tsquery` 는 피연산자 없이 이어진 `-` 가 서른셋이면 `tsquery stack too small`(`XX000`)을 던진다
     (2026-12-10 실측, 16.15). 그 예외가 본 질의에서 나면 D21 이 `INTERNAL` 로 접는다 — D33 이 `to_tsquery` 를
@@ -1447,13 +1507,42 @@ def _parse_event_query(cur: psycopg.Cursor, query: str) -> None:
     `ProgramLimitExceeded` 는 `54000` 하나다 — `54001` 등 형제 부류는 그 하위 클래스가 아니라 섞이지 않는다.
     """
     try:
-        cur.execute(f"SELECT websearch_to_tsquery('{TS_CONFIG}', %(query)s)", {"query": query})
+        parsed = cur.execute(
+            f"SELECT websearch_to_tsquery('{TS_CONFIG}', %(query)s)::text AS q", {"query": query}
+        ).fetchone()["q"]
     except (psycopg.errors.InternalError_, psycopg.errors.ProgramLimitExceeded):
         raise ValidationFailed("query could not be parsed") from None
+    return search.reads_operators(query, parsed)
+
+
+def _event_cover(
+    cur, fields: str, where: str, params: dict[str, Any], terms: list[str], top_k: int
+) -> list[dict[str, Any]]:
+    """연산자 없는 이벤트 질의 (D96 ⑥). 순서는 덮은 무게 · `ts_rank` · `occurred_at DESC` · `id DESC` 다."""
+    if not terms:
+        return []
+    source = (
+        f"SELECT {fields}, tsv, ({where}) AS keep FROM kb_events"
+        " WHERE project = %(project)s AND tsv @@ %(any)s::tsquery"
+    )
+    total = "SELECT count(*) FROM kb_events WHERE project = %(project)s"
+    return cur.execute(
+        "WITH " + _COVER_CTE.format(source=source, total=total) + f"""
+        SELECT {fields},
+               rank() OVER (ORDER BY covered DESC, tr DESC, occurred_at DESC, id DESC) AS rk
+        FROM hit
+        ORDER BY rk
+        LIMIT %(top_k)s
+        """,
+        {**params, **_cover_params(terms), "top_k": top_k},
+    ).fetchall()
 
 
 def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict[str, Any]:
     """이벤트 검색 (D33 · D34). **v1 은 이벤트를 임베딩하지 않는다** — 키워드만이다.
+
+    질의는 두 길이다 (D96 ⑥). `websearch_to_tsquery` 가 부정·OR 을 읽었거나 질의에 `"` 가 있으면
+    D34 의 길 그대로이고, 아니면 문서와 같은 덮음 규칙이다.
 
     `client` 는 `search_docs` 와 같은 규칙이다 (D49).
     """
@@ -1480,8 +1569,11 @@ def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> di
                 f" WHERE {where} ORDER BY occurred_at DESC, id DESC LIMIT %(top_k)s",
                 {**params, "top_k": top_k},
             ).fetchall()
+        elif not _event_query_reads_operators(cur, query):
+            # D96 ⑥. 연산자가 없으면 문서와 같은 덮음 규칙이다. 필터는 히트를 거르고 무게는 바꾸지 않는다.
+            terms = _query_terms(cur, query)
+            rows = _event_cover(cur, fields, where, params, terms, top_k)
         else:
-            _parse_event_query(cur, query)
             rows = cur.execute(
                 f"""
                 SELECT {fields},

@@ -277,10 +277,11 @@ flowchart TD
   q5 -- yes --> promote["Propose one paragraph<br/>for Git. Never copy<br/>events into documents"]
 ```
 
-Three lines worth putting in the agent's instructions, from the contract:
+Lines worth putting in the agent's instructions, from the contract:
 
 ```text
 If the evidence array is empty, say "not in Sillok" and do not guess.
+If there are rows, check that the excerpt answers the query — a row may match only part of it.
 Use only documents with status: current as current rules.
 Trust event_stats alone for numbers.
 ```
@@ -465,8 +466,16 @@ The HTTP face `POST /v1/ingest` runs the same function; it is not exposed over M
 then ranks one keyword arm (`tsv`, `simple` configuration); `score` is RRF (`k = 60`) over it.
 At most two rows come from one document — 8 rows by default and 12 at most.
 
+A query does not require every word.
+Korean particles and endings are stripped from each word, words match by prefix,
+and only rows that cover 45% of the query's weight come back — rarer words weigh more (D96).
+A topic missing from the index usually returns no rows.
+A query with more than 16 distinct words is rejected with `VALIDATION`.
+
 `search_events` applies its filters first — `project`, `kind`, `module`, `since` and `until` —
 and the keyword over `title`, `summary`, `root_cause` and `resolution` only narrows what is left.
+The keyword follows the same rule as documents,
+except that a query using `"phrase"`, `OR` or `-word` keeps those operators.
 
 Identifiers, error codes, dates and counts are filters and SQL.
 Neither documents nor events are embedded (D86).

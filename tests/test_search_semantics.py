@@ -315,6 +315,10 @@ class _Cursor:
     def fetchall(self):
         return []
 
+    def fetchone(self):
+        # 파싱 문장의 답이다 — 부정을 읽은 꼴로 두어 이벤트 질의가 D34 의 길(본 질의)로 간다 (D96 ⑥).
+        return {"q": "'낱말' & !'다른'"}
+
 
 def _fake_db(monkeypatch, fail, exc):
     cur = _Cursor(fail, exc)
@@ -356,7 +360,8 @@ def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
     """접는 자리는 파싱 문장 하나다 — 표를 읽는 본 질의의 내부 오류까지 입력 탓으로 돌리지 않는다 (D76)."""
     cur = _fake_db(monkeypatch, lambda sql: "FROM kb_events" in sql, psycopg.errors.InternalError_("boom"))
     with pytest.raises(psycopg.errors.InternalError_):
-        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
+        # 파싱 문장은 연산자를 쓴 질의의 길에만 있다 (D96 ⑥).
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말 -다른"})
     assert any(_parse_only(s) for s in cur.sql), "본 질의 앞에 파싱 문장이 돌아야 한다"
 
 
@@ -379,7 +384,7 @@ def test_other_errors_on_the_parse_step_are_not_validation(monkeypatch, exc):
     """파싱 문장에서도 접는 두 부류(`XX000` · `54000`)가 아닌 것 — 끊긴 연결·시간 초과·손상·54 부류의 형제 — 은 입력 오류가 아니다 (D76 · D91 ⑤)."""
     _fake_db(monkeypatch, _parse_only, exc)
     with pytest.raises(type(exc)):
-        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말 -다른"})
 
 
 def test_a_filter_only_search_skips_the_parse_step(monkeypatch):
