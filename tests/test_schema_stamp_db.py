@@ -61,6 +61,7 @@ def svc():
         "REVOKE DELETE ON kb_ingest_runs FROM sillok_service",
         "REVOKE UPDATE ON kb_schema FROM sillok_service",
         "REVOKE UPDATE (version) ON kb_schema FROM sillok_service",
+        "REVOKE UPDATE ON SEQUENCE kb_events_id_seq FROM sillok_service",
     ):
         owner(stmt)
     drop(ROLE, OTHER)
@@ -147,11 +148,28 @@ def test_a_newer_version_s_grants_do_not_stop_an_older_pc(svc):
         with pytest.raises(migrations.RoleRefused, match="kb_schema UPDATE"):
             migrations.check_service_only(svc)
         owner("REVOKE UPDATE ON kb_schema FROM sillok_service")
+        owner("GRANT UPDATE ON SEQUENCE kb_events_id_seq TO sillok_service")  # 원장의 시퀀스도 늘 본다 (5차 리뷰)
+        with pytest.raises(migrations.RoleRefused, match="kb_events_id_seq UPDATE"):
+            migrations.check_service_only(svc)
+        owner("REVOKE UPDATE ON SEQUENCE kb_events_id_seq FROM sillok_service")
         set_stamp(LATEST)  # 같은 판이면 선언 밖이다
         with pytest.raises(migrations.RoleRefused, match="kb_zz_newer"):
             migrations.check_service_only(svc)
     finally:
         owner("DROP TABLE IF EXISTS kb_zz_newer")
+
+
+def test_maintain_on_a_ledger_stops_the_start_on_pg17(svc):
+    """PR #166 5차 리뷰 — PG17 의 `MAINTAIN` 은 원장에 배타 락을 쥐게 한다. 판이 그 이름을 알 때만 잰다(PG16 은 모른다)."""
+    if int(owner("SHOW server_version_num")[0][0]) < 170000:
+        pytest.skip("MAINTAIN 은 PG17 부터다")
+    owner("GRANT MAINTAIN ON kb_events TO sillok_service")
+    try:
+        set_stamp(LATEST + 1)  # 도장이 더 커도 원장은 늘 본다
+        with pytest.raises(migrations.RoleRefused, match="kb_events MAINTAIN"):
+            migrations.check_service_only(svc)
+    finally:
+        owner("REVOKE MAINTAIN ON kb_events FROM sillok_service")
 
 
 def test_a_session_that_runs_as_the_owner_stays_service_only_and_stops(svc):

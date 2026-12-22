@@ -700,6 +700,9 @@ _SERVICE_ONLY = r"""
     FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
 """
 _TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+_MAINTAIN_FROM = 170000  # PG17 의 `MAINTAIN` — PG16 의 `has_table_privilege` 는 그 이름을 모른다
+# 판 사이에 묶음 권한이 바뀌지 않는 것(D92 ⑦) — 도장과 상관없이 늘 대조한다 (PR #166 5차 리뷰)
+_ALWAYS_COMPARED = frozenset({"kb_events", "kb_query_logs", "kb_events_id_seq", "kb_query_logs_id_seq", STAMP_TABLE})
 _COLUMN_PRIVS = ("SELECT", "INSERT", "UPDATE", "REFERENCES")  # 컬럼에도 줄 수 있는 것 — 컬럼까지 잰다
 _SEQUENCE_PRIVS = ("USAGE", "SELECT", "UPDATE")
 _DECLARED = re.compile(
@@ -781,15 +784,18 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                 raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
             present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
             stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
-            # 도장이 이 판과 같을 때만 선언 전체와 대조한다. 더 크면 새 판이 새 표에 준 권한을 이 판은 모른다 —
-            # 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(3차 리뷰). 그때는 도장 표만 본다.
+            # 원장 둘 · 그 시퀀스 · 도장 표는 늘, 나머지는 도장이 이 판과 같을 때만 선언과 대조한다. 더 크면 새 판이
+            # 새 표에 준 권한을 이 판은 모른다 — 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(3차 리뷰).
             same = stored is not None and stored[0] == mine
+            table_privs = _TABLE_PRIVS
+            if int(conn.execute("SHOW server_version_num").fetchone()[0]) >= _MAINTAIN_FROM:
+                table_privs += ("MAINTAIN",)
             extra: list[str] = []
             for rel, is_seq in conn.execute(_KB_RELATIONS).fetchall():
-                if not same and rel != STAMP_TABLE:
+                if not same and rel not in _ALWAYS_COMPARED:
                     continue
                 allowed = declared.get(rel, frozenset())
-                for p in _SEQUENCE_PRIVS if is_seq else _TABLE_PRIVS:
+                for p in _SEQUENCE_PRIVS if is_seq else table_privs:
                     if p in allowed:
                         continue
                     if is_seq:
