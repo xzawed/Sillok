@@ -639,6 +639,17 @@ def test_the_service_role_covers_every_table_and_never_changes_the_ledger():
     assert set(migrations.APPEND_ONLY) == {"kb_events", "kb_query_logs"}
 
 
+def test_the_startup_check_reads_the_same_grants_as_this_parser():
+    """D92 ④ — Service 전용 기동이 대조하는 선언(`declared_grants`)은 이 파서와 따로 GRANT 를 읽는다. 둘의 꼴이 갈라지면
+    (`ON TABLE` · 소문자 · 여러 표) 계약 검사는 지나도 기동은 제 판이 준 권한을 선언 밖으로 읽는다 (PR #168 2차 리뷰)."""
+    parsed: dict[str, set[str]] = {}
+    for _, target, grantee, privilege in parse_schema(migration_sql()).grants:
+        if grantee == migrations.SERVICE_ROLE:
+            parsed.setdefault(target, set()).add(privilege)
+    assert parsed, "묶음에 준 권한을 하나도 못 읽었다 — 대조가 공허하다"
+    assert migrations.declared_grants() == {t: frozenset(p) for t, p in parsed.items()}
+
+
 # --- 2. 마이그레이션 == 카탈로그 ---------------------------------------------------------
 
 _ALIASES = {"bigserial": "bigint", "serial": "integer", "int": "integer", "timestamptz": "timestamp with time zone"}

@@ -587,6 +587,7 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
     CREATE 없이 만드는 것(큰 객체·기본 권한·임시 표)으로 Service 의 DSN 이 다음 기동을 막을 수 있었다.
     그래서 Service 의 역할은
     - 묶음 말고 **어떤 역할의 구성원도 아니다** — 상속하든 않든 `SET ROLE` 로 그 권한을 쓴다
+      묶음을 남에게 줄 권리(`ADMIN OPTION`)도 없다 — 있으면 그 DSN 이 원장을 다른 역할에 연다 (D92)
     - **아무것의 주인도 아니다** — 이 DB 의 것도, 클러스터의 것(DB·테이블스페이스)도. 주인은 권한을 스스로 거두어도
       지우고 다시 줄 수 있다. 빼는 것은 CREATE 없이 만드는 셋뿐이다 — 큰 객체, 제 기본 권한, 임시 스키마의 객체.
       세면 Service 의 DSN 이 그것 하나로 다음 기동을 막는다. 표·스키마만 세던 판은 함수·타입·클러스터 소유를 놓쳤다
@@ -608,6 +609,13 @@ def _service_role_problems(conn: psycopg.Connection, user: str) -> str | None:
         return (
             f"이 {', '.join(others)} 의 구성원이다 — Service 의 역할은 {SERVICE_ROLE} 말고 어떤 역할에도 들지 않는다 "
             "(SET ROLE 로 그 권한을 쓴다, D80)"
+        )
+    # 묶음을 남에게 줄 권리 — 위 목록은 묶음을 빼므로 따로 본다. 두 DSN 의 러너도 Service 전용 기동도 이 함수를 지난다
+    # (PR #168 1·2차 리뷰)
+    if conn.execute("SELECT pg_has_role(%s, %s, 'MEMBER WITH ADMIN OPTION')", (user, SERVICE_ROLE)).fetchone()[0]:
+        return (
+            f"이 {SERVICE_ROLE} 를 남에게 줄 권리(ADMIN OPTION)를 가진다 — 그 DSN 이 원장을 다른 역할에 연다. "
+            f"주인이 REVOKE ADMIN OPTION FOR {SERVICE_ROLE} FROM … 로 거둔다 (D92)"
         )
     owned = [
         r[0]
@@ -788,14 +796,6 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
             problem = _service_role_problems(conn, user)
             if problem:
                 raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
-            # 묶음을 남에게 줄 권리 — D80 의 확인은 묶음을 구성원 목록에서 빼므로 여기서 본다 (PR #168 1차 리뷰)
-            if conn.execute(
-                "SELECT pg_catalog.pg_has_role(%s, 'sillok_service', 'MEMBER WITH ADMIN OPTION')", (user,)
-            ).fetchone()[0]:
-                raise RoleRefused(
-                    f"DATABASE_URL 의 역할 {user!r} 이 {SERVICE_ROLE} 를 남에게 줄 권리(ADMIN OPTION)를 가진다 — 그 DSN 이 "
-                    f"원장을 다른 역할에 연다. 주인이 REVOKE ADMIN OPTION FOR {SERVICE_ROLE} FROM … 로 거둔다 (D92)"
-                )
             present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
             stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
             # 도장이 없거나 낮으면 선언 대조 전에 멈춘다 — 새 판의 선언과 옛 도장의 권한이 다른 것은 업그레이드로 풀린다.
@@ -811,7 +811,7 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
             if int(conn.execute("SHOW server_version_num").fetchone()[0]) >= _MAINTAIN_FROM:
                 table_privs += ("MAINTAIN",)
             extra: list[str] = []
-            unknown: set[str] = set()
+            pending: set[str] = set()
             for rel, is_seq, oid in conn.execute(_KB_RELATIONS).fetchall():
                 if not same and rel not in _ALWAYS_COMPARED:
                     continue
@@ -828,23 +828,26 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                         # oid 로 넘긴다 — 이름 글자는 식별자로 다시 풀려 `"kb_Foo"` 가 소문자로 접혔다 (PR #168 1차 리뷰)
                         if conn.execute(sql, (user, oid, asked)).fetchone()[0]:
                             extra.append(f"{rel} {asked}")
-                            if rel not in declared:
-                                unknown.add(rel)
+                            if rel not in _ALWAYS_COMPARED:
+                                pending.add(rel)
                             break
             if extra:
-                # 이 판이 모르는 표는 새 판의 적용이 도는 중일 수 있다 — 도장은 적용 뒤에 오른다. 그때 "거둔다" 를 따르면
-                # 새 판에 필요한 권한을 걷는다 (PR #168 1차 리뷰)
-                upgrading = (
-                    f" 이 판이 모르는 표({', '.join(sorted(unknown))})는 주인이 새 판을 적용하는 중일 수 있다 — 그렇다면 거두지 "
-                    "말고 적용이 끝난 뒤(도장이 오른 뒤) 다시 띄운다. 적용이 도장 전에 멈췄으면 주인이 `sillok migrate` 를 다시 돌린다."
-                    if unknown
-                    else ""
-                )
+                # 원장 밖의 표에 더 준 권한은 새 판의 적용이 도는 중일 수 있다 — 도장은 적용 뒤에 오르고, ⑦ 은 새 파일이
+                # 그 표들에 권한을 더하는 것을 막지 않는다(새 표든 이 판이 아는 표든). 그때 "거둔다" 를 따르면 새 판에 필요한
+                # 권한을 걷는다 (PR #168 1·2차 리뷰). 원장 둘·그 시퀀스·도장 표는 ⑦ 이 미루므로 안내하지 않는다
+                # 안내가 "거둔다" 보다 먼저 온다 — 뒤에 두면 해로운 지시를 먼저 읽는다 (PR #168 2차 리뷰, Grok)
+                todo = " — 그 권한을 거둔다."
+                if pending:
+                    todo = (
+                        f" — 원장 밖의 표({', '.join(sorted(pending))})에 더 준 권한은 주인이 새 판을 적용하는 중일 수 있다. "
+                        "그렇다면 그것은 거두지 말고 적용이 끝난 뒤(도장이 오른 뒤) 다시 띄운다. 적용이 도장 전에 멈췄으면 "
+                        "주인이 `sillok migrate` 를 다시 돌린다. 그 밖의 권한은(적용 중이 아니면 전부) 거둔다."
+                    )
                 raise RoleRefused(
                     f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션이 {SERVICE_ROLE} 에 준 것 밖의 권한을 가진다: "
                     + ", ".join(extra)
-                    + " — 그 권한을 거둔다. 도장 표에 쓰면 모든 PC 를 세울 수 있고 원장에 쓰면 고칠 수 있다 (D92)."
-                    + upgrading
+                    + todo
+                    + " 도장 표에 쓰면 모든 PC 를 세울 수 있고 원장에 쓰면 고칠 수 있다 (D92)"
                 )
             left = _foreign_grants(conn)
             if left:

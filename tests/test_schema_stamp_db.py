@@ -154,18 +154,36 @@ def test_a_newer_version_s_grants_do_not_stop_an_older_pc(svc):
         set_stamp(LATEST + 1)
         assert migrations.check_service_only(svc) == LATEST + 1
         owner("GRANT UPDATE ON kb_schema TO sillok_service")  # 도장 표는 그래도 본다
-        with pytest.raises(migrations.RoleRefused, match="kb_schema UPDATE"):
+        with pytest.raises(migrations.RoleRefused, match="kb_schema UPDATE") as exc:
             migrations.check_service_only(svc)
+        assert "원장 밖의 표" not in str(exc.value)  # ⑦ 이 미루는 표에는 적용 중이라는 안내가 없다
+        assert "그 권한을 거둔다" in str(exc.value)
         owner("REVOKE UPDATE ON kb_schema FROM sillok_service")
         owner("GRANT UPDATE ON SEQUENCE kb_events_id_seq TO sillok_service")  # 원장의 시퀀스도 늘 본다 (5차 리뷰)
         with pytest.raises(migrations.RoleRefused, match="kb_events_id_seq UPDATE"):
             migrations.check_service_only(svc)
         owner("REVOKE UPDATE ON SEQUENCE kb_events_id_seq FROM sillok_service")
         set_stamp(LATEST)  # 같은 판이면 선언 밖이다 — 새 판을 적용하는 중일 수 있다고 알린다 (PR #168 1차 리뷰)
-        with pytest.raises(migrations.RoleRefused, match="kb_zz_newer.*모르는 표"):
+        with pytest.raises(migrations.RoleRefused, match=r"kb_zz_newer.*원장 밖의 표\(kb_zz_newer\)"):
             migrations.check_service_only(svc)
     finally:
         owner("DROP TABLE IF EXISTS kb_zz_newer")
+
+
+def test_a_new_grant_on_a_known_table_at_the_same_stamp_names_the_upgrade(svc):
+    """PR #168 2차 리뷰 — ⑦ 은 새 판이 이 판도 아는 원장 밖의 표에 권한을 더하는 것을 막지 않는다. 적용 도중의 같은 도장에서
+    그 권한도 "거둔다" 만 적으면 새 판에 필요한 권한을 걷는다."""
+    owner("GRANT DELETE ON kb_ingest_runs TO sillok_service")
+    try:
+        set_stamp(LATEST)
+        with pytest.raises(migrations.RoleRefused, match=r"kb_ingest_runs DELETE.*원장 밖의 표\(kb_ingest_runs\)") as exc:
+            migrations.check_service_only(svc)
+        # 거두라는 말이 안내보다 먼저 오지 않는다 (PR #168 2차 리뷰, Grok)
+        message = str(exc.value)
+        assert "그 권한을 거둔다" not in message
+        assert message.index("거두지 말고") < message.index("거둔다.")
+    finally:
+        owner("REVOKE DELETE ON kb_ingest_runs FROM sillok_service")
 
 
 def test_maintain_on_a_ledger_stops_the_start_on_pg17(svc):
