@@ -30,7 +30,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
-- ADR의 결정은 D1–D91 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
+- ADR의 결정은 D1–D95 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
@@ -39,14 +39,14 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 [docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 하나도 없다** —
 U절의 Q48(D63 해시 범위)을 D85가 닫았다.
-새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D92 이후로 적는다.
+새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D96 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
 **단계를 막는 Q는 하나도 남지 않았다** — 작업 순서 1–10단계를 이제 검증할 수 있다.
 계약이 다 있다는 뜻이고 그 열 단계의 구현도 끝났다 (진행 상태 정본은 `plan.md` §7·§9다).
 
-**아래 셋은 이력이 아니라 지금 도는 규칙이라 미러로 남긴다.**
+**아래 넷은 이력이 아니라 지금 도는 규칙이라 미러로 남긴다.**
 
 - **D86** — 임베딩 제공자를 부르지 않는다. `search_docs` 는 키워드 팔 하나이고 `score` 는 그 목록 위의 RRF 다.
   `embedding` 컬럼·`vector` 확장·`pgvector` 이미지는 **스키마에 남지만** 읽고 쓰는 코드가 없다 — **D87 이 지우지 않기로 닫았다** (옛 원장 덤프가 그 컬럼을 싣는다)
@@ -54,7 +54,10 @@ U절의 Q48(D63 해시 범위)을 D85가 닫았다.
 - **D88–D90** — 문서는 원격 기본값 브랜치의 **커밋 트리**에서 읽는다. 작업 트리의 파일을 열지 않는다 (D88).
   한 DSN 을 여러 PC·저장소가 같이 쓰고, 색인은 커밋 순서로만 앞으로 간다 — 뒤·모르는 커밋·갈라진 기록은 건너뛴다 (D89, D66 개정).
   `sillok mcp` 가 뜨면 뒤에서 fetch·색인한다. 인스턴스는 자기 라벨(`SILLOK_PROJECT`, 없으면 `origin` 이름을 소문자로)만 연다 (D90).
-  **구현은 진행 중이다** — 상태는 `plan.md` §7 의 마지막 목록. 순서 가드(D89)는 들어왔다 — 모든 PC 가 가드가 있는 같은 판이면 DSN 을 공유해도 색인이 뒤로 가지 않는다(가드 없는 옛 판은 못 막는다)
+  가드 없는 옛 판은 색인을 되돌리는 것을 못 막는다 — DSN 을 공유하는 PC 는 모두 D89 이후의 판이어야 한다
+- **D92–D95** — 공유 DB(Supabase)를 쓰는 PC 는 Service 의 DSN 하나만 든다. 그 역할이 superuser 가 아니고 `sillok_service` 를 상속하며 표의 주인 그 자체가 아니면(표가 없어도) 적용하지 않고
+  도장(`kb_schema.version`)만 읽는다 — 적용은 주인의 DSN 으로 `sillok migrate` 를 한 번. 옛 마이그레이션 파일은 스키마를 바꾸지 않고만 고친다 (D92).
+  러너는 파일마다 `kb_` 표의 남의 권한을 걷고(D94), Supabase 호스트는 동봉한 루트로 `verify-full` 이고 포트 `6543`(트랜잭션 모드)에는 붙지 않는다 (D93·D95). 구현 상태는 `plan.md` §7 의 마지막 목록
 
 ## 핵심 불변식
 
@@ -84,7 +87,7 @@ Sillok은 RAG 플랫폼이 아니라 **저장 위치를 강제하는 지식 원�
 | 배포 | Docker Compose (db + api 2개). `api` 는 비루트·읽기 전용 루트 — `docker cp` 불가, 파일은 표준입력 (D18). 이벤트 덤프는 저장소 밖 (D37). 요청은 원장을 못 고치는 `sillok_api` 로, 러너만 주인으로 붙는다 (D80) |
 | 런타임 | CPython 3.12, uv, pytest (D18) |
 | 환경변수 | `DATABASE_URL` + `SILLOK_HOST`·`SILLOK_PORT`·`SILLOK_WORKSPACE`·`SILLOK_BEARER_TOKEN`·`SILLOK_MIGRATION_DATABASE_URL`·`SILLOK_PROJECT`·`SILLOK_AUTO_INGEST` (D16·D80·D90 — `OPENAI_API_KEY` 는 D86 이 뺐다) |
-| 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전 멱등 적용 (D17). 인덱스·컬럼 추가는 카탈로그를 보는 DO 블록 안에만 (D81, `tests/test_schema_contract.py`) |
+| 마이그레이션 | 버전 붙인 raw `.sql`, `serve` 기동 시 bind 전 멱등 적용 (D17 — Service 전용은 도장만 읽는다, D92). 인덱스·컬럼 추가는 카탈로그를 보는 DO 블록 안에만 (D81, `tests/test_schema_contract.py`) |
 | CLI | `sillok ingest`, `sillok serve` (+ 러너 `sillok migrate`, stdio `sillok mcp`) |
 | ingest 경로 | CLI가 Service 함수를 인프로세스 호출. CLI는 자기 SQL을 갖지 않는다 (D19) |
 | 색인 경로 | `docs/**`, 루트 `README*`, `adr/**` — 이 셋만 |

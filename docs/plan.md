@@ -155,7 +155,7 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 1. Compose: Postgres + pgvector. `5432`는 호스트에 게시하지 않는다 (D16)
 2. 마이그레이션 — `001` 확장 → `002` 스키마, 전부 멱등 ([data-model.md](data-model.md) DDL, D17)
 3. FastAPI 골격, 공통 `{ok, data|error}`. 상태 매핑과 기본 응답 덮기는 D21.
-   `serve`는 bind 전에 마이그레이션을 돌린다 (D17). 업무 라우트는 아직 붙이지 않는다
+   `serve`는 bind 전에 마이그레이션을 돌린다 (D17 — 2026-12-22 D92 의 Service 전용은 도장만 읽는다). 업무 라우트는 아직 붙이지 않는다
 4. `save_event` / `event_stats` / `kb_status` (임베딩 없이도 동작)
 5. ingest: 경로 스캔, 해시, 청크, tsv. ~~키 있으면 임베딩~~ — 임베딩 패스는 D86 이 걷어냈다
 6. `search_docs` / `search_events` (키워드만 — D86 이 벡터 팔을 걷어냈다)
@@ -174,6 +174,12 @@ DDL은 [data-model.md](data-model.md)를 그대로 쓴다. 단 **v1 은 HNSW 를
 - [x] 순서 가드 · `force` (D89 ①–④) — D19 블록의 `--force`, README · operations 의 D66 사본과 "`0` 은 `ok` 일 때만" 사본(건너뜀도 `0`)을 함께 고쳤다
 - [x] 세션 시작 자동 색인 (D90 ①②) — README 두 개의 환경변수 표에 `SILLOK_AUTO_INGEST` 를 함께 넣었다
 - [x] 세 OS 네이티브 CI (D91) — `native` 작업 · `scripts/native_smoke.py`
+
+**실사용 2단계 — 공유 DB(Supabase) 보강 (D92–D95, 2026-12-22 계약).** PC 는 Service 의 DSN 하나만 들고, 주인이 업그레이드 때 한 번 적용한다. 진행 상태:
+
+- [x] 계약 — D92–D95 · Q55
+- [ ] 풀러의 역할 이름 · `current_user` 확인 (D93) · 남의 권한 걷기 (D94) · Supabase 인증서 검증 (D95)
+- [ ] 도장 `kb_schema` · Service 전용 기동 (D92)
 
 ## 8. 협업
 
