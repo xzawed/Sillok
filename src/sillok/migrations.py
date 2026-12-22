@@ -687,16 +687,17 @@ MIGRATE_HINT = (
 
 # D92 ③. 묶음을 **상속**하는지 본다 — 구성원 자격(MEMBER)이 아니다. Supabase 의 `postgres`(표의 주인)는 묶음의 직접
 # 구성원이되 상속하지 않는다(2026-12-22 실측). 묶음이 없으면 `pg_has_role` 이 오류라 CASE 로 먼저 거른다.
+# 로그인 역할(`session_user`)로 가른다 — 역할 설정 `role` 이 세션을 주인으로 바꾸면 `current_user` 는 주인이다(3차 리뷰).
 # 주인 조건은 **주인 그 자체**다 — 주인을 상속하는 것(`USAGE`)으로 두면 Service 의 역할이 실수로 주인을 상속하게 됐을 때
 # 적용으로 빠져 검사 없이 뜬다(PR #166 2차 리뷰). `kb_events` 가 없으면 주인 조건은 참이다(1차 리뷰).
 _SERVICE_ONLY = r"""
     SELECT NOT r.rolsuper
        AND CASE WHEN EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'sillok_service')
-                THEN pg_catalog.pg_has_role(current_user, 'sillok_service', 'USAGE') ELSE false END
+                THEN pg_catalog.pg_has_role(session_user, 'sillok_service', 'USAGE') ELSE false END
        AND NOT coalesce((SELECT c.relowner = r.oid
                          FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                          WHERE n.nspname = 'public' AND c.relname = 'kb_events' AND c.relkind IN ('r', 'p')), false)
-    FROM pg_catalog.pg_roles r WHERE r.rolname = current_user
+    FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
 """
 _TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 _COLUMN_PRIVS = ("SELECT", "INSERT", "UPDATE", "REFERENCES")  # 컬럼에도 줄 수 있는 것 — 컬럼까지 잰다
@@ -756,8 +757,10 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
 
     - 제 역할 — D80 의 확인(`_service_role_problems`). 묶음 말고 어떤 역할의 구성원이어도 걸린다 — 주인을 상속하게 된
       Service 의 역할이 여기서 멈춘다
-    - `public` 의 `kb_` 표·시퀀스마다 제 역할이 가진 권한(묶음에서 온 것과 직접 받은 것, 컬럼 포함)이 마이그레이션이
-      묶음에 준 것(`declared_grants`) 안인가 — 원장 둘 밖의 표에 더 준 것, 도장 표의 쓰기도 여기서 걸린다 (Grok 2차)
+    - 세션이 제 이름으로 도는가(`current_user` = `session_user`)
+    - `public` 의 `kb_` 표·시퀀스마다 제 역할이 가진 권한(묶음에서 온 것과 직접 받은 것, 컬럼 포함)이 이 판의 파일이
+      묶음에 준 것(`declared_grants`) 안인가 — 원장 둘 밖의 표에 더 준 것도 걸린다 (Grok 2차). 도장이 이 판보다 크면
+      도장 표만 대조한다 — 새 판의 권한을 이 판은 모른다 (3차 리뷰)
     - 그 표·시퀀스에 주인과 묶음 밖의 권한(D94 가 걷는 것)이 남았는가
     - `public` 밖의 `kb_` 표(D80 의 러너가 적용 전에 보는 것)
     걸리면 `RoleRefused`, 도장이 없거나 낮으면 `SchemaStale` 이다. 크면 로그 한 줄을 남기고 돌려준다.
@@ -767,12 +770,24 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
     try:
         with _connect(dsn, "DATABASE_URL") as conn:
             conn.execute(_PINNED_PATH)
-            user = conn.execute("SELECT current_user").fetchone()[0]
+            user, current = conn.execute("SELECT session_user, current_user").fetchone()
+            if current != user:
+                raise RoleRefused(
+                    f"DATABASE_URL 의 역할 {user!r} 의 세션이 {current!r} 로 돈다(역할 설정 role) — Service 의 역할은 "
+                    "제 이름으로만 돈다. ALTER ROLE … RESET role (D92)"
+                )
             problem = _service_role_problems(conn, user)
             if problem:
                 raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
+            present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
+            stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
+            # 도장이 이 판과 같을 때만 선언 전체와 대조한다. 더 크면 새 판이 새 표에 준 권한을 이 판은 모른다 —
+            # 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(3차 리뷰). 그때는 도장 표만 본다.
+            same = stored is not None and stored[0] == mine
             extra: list[str] = []
             for rel, is_seq in conn.execute(_KB_RELATIONS).fetchall():
+                if not same and rel != STAMP_TABLE:
+                    continue
                 allowed = declared.get(rel, frozenset())
                 for p in _SEQUENCE_PRIVS if is_seq else _TABLE_PRIVS:
                     if p in allowed:
@@ -804,8 +819,6 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                     f"public 밖에 kb_ 표가 있다: {', '.join(stray)} — 이름이 그쪽으로 풀리면 원장이 갈라진다. "
                     "주인이 지우거나 옮긴다 (D80 · D92)"
                 )
-            present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
-            stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
     except psycopg.Error as exc:
         raise ConnectionFailed(f"DB 에 붙어 스키마를 재지 못했다: {_scrub(exc, dsn)} (D92)") from None
     if stored is None:

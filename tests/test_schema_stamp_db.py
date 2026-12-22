@@ -136,6 +136,36 @@ def test_a_foreign_grant_left_on_a_kb_table_stops_the_start(svc):
         migrations.check_service_only(svc)
 
 
+def test_a_newer_version_s_grants_do_not_stop_an_older_pc(svc):
+    """3차 리뷰 — 새 판이 새 표를 만들고 묶음에 권한을 주면, 도장이 더 큰 동안 옛 판의 PC 는 그 권한을 모른 채 뜬다."""
+    owner("CREATE TABLE IF NOT EXISTS kb_zz_newer (id int)")
+    try:
+        owner("GRANT SELECT, INSERT ON kb_zz_newer TO sillok_service")
+        set_stamp(LATEST + 1)
+        assert migrations.check_service_only(svc) == LATEST + 1
+        owner("GRANT UPDATE ON kb_schema TO sillok_service")  # 도장 표는 그래도 본다
+        with pytest.raises(migrations.RoleRefused, match="kb_schema UPDATE"):
+            migrations.check_service_only(svc)
+        owner("REVOKE UPDATE ON kb_schema FROM sillok_service")
+        set_stamp(LATEST)  # 같은 판이면 선언 밖이다
+        with pytest.raises(migrations.RoleRefused, match="kb_zz_newer"):
+            migrations.check_service_only(svc)
+    finally:
+        owner("DROP TABLE IF EXISTS kb_zz_newer")
+
+
+def test_a_session_that_runs_as_the_owner_stays_service_only_and_stops(svc):
+    """3차 리뷰 — 상속 없이 주인의 구성원이고 `role` 설정으로 세션이 주인이 되면 `current_user` 는 주인이다.
+    로그인 역할로 가르므로 적용 쪽으로 빠지지 않고, 세션이 제 이름이 아니라 멈춘다."""
+    owner(sql.SQL("GRANT {} TO {} WITH INHERIT FALSE").format(sql.Identifier(OWNER), sql.Identifier(ROLE)))
+    owner(sql.SQL("ALTER ROLE {} SET role = {}").format(sql.Identifier(ROLE), sql.Literal(OWNER)))
+    with psycopg.connect(svc) as conn:
+        assert conn.execute("SELECT current_user").fetchone()[0] == OWNER  # 시나리오가 섰는지 먼저
+    assert migrations.service_only(svc) is True
+    with pytest.raises(migrations.RoleRefused, match="역할 설정 role"):
+        migrations.check_service_only(svc)
+
+
 def test_a_kb_table_outside_public_stops_the_start(svc):
     """D80 의 러너가 적용 전에 보던 것 — Service 전용은 적용하지 않으니 기동 때 본다 (PR #166 2차 리뷰)."""
     owner("CREATE SCHEMA sillok_test_stamp_stray")

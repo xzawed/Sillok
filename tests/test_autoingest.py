@@ -203,6 +203,8 @@ _CHILD = (
     "import sys\n"
     "from sillok import cli, migrations\n"
     "migrations.apply = lambda *a, **k: []\n"
+    "migrations.service_only = lambda *a, **k: False\n"
+    "migrations.stamp = lambda *a, **k: 0\n"
     "sys.exit(cli.main(['mcp']))\n"
 )
 
