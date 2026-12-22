@@ -95,7 +95,7 @@ module: null
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 `api`는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트 (D4). ~~Q20의 project→경로 매핑은 닫지 않는다~~ — **D37이 "매핑을 만들지 않는다"로 닫았다.** 이 값 하나가 뿌리이고 한 인스턴스는 한 workspace를 섬긴다 (→ 2026-12-21 D88 ⑦ — 뿌리는 이 값을 git 최상위로 올린 것이다) |
-| `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 러너(D17)의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값이 있으면 `DATABASE_URL` 은 Service 의 역할이다 (D80) (→ 2026-12-22 D92 — 비었고 `DATABASE_URL` 의 역할이 `sillok_service` 를 상속하며 표의 주인 그 자체가 아니면 적용하지 않고 도장만 읽는다) |
+| `SILLOK_MIGRATION_DATABASE_URL` | 빈 값 | 러너(D17)의 DSN — 표의 주인. 빈 값이면 러너도 `DATABASE_URL` 로 돈다. 값이 있으면 `DATABASE_URL` 은 Service 의 역할이다 (D80) (→ 2026-12-22 D92 — 비었고 `DATABASE_URL` 의 역할이 superuser 가 아니고 `sillok_service` 를 상속하며 표의 주인 그 자체가 아니면 적용하지 않고 도장만 읽는다) |
 | `SILLOK_PROJECT` | 빈 값 | 인스턴스의 라벨(D90). 빈 값이면 `origin` 이름을 소문자로 접은 것, 원격이 없으면 최상위 디렉터리 이름을 접은 것 |
 | `SILLOK_AUTO_INGEST` | 빈 값 | `0` 이면 `sillok mcp` 의 자동 색인을 끈다(D90). 그 밖의 값은 켠다 |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 D7의 로컬 무인증. 값이 있으면 `Authorization: Bearer` 요구 — 헤더는 정확히 하나다. 둘 이상이면 하나가 맞아도 `UNAUTHORIZED` |
@@ -4850,7 +4850,7 @@ D74 가 워크플로를 하나로 묶은 까닭은 증거 단계가 두 벌이 �
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D92 | A | ① 마이그레이션 `008` 이 도장 표 `kb_schema(id, version)` 를 만든다 — `id` 는 참 하나만 받는 기본 키라 행은 하나뿐이다. `sillok_service` 에는 `SELECT` 만 준다. ② 러너는 모든 파일을 적용하고(D80 이면 Service 의 역할을 넣고 잰 뒤) 주인의 연결에서 문장 하나로 도장을 찍는다 — 없으면 넣고 있으면 `version` 을 표의 값과 러너가 아는 가장 큰 마이그레이션 번호 중 큰 것(`GREATEST`)으로 둔다. 문장 하나라 러너 둘이 겹쳐도 낮아지지 않는다. ③ `SILLOK_MIGRATION_DATABASE_URL` 이 비었고, `DATABASE_URL` 의 역할이 superuser 가 아니고, `sillok_service` 의 권한을 상속하며(`pg_has_role(current_user, 'sillok_service', 'USAGE')` — 묶음이 아직 없으면 상속하지 않는 것으로 본다. 없는 역할에 그 함수는 오류이므로 부르기 전에 거른다), `public.kb_events` 가 없거나 그 표의 주인이 아니면(`current_user` 가 주인 역할 그 자체가 아니면 — 주인을 상속하는 것으로는 주인이 아니다) **Service 전용**이다. 구성원 자격(`MEMBER`)으로 가르지 않는다 — Supabase 에서는 표의 주인(`postgres`)이 묶음의 직접 구성원이되 상속하지 않는다(PG16 부터 역할을 만든 쪽에 주는 자격, 2026-12-22 실측). 판정 질의는 이름 공간을 `pg_catalog` 로 묶고 돈다(D80). ④ Service 전용의 `serve`·`mcp` 는 적용하지 않는다. 먼저 제 연결에서, 이름 공간을 `pg_catalog` 로 묶은 채 잰다 — 그 역할이 D80 의 확인(`_service_role_problems` — 묶음 말고 어떤 역할의 구성원이어도 걸린다. 주인을 상속하게 된 Service 의 역할이 여기서 멈춘다)에 걸리거나, `public` 의 `kb_` 표·시퀀스 어디에든 마이그레이션이 묶음에 준 것(`007` · `008`) 밖의 권한을 가지거나(컬럼 권한 포함), 그 표·시퀀스에 표의 주인과 `sillok_service` 밖의 권한(D94 가 걷는 것)이 남아 있거나, `public` 밖에 `kb_` 표가 있으면(D80 의 러너가 적용 전에 보는 것) 종료 코드 1 이다. 그다음 도장을 읽는다 — 표의 `version` 이 제 것 이상이면 뜨고(크면 stderr 에 한 줄), 표·행이 없거나 작으면 "`sillok migrate` 를 주인의 DSN(`SILLOK_MIGRATION_DATABASE_URL`)과 함께 한 번 돌린다" 로 종료 코드 1 이다. ⑤ Service 전용에서 `sillok migrate` 는 적용을 시도하지 않고 같은 문구로 종료 코드 1 이다. ⑥ 그 밖(superuser · 묶음을 상속하지 않는 역할 · `kb_events` 의 주인 역할 그 자체)은 D80 그대로다 — 그 DSN 으로 적용한다. 역할 하나와 두 DSN 의 러너도 도장을 찍는다(②) — Compose 와 혼자 쓰는 호스트는 지금처럼 뜰 때 적용한다. ⑦ **이미 있는 마이그레이션 파일은 만들어지는 스키마를 바꾸지 않고만 고친다**(D81 의 락을 피하는 DO 블록처럼). 스키마를 바꾸는 변경은 새 번호의 파일로 온다 — 도장은 번호만 본다 | D17 의 `bind 전에 적용` · D80 의 세 진입점 적용 (둘 다 Service 전용에서만) |
+| D92 | A | ① 마이그레이션 `008` 이 도장 표 `kb_schema(id, version)` 를 만든다 — `id` 는 참 하나만 받는 기본 키라 행은 하나뿐이다. `sillok_service` 에는 `SELECT` 만 준다. ② 러너는 모든 파일을 적용하고(D80 이면 Service 의 역할을 넣고 잰 뒤) 주인의 연결에서 문장 하나로 도장을 찍는다 — 없으면 넣고 있으면 `version` 을 표의 값과 러너가 아는 가장 큰 마이그레이션 번호 중 큰 것(`GREATEST`)으로 둔다. 문장 하나라 러너 둘이 겹쳐도 낮아지지 않는다. ③ `SILLOK_MIGRATION_DATABASE_URL` 이 비었고, `DATABASE_URL` 의 로그인 역할(`session_user` — 세션의 `current_user` 는 역할 설정 `role` 로 바뀔 수 있다)이 superuser 가 아니고, `sillok_service` 의 권한을 상속하며(`pg_has_role(current_user, 'sillok_service', 'USAGE')` — 묶음이 아직 없으면 상속하지 않는 것으로 본다. 없는 역할에 그 함수는 오류이므로 부르기 전에 거른다), `public.kb_events` 가 없거나 그 표의 주인이 아니면(로그인 역할이 주인 역할 그 자체가 아니면 — 주인을 상속하는 것으로는 주인이 아니다) **Service 전용**이다. 구성원 자격(`MEMBER`)으로 가르지 않는다 — Supabase 에서는 표의 주인(`postgres`)이 묶음의 직접 구성원이되 상속하지 않는다(PG16 부터 역할을 만든 쪽에 주는 자격, 2026-12-22 실측). 판정 질의는 이름 공간을 `pg_catalog` 로 묶고 돈다(D80). ④ Service 전용의 `serve`·`mcp` 는 적용하지 않는다. 먼저 제 연결에서, 이름 공간을 `pg_catalog` 로 묶은 채 잰다 — 그 역할이 D80 의 확인(`_service_role_problems` — 묶음 말고 어떤 역할의 구성원이어도 걸린다. 주인을 상속하게 된 Service 의 역할이 여기서 멈춘다)에 걸리거나, 세션의 `current_user` 가 로그인 역할과 다르거나, 도장 표에 `SELECT` 밖의 권한을 가지거나(컬럼 권한 포함), 도장이 이 판의 번호와 같을 때 `public` 의 `kb_` 표·시퀀스 어디에든 이 판의 마이그레이션 파일이 묶음에 준 것 밖의 권한을 가지거나(컬럼 권한 포함 — 도장이 더 크면 새 판이 준 권한을 이 판이 모르므로 원장 둘은 D80 의 확인이, 도장 표는 앞의 조건이 맡는다), 그 표·시퀀스에 표의 주인과 `sillok_service` 밖의 권한(D94 가 걷는 것)이 남아 있거나, `public` 밖에 `kb_` 표가 있으면(D80 의 러너가 적용 전에 보는 것) 종료 코드 1 이다. 그다음 도장을 읽는다 — 표의 `version` 이 제 것 이상이면 뜨고(크면 stderr 에 한 줄), 표·행이 없거나 작으면 "`sillok migrate` 를 주인의 DSN(`SILLOK_MIGRATION_DATABASE_URL`)과 함께 한 번 돌린다" 로 종료 코드 1 이다. ⑤ Service 전용에서 `sillok migrate` 는 적용을 시도하지 않고 같은 문구로 종료 코드 1 이다. ⑥ 그 밖(superuser · 묶음을 상속하지 않는 역할 · `kb_events` 의 주인 역할 그 자체)은 D80 그대로다 — 그 DSN 으로 적용한다. 역할 하나와 두 DSN 의 러너도 도장을 찍는다(②) — Compose 와 혼자 쓰는 호스트는 지금처럼 뜰 때 적용한다. ⑦ **이미 있는 마이그레이션 파일은 만들어지는 스키마를 바꾸지 않고만 고친다**(D81 의 락을 피하는 DO 블록처럼). 스키마를 바꾸는 변경은 새 번호의 파일로 온다 — 도장은 번호만 본다 | D17 의 `bind 전에 적용` · D80 의 세 진입점 적용 (둘 다 Service 전용에서만) |
 
 ### 왜
 
@@ -4866,7 +4866,9 @@ Service 의 역할 세션에서 `relacl` · `pg_shdepend` 를 읽을 수 있고 
 상속을 보는 것은 `kb_events` 가 없는 DB 에서도 Service 의 DSN 이 적용으로 빠지지 않게 하려는 것이다(PR #166 리뷰) — 그 PC 는 도장이 없어 멈추고 할 일을 알린다.
 도장에 파일 내용의 해시를 함께 두려던 안도 버렸다 — 같은 번호에서 옛 판의 러너가 옛 해시를 다시 쓰면 판정이 뒤집힌다(Grok). 번호만 보고, 옛 파일의 뜻을 바꾸지 않는다는 규칙(⑦)을 둔다.
 Service 전용 기동이 스스로 재는 것(④)은 걷기(D94)가 이제 주인의 적용 때만 돌기 때문이다 — 그 사이에 누가 `anon` 에 원장을 열거나 `sillok_service` 에 원장의 `DELETE` 나 도장의 `UPDATE` 를 더 주면,
-다음 업그레이드까지 아무 PC 도 모른다(Grok · PR #166 리뷰). 원장 둘 밖의 `kb_` 표에 더 준 것도 같다 — 그래서 묶음에 선언된 권한 전체와 대조한다(Grok 2차).
+다음 업그레이드까지 아무 PC 도 모른다(Grok · PR #166 리뷰). 원장 둘 밖의 `kb_` 표에 더 준 것도 같다 — 그래서 이 판의 파일이 묶음에 준 권한 전체와 대조한다(Grok 2차).
+그 대조는 도장이 이 판과 같을 때만 한다 — 새 판의 파일이 새 표에 준 권한을 옛 판은 모르니, 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(PR #166 3차 리뷰, 버린 안의 "표의 번호가 제 것보다 크면 멈춘다" 와 같은 꼴).
+로그인 역할로 가르는 것은 역할 설정 `role` 로 세션이 주인이 되는 Service 의 역할이 적용 쪽으로 빠지지 않게 하려는 것이다(3차 리뷰).
 멈추면 주인이 `sillok migrate` 로 걷는다 — 묶음에 더 준 것은 사람이 거둔다.
 
 ### D92 선택지
@@ -4977,7 +4979,7 @@ Supabase 가 배포하는 루트(`prod-ca-2021.crt`)와 연결이 보여 준 루
 - **루트의 교체** — 2031-04-26 에 만료된다. Supabase 가 루트를 바꾸면 동봉 파일과 지문을 함께 바꾼다 — 지문 검사가 그 변경을 보이게 한다
 - **직접 주소(`db.<ref>.supabase.co`)** — ② 가 같이 걸지만 재지 못했다. 2026-12-22 에 이 PC 에서 그 이름이 풀리지 않았다(A · AAAA 둘 다)
 - **Supabase 밖의 원격 호스트** — 검증하지 않는다. DSN 에 `sslmode=verify-full` 을 적어 쓴다
-- **반쯤 적은 설정** — 넷 중 하나만 적어도(예: `sslrootcert` 만) 아무것도 더하지 않아 libpq 의 기본 `prefer` 로 돈다 — 호스트 이름을 보지 않고, 실패하면 암호화 없이 다시 붙는다. 적으려면 `sslmode=verify-full` 과 함께 적는다
+- **반쯤 적은 설정** — 넷 중 하나만 적어도(예: 파일 경로의 `sslrootcert` 만 — `system` 이면 libpq 16+ 가 스스로 `verify-full` 이다) 아무것도 더하지 않아 libpq 의 기본 `prefer` 로 돈다 — 호스트 이름을 보지 않고, 실패하면 암호화 없이 다시 붙는다. 적으려면 `sslmode=verify-full` 과 함께 적는다
 
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
