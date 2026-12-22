@@ -47,6 +47,7 @@ def test_discover_orders_by_version():
         "005_query_log_index.sql",
         "006_rules_version.sql",
         "007_service_role.sql",
+        "008_schema_stamp.sql",
     ]
 
 
@@ -575,6 +576,7 @@ def test_apply_returns_what_it_applied(applied):
         "005_query_log_index.sql",
         "006_rules_version.sql",
         "007_service_role.sql",
+        "008_schema_stamp.sql",
     ]
 
 

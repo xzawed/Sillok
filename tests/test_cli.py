@@ -196,7 +196,9 @@ def test_serve_binds_what_it_was_given_and_the_default_only_when_absent(monkeypa
 
     bound: list[tuple[str, int]] = []
     monkeypatch.setattr(uvicorn, "run", lambda app, host, port, **kwargs: bound.append((host, port)))
-    monkeypatch.setattr(cli.migrations, "apply", lambda dsn: [])
+    monkeypatch.setattr(cli.migrations, "apply", lambda dsn, **kw: [])
+    monkeypatch.setattr(cli.migrations, "service_only", lambda *a: False)
+    monkeypatch.setattr(cli.migrations, "stamp", lambda *a, **kw: 0)
     monkeypatch.setenv("SILLOK_HOST", "127.0.0.3")
     monkeypatch.setenv("SILLOK_PORT", "9000")
 
@@ -215,7 +217,9 @@ def _serve_spies(monkeypatch):
     bound: list[str] = []
     migrated: list[str] = []
     monkeypatch.setattr(uvicorn, "run", lambda app, host, port, **kwargs: bound.append(host))
-    monkeypatch.setattr(cli.migrations, "apply", lambda dsn: migrated.append(dsn) or [])
+    monkeypatch.setattr(cli.migrations, "apply", lambda dsn, **kw: migrated.append(dsn) or [])
+    monkeypatch.setattr(cli.migrations, "service_only", lambda *a: False)
+    monkeypatch.setattr(cli.migrations, "stamp", lambda *a, **kw: 0)
     monkeypatch.delenv("SILLOK_HOST", raising=False)
     monkeypatch.delenv("SILLOK_BEARER_TOKEN", raising=False)
     return bound, migrated
@@ -261,6 +265,8 @@ def _runner_spies(monkeypatch):
     calls: list[tuple] = []
     monkeypatch.setattr(cli.migrations, "apply", lambda dsn, **kw: calls.append(("apply", dsn, kw)) or [])
     monkeypatch.setattr(cli.migrations, "grant_service", lambda owner, app: calls.append(("grant", owner, app)) or "r")
+    monkeypatch.setattr(cli.migrations, "service_only", lambda dsn, *a: calls.append(("service_only?", dsn)) or False)
+    monkeypatch.setattr(cli.migrations, "stamp", lambda dsn, v, **kw: calls.append(("stamp", dsn, kw)) or v)
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: calls.append(("bind",)))
     monkeypatch.setattr(anyio, "run", lambda *a, **kw: calls.append(("stdio",)))
     monkeypatch.setenv("DATABASE_URL", APP)
@@ -275,7 +281,12 @@ def test_every_entry_point_migrates_as_the_owner_then_puts_the_service_role(comm
     calls = _runner_spies(monkeypatch)
     monkeypatch.setenv("SILLOK_MIGRATION_DATABASE_URL", OWNER)
     assert cli.main([command]) == 0
-    assert calls == [("apply", OWNER, {"name": "SILLOK_MIGRATION_DATABASE_URL"}), ("grant", OWNER, APP), *opened]
+    assert calls == [
+        ("apply", OWNER, {"name": "SILLOK_MIGRATION_DATABASE_URL"}),
+        ("grant", OWNER, APP),
+        ("stamp", OWNER, {"name": "SILLOK_MIGRATION_DATABASE_URL"}),  # D92 ② — 넣고 잰 뒤에 찍는다
+        *opened,
+    ]
 
 
 @pytest.mark.parametrize(("command", "opened"), [("migrate", []), ("serve", [("bind",)]), ("mcp", [("stdio",)])])
@@ -283,7 +294,47 @@ def test_without_a_runner_dsn_one_role_does_everything(command, opened, monkeypa
     """역할 하나(호스트 실행의 기본)는 D80 이전과 같다 — 넣을 역할이 없다."""
     calls = _runner_spies(monkeypatch)
     assert cli.main([command]) == 0
-    assert calls == [("apply", APP, {}), *opened]
+    assert calls == [
+        ("service_only?", APP),  # D92 ③ — 주인이면 적용한다
+        ("apply", APP, {"name": "DATABASE_URL"}),
+        ("stamp", APP, {"name": "DATABASE_URL"}),
+        *opened,
+    ]
+
+
+@pytest.mark.parametrize(("command", "opened"), [("serve", [("bind",)]), ("mcp", [("stdio",)])])
+def test_a_service_only_pc_checks_and_never_applies(command, opened, capsys, monkeypatch):
+    """D92 ④ — 적용도 도장도 넣기도 하지 않고 잰 뒤 연다."""
+    calls = _runner_spies(monkeypatch)
+    monkeypatch.setattr(cli.migrations, "service_only", lambda dsn, *a: calls.append(("service_only?", dsn)) or True)
+    monkeypatch.setattr(cli.migrations, "check_service_only", lambda dsn: calls.append(("check", dsn)) or 8)
+    assert cli.main([command]) == 0
+    assert calls == [("service_only?", APP), ("check", APP), *opened]
+    assert "Service 전용" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["serve", "mcp"])
+def test_a_stale_stamp_stops_a_service_only_pc_before_it_opens(command, capsys, monkeypatch):
+    calls = _runner_spies(monkeypatch)
+    monkeypatch.setattr(cli.migrations, "service_only", lambda dsn, *a: True)
+
+    def stale(dsn):
+        raise cli.migrations.SchemaStale("이 DB 의 스키마 도장은 7 이고 이 판은 8 까지 필요하다. " + cli.migrations.MIGRATE_HINT)
+
+    monkeypatch.setattr(cli.migrations, "check_service_only", stale)
+    assert cli.main([command]) == 1
+    assert calls == []
+    assert "sillok migrate" in capsys.readouterr().err
+
+
+def test_migrate_on_a_service_only_pc_refuses_without_trying(capsys, monkeypatch):
+    """D92 ⑤ — Service 의 역할로 DDL 을 시도하지 않는다. 할 일을 알린다."""
+    calls = _runner_spies(monkeypatch)
+    monkeypatch.setattr(cli.migrations, "service_only", lambda dsn, *a: True)
+    monkeypatch.setattr(cli.migrations, "check_service_only", lambda dsn: calls.append(("check", dsn)) or 8)
+    assert cli.main(["migrate"]) == 1
+    assert calls == []
+    assert "SILLOK_MIGRATION_DATABASE_URL" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", ["migrate", "serve", "mcp"])
@@ -365,7 +416,7 @@ def test_error_logs_reach_stderr_with_the_traceback_and_never_stdout():
     probe = (
         "import sys\n"
         "from sillok import api, cli, mcp_server, migrations\n"
-        "def fake(dsn):\n"
+        "def fake(dsn, **kw):\n"
         "    for mod in (api, mcp_server):\n"
         "        try:\n"
         "            raise RuntimeError('probe-' + mod.__name__)\n"
@@ -373,6 +424,8 @@ def test_error_logs_reach_stderr_with_the_traceback_and_never_stdout():
         "            mod.log.exception('logged-by-' + mod.__name__)\n"
         "    return []\n"
         "migrations.apply = fake\n"
+        "migrations.service_only = lambda *a, **k: False\n"
+        "migrations.stamp = lambda *a, **k: 0\n"
         "sys.exit(cli.main(['migrate']))\n"
     )
     got = subprocess.run(

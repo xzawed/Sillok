@@ -216,6 +216,23 @@ GRANT USAGE ON SEQUENCE kb_chunks_id_seq TO sillok_service;
 표를 더하면 권한도 여기와 마이그레이션에 더한다 — 검사가 표와 시리얼마다 권한이 있는지 본다.
 권한을 **빼는** 변경은 이 SQL 을 고치는 것으로 되지 않는다 — `GRANT` 는 더하기만 하므로 `REVOKE` 문장이 따로 필요하다 (D80).
 
+## 스키마 도장
+
+D92. 러너가 다 적용한 뒤 `version` 을 자기가 아는 가장 큰 마이그레이션 번호로 올린다 — 낮추지 않는다.
+`SILLOK_MIGRATION_DATABASE_URL` 없이 `sillok_service` 를 상속하는 역할로 뜨는 PC(Service 전용)는 적용하지 않고 이 값만 읽는다 —
+제 번호보다 작거나 행이 없으면 `sillok migrate` 를 주인의 DSN 으로 돌리라며 멈춘다. 행은 하나다.
+
+```sql
+CREATE TABLE kb_schema (
+  id       boolean PRIMARY KEY DEFAULT true CHECK (id),
+  version  int NOT NULL
+);
+
+GRANT SELECT ON kb_schema TO sillok_service;
+```
+
+이미 있는 마이그레이션 파일은 만들어지는 스키마를 바꾸지 않고만 고친다 — 스키마를 바꾸는 변경은 새 번호로 온다 (D92 ⑦).
+
 ## 검색
 
 문서: `tsv` 키워드 팔 하나이고 `score` 는 그 목록 위의 **RRF(`k=60`)** 다. 정의는 D33 · D86 이 소유한다.  

@@ -552,13 +552,13 @@ def test_prose_comments_are_not_enums():
     assert set(tables["t"]["columns"]) == {"e", "f"} and enums == {}
 
 
-def test_the_migrations_parse_to_the_five_tables():
+def test_the_migrations_parse_to_the_six_tables():
     """공허하지 않음을 먼저 본다 — 두 쪽이 다 `{}` 면 아래 대조가 초록이다.
 
-    `ADD COLUMN` 세 개가 실제로 자기 표에 붙었는지도 본다 (003·004·006).
+    `ADD COLUMN` 세 개가 실제로 자기 표에 붙었는지도 본다 (003·004·006). 여섯째는 D92 의 도장이다 (008).
     """
     tables, *_ = parse_schema(migration_sql())
-    assert set(tables) == {"kb_documents", "kb_chunks", "kb_events", "kb_ingest_runs", "kb_query_logs"}
+    assert set(tables) == {"kb_documents", "kb_chunks", "kb_events", "kb_ingest_runs", "kb_query_logs", "kb_schema"}
     assert "files_deleted" in tables["kb_ingest_runs"]["columns"]
     assert tables["kb_events"]["columns"]["tsv"].startswith("tsvector GENERATED ALWAYS AS")
     assert tables["kb_documents"]["columns"]["rules_version"] == "int NOT NULL DEFAULT 0"
