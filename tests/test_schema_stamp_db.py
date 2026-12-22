@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import logging
+import re
 import secrets
 
 import psycopg
@@ -128,16 +130,20 @@ def test_a_service_role_that_inherits_the_owner_stays_service_only_and_stops(svc
     """PR #166 2차 리뷰 — 주인을 상속하게 된 Service 의 역할이 적용 쪽으로 빠지지 않는다. Service 전용으로 남아 멈춘다."""
     owner(sql.SQL("GRANT {} TO {}").format(sql.Identifier(OWNER), sql.Identifier(ROLE)))
     assert migrations.service_only(svc) is True
-    with pytest.raises(migrations.RoleRefused, match=OWNER):
+    # D80 의 문구로 멈춘다 — 주인 이름(`sillok`)만 보면 역할 이름·묶음 이름에도 들어 맞았다 (PR #168 1차 리뷰)
+    with pytest.raises(migrations.RoleRefused, match=rf"이 (?:\S+, )*{re.escape(OWNER)}(?:, \S+)* 의 구성원이다"):
         migrations.check_service_only(svc)
 
 
 def test_a_foreign_grant_left_on_a_kb_table_stops_the_start(svc):
-    """D94 — 걷은 뒤에 생긴 남의 권한은 다음 적용까지 남는다. Service 전용 PC 가 뜰 때 잰다 (D92 ④)."""
+    """D94 — 걷은 뒤에 생긴 남의 권한은 다음 적용까지 남는다. Service 전용 PC 가 뜰 때 잰다 (D92 ④).
+    도장이 더 커도 잰다 — 남의 권한은 판과 상관없다 (PR #168 1차 리뷰)."""
     owner(sql.SQL("CREATE ROLE {}").format(sql.Identifier(OTHER)))
     owner(sql.SQL("GRANT SELECT ON kb_chunks TO {}").format(sql.Identifier(OTHER)))
-    with pytest.raises(migrations.RoleRefused, match=OTHER):
-        migrations.check_service_only(svc)
+    for version in (LATEST, LATEST + 1):
+        set_stamp(version)
+        with pytest.raises(migrations.RoleRefused, match=OTHER):
+            migrations.check_service_only(svc)
 
 
 def test_a_newer_version_s_grants_do_not_stop_an_older_pc(svc):
@@ -155,8 +161,8 @@ def test_a_newer_version_s_grants_do_not_stop_an_older_pc(svc):
         with pytest.raises(migrations.RoleRefused, match="kb_events_id_seq UPDATE"):
             migrations.check_service_only(svc)
         owner("REVOKE UPDATE ON SEQUENCE kb_events_id_seq FROM sillok_service")
-        set_stamp(LATEST)  # 같은 판이면 선언 밖이다
-        with pytest.raises(migrations.RoleRefused, match="kb_zz_newer"):
+        set_stamp(LATEST)  # 같은 판이면 선언 밖이다 — 새 판을 적용하는 중일 수 있다고 알린다 (PR #168 1차 리뷰)
+        with pytest.raises(migrations.RoleRefused, match="kb_zz_newer.*모르는 표"):
             migrations.check_service_only(svc)
     finally:
         owner("DROP TABLE IF EXISTS kb_zz_newer")
@@ -199,5 +205,59 @@ def test_a_kb_table_outside_public_stops_the_start(svc):
     """D80 의 러너가 적용 전에 보던 것 — Service 전용은 적용하지 않으니 기동 때 본다 (PR #166 2차 리뷰)."""
     owner("CREATE SCHEMA sillok_test_stamp_stray")
     owner("CREATE TABLE sillok_test_stamp_stray.kb_events (id int)")
-    with pytest.raises(migrations.RoleRefused, match="sillok_test_stamp_stray.kb_events"):
+    for version in (LATEST, LATEST + 1):  # 도장이 더 커도 (PR #168 1차 리뷰)
+        set_stamp(version)
+        with pytest.raises(migrations.RoleRefused, match="sillok_test_stamp_stray.kb_events"):
+            migrations.check_service_only(svc)
+
+
+def test_the_right_to_hand_the_bundle_on_stops_the_start(svc):
+    """PR #168 1차 리뷰 — 묶음의 ADMIN OPTION 이 있으면 Service 의 DSN 이 `GRANT sillok_service TO anon` 으로 원장을 연다."""
+    owner(sql.SQL("GRANT sillok_service TO {} WITH ADMIN OPTION").format(sql.Identifier(ROLE)))
+    with pytest.raises(migrations.RoleRefused, match="ADMIN OPTION"):
         migrations.check_service_only(svc)
+
+
+def test_a_kb_table_with_a_quoted_name_is_measured_by_oid(svc):
+    """PR #168 1차 리뷰 — 이름 글자로 넘기면 `"kb_Upper"` 가 `kb_upper` 로 접혀 없는 표 오류로 모든 PC 가 멈췄다."""
+    owner('CREATE TABLE public."kb_Upper" (id int)')
+    try:
+        assert migrations.check_service_only(svc) == LATEST
+        owner('GRANT SELECT ON public."kb_Upper" TO sillok_service')
+        with pytest.raises(migrations.RoleRefused, match="kb_Upper SELECT"):
+            migrations.check_service_only(svc)
+    finally:
+        owner('DROP TABLE IF EXISTS public."kb_Upper"')
+
+
+def test_a_higher_stamp_leaves_a_line_on_the_log(svc, caplog):
+    caplog.set_level(logging.INFO, logger="sillok.migrations")
+    set_stamp(LATEST + 1)
+    migrations.check_service_only(svc)
+    assert "높다" in caplog.text
+
+
+def test_a_superuser_that_inherits_the_bundle_is_not_service_only(svc):
+    """D92 ⑥ — superuser 는 주인이 아니어도 D80 그대로 적용한다. 주인 조건과 따로 문다 (PR #168 1차 리뷰)."""
+    su = OTHER
+    password = secrets.token_urlsafe(18)
+    owner(sql.SQL("CREATE ROLE {} LOGIN SUPERUSER PASSWORD {}").format(sql.Identifier(su), sql.Literal(password)))
+    owner(sql.SQL("GRANT sillok_service TO {}").format(sql.Identifier(su)))
+    assert migrations.service_only(psycopg.conninfo.make_conninfo(DSN, user=su, password=password)) is False
+
+
+def test_the_owner_of_the_ledger_is_not_service_only_even_when_it_inherits_the_bundle(svc):
+    """D92 ⑥ — 주인 그 자체면 superuser 가 아니어도 적용 쪽이다. superuser 조건과 따로 문다 (PR #168 1차 리뷰)."""
+    owner(sql.SQL("ALTER TABLE public.kb_events OWNER TO {}").format(sql.Identifier(ROLE)))
+    try:
+        assert migrations.service_only(svc) is False
+    finally:
+        owner(sql.SQL("ALTER TABLE public.kb_events OWNER TO {}").format(sql.Identifier(OWNER)))
+
+
+def test_a_missing_bundle_reads_as_not_inheriting(svc):
+    """D92 ③ — 묶음이 아직 없으면 `pg_has_role` 이 오류다. 부르기 전에 거른다 (PR #168 1차 리뷰 — superuser 아닌 세션으로)."""
+    query = migrations._SERVICE_ONLY.replace("'sillok_service'", "'sillok_test_no_such_bundle'")
+    assert query != migrations._SERVICE_ONLY
+    with psycopg.connect(svc) as conn:
+        assert conn.execute(query).fetchone()[0] is False

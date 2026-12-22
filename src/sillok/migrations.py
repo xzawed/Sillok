@@ -706,20 +706,26 @@ _ALWAYS_COMPARED = frozenset({"kb_events", "kb_query_logs", "kb_events_id_seq", 
 _COLUMN_PRIVS = ("SELECT", "INSERT", "UPDATE", "REFERENCES")  # 컬럼에도 줄 수 있는 것 — 컬럼까지 잰다
 _SEQUENCE_PRIVS = ("USAGE", "SELECT", "UPDATE")
 _DECLARED = re.compile(
-    r"^GRANT\s+([A-Z, ]+?)\s+ON\s+(?:SEQUENCE\s+)?([a-z_][a-z0-9_]*)\s+TO\s+" + SERVICE_ROLE + r"\s*;", re.M
+    r"^(GRANT|REVOKE)\s+([A-Z, ]+?)\s+ON\s+(?:SEQUENCE\s+)?([a-z_][a-z0-9_]*)\s+(?:TO|FROM)\s+" + SERVICE_ROLE + r"\s*;",
+    re.M,
 )
 _KB_RELATIONS = r"""
-    SELECT c.relname, c.relkind = 'S' FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    SELECT c.relname, c.relkind = 'S', c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname LIKE 'kb\_%' AND c.relkind IN ('r', 'p', 'S') ORDER BY 1
 """
 
 
 def declared_grants(directory: Path | None = None) -> dict[str, frozenset[str]]:
-    """마이그레이션 파일이 묶음에 준 권한 — 표·시퀀스 이름에서 권한 이름들로. D92 ④ 가 이것과 대조한다."""
+    """마이그레이션 파일이 묶음에 준 권한 — 표·시퀀스 이름에서 권한 이름들로. D92 ④ 가 이것과 대조한다.
+    파일 순서·글 순서로 `GRANT` 는 더하고 `REVOKE` 는 뺀다 — 나중에 거둔 권한이 선언에 남지 않는다 (PR #168 1차 리뷰)."""
     found: dict[str, set[str]] = {}
     for m in discover(directory):
-        for privs, rel in _DECLARED.findall(m.path.read_text(encoding="utf-8")):
-            found.setdefault(rel, set()).update(p.strip() for p in privs.split(","))
+        for verb, privs, rel in _DECLARED.findall(m.path.read_text(encoding="utf-8")):
+            names = {p.strip() for p in privs.split(",")}
+            if verb == "GRANT":
+                found.setdefault(rel, set()).update(names)
+            else:
+                found.setdefault(rel, set()).difference_update(names)
     return {rel: frozenset(p) for rel, p in found.items()}
 
 
@@ -782,6 +788,14 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
             problem = _service_role_problems(conn, user)
             if problem:
                 raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
+            # 묶음을 남에게 줄 권리 — D80 의 확인은 묶음을 구성원 목록에서 빼므로 여기서 본다 (PR #168 1차 리뷰)
+            if conn.execute(
+                "SELECT pg_catalog.pg_has_role(%s, 'sillok_service', 'MEMBER WITH ADMIN OPTION')", (user,)
+            ).fetchone()[0]:
+                raise RoleRefused(
+                    f"DATABASE_URL 의 역할 {user!r} 이 {SERVICE_ROLE} 를 남에게 줄 권리(ADMIN OPTION)를 가진다 — 그 DSN 이 "
+                    f"원장을 다른 역할에 연다. 주인이 REVOKE ADMIN OPTION FOR {SERVICE_ROLE} FROM … 로 거둔다 (D92)"
+                )
             present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
             stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
             # 도장이 없거나 낮으면 선언 대조 전에 멈춘다 — 새 판의 선언과 옛 도장의 권한이 다른 것은 업그레이드로 풀린다.
@@ -797,7 +811,8 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
             if int(conn.execute("SHOW server_version_num").fetchone()[0]) >= _MAINTAIN_FROM:
                 table_privs += ("MAINTAIN",)
             extra: list[str] = []
-            for rel, is_seq in conn.execute(_KB_RELATIONS).fetchall():
+            unknown: set[str] = set()
+            for rel, is_seq, oid in conn.execute(_KB_RELATIONS).fetchall():
                 if not same and rel not in _ALWAYS_COMPARED:
                     continue
                 allowed = declared.get(rel, frozenset())
@@ -810,14 +825,26 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                         sql = "SELECT has_table_privilege(%s, %s, %s)"
                     # 남에게 줄 권리는 마이그레이션이 주지 않는다 — 가지면 Service 의 DSN 이 원장을 남에게 연다 (6차 리뷰)
                     for asked in ((f"{p} WITH GRANT OPTION",) if p in allowed else (p, f"{p} WITH GRANT OPTION")):
-                        if conn.execute(sql, (user, f"public.{rel}", asked)).fetchone()[0]:
+                        # oid 로 넘긴다 — 이름 글자는 식별자로 다시 풀려 `"kb_Foo"` 가 소문자로 접혔다 (PR #168 1차 리뷰)
+                        if conn.execute(sql, (user, oid, asked)).fetchone()[0]:
                             extra.append(f"{rel} {asked}")
+                            if rel not in declared:
+                                unknown.add(rel)
                             break
             if extra:
+                # 이 판이 모르는 표는 새 판의 적용이 도는 중일 수 있다 — 도장은 적용 뒤에 오른다. 그때 "거둔다" 를 따르면
+                # 새 판에 필요한 권한을 걷는다 (PR #168 1차 리뷰)
+                upgrading = (
+                    f" 이 판이 모르는 표({', '.join(sorted(unknown))})는 주인이 새 판을 적용하는 중일 수 있다 — 그렇다면 거두지 "
+                    "말고 적용이 끝난 뒤(도장이 오른 뒤) 다시 띄운다. 적용이 도장 전에 멈췄으면 주인이 `sillok migrate` 를 다시 돌린다."
+                    if unknown
+                    else ""
+                )
                 raise RoleRefused(
                     f"DATABASE_URL 의 역할 {user!r} 이 마이그레이션이 {SERVICE_ROLE} 에 준 것 밖의 권한을 가진다: "
                     + ", ".join(extra)
-                    + " — 그 권한을 거둔다. 도장 표에 쓰면 모든 PC 를 세울 수 있고 원장에 쓰면 고칠 수 있다 (D92)"
+                    + " — 그 권한을 거둔다. 도장 표에 쓰면 모든 PC 를 세울 수 있고 원장에 쓰면 고칠 수 있다 (D92)."
+                    + upgrading
                 )
             left = _foreign_grants(conn)
             if left:
