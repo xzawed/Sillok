@@ -345,9 +345,9 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
     "results": [
       {
         "path": "docs/operations.md",
-        "heading_path": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기",
-        "excerpt": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** …",
-        "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
+        "heading_path": "Sillok 운영 절차 > 무엇을 백업하는가",
+        "excerpt": "Sillok 운영 절차 > 무엇을 백업하는가 | 대상 | 백업 | 이유 |\n|---|---|---|\n| `kb_events` | **한다** | …",
+        "commit_sha": "9b7e80bbae2a2cd93a473dfab4e4a94dbaf08fd4",
         "status": "current",
         "score": 0.016393
       }
@@ -501,7 +501,7 @@ The full DDL is in [docs/data-model.md](docs/data-model.md).
 | MCP tool | HTTP | Purpose |
 |---|---|---|
 | `search_docs` | `POST /v1/search/docs` | Ranked document rows for a query |
-| `search_events` | `POST /v1/search/events` | Events — filtered first, then keyword |
+| `search_events` | `POST /v1/search/events` | Events inside the filters, narrowed by keyword |
 | `get_event` | `GET /v1/events/{id}?project=` | One event, by id |
 | `get_file` | `GET /v1/files?project=&path=&offset=` | A window of an indexed file |
 | `save_event` | `POST /v1/events` | Append an event; a missing required field is refused |

@@ -344,9 +344,9 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
     "results": [
       {
         "path": "docs/operations.md",
-        "heading_path": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기",
-        "excerpt": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** …",
-        "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
+        "heading_path": "Sillok 운영 절차 > 무엇을 백업하는가",
+        "excerpt": "Sillok 운영 절차 > 무엇을 백업하는가 | 대상 | 백업 | 이유 |\n|---|---|---|\n| `kb_events` | **한다** | …",
+        "commit_sha": "9b7e80bbae2a2cd93a473dfab4e4a94dbaf08fd4",
         "status": "current",
         "score": 0.016393
       }
@@ -497,7 +497,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | MCP 도구 | HTTP | 하는 일 |
 |---|---|---|
 | `search_docs` | `POST /v1/search/docs` | 질의에 대한 문서 행 — 순위 매김 |
-| `search_events` | `POST /v1/search/events` | 사건 검색 — 필터 먼저, 그다음 키워드 |
+| `search_events` | `POST /v1/search/events` | 사건 검색 — 필터 안에서 키워드로 |
 | `get_event` | `GET /v1/events/{id}?project=` | 이벤트 하나를 id로 |
 | `get_file` | `GET /v1/files?project=&path=&offset=` | 색인된 파일의 창 하나 |
 | `save_event` | `POST /v1/events` | 사건을 원장에 남김. 빠진 필드가 있으면 거절 |

@@ -1842,7 +1842,8 @@ ts_headline('simple', <생성식과 같은 텍스트>, <같은 tsquery>,
             'StartSel="",StopSel="",MaxWords=60,MinWords=25,MaxFragments=1')
 ```
 
-> **2026-12-22 D96 이 질의와 조각 수를 바꿨다** — 그 행이 맞힌 낱말만 AND 로 잇고, 두 조각까지 ` … ` 로 잇는다. 아래 규칙은 그대로다.
+> **2026-12-22 D96 이 위의 `<같은 tsquery>` 와 `MaxFragments=1` 을 바꿨다** — 그 행이 맞힌 낱말만 AND 로 이은 질의이고, 두 조각까지 ` … ` 로 잇는다.
+> 입력 텍스트 · 마커 없음 · 앞머리 대체 · 800자는 그대로다.
 
 - **입력 텍스트는 `EMBED_INPUT_SQL`(D86 뒤 이름 `CHUNK_TEXT_SQL`) 이다** — `tsv` 생성식·백필 입력과 **같은 식**이라야
   발췌가 매칭 근거를 보여준다. `content` 에만 걸면 실측대로 `heading_path` 로만 걸린 청크가
