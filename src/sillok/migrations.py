@@ -117,18 +117,36 @@ def tls_params(dsn: str, env: Mapping[str, str] | None = None) -> dict[str, str]
     return {"sslmode": "verify-full", "sslrootcert": root_ca_path()}
 
 
+_IS_WINDOWS = os.name == "nt"
+
+
+def _short_path(path: str) -> str | None:
+    """Windows 의 8.3 짧은 경로. 볼륨이 그 이름을 만들지 않으면(2026-12-22 이 PC 의 한글 폴더) 긴 이름 그대로가 돌아온다."""
+    import ctypes  # Windows 에서만 부른다
+
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))  # type: ignore[attr-defined]
+    return buf.value if 0 < n < len(buf) else None
+
+
 def root_ca_path(*, windows: bool | None = None) -> str:
     """D95 ④. libpq 에 넘길 동봉 루트의 경로. Windows 의 libpq 는 ASCII 밖 경로의 파일을 열지 못한다(2026-12-22 실측 —
     psycopg 는 UTF-8 로 넘기고 libpq 는 ANSI 로 연다. 한글 폴더의 같은 파일로 'root certificate file does not exist').
-    그때는 붙지 않고 할 일을 알린다. 사본을 공유 폴더(`ProgramData`)에 두던 판은 다른 로컬 사용자가 그 폴더를 먼저 차지하거나
-    파일을 바꿔치울 수 있었고 처음 복사가 동시 호출에 깨졌다(PR #167 2차 리뷰) — 사본은 사용자가 제 경로에 둔다."""
+    그때는 8.3 짧은 경로가 ASCII 이면 그것을 준다 — 복사가 없고 그 파일의 ACL 그대로다. 아니면 붙지 않고 할 일을 알린다.
+    사본을 공유 폴더(`ProgramData`)에 두던 판은 다른 로컬 사용자가 그 폴더를 먼저 차지하거나 파일을 바꿔치울 수 있었고
+    처음 복사가 동시 호출에 깨졌다(PR #167 2차 리뷰). 안내도 남이 쓸 수 있는 곳(`C:\\` 바로 아래는 모든 로그인 사용자에게
+    수정이 상속된다)을 예로 들지 않는다(3차 리뷰)."""
     own = str(SUPABASE_ROOT_CA)
-    if own.isascii() or not (os.name == "nt" if windows is None else windows):
+    if own.isascii() or not (_IS_WINDOWS if windows is None else windows):
         return own
+    short = _short_path(own)
+    if short and short.isascii():
+        return short
     raise psycopg.OperationalError(
         "동봉한 Supabase 루트 인증서의 경로에 ASCII 밖 글자가 있어 Windows 의 libpq 가 열지 못한다 — "
-        f"{own} 을 ASCII 경로(예: C:\\sillok\\supabase-root-2021.crt)에 복사하고 환경변수 "
-        "PGSSLROOTCERT 에 그 경로를, PGSSLMODE 에 verify-full 을 둔다 (D95 ④)"
+        f"{own} 을 본인만 쓸 수 있는 ASCII 경로의 폴더에 복사하고(남이 쓸 수 있는 폴더면 그 파일을 바꿔 검증을 속인다 — "
+        "예: icacls <폴더> /inheritance:r /grant:r %USERNAME%:F) 환경변수 PGSSLROOTCERT 에 그 파일을, "
+        "PGSSLMODE 에 verify-full 을 둔다 (D95 ④)"
     )
 
 
@@ -137,12 +155,14 @@ def _hosts(params: Mapping[str, object]) -> list[str]:
     return [h.strip().lower().rstrip(".") for h in str(params.get("host") or "").split(",")]
 
 
+_PORT = re.compile(r"\s*([+-]?[0-9]+)\s*")
+
+
 def _port_number(raw: str) -> int | None:
-    """libpq 처럼 읽는다 — `+6543` · `06543` 도 6543 이다(strtol). 읽지 못하면 None (PR #167 2차 리뷰)."""
-    try:
-        return int(raw.strip())
-    except ValueError:
-        return None
+    """libpq(`parse_int_param` — strtol 에 앞뒤 공백만 허용)처럼 읽는다 — `+6543` · `06543` · ` 6543` 은 6543 이고,
+    `6_543` 처럼 Python 의 `int` 만 받는 꼴은 읽지 않는다. 읽지 못하면 None (PR #167 2·3차 리뷰)."""
+    m = _PORT.fullmatch(raw)
+    return int(m.group(1)) if m else None
 
 
 def transaction_pooler(dsn: str) -> str | None:

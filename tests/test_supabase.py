@@ -174,6 +174,8 @@ def test_pooler_owner_shaped_service_dsn_is_refused_as_the_owner(monkeypatch):
         ("host=127.0.0.1,db.ref.supabase.co port=6543", True),  # 포트 하나는 모든 호스트의 것 (PR #167 리뷰)
         ("postgresql://u.ref@x.pooler.supabase.com:06543/postgres", True),  # 수로 비교한다
         ("host=x.pooler.supabase.com port=+6543 user=u.ref", True),  # libpq 의 strtol 처럼 (2차 리뷰)
+        ("host=x.pooler.supabase.com port=' 6543 ' user=u.ref", True),  # 앞뒤 공백 (3차 리뷰)
+        ("host=x.pooler.supabase.com port=6_543 user=u.ref", False),  # Python 의 int 만 받는 꼴 — libpq 가 거절한다
         ("host=x.pooler.supabase.com. port=6543 user=u.ref", True),  # 끝의 점
     ],
 )
@@ -267,10 +269,20 @@ def test_a_non_ascii_root_path_on_windows_is_refused_with_the_fix(tmp_path, monk
     공유 폴더에 사본을 두지 않는다 — 다른 로컬 사용자가 차지하거나 바꿔치울 수 있다(PR #167 2차 리뷰)."""
     korean = tmp_path / "한글" / "supabase-root-2021.crt"
     monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", korean)
+    monkeypatch.setattr(migrations, "_short_path", lambda path: path)  # 8.3 이름이 없는 볼륨
     with pytest.raises(psycopg.OperationalError, match="PGSSLROOTCERT.*verify-full.*D95") as info:
         migrations.root_ca_path(windows=True)
     assert str(korean) in str(info.value)  # 어느 파일을 복사할지 알린다
+    assert "본인만" in str(info.value) and "C:\\sillok" not in str(info.value)  # 남이 쓸 수 있는 곳을 예로 들지 않는다
+    monkeypatch.setattr(migrations, "_short_path", lambda path: "C:\\Users\\HONGGI~1\\SUPABA~1.CRT")
+    assert migrations.root_ca_path(windows=True) == "C:\\Users\\HONGGI~1\\SUPABA~1.CRT"  # 짧은 경로가 ASCII 면 그것
     assert migrations.root_ca_path(windows=False) == str(korean)  # Windows 밖의 libpq 는 그대로 연다
+    monkeypatch.setattr(migrations, "_short_path", lambda path: path)
+    monkeypatch.setattr(migrations, "_IS_WINDOWS", True)  # 기본값은 이 머신이 Windows 인지다 (3차 리뷰)
+    with pytest.raises(psycopg.OperationalError):
+        migrations.root_ca_path()
+    monkeypatch.setattr(migrations, "_IS_WINDOWS", False)
+    assert migrations.root_ca_path() == str(korean)
 
 
 def test_tls_params_hands_libpq_the_root_ca_path(monkeypatch):
