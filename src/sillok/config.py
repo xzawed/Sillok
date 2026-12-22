@@ -56,8 +56,9 @@ def parse_port(raw: str, source: str = "SILLOK_PORT") -> int:
 
 def load(env: dict[str, str] | None = None) -> Config:
     src = os.environ if env is None else env
+    given = (src.get("DATABASE_URL") or "").strip()  # 공백뿐인 값은 받지 않은 것이다 — libpq 는 빈 DSN 으로 읽어 셸의 PG* 로 붙는다
     return Config(
-        database_url=src.get("DATABASE_URL") or DEFAULT_DATABASE_URL,
+        database_url=given or DEFAULT_DATABASE_URL,
         host=src.get("SILLOK_HOST") or DEFAULT_HOST,
         port=parse_port(src.get("SILLOK_PORT") or str(DEFAULT_PORT)),
         workspace=src.get("SILLOK_WORKSPACE") or DEFAULT_WORKSPACE,
@@ -66,7 +67,7 @@ def load(env: dict[str, str] | None = None) -> Config:
         migration_database_url=src.get("SILLOK_MIGRATION_DATABASE_URL", ""),
         project=src.get("SILLOK_PROJECT", ""),
         auto_ingest=src.get("SILLOK_AUTO_INGEST", "") != "0",
-        database_url_given=bool(src.get("DATABASE_URL", "").strip()),
+        database_url_given=bool(given),
     )
 
 

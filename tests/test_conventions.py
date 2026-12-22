@@ -190,6 +190,12 @@ def _truncate_is_chained(block: str) -> bool:
     return bool(targets) and all(line.startswith("&&") for line in targets)
 
 
+def _broken_chain(code: str) -> bool:
+    """앞의 실패를 삼키는 이음(`||` · `;` · 홑 `&` · 홑 `|`)이 바깥이나 `sh -c '…'` 안에 있는가 — 그 뒤의 것이 실패해도 돈다."""
+    inner = re.findall(r"\bsh\s+-c\s+'([^']*)'", code)
+    return any(re.search(r"\||;|(?<![&>])&(?![&>])", _outside_quotes(part)) for part in (code, *inner))
+
+
 def _restore_problems(block: str) -> list[str]:
     """`TRUNCATE` 가 든 **문장**이 빈 덤프 가드로 시작해 `&&` 로만 이어지는가 (PR #170 리뷰).
 
@@ -199,7 +205,7 @@ def _restore_problems(block: str) -> list[str]:
     problems = []
     for code in (c.strip() for c in _statements(block) if "TRUNCATE" in c):
         outside = " ".join(_outside_quotes(code).split())
-        if not outside.startswith("test -s @DUMP@ && ") or re.search(r"\|\||;", outside):
+        if not outside.startswith("test -s @DUMP@ && ") or _broken_chain(code):
             problems.append(f"빈 덤프 가드에 이어져 있지 않다: {code}")
         if "docker run" in code and not ("--single-transaction" in code and "ON_ERROR_STOP=1" in code):
             problems.append(f"비우기와 붓기가 한 트랜잭션이 아니다: {code}")
@@ -213,6 +219,8 @@ def _restore_problems(block: str) -> list[str]:
         ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP"\n  docker run'),
         ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP" \\\n    || docker run'),
         ('test -s "$DUMP" \\\n  && docker compose', 'test -s "$DUMP"; docker compose'),
+        ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP" \\\n    && true & docker run'),
+        ('> ca.crt \\\n    && psql', '> ca.crt \\\n    ; psql'),
         (" --single-transaction", ""),
     ],
 )
@@ -324,8 +332,7 @@ def dump_problems(blocks: list[str]) -> list[str]:
         for code in _statements(block):
             found, rest = _assignments(code)
             if re.search(r"\bpg_dump\b", rest):
-                before = _outside_quotes(_DUMP_SWAP.split(rest)[0])
-                if not _DUMP_SWAP.search(rest) or re.search(r"\|\||;", before):
+                if not _DUMP_SWAP.search(rest) or _broken_chain(_DUMP_SWAP.split(rest)[0]):
                     problems.append(f"덤프를 새 파일에 뜨고 성공했을 때만 옮기는 꼴이 아니다: {code}")
             rest = _DUMP_SWAP.sub('> "$DUMP"', rest)
             values += found
@@ -347,8 +354,14 @@ def dump_problems(blocks: list[str]) -> list[str]:
                 for t in targets
                 if t not in {"@DUMP@", "/dev/null"} and not t.startswith("&")
             ]
-    if len(values) < 3:
-        problems.append(f"백업·복원·새 머신 세 절이 모두 `DUMP=` 로 자리를 정하지 않는다: {values}")
+        # 공유 DB 의 덤프는 제 자리가 있다 — 이름이 빠지면 Compose 스택의 덤프를 덮는다.
+        if "docker run" in block and re.search(r"\$\{?DUMP\b", block) and "COMPOSE_PROJECT_NAME=shared\n" not in block:
+            problems.append(f"공유 DB 의 덤프가 `shared` 자리가 아니다: {block}")
+        # 블록마다 제 줄로 정한다 — 앞 절이 남긴 셸 변수에 기대면 다른 셸에서 빈 이름이 된다.
+        if re.search(r"\$\{?DUMP\b", block) and not _DUMP_ASSIGN.search(block):
+            problems.append(f"`DUMP=` 없이 덤프 자리를 쓴다: {block}")
+    if len(values) < 5:
+        problems.append(f"백업·복원(Compose · 공유 DB)과 새 머신 절이 모두 `DUMP=` 로 자리를 정하지 않는다: {values}")
     problems += [f"덤프 자리가 정한 한 줄이 아니다: {v}" for v in sorted(set(values)) if v != DUMP_PLACE]
     return problems
 
@@ -368,6 +381,7 @@ def test_the_event_dump_lives_outside_the_repository():
 
 
 _BASENAME = '$(basename "$PWD")'
+_DUMP_LINE = "DUMP=" + DUMP_PLACE
 _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
 
 
@@ -381,7 +395,11 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
         ('< "$DUMP"', "\\\n  < ./backup.sql", 1),  # 리다이렉트를 다음 줄로 넘긴다
         ('< "$DUMP"', '< "$DUMP" \\\n  && cat kb_events.sql | psql', 1),
         (_SWAP, '| tee "$DUMP"', 1),
-        (_SWAP, "-f /tmp/e", 1),
+        (_SWAP, "-f /tmp/e " + _SWAP, 1),
+        # 읽는 쪽에 둔다 — 뜨는 쪽은 교체 꼴 규칙이 먼저 물어, 아래 셋의 규칙이 죽어도 붉다.
+        ('< "$DUMP" \\', '< "$DUMP" &>./backup \\', 1),
+        ('< "$DUMP" \\', '< "$DUMP" | tee ./backup \\', 1),
+        ('< "$DUMP" \\', '< "$DUMP" && cat kb_events.sql \\', 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")" && cp "$DUMP" ./backup', 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")"; export DUMP=kb_events.sql', 1),
         ('mkdir -p "$(dirname "$DUMP")"', "readonly DUMP=kb_events.sql", 1),
@@ -395,6 +413,12 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
         (_SWAP, _SWAP + " &>./backup", 1),
         (_SWAP, '> "$DUMP"', 1),  # 실패한 덤프가 지난 덤프를 비운다 (PR #170 리뷰)
         (_SWAP, "|| true " + _SWAP, 1),
+        (_SWAP, "& " + _SWAP, 1),
+        ("--table=public.kb_events'", "--table=public.kb_events || true'", 1),  # 안쪽 셸이 실패를 삼킨다
+        ("--table=public.kb_events'", "--table=public.kb_events; true'", 1),
+        ("  COMPOSE_PROJECT_NAME=shared\n", "", 1),  # Compose 스택의 덤프를 덮는다
+        (_DUMP_LINE + "   # 위 백업 절이 둔 곳", "# 위 백업 절이 둔 곳", 1),
+        (_DUMP_LINE + "   # 가져온 덤프를", "# 가져온 덤프를", 1),
         ('&& mv "$DUMP.new" "$DUMP"', '; mv "$DUMP.new" "$DUMP"', 1),  # 실패해도 옮긴다
         ('mv "$DUMP.new" "$DUMP"', 'mv "$DUMP.new" ./kb_events', 1),
         (_SWAP, '> "$DUMP.new"', 1),  # 옮기지 않아 지난 덤프가 새것처럼 남는다
