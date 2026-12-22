@@ -103,10 +103,14 @@ class _Stdio:
 
     def ask(self, request_id: int, method: str, params: dict) -> dict:
         self.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        deadline = time.monotonic() + TIMEOUT
         while True:
+            dead = self.proc.poll() is not None  # 큐를 보기 전에 잰다 — 죽기 직전에 낸 줄을 놓치지 않는다
             try:
-                line = self.lines.get(timeout=TIMEOUT)
+                line = self.lines.get(timeout=0.5)
             except queue.Empty:
+                if not dead and time.monotonic() < deadline:
+                    continue
                 raise SmokeFailed(f"{method} 이 답하지 않았다. stderr: {''.join(self.err)[-500:]}") from None
             try:
                 reply = json.loads(line)  # stdout 은 프로토콜 채널이다 — JSON 이 아닌 줄은 D45 위반이다
@@ -187,7 +191,11 @@ def main() -> int:
             _ingest(env, root)
             _session(_sillok("mcp"), env, root, label, token)
             # 남의 프로젝트에서 뜨는 꼴이다 — 뿌리는 작업 폴더가 정하고, 그 셸의 DATABASE_URL 은 그 프로젝트의 것이다.
-            shell = {k: v for k, v in env.items() if k != "SILLOK_WORKSPACE"}
+            # 다른 `sillok` 을 물려주지 않는다 — 매니페스트가 뿌리를 잘못 짚어도 바깥 `uv run` 의 것이 대신 떴다 (PR #170 리뷰).
+            shell = {k: v for k, v in env.items() if k not in ("SILLOK_WORKSPACE", "VIRTUAL_ENV")}
+            shell["PATH"] = os.pathsep.join(
+                p for p in env.get("PATH", "").split(os.pathsep) if not shutil.which("sillok", path=p or os.curdir)
+            )
             shell.update({"DATABASE_URL": "postgresql://other@127.0.0.1:1/other", "SILLOK_DATABASE_URL": dsn})
             command, plugin_env = plugin_server(_plugin_copy(Path(tmp)), shell)
             _session(command, plugin_env, root, label, token)

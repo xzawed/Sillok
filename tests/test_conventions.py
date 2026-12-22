@@ -222,6 +222,8 @@ _REDIRECT = re.compile(r"(?<![0-9])[<>]{1,2}\s*(\S+)")  # `&>` 도 리다이렉�
 _DUMP_ALLOWED = re.compile(r'(?:[<>]{1,2}\s*|\btest\s+-s\s+|\brm\s+-f\s+)"\$DUMP"|"\$\(dirname "\$DUMP"\)"')
 # 덤프 자리는 이 한 줄이다. **판정이 값을 들고 있다** — "저장소 밖" 을 경로 모양으로 짐작하면 `$HOME/src/Sillok/…` 처럼
 # 저장소가 거기 있을 때만 안인 자리를 못 가른다(리뷰 실측). 저장소 디렉터리가 될 수 없는 이름 아래, 스택마다 한 자리다.
+# 새 파일에 뜨고 성공했을 때만 제자리로 옮기는 꼴 하나 — 실패한 덤프가 지난 덤프를 덮지 않는다 (2026-12-23 리뷰). 같은 자리라 `> "$DUMP"` 로 읽는다.
+_DUMP_SWAP = re.compile(r'>\s*"\$DUMP\.new"\s*&&\s*mv\s+"\$DUMP\.new"\s+"\$DUMP"(?=\s*$)')
 DUMP_PLACE = '"$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"'
 
 
@@ -287,6 +289,7 @@ def dump_problems(blocks: list[str]) -> list[str]:
     for block in blocks:
         for code in _statements(block):
             found, rest = _assignments(code)
+            rest = _DUMP_SWAP.sub('> "$DUMP"', rest)
             values += found
             if _DUMP_FILE.search(rest):
                 problems.append(f"덤프 파일 이름을 변수 밖에서 쓴다: {code}")
@@ -351,6 +354,9 @@ _BASENAME = '$(basename "$PWD")'
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")"; DUMP+="/../../in-repo"', 1),
         ('mkdir -p "$(dirname "$DUMP")"', 'mkdir -p "$(dirname "$DUMP")" && dd if="$DUMP" of=./backup', 1),
         ('> "$DUMP"', '> "$DUMP" &>./backup', 1),
+        ('&& mv "$DUMP.new" "$DUMP"', '; mv "$DUMP.new" "$DUMP"', 1),  # 실패해도 옮긴다
+        ('mv "$DUMP.new" "$DUMP"', 'mv "$DUMP.new" ./kb_events', 1),
+        ('> "$DUMP.new" && mv "$DUMP.new" "$DUMP"', '> "$DUMP.new"', 1),  # 옮기지 않아 지난 덤프가 새것처럼 남는다
     ],
 )
 def test_the_dump_check_bites(old, new, count):

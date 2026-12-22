@@ -327,6 +327,21 @@ def test_a_stale_stamp_stops_a_service_only_pc_before_it_opens(command, capsys, 
     assert "sillok migrate" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["migrate", "serve", "mcp"])
+@pytest.mark.parametrize("given", [None, ""])
+def test_the_owner_dsn_alone_never_makes_the_default_role(command, given, capsys, monkeypatch):
+    """D97 ⑧. `DATABASE_URL` 이 없으면 D16 의 기본값(`sillok`/`sillok`)이 Service 의 DSN 이 되고, 러너가 그 로그인 역할을
+    주인의 DB 에 커밋한 뒤에야 붙어 봤다 — 실패로 끝나도 역할은 남았다 (PR #170 리뷰 실측)."""
+    monkeypatch.setenv("SILLOK_MIGRATION_DATABASE_URL", "postgresql://owner:o@db.example/sillok")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    if given is not None:
+        monkeypatch.setenv("DATABASE_URL", given)
+    for name in ("apply", "grant_service", "stamp", "service_only", "_connect"):
+        monkeypatch.setattr(cli.migrations, name, lambda *a, **k: pytest.fail("DB 에 닿았다"))
+    assert cli.main([command]) == 1
+    assert "DATABASE_URL 이 없다" in capsys.readouterr().err
+
+
 def test_migrate_on_a_service_only_pc_refuses_without_trying(capsys, monkeypatch):
     """D92 ⑤ — Service 의 역할로 DDL 을 시도하지 않는다. 할 일을 알린다."""
     calls = _runner_spies(monkeypatch)

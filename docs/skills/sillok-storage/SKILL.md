@@ -9,9 +9,9 @@ module: null
 
 # Sillok Skill — 저장 위치 규칙
 
-> **배포용 산출물.** 이 폴더를 대상 프로젝트로 복사해서 쓴다.
-> 원본: `Sillok:docs/skills/sillok-storage/SKILL.md` · 기준일 2026-12-21
-> 본문 해시: sha256:6b77ea836b4e (게이트가 지킨다, D63)
+> **배포용 산출물.** Claude Code 플러그인이 이 폴더를 싣는다. 플러그인 없이 쓰면 대상 프로젝트로 복사한다.
+> 원본: `Sillok:docs/skills/sillok-storage/SKILL.md` · 기준일 2026-12-23
+> 본문 해시: sha256:9f4ca7f46952 (게이트가 지킨다, D63)
 > 사본을 고치지 말고 원본을 고친 뒤 다시 복사한다.
 > 상위 계약: `Sillok:docs/plan.md` §4
 

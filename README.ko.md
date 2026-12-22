@@ -84,7 +84,7 @@ RAG 플랫폼이 **아닙니다.**
 | **DB의 문은 하나** | 질의는 Service에서만 돈다. 마이그레이션 러너는 스키마만 만든다. HTTP·MCP·CLI가 같은 함수를 부른다 |
 | **채우지 않고 거절** | 필수 필드가 빠진 요청은 거절하고 **저장하지 않는다** |
 | **세는 것은 SQL** | 통계는 필터와 `COUNT` / `AVG` 다. 세는 데 벡터를 쓰지 않는다 |
-| **밖으로 부르지 않는다** | 검색은 키워드만이다. 임베딩 제공자에게 아무것도 보내지 않는다 (D86) |
+| **모델을 부르지 않는다** | 검색은 키워드만이다. 임베딩 제공자에게 아무것도 보내지 않는다 (D86). Sillok은 문서와 이벤트를 사용자의 Postgres에만 저장한다 |
 | **커밋이 아니라 제안** | `save_doc`은 diff를 돌려준다. Git에 쓰는 것은 없다 |
 | **문서가 코드를 이긴다** | 동작이 계약과 어긋나면 코드가 틀린 것이다 |
 
@@ -114,7 +114,8 @@ RAG 플랫폼이 **아닙니다.**
 명령 하나로 도구 여덟과 저장 위치 스킬이 여는 저장소마다 들어옵니다 (D97).
 PC마다 [uv](https://docs.astral.sh/uv/)와 Git이 있어야 합니다. 파이썬은 uv가 받습니다.
 DB는 플러그인에 들어 있지 않습니다 —
-모든 PC를 통틀어 한 번, [docs/operations.md](docs/operations.md#공유-db-를-처음-세울-때)의 절차로 세웁니다.
+[docs/operations.md](docs/operations.md#공유-db-를-처음-세울-때)의 절차로 한 번만 세우면
+모든 PC가 같이 씁니다.
 
 **1. PC에 DB 주소를 넣습니다.** Service 역할의 DSN을
 사용자 환경변수 `SILLOK_DATABASE_URL`에 둡니다.
@@ -137,9 +138,10 @@ claude plugin install sillok --marketplace xzawed/Sillok
 처음 뜰 때는 의존성을 설치하느라 그다음보다 오래 걸립니다.
 
 > [!IMPORTANT]
-> 플러그인은 **신뢰하고 여는 모든 Git 저장소**에서 돕니다. 세션이 뜨면 그 저장소의
-> `docs/**`·`adr/**`·루트 `README*`가 그 저장소의 라벨로 DB에 색인됩니다.
-> 문서가 거기로 가면 안 되는 저장소에서는 끄십시오:
+> 플러그인은 **신뢰하고 여는 모든 Git 저장소**에서 돕니다. 세션이 뜨면
+> 그 저장소의 `docs/**`·`adr/**`·루트 `README*`가 DB에 색인됩니다.
+> 문서가 거기로 가면 안 되는 저장소는 Claude Code로 열기 **전에** 끄십시오 —
+> 그 저장소의 폴더에서 돌립니다:
 >
 > ```bash
 > claude plugin disable sillok@sillok --scope local
@@ -148,6 +150,8 @@ claude plugin install sillok --marketplace xzawed/Sillok
 Claude Code는 제3자 플러그인을 스스로 올리지 않습니다.
 `/plugin`의 Marketplaces 탭에서 `sillok`의 자동 업데이트를 켜거나, PC마다 아래를 돌리십시오 —
 더 새 Sillok이 색인 규칙을 바꾸면 옛 Sillok은 색인을 멈춥니다.
+마이그레이션이 든 판은 주인이 먼저 적용합니다. 그 전에 올린 PC는 연결되지 않습니다
+([절차](docs/operations.md#공유-db-를-올릴-때-service-전용-pc)).
 
 ```bash
 claude plugin update sillok@sillok
@@ -311,7 +315,8 @@ Docker 스택의 명령입니다. [플러그인](#claude-code-플러그인)은 �
 
 [docs/skills/sillok-storage/SKILL.md](docs/skills/sillok-storage/SKILL.md)는 결정 트리입니다 —
 어떤 글이 문서가 되고 어떤 글이 이벤트가 되는지, 저장 위치를 정합니다.
-플러그인에는 이 폴더가 들어 있습니다. 플러그인 없이 쓰면 에이전트가 일하는 프로젝트로 폴더째 복사하고,
+플러그인에는 이 폴더가 들어 있습니다.
+플러그인 없이 쓰면 에이전트가 일하는 프로젝트로 폴더째 복사하고,
 고칠 때는 사본이 아니라 여기의 원본을 고치십시오.
 
 ```mermaid
@@ -624,7 +629,7 @@ Sillok 자신은 그 이름을 읽지 않습니다 (D97).
 
 | 층 | 통제 |
 |---|---|
-| 네트워크 | `127.0.0.1:8080`만 게시한다. Postgres는 내부 네트워크에서만 닿는다 |
+| 네트워크 | Compose는 `127.0.0.1:8080`만 게시하고 Postgres는 내부 네트워크에 둔다. 플러그인은 아무것도 게시하지 않고 사용자의 Postgres로 나가 붙는다. Supabase 호스트는 동봉한 루트 인증서로 검증한다 (D95) |
 | DB 역할 | Compose의 api는 요청을 `sillok_api`로 처리한다 — 원장은 읽고 더하기만 한다. 러너만 표의 주인으로 붙고, Service 의 역할이 다른 역할에 들었거나, 큰 객체·기본 권한·임시 객체 말고 무엇의 주인이거나, CREATE 가 있거나, 원장에 읽기·더하기 밖의 권한을 가지면 뜨지 않는다 |
 | 로컬 모드 | 토큰이 없으면 모든 경로가 루프백 `Host`만 받고, `Origin`도 루프백일 때만 받는다 — 브라우저 DNS 리바인딩을 막는 경계다. `Origin` 없이 브라우저가 `Sec-Fetch-Site: cross-site` 로 표시한 요청도 거절한다(링크를 눌러 연 최상위 이동은 받는다). 두 모드에서 앱이 내는 모든 응답에 `nosniff`·`Cross-Origin-Resource-Policy: same-origin` 을 단다 |
 | 노출 모드 | `SILLOK_BEARER_TOKEN`이 있으면 `/mcp`를 포함한 모든 HTTP 요청이 Bearer 헤더를 요구한다. `127.0.0.1` 밖으로 게시하기 **전에** 둔다. 없으면 `sillok serve --host` 가 루프백 밖 주소를 거절한다 |
@@ -685,7 +690,7 @@ Claude Code에는 `claude mcp add`에 `--header "Authorization: Bearer <token>"`
 | ingest run이 본 파일 없이 `failed`로 끝난다 | 나무에 `docs/**`·`adr/**`·루트 `README*`가 하나도 없다 | 그것이 있는 나무를 색인한다. [docs/operations.md](docs/operations.md) 참조 |
 | 검색이 `"results": []`를 돌려준다 | 그 라벨을 색인한 적이 없거나, 질의를 충분히 맞힌 행이 없다 | `kb_status`로 라벨을 확인하고 핵심 낱말 하나로 다시 찾는다. 그래도 비면 그것이 올바른 답이다 |
 | `host not allowed`와 함께 `422` | 로컬 모드에서 루프백이 아닌 이름으로 api에 닿았다 | `127.0.0.1`·`localhost`를 쓰거나, 노출 모드라면 토큰을 둔다 |
-| Claude Code에 `sillok`이 연결 실패로 나온다 | Claude Code를 띄운 터미널에 `SILLOK_DATABASE_URL`이 없거나 DB에 닿지 않는다 | 변수를 넣은 뒤 터미널을 새로 연다. 까닭은 Claude Code의 MCP 로그의 `Server stderr` 줄에 있다 — Windows에서는 `%LOCALAPPDATA%\claude-cli-nodejs\Cache` 아래의 `mcp-logs-plugin-sillok-sillok` |
+| Claude Code에 `sillok`이 연결 실패로 나온다 | Claude Code를 띄운 터미널에 `SILLOK_DATABASE_URL`이 없거나, DB에 닿지 않거나, 올린 판의 마이그레이션을 주인이 아직 적용하지 않았다 | 변수를 넣은 뒤 터미널을 새로 열거나 [마이그레이션을 적용한다](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). 까닭은 Claude Code의 MCP 로그의 `Server stderr` 줄에 있다 — Windows에서는 `%LOCALAPPDATA%\claude-cli-nodejs\Cache` 아래의 `mcp-logs-plugin-sillok-sillok` |
 | PowerShell에서 JSON 본문이 파싱되지 않는다 | PowerShell이 `curl.exe`로 넘기는 인용을 바꾼다 | 위의 `Invoke-Sillok` 도우미, 또는 Git Bash·WSL을 쓴다 |
 
 <details>

@@ -31,6 +31,8 @@ class Config:
     project: str = ""
     # D90. `SILLOK_AUTO_INGEST=0` 이면 `sillok mcp` 의 자동 색인을 끈다. 그 밖의 값(빈 값 포함)은 켠다.
     auto_ingest: bool = True
+    # D97 ⑧. `DATABASE_URL` 을 받았는가. 러너의 DSN 을 따로 준 자리에서 D16 의 기본값을 Service 의 역할로 만들지 않으려고 본다.
+    database_url_given: bool = True
 
     @property
     def auth_required(self) -> bool:
@@ -64,6 +66,7 @@ def load(env: dict[str, str] | None = None) -> Config:
         migration_database_url=src.get("SILLOK_MIGRATION_DATABASE_URL", ""),
         project=src.get("SILLOK_PROJECT", ""),
         auto_ingest=src.get("SILLOK_AUTO_INGEST", "") != "0",
+        database_url_given=bool(src.get("DATABASE_URL")),
     )
 
 

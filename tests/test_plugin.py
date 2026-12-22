@@ -47,10 +47,12 @@ def test_the_plugin_carries_one_server_and_the_skills_only():
 
 def test_the_server_uses_the_lock_and_its_own_variable():
     server = _load(PLUGIN)["mcpServers"]["sillok"]
+    # `cwd` 가 없어야 작업 폴더가 세션의 프로젝트다 — 라벨과 뿌리가 거기서 나온다 (D97 ②).
+    assert set(server) == {"command", "args", "env"}
     assert [server["command"], *server["args"]] == [
         "uv", "run", "--quiet", "--frozen", "--no-dev", "--project", "${CLAUDE_PLUGIN_ROOT}", "sillok", "mcp",
     ]
-    # `:-` 기본값이 없어야 한다 — 비면 프로그램이 127.0.0.1:5432 에 조용히 붙는다 (D97 ③).
+    # `:-` 기본값이 없어야 한다 — 두면 변수를 잊은 PC 가 127.0.0.1:5432 에 조용히 붙는다 (D97 ③).
     assert server["env"] == {"DATABASE_URL": "${SILLOK_DATABASE_URL}"}
 
 

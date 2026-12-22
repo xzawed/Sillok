@@ -84,7 +84,7 @@ Returning "all the relevant documents" is treated as a design violation, not a f
 | **One door to the database** | Only the Service queries the database; the migration runner only builds the schema. HTTP, MCP and the CLI call the same functions |
 | **Refuse, don't fill in** | A request missing a required field is rejected and **not stored** |
 | **Counting is SQL** | Statistics are filters plus `COUNT` / `AVG`. Vectors are never used to count |
-| **No outside calls** | Search is keyword only. Nothing is sent to an embedding provider (D86) |
+| **No model calls** | Search is keyword only. Nothing is sent to an embedding provider (D86). Sillok stores documents and events only in your own Postgres |
 | **Proposals, not commits** | `save_doc` returns a diff. Nothing writes to Git |
 | **Documents beat code** | If behaviour and the contract disagree, the code is wrong |
 
@@ -137,9 +137,10 @@ claude plugin install sillok --marketplace xzawed/Sillok
 The first start installs the dependencies, so it takes longer than the rest.
 
 > [!IMPORTANT]
-> The plugin works in **every trusted Git repository you open**. When a session starts, that
-> repository's `docs/**`, `adr/**` and root `README*` are indexed into your database under its label.
-> Turn it off in a repository whose documents must not go there:
+> The plugin works in **every trusted Git repository you open**. When a session starts,
+> the `docs/**`, `adr/**` and root `README*` of that repository are indexed into your database.
+> If its documents must not go there, turn the plugin off **before** you open it in Claude Code —
+> run this in that repository's folder:
 >
 > ```bash
 > claude plugin disable sillok@sillok --scope local
@@ -147,7 +148,9 @@ The first start installs the dependencies, so it takes longer than the rest.
 
 Claude Code does not update a third-party plugin by itself.
 Turn on auto-update for `sillok` in the Marketplaces tab of `/plugin`,
-or run this on every PC — an older Sillok stops indexing once a newer one changed the rules:
+or run this on every PC — an older Sillok stops indexing once a newer one changed the rules.
+When a release adds a migration, the owner applies it first; until then the updated PCs
+do not connect ([how](docs/operations.md#공유-db-를-올릴-때-service-전용-pc)):
 
 ```bash
 claude plugin update sillok@sillok
@@ -629,7 +632,7 @@ of the project you are working on is never used. Sillok itself does not read tha
 
 | Layer | Control |
 |---|---|
-| Network | Only `127.0.0.1:8080` is published. Postgres is reachable on the internal network only |
+| Network | In Compose, only `127.0.0.1:8080` is published and Postgres stays on the internal network. The plugin publishes nothing and connects out to your Postgres; a Supabase host is verified with the bundled root certificate (D95) |
 | Database role | In Compose, `api` serves requests as `sillok_api`, which can only read and append to the event ledger. Only the migration runner connects as the table owner, and it refuses to start if the service role belongs to another role, owns anything besides large objects, default privileges or temporary objects, has CREATE in the database, or holds any ledger privilege beyond read and append |
 | Local mode | With no token, every path accepts a loopback `Host` only, and an `Origin` only if it is loopback too — the boundary against browser DNS rebinding. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` is refused too, unless it is a top-level navigation such as a clicked link. Every response the app sends, in both modes, carries `nosniff` and `Cross-Origin-Resource-Policy: same-origin` |
 | Exposed mode | With `SILLOK_BEARER_TOKEN` set, every HTTP request — `/mcp` included — needs the bearer header. Set it **before** publishing beyond `127.0.0.1`. Without it, `sillok serve --host` refuses an address beyond loopback |
@@ -691,7 +694,7 @@ Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저�
 | An ingest run ends `failed` with no files seen | The tree has none of `docs/**`, `adr/**`, a root `README*` | Index a tree that has them. See [docs/operations.md](docs/operations.md) |
 | Search returns `"results": []` | The label was never indexed, or no row matched enough of the query | Check the label with `kb_status`, then search again with the one word that matters most. If it is still empty, that is the correct answer |
 | `422` with `host not allowed` | The request reached the api under a non-loopback name in local mode | Use `127.0.0.1` or `localhost`, or set a token for exposed mode |
-| Claude Code shows `sillok` as failed to connect | `SILLOK_DATABASE_URL` is missing from the terminal that started it, or the database cannot be reached | Open a new terminal after setting it. The reason is the `Server stderr` line in Claude Code's MCP log — on Windows under `%LOCALAPPDATA%\claude-cli-nodejs\Cache`, in `mcp-logs-plugin-sillok-sillok` |
+| Claude Code shows `sillok` as failed to connect | `SILLOK_DATABASE_URL` is missing from the terminal that started it, the database cannot be reached, or an update needs a migration the owner has not applied | Open a new terminal after setting it, or [apply the migration](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). The reason is the `Server stderr` line in Claude Code's MCP log — on Windows under `%LOCALAPPDATA%\claude-cli-nodejs\Cache`, in `mcp-logs-plugin-sillok-sillok` |
 | A JSON body fails to parse from PowerShell | PowerShell rewrites the quoting on its way to `curl.exe` | Use the `Invoke-Sillok` helper above, Git Bash or WSL |
 
 <details>
