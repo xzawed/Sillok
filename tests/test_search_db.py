@@ -371,7 +371,7 @@ def test_excerpt_shows_why_the_chunk_matched(indexed, tmp_path):
 def _picked(cur, query, project=PROJECT):
     """`_decorate` 에 넘길 것을 실제 병합 경로로 만든다. 손으로 dict 를 빚지 않는다."""
     where, params = service._doc_filters({"project": project}, project)
-    keyword = service._keyword_arm(cur, where, params, query)
+    keyword = service._keyword_arm(cur, where, params, service._query_terms(cur, query))
     return keyword, search.order_and_cut(search.rrf(keyword), 12)
 
 
@@ -393,7 +393,7 @@ def test_excerpt_is_clipped_with_a_mark(indexed, tmp_path):
         _, picked = _picked(cur, "길다")
         assert picked, "후보가 없으면 이 검사는 아무것도 보지 못한다"
         # 키워드 히트로 보지 않는다 → ts_headline 대신 본문 앞머리를 가져온다.
-        rows = service._decorate(cur, picked, "길다", set())
+        rows = service._decorate(cur, picked, search.query_terms(["길다"]), set())
 
     clipped = [r for r in rows if r["excerpt"].endswith(search.ELLIPSIS)]
     assert clipped, "잘린 행이 하나도 없다 — clip_excerpt 가 도는지 보지 못한다"
@@ -430,7 +430,7 @@ def test_a_chunk_deleted_under_us_is_dropped_not_a_500(indexed, db):
         assert len(picked) >= 2, "지울 행과 남을 행이 함께 있어야 한다"
         # **다른 연결의 커밋이다.** autocommit 인 `db` 픽스처라 다음 문장이 그것을 본다.
         db.execute("DELETE FROM kb_chunks WHERE id = %s", (picked[0]["id"],))
-        rows = service._decorate(cur, picked, "검색", {r.key for r in keyword})
+        rows = service._decorate(cur, picked, search.query_terms(["검색"]), {r.key for r in keyword})
 
     assert [r["path"] for r in rows] == [p["path"] for p in picked[1:]]
     assert [r["score"] for r in rows] == [p["score"] for p in picked[1:]]
@@ -597,7 +597,8 @@ def test_the_query_side_uses_the_same_dictionary(clean, db, monkeypatch):
     seen = _captured_sql(monkeypatch, lambda: events({"query": "사전낱말"}))
 
     assert seen, "질의를 하나도 잡지 못했다 — 캡처가 비면 이 검사는 공허하다"
-    configs = {c for sql in seen for c in re.findall(r"to_tsquery\(\s*'([^']+)'", sql)}
+    # D96 ⑥ — 연산자 없는 질의의 렉심은 `to_tsvector` 가 낸다. 그것도 질의 쪽 사전이다.
+    configs = {c for sql in seen for c in re.findall(r"to_ts(?:query|vector)\(\s*'([^']+)'", sql)}
     assert configs, f"질의문에 tsquery 구성이 없다: {seen}"
     assert configs == {service.TS_CONFIG}, f"질의 쪽이 다른 사전을 썼다: {configs}"
 

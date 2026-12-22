@@ -315,6 +315,12 @@ class _Cursor:
     def fetchall(self):
         return []
 
+    # 파싱 문장과 낱말 문장의 답이다. `q` 가 부정을 읽은 꼴이면 이벤트 질의가 D34 의 길로 간다 (D96 ⑥).
+    row = {"q": "'낱말' & !'다른'", "l": ["낱말"]}
+
+    def fetchone(self):
+        return self.row
+
 
 def _fake_db(monkeypatch, fail, exc):
     cur = _Cursor(fail, exc)
@@ -352,12 +358,19 @@ def test_postgres_17s_limit_error_on_the_parse_step_is_validation(monkeypatch):
         service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "-" * 33})
 
 
-def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch):
+@pytest.mark.parametrize(
+    ("query", "parsed"),
+    [("낱말 -다른", "'낱말' & !'다른'"), ("낱말", "'낱말'")],
+    ids=["websearch", "cover"],  # 본 질의는 두 길이다 (D96 ⑥)
+)
+def test_the_same_error_from_the_search_itself_stays_internal(monkeypatch, query, parsed):
     """접는 자리는 파싱 문장 하나다 — 표를 읽는 본 질의의 내부 오류까지 입력 탓으로 돌리지 않는다 (D76)."""
     cur = _fake_db(monkeypatch, lambda sql: "FROM kb_events" in sql, psycopg.errors.InternalError_("boom"))
+    cur.row = {"q": parsed, "l": ["낱말"]}
     with pytest.raises(psycopg.errors.InternalError_):
-        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": query})
     assert any(_parse_only(s) for s in cur.sql), "본 질의 앞에 파싱 문장이 돌아야 한다"
+    assert ("cand AS MATERIALIZED" in cur.sql[-1]) == (parsed == "'낱말'"), "전제: 두 꼴이 서로 다른 본 질의를 탄다"
 
 
 # DB-API 의 `psycopg.InternalError` 는 SQLSTATE 스물을 덮는다 — 밑줄 없는 그 클래스로 넓히면 시간 초과와
@@ -379,7 +392,7 @@ def test_other_errors_on_the_parse_step_are_not_validation(monkeypatch, exc):
     """파싱 문장에서도 접는 두 부류(`XX000` · `54000`)가 아닌 것 — 끊긴 연결·시간 초과·손상·54 부류의 형제 — 은 입력 오류가 아니다 (D76 · D91 ⑤)."""
     _fake_db(monkeypatch, _parse_only, exc)
     with pytest.raises(type(exc)):
-        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말"})
+        service.search_events(DEAD_DSN, {"project": "t_semantics", "query": "낱말 -다른"})
 
 
 def test_a_filter_only_search_skips_the_parse_step(monkeypatch):

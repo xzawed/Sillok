@@ -276,10 +276,11 @@ flowchart TD
   q5 -- 예 --> promote["Git에 한 문단<br/>승격을 제안한다.<br/>이벤트를 문서로<br/>복사하지 않는다"]
 ```
 
-에이전트 지시문에 넣을 만한 세 줄입니다. 계약에 적힌 그대로입니다:
+에이전트 지시문에 넣을 만한 줄입니다. 계약에 적힌 그대로입니다:
 
 ```text
 근거가 빈 배열이면 “Sillok에 없음”이라고 하고 추측하지 말 것.
+행이 있으면 발췌가(이벤트는 get_event 로 본문이) 질의에 맞는지 본다 — 질의의 일부만 맞힌 행일 수 있다.
 status: current 문서만 현재 규칙으로 쓴다.
 통계 숫자는 event_stats만 믿는다.
 ```
@@ -343,9 +344,9 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
     "results": [
       {
         "path": "docs/operations.md",
-        "heading_path": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기",
-        "excerpt": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** …",
-        "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
+        "heading_path": "Sillok 운영 절차 > 무엇을 백업하는가",
+        "excerpt": "Sillok 운영 절차 > 무엇을 백업하는가 | 대상 | 백업 | 이유 |\n|---|---|---|\n| `kb_events` | **한다** | …",
+        "commit_sha": "9b7e80bbae2a2cd93a473dfab4e4a94dbaf08fd4",
         "status": "current",
         "score": 0.016393
       }
@@ -369,8 +370,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   한 원인이 두 모듈에 한 번씩 있으면 반복이 아닙니다.
   해결되지 않은 이벤트는 평균에서 빠집니다 — 전부 미해결인 구간은 `0`이 아니라 `null`입니다.
   `by_*`는 JSON 객체라 키 순서는 보장하지 않습니다.
-- **`search_events`** — 필터가 먼저입니다: `project`, `kind`, `module`, `[since, until)` 구간.
-  키워드는 남은 집합에만 걸리고, `query`가 없으면 최신순으로 돌려줍니다.
+- **`search_events`** — 필터: `project`, `kind`, `module`, `[since, until)` 구간.
+  필터 안의 행만 돌려주고, `query`가 없으면 최신순입니다.
   동점은 `occurred_at`이 늦은 쪽, 다음은 id가 큰 쪽입니다. `summary`는 800자에서 자릅니다.
 - **`get_event`** — 행 하나를 통째로 돌려줍니다. `project`는 필수이고,
   없는 id와 다른 project의 id는 똑같이 `NOT_FOUND`입니다.
@@ -462,8 +463,18 @@ HTTP 얼굴 `POST /v1/ingest`는 같은 함수를 부릅니다. MCP에는 노출
 키워드 팔(`tsv`, `simple` 구성) 하나로 순위를 매기고, `score`는 그 위의 RRF(`k = 60`)입니다.
 한 문서에서는 두 행까지만 나옵니다 — 기본 8행, 최대 12행입니다.
 
-`search_events`는 필터를 먼저 겁니다 — `project`, `kind`, `module`, `since`, `until`.
-`title`·`summary`·`root_cause`·`resolution`에 거는 키워드는 남은 집합을 좁힐 뿐입니다.
+질의의 낱말을 모두 요구하지 않습니다.
+낱말 끝의 한글 조사·어미를 떼고 낱말 머리로 맞춘 뒤,
+드문 낱말일수록 무겁게 쳐서 질의 무게의 45% 이상을 맞힌 행만 돌려줍니다 (D96).
+묻는 말로 물어도 찾지만 낱말 몇 개로 묻는 편이 더 잘 찾고, 색인에 없는 주제는 대개 빈 결과입니다.
+빈 결과가 나오면 핵심 낱말 하나로 다시 찾아 보세요.
+겹치지 않는 낱말이 16개를 넘는 질의는 `VALIDATION` 으로 거절합니다 —
+하이픈으로 이은 낱말은 전체와 조각을 따로 셉니다.
+
+`search_events`는 필터(`project`, `kind`, `module`, `since`, `until`) 안의 행만 돌려줍니다.
+`title`·`summary`·`root_cause`·`resolution`에 거는 키워드는 그 안에서 더 좁힙니다.
+키워드는 문서와 같은 규칙입니다.
+다만 `"구문"`·`OR`·`-낱말`을 쓴 질의는 그 연산자대로 찾습니다.
 
 식별자·에러 코드·날짜·건수는 필터와 SQL로 풉니다.
 문서도 이벤트도 임베딩하지 않습니다 (D86).
@@ -486,7 +497,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | MCP 도구 | HTTP | 하는 일 |
 |---|---|---|
 | `search_docs` | `POST /v1/search/docs` | 질의에 대한 문서 행 — 순위 매김 |
-| `search_events` | `POST /v1/search/events` | 사건 검색 — 필터 먼저, 그다음 키워드 |
+| `search_events` | `POST /v1/search/events` | 사건 검색 — 필터 안에서 키워드로 |
 | `get_event` | `GET /v1/events/{id}?project=` | 이벤트 하나를 id로 |
 | `get_file` | `GET /v1/files?project=&path=&offset=` | 색인된 파일의 창 하나 |
 | `save_event` | `POST /v1/events` | 사건을 원장에 남김. 빠진 필드가 있으면 거절 |
@@ -614,7 +625,7 @@ Claude Code에는 `claude mcp add`에 `--header "Authorization: Bearer <token>"`
 | 빌드가 호스트 이름 해석에서 실패한다 | 런타임에는 있는 프록시·DNS가 빌드 샌드박스에는 없다 | 아래 절을 본다 |
 | `up`이 포트가 이미 잡혀 있다며 실패한다 | 다른 것이 `127.0.0.1:8080`에서 듣고 있다 | 그것을 멈추거나, `ports`에 `!override`를 단 로컬 오버라이드로 Sillok을 옮긴다 — 예는 [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택) |
 | ingest run이 본 파일 없이 `failed`로 끝난다 | 나무에 `docs/**`·`adr/**`·루트 `README*`가 하나도 없다 | 그것이 있는 나무를 색인한다. [docs/operations.md](docs/operations.md) 참조 |
-| 검색이 `"results": []`를 돌려준다 | 그 라벨을 색인한 적이 없거나 걸린 것이 없다 | 그것이 올바른 답이다. `kb_status`로 라벨을 확인한다 |
+| 검색이 `"results": []`를 돌려준다 | 그 라벨을 색인한 적이 없거나, 질의를 충분히 맞힌 행이 없다 | `kb_status`로 라벨을 확인하고 핵심 낱말 하나로 다시 찾는다. 그래도 비면 그것이 올바른 답이다 |
 | `host not allowed`와 함께 `422` | 로컬 모드에서 루프백이 아닌 이름으로 api에 닿았다 | `127.0.0.1`·`localhost`를 쓰거나, 노출 모드라면 토큰을 둔다 |
 | PowerShell에서 JSON 본문이 파싱되지 않는다 | PowerShell이 `curl.exe`로 넘기는 인용을 바꾼다 | 위의 `Invoke-Sillok` 도우미, 또는 Git Bash·WSL을 쓴다 |
 

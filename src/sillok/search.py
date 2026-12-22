@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 # --- D33 이 못 박은 값 ------------------------------------------------------
@@ -23,6 +24,135 @@ TOP_K_MAX = 12
 EXCERPT_MAX = 800
 ELLIPSIS = "…"
 SCORE_DIGITS = 6
+
+# --- D96 이 못 박은 값 ------------------------------------------------------
+# 정본은 adr/0001-v1-stack-decisions.md §D96 이다. 0.45 는 검증 셋으로 고른 수다 — 여기서 바꾸지 않는다.
+
+TERM_MAX = 16               # 접은 낱말이 이보다 많으면 VALIDATION (D96 ②)
+COVER_MIN = 0.45            # 행이 맞힌 낱말 무게 합 ≥ 이 값 × 전체 무게 합 (D96 ④)
+STRIP_ROUNDS = 3            # 조사·어미를 되풀이해 떼는 횟수 (D96 ①)
+WEIGHT_FLOOR = 300          # 무게를 셀 때 project 의 행 수는 적어도 이만큼으로 본다 (D96 ③)
+WEIGHT_DIGITS = 9           # 무게 합을 접는 자리 — 수학적으로 같은 합이 끝자리로 갈리지 않는다 (D96 ⑤)
+
+# 낱말 끝에서 떼는 한글 조사·어미 (D96 ①). 사전이 아니라 손으로 고른 목록이다 — 고르는 셋으로 쟀다.
+# 가장 긴 것부터 본다. 같은 길이의 둘이 한 낱말의 꼬리가 될 수는 없으므로 길이 다음 순서는 판정을 바꾸지 않는다.
+KO_TAILS: tuple[str, ...] = tuple(
+    sorted(
+        set(
+            """
+            에서부터 으로부터 로부터 에게서 한테서 에서는 에서도 에서의 으로는 으로도 으로서 으로써 이라는 이라고 이라면
+            하려면 되려면 하나요 되나요 인가요 한가요 하는가 되는가 됩니까 합니까 입니까 하는지 되는지 인지
+            에서 에게 한테 까지 부터 마다 처럼 보다 으로 로는 로도 로서 로써 에는 에도 와는 과는 이나 이란 라는 라고 이며 이고 이다
+            인가 하나 되나 나요 까요 는가 은가 하면 되면 려면 으면 하는 되는 하기 되기 한다 된다 했다 됐다 하고 되고 해야 돼야 는지 은지
+            할 될 한 된 은 는 이 가 을 를 의 에 로 와 과 도 만 나 요 랑 엔 면
+            """.split()
+        ),
+        key=lambda tail: (-len(tail), tail),
+    )
+)
+
+# 꼬리만으로 된 렉심은 질의에서 뺀다 (D96 ①). 파서는 `` `타임아웃`을 `` · `docs/plan.md를` 에서 `을` · `를` 을 따로 낸다 —
+# 두면 색인에 없는 낱말로 세어져 앞의 낱말을 덮는다. 명사이기도 한 넷은 남긴다.
+KO_LONE_TAILS = frozenset(KO_TAILS) - frozenset("인가 하나 이란 인지".split())
+
+# 떼면 한글 한 자가 남을 때 떼는 한 자 꼬리 (D96 ①). 나머지 한 자 꼬리는 낱말의 끝소리이기도 하다 —
+# `평가` · `추가` · `차이` · `회의` · `수요` 를 `평` · `추` · `차` 로 줄이면 머리가 같은 남의 낱말이 걸린다.
+KO_AFTER_ONE_SYLLABLE = frozenset("은 는 을 를 에 와 엔 랑".split())
+
+# 묻는 말에만 있고 문서에는 거의 없는 낱말 (D96 ①). 떼는 중에 이 꼴이 되면 더 떼지 않는다 — `누가` 는 `누` 가 되지 않는다.
+KO_QUESTION_WORDS = frozenset("어디서 어떻게 왜 무엇 뭐 뭘 무슨 어디 어느 어떤 누가 누구 언제 몇 얼마 얼마나 그 이 저 것 수 때 뭐가 것이 것도 때가 때도".split())
+
+# tsquery 글의 렉심 하나 — 따옴표 안이고 `''` 는 따옴표 하나다. 연산자를 찾기 전에 이것을 지운다.
+_TSQUERY_LEXEME = re.compile(r"'(?:[^']|'')*'")
+
+
+def strip_tail(lexeme: str) -> str:
+    """낱말 끝의 조사·어미를 떼는 일을 `STRIP_ROUNDS` 번까지 되풀이한다 (D96 ①).
+
+    한 번에는 가장 긴 꼬리 하나를 뗀다. 떼면 아무것도 남지 않는 꼬리는 건너뛰고 더 짧은 꼬리를 본다
+    (`에서` 한 낱말은 그대로다). 떼고 남는 것이 `으` 로 끝나면 그 낱말은 더 떼지 않는다 —
+    `으로` 한 낱말에서 `로` 만 떼어 `으` 를 만들지 않는다. 남는 것이 한글 한 자면 한 자 꼬리는
+    `KO_AFTER_ONE_SYLLABLE` 만 뗀다. 의문사가 되면 거기서 멈춘다.
+    """
+    for _ in range(STRIP_ROUNDS):
+        if lexeme in KO_QUESTION_WORDS:
+            break
+        stripped = _strip_once(lexeme)
+        if stripped == lexeme:
+            break
+        lexeme = stripped
+    return lexeme
+
+
+def _strip_once(lexeme: str) -> str:
+    for tail in KO_TAILS:
+        if lexeme.endswith(tail):
+            stem = lexeme[: -len(tail)]
+            if not stem:
+                continue
+            if stem.endswith("으"):
+                return lexeme
+            if len(stem) == len(tail) == 1 and "가" <= stem <= "힣" and tail not in KO_AFTER_ONE_SYLLABLE:
+                return lexeme
+            return stem
+    return lexeme
+
+
+@dataclass(frozen=True)
+class Term:
+    """질의의 낱말 하나 (D96 ①). `text` 는 머리 일치로 맞추는 줄기, `lexemes` 는 그 줄기로 접힌 질의의 렉심들이다."""
+
+    text: str
+    lexemes: tuple[str, ...]
+
+
+def query_terms(lexemes: list[str]) -> list[Term]:
+    """질의의 렉심 → 낱말 (D96 ①). 순서를 지키며 겹치는 것을 접는다.
+
+    의문사와 꼬리만으로 된 것은 빼되, 다 빠지면 그대로 둔다 — `어디` 만 묻는 질의를 0건이 아니라 그 낱말로 찾는다.
+    """
+    folded: dict[str, list[str]] = {}
+    for lexeme in lexemes:
+        folded.setdefault(strip_tail(lexeme), []).append(lexeme)
+    terms = [Term(text, tuple(raw)) for text, raw in folded.items()]
+    return [term for term in terms if not _says_nothing(term)] or terms
+
+
+def _says_nothing(term: Term) -> bool:
+    """의문사이거나 꼬리만으로 된 낱말인가. `에서만` 은 떼면 `에서` 가 되고, `하는` 은 떼면 `하` 가 되어 적힌 꼴로도 본다."""
+    return (
+        term.text in KO_QUESTION_WORDS
+        or term.text in KO_LONE_TAILS
+        or all(lexeme in KO_LONE_TAILS for lexeme in term.lexemes)
+    )
+
+
+def _quoted(lexeme: str) -> str:
+    """렉심 하나를 `::tsquery` 로 바꿀 글로 — 사전을 다시 거치지 않는다.
+
+    따옴표 안에서 tsquery 는 `\\` 를 다음 글자의 탈출로, `''` 를 따옴표 하나로 읽는다.
+    """
+    return "'" + lexeme.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def prefix_lexeme(term: str) -> str:
+    """줄기 하나를 머리 일치 tsquery 로 (D96 ①)."""
+    return _quoted(term) + ":*"
+
+
+def exact_lexemes(term: Term) -> str:
+    """그 낱말의 줄기나 질의의 렉심 그대로에만 맞는 tsquery (D96 ⑤) — `d9` 가 `d90` 보다 먼저 나온다."""
+    return " | ".join(_quoted(lexeme) for lexeme in dict.fromkeys((term.text, *term.lexemes)))
+
+
+def reads_operators(query: str, websearch: str) -> bool:
+    """이벤트 질의가 websearch 의 연산자를 쓰는가 (D96 ⑥). `websearch` 는 `websearch_to_tsquery(query)::text` 다.
+
+    글자로 흉내 내지 않고 Postgres 가 읽은 것을 본다 — 부정(`!`)이나 OR(`|`)을 만들었거나 질의에 `"` 가 있으면 쓴 것이다.
+    `<->` 는 보지 않는다 — websearch 는 연산자가 없어도 `pre-commit` · `1-2` 를 구로 읽는다.
+    글자로 정하면 두 쪽으로 다 틀린다: `- -` · `(-x` 를 놓치고 `x-` · `--` 를 연산자로 본다 (2026-12-22 퍼지 2만).
+    """
+    return '"' in query or any(op in _TSQUERY_LEXEME.sub("", websearch) for op in "!|")
 
 
 @dataclass(frozen=True)
@@ -93,7 +223,7 @@ def clip_excerpt(text: str) -> str:
     """800자에서 자르고, 잘렸으면 말줄임표 한 글자를 붙인다 (D33 §8).
 
     붙이지 않으면 절단과 청크의 끝을 구분할 수 없다.
-    **그 한 글자가 API 가 넣는 유일한 문자다** — 빈 결과에 문장을 넣지 않는 금지와 다르다.
+    **그 글자(와 두 조각 사이의 ` … `, D96 ⑤)가 API 가 넣는 유일한 문자다** — 빈 결과에 문장을 넣지 않는 금지와 다르다.
     """
     if len(text) <= EXCERPT_MAX:
         return text

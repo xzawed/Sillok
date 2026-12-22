@@ -1,0 +1,144 @@
+"""질의의 낱말 — 순수 규칙 (D96 ①②⑥). DB 가 없다."""
+
+from __future__ import annotations
+
+import pytest
+
+from sillok import search
+
+
+def _texts(lexemes):
+    return [term.text for term in search.query_terms(lexemes)]
+
+
+@pytest.mark.parametrize(
+    ("lexeme", "term"),
+    [
+        ("백업을", "백업"),
+        ("방법은", "방법"),
+        ("규칙은요", "규칙"),          # 요 → 은 — 두 번 뗀다
+        ("이벤트인지는", "이벤트"),
+        ("검증하나요", "검증"),
+        ("남나요", "남"),              # 한 자 줄기도 뗀다 — 두 자를 요구하던 안은 버렸다 (D96 구현에서 버린 것)
+        ("뭐를", "뭐"),
+        ("값을", "값"),                # 한 자가 남아도 은 · 는 · 을 · 를 … 은 뗀다
+        ("평가", "평가"),              # 한 자가 남는 한 자 꼬리는 낱말의 끝소리로 본다 — `평` 이 되면 `평소` 가 걸린다
+        ("추가", "추가"),
+        ("차이", "차이"),
+        ("회의", "회의"),
+        ("수요", "수요"),              # `수` 가 되면 의문사 목록에 걸려 질의에서 사라진다
+        ("찾으려면", "찾으려면"),      # `으` 로 끝나는 줄기를 만들지 않는다 — 두 자 넘는 꼬리도 같다
+        ("평가는", "평가"),            # 두 자가 남으면 뗀다 — 그다음 차례에 `평` 이 되지도 않는다
+        ("c가", "c"),                  # 한글 한 자일 때만이다
+        ("누가", "누가"),              # 의문사에서 멈춘다 — `누` 가 되면 목록을 비켜 간다
+        ("얼마나", "얼마나"),
+        ("누가는", "누가"),            # 떼다가 의문사가 되어도 멈춘다
+        ("api를", "api"),              # 영문 머리에 붙은 조사
+        ("층으로", "층"),
+        ("으로", "으로"),              # `으로` 를 다 떼면 빈다 — `로` 만 떼어 `으` 를 만들지 않는다
+        ("에서", "에서"),              # 다 떼면 남는 것이 없다 — 더 짧은 꼬리도 없다
+        ("되나요", "되"),              # `되나요` 를 다 떼면 빈다 — 건너뛰고 더 짧은 `나요` 를 뗀다
+        ("을", "을"),
+        ("sillok", "sillok"),
+        ("d80", "d80"),
+        ("데이터베이스에서는", "데이터베이스"),
+    ],
+)
+def test_strip_tail(lexeme, term):
+    assert search.strip_tail(lexeme) == term
+
+
+def test_strip_tail_stops_after_three_rounds():
+    """세 번까지다 (D96 ①). 네 번째 꼬리는 남는다."""
+    assert search.strip_tail("가나다를의는은") == "가나다를"
+
+
+def test_tails_are_tried_longest_first():
+    """`이라는` 을 `는` 보다 먼저 본다 — 짧은 것부터면 `규칙이라는` 이 `규칙이라` 에서 멈춘다(`라` · `이라` 는 꼬리가 아니다)."""
+    lengths = [len(tail) for tail in search.KO_TAILS]
+    assert lengths == sorted(lengths, reverse=True)
+    assert search.strip_tail("규칙이라는") == "규칙"
+
+
+def test_question_words_are_dropped_unless_they_are_all_there_is():
+    assert _texts(["백업은", "어떻게", "뜨나요"]) == ["백업", "뜨"]
+    assert _texts(["누가", "얼마나", "뭐가", "학교"]) == ["학교"]
+    assert _texts(["수요", "예측"]) == ["수요", "예측"]  # 내용 낱말을 의문사로 버리지 않는다
+    assert _texts(["어디", "왜"]) == ["어디", "왜"]
+
+
+def test_query_terms_fold_duplicates_after_stripping():
+    """겹침은 떼고 나서 접는다 — `백업 백업을 백업은` 은 낱말 하나다 (D96 ② 가 세는 단위)."""
+    assert search.query_terms(["백업", "백업을", "백업은", "방법"]) == [
+        search.Term("백업", ("백업", "백업을", "백업은")),
+        search.Term("방법", ("방법",)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lexemes", "kept"),
+    [
+        (["타임아웃", "을"], ["타임아웃"]),          # `타임아웃`을 — 파서가 둘로 낸다
+        (["docs/plan.md", "에서만"], ["docs/plan.md"]),  # 떼고 나면 `에서` 다
+        (["migrate", "하는", "하면"], ["migrate"]),  # 떼면 `하` 라 적힌 꼴로 본다
+        (["토큰", "인가", "하나", "이란", "인지"], ["토큰", "인가", "하나", "이란", "인지"]),  # 명사이기도 하다
+        (["을", "어디"], ["을", "어디"]),            # 다 빠지면 둔다
+    ],
+)
+def test_lone_tails_are_dropped_unless_they_are_all_there_is(lexemes, kept):
+    assert _texts(lexemes) == kept
+
+
+def test_exact_lexemes_are_the_stem_and_the_lexemes_as_written():
+    """순서의 둘째 열쇠 (D96 ⑤) — 줄기와 질의에 적힌 꼴이고, 머리 일치(`:*`)가 아니다."""
+    assert search.exact_lexemes(search.Term("백업", ("백업을", "백업은"))) == "'백업' | '백업을' | '백업은'"
+    assert search.exact_lexemes(search.Term("d9", ("d9",))) == "'d9'"
+    assert search.exact_lexemes(search.Term("it's", ("it's",))) == "'it''s'"
+
+
+@pytest.mark.parametrize(
+    ("term", "literal"),
+    [
+        ("백업", "'백업':*"),
+        ("it's", "'it''s':*"),
+        ("a\\b", "'a\\\\b':*"),
+        ("a:b", "'a:b':*"),
+    ],
+)
+def test_prefix_lexeme_quotes_for_tsquery(term, literal):
+    assert search.prefix_lexeme(term) == literal
+
+
+@pytest.mark.parametrize(
+    ("query", "websearch"),
+    [
+        ("배포 -롤백", "'배포' & !'롤백'"),
+        ("배포 or 롤백", "'배포' | '롤백'"),
+        ('"배포"', "'배포'"),  # `"` 는 Postgres 가 무엇으로 읽든 연산자를 쓴 것이다
+    ],
+)
+def test_operators_are_read_from_what_postgres_parsed(query, websearch):
+    assert search.reads_operators(query, websearch)
+
+
+@pytest.mark.parametrize(
+    ("query", "websearch"),
+    [
+        ("배포 실패", "'배포' & '실패'"),
+        ("pre-commit 훅", "'pre-commit' <-> 'pre' <-> 'commit' & '훅'"),  # 구는 연산자가 아니다
+        ("x!y|z", "'x!y|z'"),  # 렉심 안의 `!` · `|` 는 연산자가 아니다 — 따옴표 안을 지운 뒤 본다
+        ("it's|", "'it''s|' & 'x'"),  # `''` 는 렉심 안의 따옴표 하나다 — 렉심이 거기서 끝나지 않는다
+    ],
+)
+def test_phrases_and_quoted_lexemes_are_not_operators(query, websearch):
+    assert not search.reads_operators(query, websearch)
+
+
+def test_the_pinned_values():
+    """정본은 ADR D96 이다. 바꾸려면 ADR 을 먼저 고친다."""
+    assert search.TERM_MAX == 16
+    assert search.COVER_MIN == 0.45
+    assert search.STRIP_ROUNDS == 3
+    assert search.WEIGHT_FLOOR == 300
+    assert search.WEIGHT_DIGITS == 9
+    assert search.KO_AFTER_ONE_SYLLABLE == frozenset("은 는 을 를 에 와 엔 랑".split())

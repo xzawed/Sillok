@@ -277,10 +277,12 @@ flowchart TD
   q5 -- yes --> promote["Propose one paragraph<br/>for Git. Never copy<br/>events into documents"]
 ```
 
-Three lines worth putting in the agent's instructions, from the contract:
+Lines worth putting in the agent's instructions, from the contract:
 
 ```text
 If the evidence array is empty, say "not in Sillok" and do not guess.
+If there are rows, check that the excerpt (for events, the body from get_event) answers the query —
+a row may match only part of it.
 Use only documents with status: current as current rules.
 Trust event_stats alone for numbers.
 ```
@@ -344,9 +346,9 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
     "results": [
       {
         "path": "docs/operations.md",
-        "heading_path": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기",
-        "excerpt": "Sillok 운영 절차 > 새 머신에서 같은 상태 만들기 **옮겨야 하는 것은 `kb_events` 덤프 하나다.** …",
-        "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
+        "heading_path": "Sillok 운영 절차 > 무엇을 백업하는가",
+        "excerpt": "Sillok 운영 절차 > 무엇을 백업하는가 | 대상 | 백업 | 이유 |\n|---|---|---|\n| `kb_events` | **한다** | …",
+        "commit_sha": "9b7e80bbae2a2cd93a473dfab4e4a94dbaf08fd4",
         "status": "current",
         "score": 0.016393
       }
@@ -370,8 +372,8 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
   The same cause once in each of two modules is not a repeat.
   Unresolved events stay out of the average — an all-unresolved window gives `null`, not `0`.
   `by_*` are JSON objects; key order is not guaranteed.
-- **`search_events`** — filters first: `project`, `kind`, `module` and a `[since, until)` window.
-  The keyword runs over what is left; without `query` the set comes back newest first.
+- **`search_events`** — filters: `project`, `kind`, `module` and a `[since, until)` window.
+  Only rows inside the filters come back; without `query` they come back newest first.
   A tie goes to the newer `occurred_at`, then the higher id. `summary` is clipped at 800 characters.
 - **`get_event`** — one whole row. `project` is required,
   and an unknown id and another project's id get the same `NOT_FOUND`.
@@ -465,8 +467,19 @@ The HTTP face `POST /v1/ingest` runs the same function; it is not exposed over M
 then ranks one keyword arm (`tsv`, `simple` configuration); `score` is RRF (`k = 60`) over it.
 At most two rows come from one document — 8 rows by default and 12 at most.
 
-`search_events` applies its filters first — `project`, `kind`, `module`, `since` and `until` —
-and the keyword over `title`, `summary`, `root_cause` and `resolution` only narrows what is left.
+A query does not require every word.
+Korean particles and endings are stripped from each word, words match by prefix,
+and only rows that cover 45% of the query's weight come back — rarer words weigh more (D96).
+A question can work as a query, though a few keywords find more,
+and a topic missing from the index usually returns no rows.
+If nothing comes back, try again with the one word that matters most.
+A query with more than 16 distinct words is rejected with `VALIDATION`;
+a hyphenated word counts as the whole and as each of its parts.
+
+`search_events` returns only rows inside its filters — `project`, `kind`, `module`, `since` and `until` —
+and the keyword over `title`, `summary`, `root_cause` and `resolution` narrows them further.
+The keyword follows the same rule as documents,
+except that a query using `"phrase"`, `OR` or `-word` keeps those operators.
 
 Identifiers, error codes, dates and counts are filters and SQL.
 Neither documents nor events are embedded (D86).
@@ -489,7 +502,7 @@ The full DDL is in [docs/data-model.md](docs/data-model.md).
 | MCP tool | HTTP | Purpose |
 |---|---|---|
 | `search_docs` | `POST /v1/search/docs` | Ranked document rows for a query |
-| `search_events` | `POST /v1/search/events` | Events — filtered first, then keyword |
+| `search_events` | `POST /v1/search/events` | Events inside the filters, narrowed by keyword |
 | `get_event` | `GET /v1/events/{id}?project=` | One event, by id |
 | `get_file` | `GET /v1/files?project=&path=&offset=` | A window of an indexed file |
 | `save_event` | `POST /v1/events` | Append an event; a missing required field is refused |
@@ -619,7 +632,7 @@ Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저�
 | The build fails resolving a host | The build sandbox has no proxy or DNS that the runtime has | See the section below |
 | `up` fails with the port already allocated | Something else listens on `127.0.0.1:8080` | Stop it, or move Sillok with a local override whose `ports` carries `!override` — [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택) shows one |
 | An ingest run ends `failed` with no files seen | The tree has none of `docs/**`, `adr/**`, a root `README*` | Index a tree that has them. See [docs/operations.md](docs/operations.md) |
-| Search returns `"results": []` | The label was never indexed, or nothing matched | That is the correct answer. Check the label with `kb_status` |
+| Search returns `"results": []` | The label was never indexed, or no row matched enough of the query | Check the label with `kb_status`, then search again with the one word that matters most. If it is still empty, that is the correct answer |
 | `422` with `host not allowed` | The request reached the api under a non-loopback name in local mode | Use `127.0.0.1` or `localhost`, or set a token for exposed mode |
 | A JSON body fails to parse from PowerShell | PowerShell rewrites the quoting on its way to `curl.exe` | Use the `Invoke-Sillok` helper above, Git Bash or WSL |
 
