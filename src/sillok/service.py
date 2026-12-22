@@ -1121,7 +1121,8 @@ EVENT_TSV_INPUT_SQL = (
     "coalesce(title, '')      || ' ' || coalesce(summary, '')    || ' ' || "
     "coalesce(root_cause, '') || ' ' || coalesce(resolution, '')"
 )
-HEADLINE_OPTS = 'StartSel="",StopSel="",MaxWords=60,MinWords=25,MaxFragments=1'
+# 조각 둘까지 (D96 ⑤) — 맞힌 낱말이 떨어져 있으면 한 조각은 흔한 쪽만 보인다. 사이는 말줄임표로 잇는다.
+HEADLINE_OPTS = 'StartSel="",StopSel="",MaxWords=60,MinWords=25,MaxFragments=2,FragmentDelimiter=" … "'
 
 
 def _top_k(raw: object) -> int:
@@ -1166,7 +1167,7 @@ def _enum_filter(value: str | None, field: str, allowed: frozenset[str] | None) 
 
 
 def _doc_filters(body: dict[str, Any], project: str) -> tuple[str, dict[str, Any]]:
-    """필터는 **키워드 팔의 WHERE** 에 건다(D86 전에는 두 팔). 병합 뒤에 거르면 걸러질 행이 후보 칸을 먹는다."""
+    """필터는 **키워드 팔 안에서** 건다 — 무게를 센 뒤, 후보 60행을 고르기 전이다 (D96 ③④). 병합 뒤에 거르면 걸러질 행이 후보 칸을 먹는다."""
     where = ["d.project = %(project)s"]
     params: dict[str, Any] = {"project": project}
     for field in ("module", "doc_type", "status"):
@@ -1196,7 +1197,7 @@ def _query_terms(cur, query: str) -> list[search.Term]:
 
 
 def _cover_params(terms: list[search.Term]) -> dict[str, Any]:
-    """덮음 규칙의 인자 (D96). `any` 는 낱말들을 OR 로 이은 질의다 — 후보 · `ts_rank` · 발췌가 같이 쓴다."""
+    """덮음 규칙의 인자 (D96). `any` 는 낱말들을 OR 로 이은 질의다 — 후보와 `ts_rank` 가 같이 쓴다."""
     prefixed = [search.prefix_lexeme(term.text) for term in terms]
     return {
         "terms": prefixed,
@@ -1429,9 +1430,12 @@ def _decorate(cur, picked: list[dict], terms: list[search.Term], matched: set) -
         f"""
         SELECT c.id, c.heading_path, d.commit_sha, d.status,
                CASE WHEN c.id = ANY(%(hit)s)
-                    -- 발췌는 히트를 고른 것과 같은 질의(낱말들의 OR)로 강조한다 (D96 ⑤).
+                    -- 그 행이 맞힌 낱말만 AND 로 이어 자른다 (D96 ⑤). OR 로 자르면 흔한 낱말 하나가 처음 나온 자리가 나오고,
+                    -- 맞히지 못한 낱말까지 AND 로 이으면 맞는 자리가 없어 앞머리가 나온다.
                     THEN ts_headline('{TS_CONFIG}', {CHUNK_TEXT_SQL},
-                           %(any)s::tsquery, %(opts)s)
+                           (SELECT string_agg(u.q, ' & ' ORDER BY u.i)::tsquery
+                              FROM unnest(%(terms)s::text[]) WITH ORDINALITY AS u(q, i)
+                             WHERE c.tsv @@ u.q::tsquery), %(opts)s)
                     -- 상한보다 한 글자 더 가져온다. 그래야 clip_excerpt 가 잘렸는지 알고
                     -- 말줄임표를 붙인다 — left(…, 800) 이면 절단과 짧은 청크가 같아 보인다.
                     ELSE left(c.content, %(n)s)
@@ -1442,7 +1446,7 @@ def _decorate(cur, picked: list[dict], terms: list[search.Term], matched: set) -
         {
             "ids": ids,
             "hit": keyword_ids,
-            "any": _cover_params(terms)["any"],
+            "terms": _cover_params(terms)["terms"],
             "opts": HEADLINE_OPTS,
             "n": search.EXCERPT_MAX + 1,
         },
@@ -1476,7 +1480,7 @@ def _decorate(cur, picked: list[dict], terms: list[search.Term], matched: set) -
 
 
 def _event_search_filters(body: dict[str, Any], project: str) -> tuple[str, dict[str, Any]]:
-    """필터가 먼저다 (D34 §3). 남은 집합에 키워드를 건다.
+    """필터 안의 행만 낸다 (D34 §3). 연산자 없는 질의의 낱말 무게는 필터 밖 행까지 project 전체에서 센다 (D96 ③).
 
     **4단계의 `_event_filters` 와 이름이 겹치면 안 된다.** 파이썬은 나중 정의로 덮으므로
     `event_stats` 가 조용히 다른 함수를 부르게 된다 — 실제로 한 번 그렇게 났고,

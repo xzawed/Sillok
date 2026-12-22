@@ -351,6 +351,19 @@ def test_the_excerpt_highlights_by_the_prefix_query(tmp_path, clean):
     assert "채움0 " not in got[0]["excerpt"]
 
 
+def test_the_excerpt_shows_every_word_the_row_matched(tmp_path, clean):
+    """발췌는 그 행이 맞힌 낱말을 함께 보인다 (D96 ⑤) — 흔한 낱말이 앞에 여러 번 나오고 드문 낱말이 멀리 있어도.
+    클라이언트는 발췌로 행을 가린다. 어디에도 없는 낱말은 발췌를 앞머리로 되돌리지 않는다."""
+    gap = " ".join(f"채움{i}" for i in range(70))
+    body = f"{gap} 공통낱말 {gap} 공통낱말 {gap} 공통낱말 {gap} 드문낱말 끝"
+    _index(tmp_path, {"docs/long.md": ("other", f"# 긴글\n\n{body}\n"), "docs/b.md": ("other", "# 다른\n\n공통낱말\n")})
+    got = {r["path"]: r["excerpt"] for r in docs({"query": "공통낱말 드문낱말 카타낱말"})}
+    excerpt = got["docs/long.md"]
+    assert "공통낱말" in excerpt and "드문낱말" in excerpt
+    assert " … " in excerpt, "떨어진 두 조각이다"
+    assert len(excerpt) <= search.EXCERPT_MAX
+
+
 # --- ② 낱말 상한 --------------------------------------------------------------------------
 
 

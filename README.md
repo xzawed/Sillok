@@ -371,8 +371,8 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
   The same cause once in each of two modules is not a repeat.
   Unresolved events stay out of the average — an all-unresolved window gives `null`, not `0`.
   `by_*` are JSON objects; key order is not guaranteed.
-- **`search_events`** — filters first: `project`, `kind`, `module` and a `[since, until)` window.
-  The keyword runs over what is left; without `query` the set comes back newest first.
+- **`search_events`** — filters: `project`, `kind`, `module` and a `[since, until)` window.
+  Only rows inside the filters come back; without `query` they come back newest first.
   A tie goes to the newer `occurred_at`, then the higher id. `summary` is clipped at 800 characters.
 - **`get_event`** — one whole row. `project` is required,
   and an unknown id and another project's id get the same `NOT_FOUND`.
@@ -475,8 +475,8 @@ If nothing comes back, try again with the one word that matters most.
 A query with more than 16 distinct words is rejected with `VALIDATION`;
 a hyphenated word counts as the whole and as each of its parts.
 
-`search_events` applies its filters first — `project`, `kind`, `module`, `since` and `until` —
-and the keyword over `title`, `summary`, `root_cause` and `resolution` only narrows what is left.
+`search_events` returns only rows inside its filters — `project`, `kind`, `module`, `since` and `until` —
+and the keyword over `title`, `summary`, `root_cause` and `resolution` narrows them further.
 The keyword follows the same rule as documents,
 except that a query using `"phrase"`, `OR` or `-word` keeps those operators.
 

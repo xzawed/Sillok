@@ -370,8 +370,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   한 원인이 두 모듈에 한 번씩 있으면 반복이 아닙니다.
   해결되지 않은 이벤트는 평균에서 빠집니다 — 전부 미해결인 구간은 `0`이 아니라 `null`입니다.
   `by_*`는 JSON 객체라 키 순서는 보장하지 않습니다.
-- **`search_events`** — 필터가 먼저입니다: `project`, `kind`, `module`, `[since, until)` 구간.
-  키워드는 남은 집합에만 걸리고, `query`가 없으면 최신순으로 돌려줍니다.
+- **`search_events`** — 필터: `project`, `kind`, `module`, `[since, until)` 구간.
+  필터 안의 행만 돌려주고, `query`가 없으면 최신순입니다.
   동점은 `occurred_at`이 늦은 쪽, 다음은 id가 큰 쪽입니다. `summary`는 800자에서 자릅니다.
 - **`get_event`** — 행 하나를 통째로 돌려줍니다. `project`는 필수이고,
   없는 id와 다른 project의 id는 똑같이 `NOT_FOUND`입니다.
@@ -471,8 +471,8 @@ HTTP 얼굴 `POST /v1/ingest`는 같은 함수를 부릅니다. MCP에는 노출
 겹치지 않는 낱말이 16개를 넘는 질의는 `VALIDATION` 으로 거절합니다 —
 하이픈으로 이은 낱말은 전체와 조각을 따로 셉니다.
 
-`search_events`는 필터를 먼저 겁니다 — `project`, `kind`, `module`, `since`, `until`.
-`title`·`summary`·`root_cause`·`resolution`에 거는 키워드는 남은 집합을 좁힐 뿐입니다.
+`search_events`는 필터(`project`, `kind`, `module`, `since`, `until`) 안의 행만 돌려줍니다.
+`title`·`summary`·`root_cause`·`resolution`에 거는 키워드는 그 안에서 더 좁힙니다.
 키워드는 문서와 같은 규칙입니다.
 다만 `"구문"`·`OR`·`-낱말`을 쓴 질의는 그 연산자대로 찾습니다.
 
