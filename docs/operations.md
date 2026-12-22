@@ -216,6 +216,21 @@ docker compose up -d --wait
 
 프록시가 필요한 환경이면 `--build-arg HTTP_PROXY=… --build-arg HTTPS_PROXY=…`를 붙인다.
 
+## 공유 DB 를 올릴 때 (Service 전용 PC)
+
+공유 DB(Supabase)를 쓰는 PC 는 `DATABASE_URL`(Service 의 역할) 하나만 든다 — 그 PC 의 `serve`·`mcp` 는 적용하지 않고
+스키마 도장(`kb_schema.version`)만 읽는다 (D92). 새 판이 마이그레이션을 더했으면 **한 PC 에서 한 번** 주인의 DSN 으로 올린다.
+
+```bash
+# 주인의 DSN 은 이 셸에만 둔다 — 파일에도 다른 PC 에도 남기지 않는다
+SILLOK_MIGRATION_DATABASE_URL='<주인의 DSN>' uv run sillok migrate
+```
+
+끝에 `스키마 도장 N` 이 찍힌다. 다른 PC 는 업그레이드한 뒤 그대로 뜬다.
+도장보다 오래된 판의 PC 는 로그 한 줄을 남기고 뜨고, 도장보다 새 판의 PC 는 `sillok migrate` 를 하라며 종료 코드 1 이다.
+기동이 권한 문구로 멈추면(남의 권한 · 선언 밖의 권한 · `public` 밖의 `kb_` 표) 같은 명령이 남의 권한을 걷는다 (D94) —
+묶음에 더 준 권한과 바깥의 표는 사람이 거둔다.
+
 ## Dockerfile·compose 를 바꾼 커밋을 받은 뒤
 
 `up` 은 이미지가 있으면 **다시 굽지 않는다.** 그대로 두면 `api` 는 옛 판으로 돈다.
