@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import os
 import ssl
 
 import psycopg
@@ -269,11 +270,14 @@ def test_a_non_ascii_root_path_on_windows_is_refused_with_the_fix(tmp_path, monk
     공유 폴더에 사본을 두지 않는다 — 다른 로컬 사용자가 차지하거나 바꿔치울 수 있다(PR #167 2차 리뷰)."""
     korean = tmp_path / "한글" / "supabase-root-2021.crt"
     monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", korean)
-    monkeypatch.setattr(migrations, "_short_path", lambda path: path)  # 8.3 이름이 없는 볼륨
+    monkeypatch.setattr(migrations, "_short_path", lambda path: path)  # 한글 이름은 짧은 이름이 따로 없다(OEM 949)
     with pytest.raises(psycopg.OperationalError, match="PGSSLROOTCERT.*verify-full.*D95") as info:
         migrations.root_ca_path(windows=True)
     assert str(korean) in str(info.value)  # 어느 파일을 복사할지 알린다
     assert "본인만" in str(info.value) and "C:\\sillok" not in str(info.value)  # 남이 쓸 수 있는 곳을 예로 들지 않는다
+    text = str(info.value)
+    assert "/inheritance:r" in text and "(OI)(CI)F" in text  # 상속을 끊고 새 파일까지 본인 것으로 (4차 리뷰)
+    assert text.index("잠근 뒤") < text.index("복사하고")  # 복사 뒤에 잠그면 파일의 ACL 이 비어 본인도 못 읽는다
     monkeypatch.setattr(migrations, "_short_path", lambda path: "C:\\Users\\HONGGI~1\\SUPABA~1.CRT")
     assert migrations.root_ca_path(windows=True) == "C:\\Users\\HONGGI~1\\SUPABA~1.CRT"  # 짧은 경로가 ASCII 면 그것
     assert migrations.root_ca_path(windows=False) == str(korean)  # Windows 밖의 libpq 는 그대로 연다
@@ -289,3 +293,13 @@ def test_tls_params_hands_libpq_the_root_ca_path(monkeypatch):
     """연결 인자가 `root_ca_path` 를 지난다 — 경로를 그대로 넘기면 ④ 가 꺼진다 (PR #167 2차 리뷰)."""
     monkeypatch.setattr(migrations, "root_ca_path", lambda **kw: "SENTINEL")
     assert migrations.tls_params("postgresql://u@x.supabase.co/postgres", env={})["sslrootcert"] == "SENTINEL"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="GetShortPathNameW 는 Windows 의 것이다")
+def test_short_path_asks_windows_for_real(tmp_path):
+    """4차 리뷰 — 다른 검사는 `_short_path` 를 바꿔 끼운다. 진짜 호출이 있는 파일에 경로를, 없는 파일에 None 을 준다."""
+    real = tmp_path / "ca.crt"
+    real.write_bytes(b"x")
+    got = migrations._short_path(str(real))
+    assert got is not None and os.path.samefile(got, real)
+    assert migrations._short_path(str(tmp_path / "missing.crt")) is None

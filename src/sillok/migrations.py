@@ -121,7 +121,9 @@ _IS_WINDOWS = os.name == "nt"
 
 
 def _short_path(path: str) -> str | None:
-    """Windows 의 8.3 짧은 경로. 볼륨이 그 이름을 만들지 않으면(2026-12-22 이 PC 의 한글 폴더) 긴 이름 그대로가 돌아온다."""
+    """Windows 의 8.3 짧은 경로. 실패하면 None. 한국어 Windows(OEM 949)에서 한글 이름은 그 자체로 8.3 에 맞아 짧은 이름이
+    따로 생기지 않거나 한글이 남는다(2026-12-22 실측, PR #167 4차 리뷰) — 그때는 ASCII 가 아니라 거절로 간다.
+    이 단계가 돕는 것은 OEM 에 없는 글자(라틴 악센트 등)의 이름이다."""
     import ctypes  # Windows 에서만 부른다
 
     buf = ctypes.create_unicode_buffer(32768)
@@ -144,9 +146,9 @@ def root_ca_path(*, windows: bool | None = None) -> str:
         return short
     raise psycopg.OperationalError(
         "동봉한 Supabase 루트 인증서의 경로에 ASCII 밖 글자가 있어 Windows 의 libpq 가 열지 못한다 — "
-        f"{own} 을 본인만 쓸 수 있는 ASCII 경로의 폴더에 복사하고(남이 쓸 수 있는 폴더면 그 파일을 바꿔 검증을 속인다 — "
-        "예: icacls <폴더> /inheritance:r /grant:r %USERNAME%:F) 환경변수 PGSSLROOTCERT 에 그 파일을, "
-        "PGSSLMODE 에 verify-full 을 둔다 (D95 ④)"
+        "새 ASCII 경로의 폴더를 만들어 본인만 쓰게 잠근 뒤(남이 쓸 수 있는 폴더면 그 파일을 바꿔 검증을 속인다 — cmd 에서 "
+        "icacls <폴더> /inheritance:r /grant:r %USERNAME%:(OI)(CI)F, PowerShell 이면 %USERNAME% 대신 $env:USERNAME) "
+        f"{own} 을 그 폴더에 복사하고 환경변수 PGSSLROOTCERT 에 그 파일을, PGSSLMODE 에 verify-full 을 둔다 (D95 ④)"
     )
 
 
