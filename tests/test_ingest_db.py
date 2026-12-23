@@ -1150,7 +1150,7 @@ def test_git_s_own_words_stay_on_this_pc(db, clean, tmp_path_factory, caplog):
     subprocess.run(["git", "clone", "-q", "--shared", str(top / "base"), str(top / "copy")], check=True)
     gitrepo.git(top / "copy", "remote", "remove", "origin")
     (top / "copy" / "new.txt").write_text("새 커밋은 여기 있다\n", encoding="utf-8")
-    gitrepo.commit_all(top / "copy", "after")  # 이 커밋은 있고 `docs` 의 트리만 기준 클론에 있다
+    gitrepo.commit_all(top / "copy", "after")  # 새 커밋은 있고 `docs` 의 트리만 기준 클론에 있다
     (top / "base").rename(top / "elsewhere")
     got = service.ingest(DSN, PROJECT, str(top / "copy"))
     assert got["status"] == "failed"
