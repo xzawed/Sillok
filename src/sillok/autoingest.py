@@ -9,12 +9,12 @@
 from __future__ import annotations
 
 import logging
-import sys
 import threading
 
 from . import gitsource, service
 from .config import Config
 from .ingest import printable
+from .stderr import say
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ def run_once(cfg: Config, root: str | None, project: str | None) -> str:
 
 
 def _report(cfg: Config, root: str, project: str) -> None:
-    print(run_once(cfg, root, project), file=sys.stderr, flush=True)
+    say(run_once(cfg, root, project))
 
 
 def start(cfg: Config, root: str | None, project: str | None) -> threading.Thread | None:
@@ -102,10 +102,10 @@ def start(cfg: Config, root: str | None, project: str | None) -> threading.Threa
         return None
     if not root:
         reason = _one_line(service.closed_reason(cfg.workspace))
-        print(f"{_TAG}: 꺼짐 — workspace 를 Git 저장소로 열 수 없다: {reason}", file=sys.stderr, flush=True)
+        say(f"{_TAG}: 꺼짐 — workspace 를 Git 저장소로 열 수 없다: {reason}")
         return None
     if not project:
-        print(f"{_TAG}: 꺼짐 — 라벨이 없다. 올바른 SILLOK_PROJECT 를 둔다", file=sys.stderr, flush=True)
+        say(f"{_TAG}: 꺼짐 — 라벨이 없다. 올바른 SILLOK_PROJECT 를 둔다")
         return None
     thread = threading.Thread(target=_report, args=(cfg, root, project), name="sillok-autoingest", daemon=True)
     thread.start()
