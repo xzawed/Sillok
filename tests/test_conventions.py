@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -190,6 +193,10 @@ def _truncate_is_chained(block: str) -> bool:
     return bool(targets) and all(line.startswith("&&") for line in targets)
 
 
+# 행이 하나라도 있는 덤프인가. `COPY` 의 행은 `id` 로 시작하는 한 줄이다. `test -s` 는 머리만 있는 빈 원장의 덤프를 통과시켰다.
+_GUARD = "grep -q '^[0-9]' "
+
+
 def _broken_chain(code: str) -> bool:
     """앞의 실패를 삼키는 이음(`||` · `;` · 홑 `&` · 홑 `|`)이 바깥이나 `sh -c '…'` 안에 있는가 — 그 뒤의 것이 실패해도 돈다."""
     inner = re.findall(r"\bsh\s+-c\s+'([^']*)'", code)
@@ -205,7 +212,7 @@ def _restore_problems(block: str) -> list[str]:
     problems = []
     for code in (c.strip() for c in _statements(block) if "TRUNCATE" in c):
         outside = " ".join(_outside_quotes(code).split())
-        if not outside.startswith("test -s @DUMP@ && ") or _broken_chain(code):
+        if not code.startswith(_GUARD + '"$DUMP" ') or not outside.startswith("grep -q '' @DUMP@ && ") or _broken_chain(code):
             problems.append(f"빈 덤프 가드에 이어져 있지 않다: {code}")
         if "docker run" in code and not ("--single-transaction" in code and "ON_ERROR_STOP=1" in code):
             problems.append(f"비우기와 붓기가 한 트랜잭션이 아니다: {code}")
@@ -219,10 +226,12 @@ def _restore_problems(block: str) -> list[str]:
 @pytest.mark.parametrize(
     "old, new",
     [
-        ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP"\n  docker run'),
-        ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP" \\\n    || docker run'),
-        ('test -s "$DUMP" \\\n  && docker compose', 'test -s "$DUMP"; docker compose'),
-        ('test -s "$DUMP" \\\n    && docker run', 'test -s "$DUMP" \\\n    && true & docker run'),
+        (_GUARD + '"$DUMP" \\\n    && docker run', _GUARD + '"$DUMP"\n  docker run'),
+        (_GUARD + '"$DUMP" \\\n    && docker run', _GUARD + '"$DUMP" \\\n    || docker run'),
+        (_GUARD + '"$DUMP" \\\n  && docker compose', _GUARD + '"$DUMP"; docker compose'),
+        (_GUARD + '"$DUMP" \\\n    && docker run', _GUARD + '"$DUMP" \\\n    && true & docker run'),
+        (_GUARD + '"$DUMP" \\\n  && docker compose', 'test -s "$DUMP" \\\n  && docker compose'),
+        (_GUARD + '"$DUMP" \\\n    && docker run', "grep -q '' \"$DUMP\" \\\n    && docker run"),
         ('> ca.crt \\\n    && psql', '> ca.crt \\\n    ; psql'),
         (" --single-transaction", ""),
         ("docker run --rm -i -e", "docker run --rm -e"),
@@ -239,7 +248,7 @@ def test_the_restore_check_bites(old, new):
 def test_restore_runbook_chains_its_guard_to_the_truncate():
     """`TRUNCATE` 는 **빈 덤프 가드에 이어져 있어야** 한다 (D54).
 
-    `test -s` 를 따로 한 줄에 두면 그 종료 코드를 아무도 소비하지 않는다. 그러면 가드가
+    가드를 따로 한 줄에 두면 그 종료 코드를 아무도 소비하지 않는다. 그러면 가드가
     있는 것처럼 보이는데 아무 일도 하지 않고, 0바이트 덤프에 `TRUNCATE` 가 그대로 돈다 —
     **`kb_events` 는 Git 에 원본이 없는 유일한 데이터다** (D54).
 
@@ -257,7 +266,7 @@ def test_restore_runbook_chains_its_guard_to_the_truncate():
         )
         assert _restore_problems(block) == []
         # 잇는 대상이 실제로 빈 덤프 가드여야 한다. `&&` 만 보면 아무거나 이어도 통과한다.
-        assert "test -s" in block, "TRUNCATE 가 있는 블록에 `test -s` 가드가 없다"
+        assert _GUARD in block, "TRUNCATE 가 있는 블록에 빈 덤프 가드가 없다"
 
 
 # `DUMP=` 을 여는 모든 모양 — `export`·`readonly`·한 줄의 둘째 문장까지. 값은 `_word` 가 읽는다.
@@ -265,11 +274,17 @@ _DUMP_ASSIGN = re.compile(r"(?:^|[\s;&|(])(?:(?:export|readonly|local|declare(?:
 _DUMP_FILE = re.compile(r"\S*\.sql\b")
 _REDIRECT = re.compile(r"(?<![0-9])[<>]{1,2}\s*(\S+)")  # `&>` 도 리다이렉트다. `2>&1` 은 아니다
 # "$DUMP" 가 설 수 있는 자리 — 리다이렉트, 빈 덤프 가드, 디렉터리 만들기, 지우기. 그 밖에 넘기면 옮겨 쓰는 길이 된다.
-_DUMP_ALLOWED = re.compile(r'(?:[<>]{1,2}\s*|\btest\s+-s\s+|\brm\s+-f\s+)"\$DUMP"|"\$\(dirname "\$DUMP"\)"')
+_DUMP_ALLOWED = re.compile(r'(?:[<>]{1,2}\s*|\bgrep\s+-q\s+\'\^\[0-9\]\'\s+|\brm\s+-f\s+)"\$DUMP"|"\$\(dirname "\$DUMP"\)"|\bgrep\s+-c\s+\'\^\[0-9\]\'\s+"\$DUMP"\*(?=\s*$)')
 # 덤프 자리는 이 한 줄이다. **판정이 값을 들고 있다** — "저장소 밖" 을 경로 모양으로 짐작하면 `$HOME/src/Sillok/…` 처럼
 # 저장소가 거기 있을 때만 안인 자리를 못 가른다(리뷰 실측). 저장소 디렉터리가 될 수 없는 이름 아래, 스택마다 한 자리다.
-# 새 파일에 뜨고 성공했을 때만 제자리로 옮기는 꼴 하나 — 실패한 덤프가 지난 덤프를 덮지 않는다 (2026-12-23 리뷰). 같은 자리라 `> "$DUMP"` 로 읽는다.
-_DUMP_SWAP = re.compile(r'>\s*"\$DUMP\.new"\s*&&\s*mv\s+"\$DUMP\.new"\s+"\$DUMP"(?=\s*$)')
+# 새 파일에 뜨고, 성공했고 행이 있을 때만 지난 것을 밀어내고 제자리로 옮기는 꼴 하나 (2026-12-23 리뷰 · 감사). 같은 자리라 `> "$DUMP"` 로 읽는다.
+_SWAP_STEPS = (
+    '> "$DUMP.new"',
+    "&& grep -q '^[0-9]' \"$DUMP.new\"",
+    '&& { test ! -e "$DUMP" || mv "$DUMP" "$DUMP.$(date +%Y%m%d-%H%M%S)"; }',
+    '&& mv "$DUMP.new" "$DUMP"',
+)
+_DUMP_SWAP = re.compile(r"\s+".join(r"\s+".join(map(re.escape, step.split())) for step in _SWAP_STEPS) + r"(?=\s*$)")
 DUMP_PLACE = '"$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"'
 
 
@@ -342,7 +357,7 @@ def dump_problems(blocks: list[str]) -> list[str]:
             values += found
             if _DUMP_FILE.search(rest):
                 problems.append(f"덤프 파일 이름을 변수 밖에서 쓴다: {code}")
-            touches = re.search(r"\$\{?DUMP\b|\bpg_dump\b|\bpsql\b|\btest\s+-s\b", rest)
+            touches = re.search(r"\$\{?DUMP\b|\bpg_dump\b|\bpsql\b|\bgrep\s+-q\b", rest)
             if re.search(r"\$\{?DUMP\b", _DUMP_ALLOWED.sub(" ", rest)):
                 problems.append(f"덤프를 다른 명령에 넘긴다: {code}")
             rest = _outside_quotes(rest)
@@ -352,7 +367,7 @@ def dump_problems(blocks: list[str]) -> list[str]:
                 problems.append(f"덤프를 파이프로 나른다: {code}")
             if re.search(r"\b(?:cp|mv|rsync|scp)\b|\bpg_dump\b[^|;&]*\s(?:-f|--file)\b", rest):
                 problems.append(f"덤프를 다른 자리로 옮기거나 쓴다: {code}")
-            targets = _REDIRECT.findall(rest) + re.findall(r"\btest\s+-s\s+(\S+)", rest)
+            targets = _REDIRECT.findall(rest) + re.findall(r"\bgrep\s+-q\s+\S+\s+(\S+)", rest)
             problems += [
                 f"`\"$DUMP\"` 밖을 읽거나 쓴다: {code}"
                 for t in targets
@@ -388,7 +403,7 @@ def test_the_event_dump_lives_outside_the_repository():
 
 _BASENAME = '$(basename "$PWD")'
 _DUMP_LINE = "DUMP=" + DUMP_PLACE
-_SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
+_SWAP = " \\\n  ".join(_SWAP_STEPS)  # Compose 절의 글자 그대로다
 
 
 @needs_repo_docs
@@ -396,7 +411,7 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
     "old, new, count",
     [
         (_SWAP, "> kb_events.sql", 1),
-        ('test -s "$DUMP"', "test -s kb_events.sql", 1),
+        (_GUARD + '"$DUMP" ', _GUARD + "kb_events.sql ", 1),
         ('< "$DUMP"', '<"$HOME/other.sql"', 1),
         ('< "$DUMP"', "\\\n  < ./backup.sql", 1),  # 리다이렉트를 다음 줄로 넘긴다
         ('< "$DUMP"', '< "$DUMP" \\\n  && cat kb_events.sql | psql', 1),
@@ -429,6 +444,8 @@ _SWAP = '> "$DUMP.new" && mv "$DUMP.new" "$DUMP"'
         (_DUMP_LINE + "   # 가져온 덤프를", "# 가져온 덤프를", 1),
         ('&& mv "$DUMP.new" "$DUMP"', '; mv "$DUMP.new" "$DUMP"', 1),  # 실패해도 옮긴다
         ('mv "$DUMP.new" "$DUMP"', 'mv "$DUMP.new" ./kb_events', 1),
+        ("  && grep -q '^[0-9]' \"$DUMP.new\" \\\n", "", 1),  # 빈 원장의 덤프가 지난 덤프를 밀어낸다
+        ("  && { test ! -e \"$DUMP\" || mv \"$DUMP\" \"$DUMP.$(date +%Y%m%d-%H%M%S)\"; } \\\n", "", 1),  # 지난 세대를 덮는다
         (_SWAP, '> "$DUMP.new"', 1),  # 옮기지 않아 지난 덤프가 새것처럼 남는다
     ],
 )
@@ -443,8 +460,8 @@ def test_the_dump_check_bites(old, new, count):
 @pytest.mark.parametrize(
     "old, new",
     [
-        (_SWAP, '> "$DUMP.new" \\\n  && mv "$DUMP.new" "$DUMP"'),
-        ('test -s "$DUMP"', 'test -s "$DUMP" || echo "empty dump" >&2'),
+        (_SWAP, " ".join(_SWAP_STEPS)),
+        (_GUARD + '"$DUMP" ', _GUARD + '"$DUMP" || echo "empty dump" >&2 '),
     ],
 )
 def test_the_dump_check_leaves_ordinary_shell_alone(old, new):
@@ -452,6 +469,40 @@ def test_the_dump_check_leaves_ordinary_shell_alone(old, new):
     text = OPERATIONS.read_text(encoding="utf-8")
     assert old in text
     assert dump_problems(_bash_blocks(text.replace(old, new, 1))) == []
+
+
+@needs_repo_docs
+@pytest.mark.skipif(sys.platform == "win32", reason="PATH 의 bash 가 WSL 의 것일 수 있다")
+def test_the_backup_block_keeps_generations_and_refuses_an_empty_ledger(tmp_path):
+    """문서의 블록을 그대로 돌린다. `docker` 만 가짜다 — 덤프 한 장을 찍고 정한 종료 코드로 끝난다."""
+    block = next(b for b in _operations_bash() if "docker compose exec -T db pg_dump" in b)
+    home, stack, bin_ = tmp_path / "home", tmp_path / "stack", tmp_path / "bin"
+    for d in (home, stack, bin_):
+        d.mkdir()
+    fake = bin_ / "docker"
+    fake.write_text('#!/bin/sh\ncat "$DUMP_TEXT"\nexit "$DUMP_CODE"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    place = home / "sillok-backup" / "stack"
+
+    def backup(rows: int, code: int = 0) -> str:
+        text = tmp_path / "text"
+        body = "".join(f"{i}\tsillok\n" for i in range(1, rows + 1))
+        text.write_text(f"-- PostgreSQL database dump\nCOPY public.kb_events (id, project) FROM stdin;\n{body}\\.\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "COMPOSE_PROJECT_NAME"}
+        env |= {"HOME": str(home), "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "DUMP_TEXT": str(text), "DUMP_CODE": str(code)}
+        return subprocess.run(["bash", "-c", block], cwd=stack, env=env, capture_output=True, text=True, check=False).stdout
+
+    def rows() -> list[int]:
+        """맨 앞이 지금 것, 그 뒤가 지난 세대다."""
+        old = sorted(p for p in place.iterdir() if p.name != "kb_events.sql" and not p.name.endswith(".new"))
+        return [sum(line[:1].isdigit() for line in p.read_text(encoding="utf-8").splitlines()) for p in [place / "kb_events.sql", *old]]
+
+    assert backup(2).splitlines()[0].endswith("2") and rows() == [2]
+    assert backup(3).splitlines()[0].endswith(":3") and rows() == [3, 2]
+    backup(0)  # 빈 원장
+    assert rows() == [3, 2]
+    assert ".new:1" in backup(1, code=1)  # 도중에 끊긴 덤프 — 증거 줄이 옮겨지지 않은 것을 보인다
+    assert rows() == [3, 2]
 
 
 def test_the_guard_check_would_catch_the_old_block():

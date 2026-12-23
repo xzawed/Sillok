@@ -49,10 +49,18 @@ D66 의 복제 스택은 **둘을 함께** 내보내고 같은 블록을 돌린�
 DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 저장소 밖, 스택마다. 아래 두 절도 이 줄을 쓴다
 mkdir -p "$(dirname "$DUMP")"
 docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events \
-  > "$DUMP.new" && mv "$DUMP.new" "$DUMP"
+  > "$DUMP.new" \
+  && grep -q '^[0-9]' "$DUMP.new" \
+  && { test ! -e "$DUMP" || mv "$DUMP" "$DUMP.$(date +%Y%m%d-%H%M%S)"; } \
+  && mv "$DUMP.new" "$DUMP"
+grep -c '^[0-9]' "$DUMP"*   # 세대마다 행 수 — 맨 윗줄이 방금 뜬 것이다
 ```
 
-새 파일에 뜨고 성공했을 때만 옮긴다 — 닿지 못하거나 거절되거나 도중에 끊긴 덤프가 지난 덤프를 덮지 않는다.
+새 파일에 뜨고, 성공했고 **행이 하나라도 있을 때만** 옮긴다 — 닿지 못하거나 거절되거나 도중에 끊긴 덤프도, 빈 원장의 덤프도 지난 덤프를 덮지 않는다.
+빈 원장의 덤프는 빈 파일이 아니다(머리만 있다) — 크기로는 가리지 못한다. `COPY` 는 행 하나를 `id` 로 시작하는 한 줄로 적으므로 숫자로 시작하는 줄을 센다.
+지난 덤프는 지우지 않고 밀려난 시각을 이름 끝에 붙여 남긴다. **마지막 줄이 이 절차의 증거다** — 첫 줄이 방금 뜬 것의 행 수이고,
+`.new` 가 보이면 이번 것은 옮겨지지 않았다. 행 수가 지난 세대보다 적으면 까닭을 알기 전에는 지난 것을 지우지 않는다 — Service 는 원장의 행을 지우지 못한다 (D80).
+지난 세대를 부으려면 지금 것의 이름을 바꿔 두고 그 세대를 `$DUMP` 이름으로 복사한 뒤 아래 복원을 돌린다.
 
 `--data-only`인 이유는 스키마를 마이그레이션이 세우기 때문이다 — 정본 DDL은 [data-model.md](data-model.md)다 (D17).
 DDL을 함께 뜨면 그 사본이 정본·마이그레이션과 갈라진다.
@@ -61,6 +69,7 @@ DDL을 함께 뜨면 그 사본이 정본·마이그레이션과 갈라진다.
 **공유 DB(Supabase)의 원장은 주인의 DSN 으로 뜬다.** 위 명령은 Compose 스택의 것이라 거기에 닿지 않는다.
 Service 의 역할로는 뜨지 못한다 — 시퀀스를 읽을 권한이 없어 `pg_dump` 가 거절된다(2026-12-23 실측).
 `pg_dump` 는 서버보다 낮은 판이면 거절하므로 서버와 같은 17 을 쓴다.
+이미지는 `postgres:17-alpine` 이다 — Docker Desktop 의 이름풀이가 풀러의 긴 답을 돌려줄 때 데비안판(`postgres:17`)은 `could not translate host name` 으로 죽는 PC 가 있다(2026-12-23 실측).
 Sillok 을 클론한 폴더에서 돌린다 — 주인의 암호가 오가므로 동봉한 루트로 인증서를 끝까지 검증한다 (D95 와 같은 까닭).
 
 ```bash
@@ -70,9 +79,13 @@ Sillok 을 클론한 폴더에서 돌린다 — 주인의 암호가 오가므로
   mkdir -p "$(dirname "$DUMP")"
   export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt OWNER
   printf '주인의 DSN: '; read -rs OWNER; echo
-  docker run --rm -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17 \
+  docker run --rm -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine \
     sh -c 'echo "$CA" > ca.crt && pg_dump "$OWNER" --data-only --table=public.kb_events' \
-    > "$DUMP.new" && mv "$DUMP.new" "$DUMP"
+    > "$DUMP.new" \
+    && grep -q '^[0-9]' "$DUMP.new" \
+    && { test ! -e "$DUMP" || mv "$DUMP" "$DUMP.$(date +%Y%m%d-%H%M%S)"; } \
+    && mv "$DUMP.new" "$DUMP"
+  grep -c '^[0-9]' "$DUMP"*   # 세대마다 행 수 — 맨 윗줄이 방금 뜬 것이다
 )
 ```
 
@@ -90,9 +103,9 @@ docker compose up -d --wait                   # 마이그레이션이 bind 전�
 docker compose stop api                       # 붓는 동안 쓰는 쪽이 없어야 한다
 
 # `-U sillok` 은 db 의 주인이다 — `api` 의 역할(`sillok_api`)은 원장을 비우지도 고치지도 못한다 (D80).
-# 아래 넷은 **한 덩어리다.** `test` 를 따로 한 줄에 두면 그 종료 코드를 아무도 보지 않고
+# 아래 넷은 **한 덩어리다.** 첫 줄(행이 있는 덤프인가)을 따로 한 줄에 두면 그 종료 코드를 아무도 보지 않고
 # 다음 줄이 그냥 돈다 — 빈 덤프에도 TRUNCATE 가 돌아 원장이 사라진다 (아래 실측).
-test -s "$DUMP" \
+grep -q '^[0-9]' "$DUMP" \
   && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;" \
   && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 < "$DUMP" \
   && docker compose exec -T db psql -U sillok -d sillok -c "SELECT count(*) FROM kb_events;"
@@ -114,10 +127,10 @@ docker compose exec -T api sillok ingest --project "$PROJECT"   # 문서 인덱�
 - **`ON_ERROR_STOP=1`** — 없으면 `psql` 이 그 오류를 찍고 **계속 간 뒤 종료 코드 0 으로 끝난다.**
   실측: 기존 행 셋이 있는 채로 그냥 부었더니 행 수는 그대로인데 종료 코드가 0 이었다
 - **`stop api`** — 붓는 사이에 들어온 `save_event` 하나가 시퀀스를 앞질러 간다
-- **`test -s` 와 그것을 잇는 `&&`** — 빈 파일은 SQL 오류가 아니라 **문장이 0개인 실행**이라
+- **`grep -q '^[0-9]'` 와 그것을 잇는 `&&`** — 빈 파일은 SQL 오류가 아니라 **문장이 0개인 실행**이라
   `ON_ERROR_STOP` 이 잡지 못한다. `pg_dump` 가 실패해 리다이렉트만 남긴 파일이면
-  `TRUNCATE` 뒤에 아무것도 부어지지 않는다.
-  **`test` 를 따로 한 줄에 두면 이 가드는 아무 일도 하지 않는다.** 종료 코드를 소비하는 것이
+  `TRUNCATE` 뒤에 아무것도 부어지지 않는다. 행이 없는 덤프도 같다 — 전에 쓰던 `test -s` 는 빈 원장의 덤프를 통과시켰다(2026-12-23 실측).
+  **가드를 따로 한 줄에 두면 아무 일도 하지 않는다.** 종료 코드를 소비하는 것이
   없어서다 — 실측: 0바이트 덤프에 대고 이 절이 적어 두었던 옛 블록을 그대로 돌리니
   `test -s` 가 `1` 을 냈는데도 `TRUNCATE` 가 이어서 돌아 **이벤트 셋이 0 이 됐다.**
   **가드가 `1` 을 냈는데 아무도 그것을 보지 않았다** — 뒤의 둘(`TRUNCATE`·붓기)이 `0` 으로 끝나
@@ -143,8 +156,8 @@ docker compose exec -T api sillok ingest --project "$PROJECT"   # 문서 인덱�
   DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"
   export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt OWNER
   printf '주인의 DSN: '; read -rs OWNER; echo
-  test -s "$DUMP" \
-    && docker run --rm -i -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17 sh -c 'echo "$CA" > ca.crt \
+  grep -q '^[0-9]' "$DUMP" \
+    && docker run --rm -i -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine sh -c 'echo "$CA" > ca.crt \
     && psql "$OWNER" -v ON_ERROR_STOP=1 --single-transaction -c "TRUNCATE public.kb_events" -f - -c "SELECT count(*) FROM public.kb_events"' < "$DUMP"
 )
 ```
