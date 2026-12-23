@@ -5657,7 +5657,7 @@ DB 가 느는 양은 모양마다 다르다. 실측(로컬 PG17, 표와 인덱�
 ### D107 의 까닭
 
 2026-12-23 의 전체 감사가 찾았고 2026-12-24 에 `uv.lock` 으로 다시 셌다. 잠긴 판의 `cryptography` 에는 Intel Mac 과 Windows ARM64 의 휠이 없고 `psycopg-binary` 에는 Windows ARM64 의 휠이 없다.
-`cryptography` 는 그 뒤의 판에서 Windows ARM64 의 휠을 내기 시작했지만 `psycopg-binary` 가 남아 결론은 같다.
+`cryptography` 는 그 뒤의 판에서 Windows ARM64 의 휠을 다시 내지만 `psycopg-binary` 가 남아 결론은 같다.
 그 플랫폼의 파이썬으로 도는 플러그인은 의존성을 소스로 빌드하려다 컴파일러가 없어 실패하고, Claude Code 에는 연결 실패로만 보인다.
 
 ### D107 선택지

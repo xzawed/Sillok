@@ -189,14 +189,18 @@ UNSUPPORTED = {
 def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None) -> set[str]:
     """그 플랫폼에 깔리는 런타임 의존성(전이 포함) 가운데 CPython 3.12 의 휠이 없는 것."""
     from packaging.markers import Marker
+    from packaging.tags import compatible_tags, cpython_tags
     from packaging.utils import parse_wheel_filename
 
     sys_platform, os_name, machine, tag = platform
+    # 파이썬과 ABI 의 짝은 설치기가 쓰는 목록 그대로다. 플랫폼만 우리 표로 본다 — 목록의 플랫폼은 이 PC 의 것이다.
+    pairs = {(t.interpreter, t.abi) for t in (
+        *cpython_tags((3, 12), ["cp312"], ["here"]), *compatible_tags((3, 12), "cp312", ["here"]))}
     env = {
         "sys_platform": sys_platform, "os_name": os_name, "platform_machine": machine,
         "platform_system": {"win32": "Windows", "darwin": "Darwin", "linux": "Linux"}[sys_platform],
         "implementation_name": "cpython", "platform_python_implementation": "CPython",
-        "python_version": "3.12", "python_full_version": "3.12.0", "extra": "",
+        "python_version": "3.12", "python_full_version": "3.12.99", "extra": "",
     }
     packages: dict[str, list[dict]] = {}
     for package in tomllib.loads(lock or LOCK.read_text(encoding="utf-8"))["package"]:
@@ -204,11 +208,7 @@ def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None)
 
     def fits(wheel: dict) -> bool:
         for t in parse_wheel_filename(wheel["url"].rsplit("/", 1)[1])[3]:
-            low = re.fullmatch(r"(cp|py)3(\d*)", t.interpreter)
-            # `py3` · `py39` 는 순수 파이썬(abi 없음), `cp39` 는 abi3 일 때만 더 새 파이썬에서 돈다.
-            python = t.interpreter == "cp312" or (
-                low is not None and int(low[2] or 0) <= 12 and t.abi == ("none" if low[1] == "py" else "abi3"))
-            if python and t.abi in ("cp312", "abi3", "none") and (t.platform == "any" or re.fullmatch(tag, t.platform)):
+            if (t.interpreter, t.abi) in pairs and (t.platform == "any" or re.fullmatch(tag, t.platform)):
                 return True
         return False
 
@@ -220,9 +220,10 @@ def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None)
         if (name, version, extra) in seen:
             continue
         seen.add((name, version, extra))
-        for package in packages[name]:
-            if version not in (None, package.get("version")):
-                continue  # 플랫폼마다 판을 가른 잠금에서는 판마다 휠이 다르다
+        # 플랫폼마다 판을 가른 잠금에서는 판마다 휠이 다르다
+        chosen = [p for p in packages[name] if version in (None, p.get("version"))]
+        assert chosen, f"잠금에 {name} {version} 이 없다"
+        for package in chosen:
             if name != "sillok" and not any(fits(w) for w in package.get("wheels", [])):
                 missing.add(name)
             wanted = package.get("optional-dependencies", {}).get(extra, []) if extra else package.get("dependencies", [])
@@ -263,17 +264,41 @@ def _lock(*wheels: str, marker: str = "") -> str:
 
 
 @pytest.mark.parametrize(
-    ("wheel", "ok"),
+    ("platform", "wheel", "ok"),
     [
-        ("py3-none-any", True), ("py2.py3-none-any", True), ("py39-none-any", True), ("py312-none-any", True),
-        ("py2-none-any", False), ("py313-none-any", False),
-        ("cp312-cp312-win_amd64", True), ("cp39-abi3-win_amd64", True), ("py3-none-win_amd64", True),
-        ("cp313-cp313-win_amd64", False), ("cp313-abi3-win_amd64", False), ("cp311-cp311-win_amd64", False), ("cp39-none-win_amd64", False),
-        ("cp312-cp312-win_arm64", False), ("cp312-cp312-musllinux_1_2_x86_64", False),
+        ("Windows x64", "py3-none-any", True), ("Windows x64", "py2.py3-none-any", True),
+        ("Windows x64", "py39-none-any", True), ("Windows x64", "py312-none-any", True),
+        ("Windows x64", "py2-none-any", False), ("Windows x64", "py313-none-any", False),
+        ("Windows x64", "cp312-cp312-win_amd64", True), ("Windows x64", "cp39-abi3-win_amd64", True),
+        ("Windows x64", "py3-none-win_amd64", True), ("Windows x64", "cp313-cp313-win_amd64", False),
+        ("Windows x64", "cp313-abi3-win_amd64", False), ("Windows x64", "cp311-cp311-win_amd64", False),
+        ("Windows x64", "cp39-none-win_amd64", False), ("Windows x64", "cp31-abi3-win_amd64", False),
+        ("Windows x64", "cp312-cp312-win_arm64", False), ("Windows x64", "cp312-cp312-win32", False),
+        ("macOS Apple Silicon", "cp312-cp312-macosx_11_0_arm64", True),
+        ("macOS Apple Silicon", "cp312-cp312-macosx_10_13_universal2", True),
+        ("macOS Apple Silicon", "cp312-cp312-macosx_10_13_x86_64", False),
+        ("macOS Intel", "cp312-cp312-macosx_10_13_x86_64", True),
+        ("macOS Intel", "cp312-cp312-macosx_10_13_universal2", True),
+        ("macOS Intel", "cp312-cp312-macosx_11_0_arm64", False),
+        ("Linux x64", "cp312-cp312-manylinux_2_28_x86_64", True),
+        ("Linux x64", "cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64", True),
+        ("Linux x64", "cp312-cp312-musllinux_1_2_x86_64", False),
+        ("Linux x64", "cp312-cp312-manylinux_2_28_aarch64", False),
+        ("Linux arm64", "cp312-cp312-manylinux_2_28_aarch64", True),
+        ("Linux arm64", "cp312-cp312-musllinux_1_2_aarch64", False),
+        ("Linux arm64", "cp312-cp312-manylinux_2_28_x86_64", False),
+        ("Windows ARM64", "cp312-cp312-win_arm64", True), ("Windows ARM64", "cp312-cp312-win_amd64", False),
     ],
 )
-def test_the_walk_reads_wheel_tags(wheel, ok):
-    assert _without_wheel(PLATFORMS["Windows x64"], _lock(f"1/{wheel}")) == (set() if ok else {"x"})
+def test_the_walk_reads_wheel_tags(platform, wheel, ok):
+    found = _without_wheel((PLATFORMS | UNSUPPORTED)[platform], _lock(f"1/{wheel}"))
+    assert found == (set() if ok else {"x"})
+
+
+def test_a_package_without_any_wheel_is_missing():
+    lock = _lock("1/py3-none-any")
+    bare = re.sub(r"(?m)^wheels = .*$", "", lock)
+    assert bare != lock and _without_wheel(PLATFORMS["Linux x64"], bare) == {"x"}
 
 
 @pytest.mark.parametrize("marker", ["sys_platform == 'win32'", "platform_system == 'Windows'", "os_name == 'nt'"])
@@ -284,7 +309,7 @@ def test_the_walk_follows_only_what_the_platform_installs(marker):
 
 
 def test_the_walk_looks_at_the_version_that_platform_installs():
-    """한 플랫폼만 옛 판에 묶은 잠금이다 — 판을 안 가리면 넷이 모두 거짓으로 운다."""
+    """한 플랫폼만 옛 판에 묶은 잠금이다 — 판을 안 가리면 휠이 있는 두 곳이 거짓으로 운다."""
     lock = _lock("1/cp312-cp312-win_amd64", "2/cp312-cp312-manylinux_2_28_x86_64", marker="sys_platform == 'win32'")
     assert _without_wheel(PLATFORMS["Windows x64"], lock) == set()
     assert _without_wheel(PLATFORMS["Linux x64"], lock) == set()
