@@ -488,7 +488,7 @@ _DERIVATION_DIGEST = {
     # 4: 유도 규칙은 그대로다. 원천은 커밋 트리다 — 그래서 행마다 `commit_sha` 를 채우려고 한 번 다시 쓴다 (D88 · D71).
     4: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
     # 5: 키가 있는 블록만 front matter 다 — 구분선 사이의 글을 메타로 떼지 않는다. 표본에 그런 글을 더했다 (D106).
-    5: "c498749bc1fce245f20df311d8311ac80e4aec1edd906ee36361d2fac08343ae",
+    5: "3dd71bb29785f6714e907ab9c82ef95501a151dabcdf3f9cc4dcaaf10ca807c0",
 }
 
 
@@ -718,6 +718,8 @@ _RULE_CASES = [
     "---\ntags:\n]\n---\n# 다음\n",
     "---\ntags: [a]\n]\n---\n# 다음\n",
     '---\n"첫째 원칙": 단순하게\n---\n# 다음\n',
+    "---\nStatus: draft\nsee https://x.com/y\n---\n# 다음\n",  # 빈칸이 든 이름도 콜론 뒤가 빈칸이거나 줄 끝이다
+    "---\nStatus: draft\n회의 14:30 시작\n---\n# 다음\n",
     # 목록과 강조는 키 꼴이어도 글이다 (#180 2차 리뷰)
     "---\nStatus: draft\n\n1. Goal: fast\n2. Scope: small\n\n---\n\n# Design\n",
     "---\nx: 1\n12) 목표: 빠르게\n---\n# 다음\n",

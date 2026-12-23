@@ -113,9 +113,12 @@ RAG 플랫폼이 **아닙니다.**
 
 명령 하나로 도구 여덟과 저장 위치 스킬이 여는 저장소마다 들어옵니다 (D97).
 PC마다 [uv](https://docs.astral.sh/uv/)와 Git이 있어야 합니다. 파이썬은 uv가 받습니다.
+Windows x64, Apple Silicon Mac, Linux(x64·arm64, glibc)에서 돕니다.
+Intel Mac과 Windows ARM64는 미리 빌드된 파일이 없는 의존성이 있어 지원하지 않습니다 (D107).
+그 PC에서는 Docker 스택을 씁니다. 그 원장은 그 PC에만 있고 다른 PC와 나누지 않습니다.
 DB는 플러그인에 들어 있지 않습니다 —
 [docs/operations.md](docs/operations.md#공유-db-를-처음-세울-때)의 절차로 한 번만 세우면
-모든 PC가 같이 씁니다.
+플러그인을 쓰는 모든 PC가 같이 씁니다.
 
 **1. PC에 DB 주소를 넣습니다.** Service 역할의 DSN을
 사용자 환경변수 `SILLOK_DATABASE_URL`에 둡니다.

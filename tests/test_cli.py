@@ -822,9 +822,13 @@ def test_a_closed_stderr_does_not_lock_the_tools(monkeypatch, tmp_path):
 
 def test_a_missing_stderr_does_not_send_the_line_to_stdout(monkeypatch, capfd):
     """fd 2 가 닫힌 채로 뜨면 `sys.stderr` 가 None 이고 `print(file=None)` 은 프로토콜 채널에 쓴다 (D45)."""
+    from sillok import autoingest
+
+    monkeypatch.setattr(autoingest, "run_once", lambda *a: "색인한 줄")
     monkeypatch.setattr(cli.sys, "stderr", None)
     cli.say("사유")
     cli._print_failure(RuntimeError("까닭"))
+    autoingest._report(None, "R", "t")
     assert capfd.readouterr().out == ""
 
 
