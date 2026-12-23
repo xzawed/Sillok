@@ -20,13 +20,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import __version__, config, migrations
+from .stderr import say
 
 
 def _print_failure(exc: Exception) -> None:
     """러너의 실패를 stderr 에. 서버의 말이 섞이므로 줄마다 제어 문자를 이스케이프한다 — 터미널에 그대로 닿지 않게."""
     from .ingest import printable
 
-    print("\n".join(printable(line.expandtabs(2)) for line in str(exc).splitlines()), file=sys.stderr)
+    say("\n".join(printable(line.expandtabs(2)) for line in str(exc).splitlines()))
 
 
 def _port(raw: str) -> int:
@@ -261,7 +262,7 @@ class _Ready:
                 raise self._refused
             self._opened = True
         if not self._done:
-            print("DB 를 확인하지 못한 채 도구를 연다 — 도구 호출이 그 확인부터 한다 (D104)", file=sys.stderr, flush=True)
+            say("DB 를 확인하지 못한 채 도구를 연다 — 도구 호출이 그 확인부터 한다 (D104)")
 
     def _first(self) -> None:
         with self._lock:
@@ -314,7 +315,6 @@ def _stop(exc: Exception) -> None:
     """사유를 적고 프로세스를 끝낸다. 클라이언트가 stderr 를 닫았어도 끝낸다."""
     try:
         _print_failure(exc)
-        sys.stderr.flush()
     finally:
         os._exit(1)
 
@@ -384,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         def prepare() -> None:
             # D17 과 같은 이유로 먼저 적용한다 — 스키마 없이 도구를 여는 것은 같은 상태다.
             # **보고는 stderr 로만 간다.** stdout 은 JSON-RPC 채널이다 (D45).
-            print(f"마이그레이션 — {_migrate(cfg)}", file=sys.stderr, flush=True)
+            say(f"마이그레이션 — {_migrate(cfg)}")
             # D90 ①. 자동 색인은 뒤의 스레드다 — fetch 나 색인이 세션 시작을 막지 않는다.
             autoingest.start(cfg, service.repo_root(cfg.workspace), service.instance_label(cfg.project, cfg.workspace))
 

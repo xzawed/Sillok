@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -421,6 +422,8 @@ def test_mcp_reports_a_dead_db_on_stderr_and_leaves_stdout_clean(capfd, monkeypa
 
     opened = []
     monkeypatch.setattr(anyio, "run", lambda *a, **kw: opened.append(a))
+    # 죽은 포트가 거절 대신 붙는 시한을 다 쓰는 PC 가 있다 — 그 시한과 도구를 먼저 여는 시한이 같아 어느 줄이 먼저인지 갈렸다.
+    monkeypatch.setattr(cli, "START_LIMIT", 60)
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
     assert cli.main(["mcp"]) == 0
     assert len(opened) == 1
@@ -772,6 +775,71 @@ def test_a_closed_stderr_does_not_keep_a_refused_process_alive(monkeypatch):
     with pytest.raises(Ended):
         cli._stop(cli.migrations.SchemaStale("도장"))
     assert codes == [1]
+
+
+def test_a_closed_stderr_does_not_lock_the_tools(monkeypatch, tmp_path):
+    """클라이언트가 stderr 를 닫아도 확인은 성공하고 한 번으로 끝나며 자동 색인이 뜬다 (D104 ②)."""
+    import io
+
+    import anyio
+
+    from sillok import autoingest, mcp_server, service
+
+    class Closed(io.TextIOBase):
+        def write(self, text):
+            raise OSError(22, "읽는 끝이 닫혔다")
+
+    tries, asked, started = [], [], []
+
+    def migrate(cfg):
+        tries.append(1)
+        if len(tries) < 3:
+            raise cli.migrations.Unreachable("닿지 못했다")
+        return "넷"
+
+    async def stdio():
+        pass
+
+    def build(cfg, ready):
+        for _ in range(3):
+            try:
+                ready()
+                asked.append("ok")
+            except service.Unavailable:
+                asked.append("unavailable")
+        return type("S", (), {"run_stdio_async": staticmethod(stdio)})
+
+    monkeypatch.setattr(cli, "_migrate", migrate)
+    monkeypatch.setattr(mcp_server, "build", build)
+    monkeypatch.setattr(autoingest, "start", lambda *a: started.append(1))
+    monkeypatch.setattr(anyio, "run", lambda f: None)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@127.0.0.1/x")
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(cli.sys, "stderr", Closed())
+    assert cli.main(["mcp"]) == 0
+    assert (asked, len(tries), started) == (["unavailable", "ok", "ok"], 3, [1])
+
+
+def test_a_missing_stderr_does_not_send_the_line_to_stdout(monkeypatch, capfd):
+    """fd 2 가 닫힌 채로 뜨면 `sys.stderr` 가 None 이고 `print(file=None)` 은 프로토콜 채널에 쓴다 (D45)."""
+    monkeypatch.setattr(cli.sys, "stderr", None)
+    cli.say("사유")
+    cli._print_failure(RuntimeError("까닭"))
+    assert capfd.readouterr().out == ""
+
+
+def test_autoingest_notices_do_not_fail_on_a_closed_stderr(monkeypatch, tmp_path):
+    """켜지지 않은 까닭을 말하는 줄이 확인을 실패로 만들지 않는다."""
+    from sillok import autoingest, config
+
+    closed = open(os.devnull, "w")
+    closed.close()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@127.0.0.1/x")
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
+    cfg = config.load()
+    monkeypatch.setattr(cli.sys, "stderr", closed)
+    assert autoingest.start(cfg, None, "t") is None
+    assert autoingest.start(cfg, str(tmp_path), None) is None
 
 
 def test_a_certificate_path_libpq_cannot_open_stops_mcp(monkeypatch, capsys):

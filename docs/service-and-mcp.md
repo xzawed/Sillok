@@ -355,7 +355,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "index_origin": null,
   "zero_hit_queries": 0,
   "zero_hit_window_days": 30,
-  "software": { "version": "0.0.1", "rules_version": 4, "schema_version": 10 }
+  "software": { "version": "0.0.1", "rules_version": 5, "schema_version": 10 }
 }
 ```
 

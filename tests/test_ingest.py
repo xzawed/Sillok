@@ -461,6 +461,7 @@ def test_a_long_whitespace_value_is_parsed_in_linear_time():
 # 규칙이 닿는 가장자리를 담은 고정 표본이다. 위의 표들도 함께 digest 에 들어간다.
 # 규칙을 바꾸는 변경은 그 경우를 표본이나 표에 더한다 (D71 이 닫지 않는 것).
 _DERIVATION_SAMPLE = {
+    "docs/rule-first.md": "---\n\n# 소개\n\n본문: 값\n\n---\n\n# 다음\n",  # 구분선 사이의 글은 본문이다 (D106)
     "README.md": '<div align="center">\n# 가짜\n\n# 진짜 `a_b` **굵게**\n\n소개\n',
     "README.ko.md": "---\ntitle: x\n# 주석\n---\n\n# 진짜\n",
     "docs/a.md": (
@@ -486,6 +487,8 @@ _DERIVATION_DIGEST = {
     3: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
     # 4: 유도 규칙은 그대로다. 원천은 커밋 트리다 — 그래서 행마다 `commit_sha` 를 채우려고 한 번 다시 쓴다 (D88 · D71).
     4: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
+    # 5: 키가 있는 블록만 front matter 다 — 구분선 사이의 글을 메타로 떼지 않는다. 표본에 그런 글을 더했다 (D106).
+    5: "c498749bc1fce245f20df311d8311ac80e4aec1edd906ee36361d2fac08343ae",
 }
 
 
@@ -502,6 +505,7 @@ def _derivation_digest() -> str:
     rows.append([[text, ingest.first_h1(text)] for text, _ in _H1_CASES])
     rows.append([[text, [c.heading_path for c in ingest.chunk(text)]] for text, _ in _HEADING_CASES])
     rows.append([[value, _title_of(value)] for value, _ in _COMMENT_CASES])
+    rows.append([ingest.split_front_matter(text) for text in _RULE_CASES + [f"---\n{b}\n---\n본문\n" for b in _META_BLOCKS]])
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -680,3 +684,96 @@ def test_empty_sections_do_not_pay_for_a_long_heading():
     pieces, size = ingest.measured_chunks("docs/a.md", body, ingest.MAX_DOCUMENT_BYTES)
     assert (pieces, size) == ([], ingest.ROW_BYTES + len("docs/a.md"))
     assert time.perf_counter() - start < 5
+
+
+# --- 구분선은 front matter 가 아니다 (D106) ---------------------------------------------------------------------
+
+
+_RULE_CASES = [
+    "---\n\n# 소개\n\n본문: 값\n\n---\n\n# 다음\n",  # 구분선으로 시작하는 문서
+    "---\n참고할 글이다\n---\n# 다음\n",
+    "---\nhttps://example.com/x\n---\n# 다음\n",
+    "---\n이 문서의 목적: 설명\n---\n# 다음\n",
+    "---\n- 하나\n- 둘\n---\n# 다음\n",
+    "---\n# 주석뿐\n---\n# 다음\n",
+    "---\n    code\n---\n# 다음\n",
+    "---\n---\n# 다음\n",
+    "---\ntitle: T\n---글\n본문\n",  # 닫는 줄이 아니다
+    "---\ntitle: T\n----\n본문\n",
+    "---\ntitle: T\n\n글 한 줄\n---\n# 다음\n",
+    "---\ntitle: T\n본문이 이어진다\n",
+    "---\nStatus: draft\n\n## Goals\n\n- fast\n- small\n\n---\n\n# Design\n",  # 값이 있는 키 뒤의 목록은 본문이다
+    "---\n- 하나\n주의: 둘\n---\n# 다음\n",  # 목록이 키보다 먼저다
+    "---\n    code\nx: 둘\n---\n# 다음\n",
+    "---\ntags:\n-하나\n---\n# 다음\n",
+    "---\n**주의**: 이 글은 낡았다\n---\n# 다음\n",
+    "---\n> 인용: 글\n---\n# 다음\n",
+    "---\nstd::vector: 컨테이너\n---\n# 다음\n",
+    "---\nx: 1\n" + "길게 이어지는 산문 " * 8 + ": 값\n---\n# 다음\n",
+    "---\nx: 1\n" + "가 " * 19 + "나다: 값\n---\n# 다음\n",  # 빈칸이 든 이름이 상한을 하나 넘는다
+    # 그 줄에서 닫힌 괄호는 연 것이 아니다 — 뒤의 절과 목록은 글이다 (#180 리뷰)
+    "---\nRelated: [ADR-3](3.md)\n\n## Context\n\n- we need X\n\n## Decision\n\n- do Z\n\n---\n\n# Appendix\n",
+    "---\n주의: [중요] 이 글은 낡았다\n\n- 첫째\n---\n# 다음\n",
+    "---\ntags: [\n- 하나\n]\n---\n# 다음\n",
+    "---\ntags:\n]\n---\n# 다음\n",
+    "---\ntags: [a]\n]\n---\n# 다음\n",
+    '---\n"첫째 원칙": 단순하게\n---\n# 다음\n',
+    # 목록과 강조는 키 꼴이어도 글이다 (#180 2차 리뷰)
+    "---\nStatus: draft\n\n1. Goal: fast\n2. Scope: small\n\n---\n\n# Design\n",
+    "---\nx: 1\n12) 목표: 빠르게\n---\n# 다음\n",
+    "---\n__Note__: outdated\n---\n# 다음\n",
+    "---\nx: 1\n_주의 사항_ : 낡았다\n---\n# 다음\n",
+    "---\nx: 1\n~~주의~~: 낡았다\n---\n# 다음\n",
+    "---\nStatus: draft\n\nGoals:\n\n- fast\n- small\n\n---\n\n# Design\n",
+    "---\nRelated:\n\n## Context\n\n- we need X\n\n---\n\n# Design\n",
+    "---\nTags:\nStatus: draft\n- 글\n---\n# 다음\n",  # 값이 있는 키가 앞 키의 허용을 지운다
+    "---\ntags: [\n] 뒤의 글\n---\n# 다음\n",
+    "---\ntags: [\n]글\n---\n# 다음\n",
+    *(f"---\nx: 1\n{mark}주의: 글\n---\n# 다음\n" for mark in "*&!|>%@`<[]{},\"'+-"),
+]
+_META_BLOCKS = [
+    "title: T",
+    "# 주석\ntitle: T",
+    "title: T\ntags:\n- a\n- b",
+    "title: T\ntags:\n  - a\n\nsidebar_position: 2",
+    "title: T\ntags: [\n  a,\n]",
+    "title: T\ndesc: >\n  글이\n  이어진다\nmap: {\n}",
+    "title: T\n'x': 1\n\"@type\": 2\nog:title: x\n$schema: y\na.b-c: z\na/b: 1\n<<: *base",
+    "external help file: x.xml\ntitle: T\nonline version:\nlast updated: 2024",
+    "title:\tT",
+    "title: T\ntags: # 목록\n- a",
+    "title : T",
+    "제목: 가\ntitle: T",
+    "title: T\r\nstatus: draft\r",
+    "title: T  \nurl:",
+    "title: T\n" + "a " * 19 + "b: 1",  # 빈칸이 든 이름의 상한
+    "title: T\nmap: {a: [1],\n  b: 2\n}",
+    "title: T\n\"last updated\" : 2024",
+    "title: T\na: [\n],",
+    "title: T\na: [\n\n]",
+    "title: T\ntags:\n-\n-\ta\n# 주석\n- b",
+    "title: T\ndesc: >\n\t글",
+    "title: T\na b:c d: 1",
+    "title: T\n_id: 1\n__typename: x\n2024: y\n1.0: z",
+    "title: T\na: [{\n  b: 1\n}]  # 끝\nc: 1",
+]
+
+
+@pytest.mark.parametrize("text", _RULE_CASES)
+def test_text_between_two_rules_stays_in_the_body(text):
+    """메타로 읽은 글은 색인에서 말없이 사라진다."""
+    assert ingest.split_front_matter(text) == ({}, text)
+    assert ingest.derive_meta("docs/a.md", text)["title"] == ingest.first_h1(text)
+
+
+def test_a_name_with_a_colon_inside_is_a_name_without_spaces():
+    assert ingest.split_front_matter("---\nog:title: T\n---\n본문\n")[1] == "본문\n"
+
+
+@pytest.mark.parametrize("block", _META_BLOCKS)
+@pytest.mark.parametrize("fence", ["---", "---  ", "\ufeff---"])
+@pytest.mark.parametrize("close", ["---\n본문\n", "---  \n본문\n", "---"])
+def test_real_front_matter_is_still_read(block, fence, close):
+    meta, body = ingest.split_front_matter(f"{fence}\n{block}\n{close}")
+    assert meta["title"] == "T"
+    assert body == ("본문\n" if "본문" in close else "")
