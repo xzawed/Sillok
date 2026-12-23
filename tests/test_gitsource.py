@@ -878,12 +878,22 @@ def test_a_repository_that_never_had_origin_head_gets_one(renamed, tmp_path):
     assert gitsource.resolve_target(str(made)) == on_trunk
 
 
-@pytest.mark.parametrize("value", ["never", "warn"])
-def test_the_user_s_own_word_on_origin_head_wins(renamed, value):
+@pytest.mark.parametrize("key", ["remote.origin.followRemoteHEAD", "fetch.followRemoteHEAD"])
+def test_the_user_s_own_word_on_origin_head_wins(renamed, tmp_path, monkeypatch, key):
+    """저장소가 아니라 전역에 둔 것도 사용자의 말이다."""
     clone, _on_trunk = renamed
-    git(clone, "config", "remote.origin.followRemoteHEAD", value)
+    mine = tmp_path / "gitconfig"
+    subprocess.run(["git", "config", "--file", str(mine), key, "never"], check=True)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(mine))
     assert gitsource.fetch(str(clone)) is True
     assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
+
+
+def test_a_clone_that_fetches_only_the_new_default_follows_it(renamed):
+    clone, on_trunk = renamed
+    git(clone, "config", "remote.origin.fetch", "+refs/heads/trunk:refs/remotes/origin/trunk")
+    assert gitsource.fetch(str(clone)) is True
+    assert gitsource.resolve_target(str(clone)) == on_trunk
 
 
 def test_a_default_branch_this_clone_does_not_fetch_is_not_a_failure(renamed):
@@ -896,15 +906,20 @@ def test_a_default_branch_this_clone_does_not_fetch_is_not_a_failure(renamed):
     assert gitsource.resolve_target(str(clone)) == git(origin, "rev-parse", "main")
 
 
-def test_a_stale_copy_of_the_default_branch_is_not_followed(renamed):
-    """전에 한 번 받은 `origin/trunk` 가 남은 좁은 클론이다. 옮기면 `main` 을 따라가던 색인이 그 옛 커밋에 멈춘다 (D103 ①)."""
+@pytest.mark.parametrize("moved_on", [True, False])
+@pytest.mark.parametrize("specs", [["+refs/heads/main:refs/remotes/origin/main"], ["+refs/heads/*:refs/remotes/origin/*", "^refs/heads/trunk"]])
+def test_a_branch_this_clone_stopped_fetching_is_not_followed(renamed, moved_on, specs):
+    """전에 한 번 받은 `origin/trunk` 가 남은 클론이다. 옮기면 `main` 을 따라가던 색인이 그 커밋에 멈춘다 — 지금 커밋이 같아도 같다 (D103 ①)."""
     clone, on_trunk = renamed
     origin = Path(git(clone, "config", "remote.origin.url"))
     git(clone, "fetch", "-q", "origin")
     git(origin, "branch", "main", "trunk")
-    git(clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
-    _write(origin, "docs/d.md")
-    commit_all(origin, "later on trunk")
+    git(clone, "config", "--unset-all", "remote.origin.fetch")
+    for spec in specs:
+        git(clone, "config", "--add", "remote.origin.fetch", spec)
+    if moved_on:
+        _write(origin, "docs/d.md")
+        commit_all(origin, "later on trunk")
     assert gitsource.fetch(str(clone)) is True
     assert git(clone, "rev-parse", "refs/remotes/origin/trunk") == on_trunk
     assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
@@ -962,6 +977,19 @@ def test_a_refused_owner_is_not_called_a_missing_repository(foreign):
     assert foreign.name not in str(failed.value) and foreign.parent.name not in str(failed.value)
 
 
+def test_a_failure_after_opening_names_no_path_either(tmp_path, monkeypatch):
+    """`--reference` 로 만든 클론에서 기준 클론이 사라졌다. 저장소는 열리고 그 뒤의 git 이 실패한다 (D103 ②)."""
+    _isolate(monkeypatch)
+    _write(tmp_path / "base", "docs/a.md")
+    sha = commit_all(tmp_path / "base")
+    subprocess.run(["git", "clone", "-q", "--shared", str(tmp_path / "base"), str(tmp_path / "copy")], check=True)
+    (tmp_path / "base").rename(tmp_path / "elsewhere")
+    with pytest.raises(gitsource.GitFailed) as failed:
+        gitsource.list_entries(str(tmp_path / "copy"), sha)
+    assert "ls-tree" in str(failed.value) and tmp_path.name not in str(failed.value)
+    assert tmp_path.name in failed.value.said
+
+
 def test_a_broken_config_is_told_from_a_missing_repository(tmp_path):
     commit_all(tmp_path)
     (tmp_path / ".git" / "config").write_text("[broken\n", encoding="utf-8")
@@ -1016,18 +1044,17 @@ def test_a_sha256_repository_is_read(tmp_path):
 
 @pytest.mark.parametrize(
     "answer",
-    [b"", b"0123\tHEAD\n", b"ref: refs/tags/trunk\tHEAD\n", b"ref: refs/heads/none\tHEAD\n", b"ref: refs/heads/HEAD\tHEAD\n", b"ref: refs/heads/trunk\tHEAD\n0123\tHEAD\n", b"ref: refs/heads/main^{/x}\tHEAD\n",
+    [b"", b"0123\tHEAD\n", b"ref: refs/tags/trunk\tHEAD\n", b"ref: refs/heads/none\tHEAD\n", b"ref: refs/heads/HEAD\tHEAD\n", b"ref: refs/heads/main^{/x}\tHEAD\n",
      b"ref: refs/heads/../../heads/main\tHEAD\n", b"ref: refs/heads/\xff\tHEAD\n"],
 )
 def test_the_remote_s_word_moves_nothing_it_should_not(behind, monkeypatch, answer):
     """이름은 원격의 말이다 — 받아 온 브랜치를 글자 그대로 가리킬 때만 옮긴다."""
     clone, _newer, _script, _marker = behind
-    git(clone, "update-ref", "refs/remotes/origin/trunk", "refs/remotes/origin/main")  # 이름과 커밋이 맞으면 옮길 자리가 있다
-    tip = git(clone, "rev-parse", "refs/remotes/origin/main")
+    git(clone, "update-ref", "refs/remotes/origin/trunk", "refs/remotes/origin/main")  # 이름이 맞으면 옮길 자리가 있다
 
     def talk(root, deadline, *args, stdout=None):
         if stdout is not None:
-            stdout.write(answer if answer.count(b"\n") != 1 else answer + tip.encode() + b"\tHEAD\n")
+            stdout.write(answer)
         return True
 
     monkeypatch.setattr(gitsource, "_talk", talk)

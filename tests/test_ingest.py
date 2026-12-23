@@ -645,7 +645,8 @@ def test_is_document_agrees_with_the_scan(path, yes):
     assert bool(files) is yes
 
 
-@pytest.mark.parametrize("path", ["docs/../src/a.md", "docs/./a.md", "docs//a.md"])
-def test_a_path_no_tree_holds_is_not_a_document(path):
-    """커밋 트리에 없는 꼴이다. 받으면 `save_doc` 이 그 이름의 새 문서를 제안한다 (D103 ③)."""
-    assert not ingest.is_document(path)
+@pytest.mark.parametrize("path", ["docs/../src/a.md", "docs/./a.md", "docs//a.md", "docs/..", "docs/a/../b.md"])
+def test_a_path_with_dot_segments_is_not_a_document(path):
+    """git 이 만들지 않는 꼴이다. 스캔도 `is_document` 도 받지 않는다 — 받으면 `save_doc` 이 그 이름의 새 문서를 제안한다 (D103 ③)."""
+    assert not ingest.is_document(path) and not ingest.in_index_paths(path)
+    assert ingest.scan_tree([gitsource.Entry(path, "100644", "0" * 40)])[0] == []

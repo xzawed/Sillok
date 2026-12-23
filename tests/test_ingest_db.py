@@ -8,6 +8,7 @@ workspace 는 `tmp_path` 로 만든다. 작업 트리를 마운트하지 않는 
 from __future__ import annotations
 
 import os
+import subprocess
 
 import psycopg
 import pytest
@@ -1138,6 +1139,23 @@ def test_a_missing_blob_keeps_the_row_another_pc_wrote(db, clean, workspace, wri
     got = service.ingest(DSN, PROJECT, str(workspace))
     assert (got["status"], got["files_deleted"]) == ("partial", 0)
     assert "본문 가" in _texts(db)
+
+
+def test_git_s_own_words_stay_on_this_pc(db, clean, tmp_path_factory, caplog):
+    """저장소는 열리는데 객체를 찾지 못한다. git 의 줄에는 디스크 경로가 있고 `error` 는 공유 DB 에 남는다 (D103 ②)."""
+    top = tmp_path_factory.mktemp("lost_base")
+    (top / "base" / "docs").mkdir(parents=True)
+    (top / "base" / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8", newline="\n")
+    gitrepo.commit_all(top / "base")
+    subprocess.run(["git", "clone", "-q", "--shared", str(top / "base"), str(top / "copy")], check=True)
+    gitrepo.git(top / "copy", "remote", "remove", "origin")
+    (top / "copy" / "new.txt").write_text("새 커밋은 여기 있다\n", encoding="utf-8")
+    gitrepo.commit_all(top / "copy", "after")  # 이 커밋은 있고 `docs` 의 트리만 기준 클론에 있다
+    (top / "base").rename(top / "elsewhere")
+    got = service.ingest(DSN, PROJECT, str(top / "copy"))
+    assert got["status"] == "failed"
+    assert _error(db, got["run_id"]) and top.name not in _error(db, got["run_id"])
+    assert top.name in caplog.text, _error(db, got["run_id"])
 
 
 def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory):

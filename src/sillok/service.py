@@ -1281,6 +1281,9 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         # git 의 거절(저장소가 아니다 · 커밋이 없다 · 트리를 읽지 못한다, D88 ⑥)도 예상한 실패다 — 사유가 전부다.
         if not isinstance(exc, (IngestFailed, gitsource.GitFailed)):
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
+        elif isinstance(exc, gitsource.GitFailed) and exc.said:
+            # 디스크 경로가 섞인 줄이라 원장에 적지 않는다 (D103 ②).
+            log.warning("ingest run %s: %s", run_id, ingest_rules.printable(exc.said))
         status, error = "failed", _run_error(exc)
         if not failed or len(failed) != counters["files_seen"]:
             # 우리 예외의 `reason` 만 읽는다 — `UnicodeError` 에도 같은 이름의 자유 문구가 있다.

@@ -30,6 +30,8 @@ HEADING_SEPARATOR = " > "
 # 색인 경로 (D9). 게이트의 INCLUDE 와 같은 집합을 봐야 한다 —
 # 다르면 "게이트는 초록인데 색인은 비어 있는" 부류가 생긴다.
 _ROOT_README = re.compile(r"^README[^/]*$", re.IGNORECASE)
+# 빈 마디와 점 마디. git 이 만들지 않는 꼴이다 — 손으로 만든 트리나 행에만 있다.
+_DOTTED = re.compile(r"(?:^|/)\.{0,2}/|(?:^|/)\.{1,2}$")
 # D47. 게이트의 walk 와 **같은 목록**이어야 한다 — 두 벌이 되면 갈라진다.
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
 
@@ -136,13 +138,14 @@ class Chunk:
 
 def in_index_paths(rel: str) -> bool:
     """D9. 경로 판정은 확장자·대소문자를 가리지 않는다 — 무엇을 먹는지는 D30 이 정한다."""
+    if _DOTTED.search(rel):
+        return False
     return rel.startswith("docs/") or rel.startswith("adr/") or bool(_ROOT_README.match(rel))
 
 
 def is_document(rel: str) -> bool:
     """ingest 가 문서로 실을 수 있는 경로인가 (D9 · D30 · D47). `get_file` · `save_doc` 이 행의 경로에 묻는다 (D103 ③)."""
-    # 빈 마디와 점 마디는 커밋 트리에 없다.
-    return in_index_paths(rel) and rel.endswith(MD_SUFFIX) and not any(part in _SKIP_DIRS or part in ("", ".", "..") for part in rel.split("/"))
+    return in_index_paths(rel) and rel.endswith(MD_SUFFIX) and not any(part in _SKIP_DIRS for part in rel.split("/"))
 
 
 def scan_tree(entries: list[gitsource.Entry]) -> tuple[list[Scanned], list[Skipped]]:

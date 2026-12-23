@@ -77,7 +77,12 @@ _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == 
 
 
 class GitFailed(Exception):
-    """git 을 부르지 못했거나 git 이 거절했다. 사유는 사람이 읽는 한 줄이다."""
+    """git 이 거절했다. 문구는 공유 DB 의 run 사유가 되므로 디스크 경로가 없다. git 이 찍은 줄은 `said` 에 두고
+    이 PC 의 로그에만 찍는다 (D103 ②)."""
+
+    def __init__(self, message: str, said: str = "") -> None:
+        super().__init__(message)
+        self.said = said
 
 
 class GitMissing(GitFailed):
@@ -212,10 +217,10 @@ def _run(
 def _git(
     root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
 ) -> bytes:
-    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
+    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다."""
     done = _run(root, *args, input=input, timeout=timeout, flags=flags)
     if done.returncode != 0:
-        raise GitFailed(_first_line(done.stderr) or f"git {args[0]} 이 {done.returncode} 로 끝났다")
+        raise GitFailed(f"git {args[0]} 이 {done.returncode} 로 끝났다", _first_line(done.stderr))
     return done.stdout
 
 
@@ -287,7 +292,7 @@ def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
     closed = closed_reason(root)
     if closed is not None:
-        raise GitFailed(f"{closed[0]} (D88)")
+        raise GitFailed(f"{closed[0]} (D88)", closed[1])
     if has_origin(root):
         for ref in _TARGETS:
             sha = _rev(root, ref)
@@ -518,13 +523,13 @@ def _follow_head(root: str, deadline: float) -> None:
     """`origin/HEAD` 를 원격의 지금 기본값 브랜치로 옮긴다 (D103 ①).
 
     fetch 는 이 이름을 옮기지 않는다 — 원격이 `main` 을 `trunk` 로 바꾸면 색인은 `main` 의 마지막 커밋에 말없이 멈췄다.
-    못 옮겨도 실패가 아니다 — 있는 이름으로 계속한다. 사용자가 `remote.origin.followRemoteHEAD` 를 두었으면 git 에 맡긴다.
+    못 옮겨도 실패가 아니다 — 있는 이름으로 계속한다. 사용자가 `followRemoteHEAD` 를 두었으면 git 에 맡긴다.
 
     `git remote set-head --auto` 를 쓰지 않는다 — git 2.47 의 그 명령은 `core.hooksPath` 를 비워도 저장소의
     `reference-transaction` 훅을 돌렸다 (실측). 묻는 것(`ls-remote`)과 옮기는 것(`symbolic-ref`)은 돌리지 않는다.
     """
     try:
-        if _run(root, "config", "--get", "remote.origin.followRemoteHEAD", timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
+        if _run(root, "config", "--get-regexp", _FOLLOW_KEYS, timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
             return
         # 파이프가 아니라 파일로 받는다 — 시한에 git 을 죽여도 자식이 파이프를 쥐면 그것을 기다린다 (`fetch` 와 같은 까닭).
         with tempfile.TemporaryFile() as out:
@@ -535,18 +540,25 @@ def _follow_head(root: str, deadline: float) -> None:
         # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다. `HEAD` 라는 브랜치는 자기를 가리키게 만든다.
         if found is None or found[1] == b"HEAD":
             return
-        ref = f"refs/remotes/origin/{found[1].decode('utf-8', 'surrogateescape')}"
-        # 방금 받은 커밋일 때만 옮긴다 — refspec 이 좁은 클론에 남은 옛 `origin/trunk` 로 옮기면 색인이 거기 멈춘다.
+        # 이 클론이 받는 브랜치일 때만 옮긴다 — refspec 을 좁힌 클론에 남은 옛 `origin/trunk` 로 옮기면 색인이 거기 멈춘다.
+        # 커밋이 지금 같은지로는 가를 수 없다 — 다음 fetch 부터 받지 않는다. 모르는 꼴의 refspec 이면 옮기지 않는다.
+        name = found[1]
+        specs = _git(root, "config", "-z", "--get-all", "remote.origin.fetch", timeout=_left(deadline), flags=_NO_BARE).split(b"\0")
+        known = {b"refs/heads/*:refs/remotes/origin/*", b"refs/heads/" + name + b":refs/remotes/origin/" + name}
+        if any(s.startswith(b"^") for s in specs) or not any(s.removeprefix(b"+") in known for s in specs):
+            return
+        ref = f"refs/remotes/origin/{name.decode('utf-8', 'surrogateescape')}"
         # 이름은 원격의 말이라 글자 그대로 있는 ref 만 본다 (`--verify`).
-        have = _run(root, "show-ref", "--verify", "--hash", ref, timeout=_left(deadline), flags=_NO_BARE)
-        if have.returncode == 0 and have.stdout.strip() == found[2]:
+        if _run(root, "show-ref", "--verify", "--quiet", ref, timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
             _git(root, "symbolic-ref", _TARGETS[0], ref, timeout=_left(deadline), flags=_NO_BARE)
     except (GitFailed, OSError, ValueError):
         pass  # 받아 온 것은 그대로다
 
 
-# `ls-remote --symref origin HEAD` 의 두 줄 — 브랜치의 이름과 그 커밋.
-_SYMREF = re.compile(rb"ref: refs/heads/([^\t\n\0]+)\tHEAD\n([0-9a-f]+)\tHEAD\n")
+# 사용자가 `origin/HEAD` 를 어떻게 다룰지 정한 키. `fetch.` 쪽은 git 2.55 뒤의 판이 읽는다.
+_FOLLOW_KEYS = r"^(remote\.origin|fetch)\.followremotehead$"
+# `ls-remote --symref origin HEAD` 의 첫 줄.
+_SYMREF = re.compile(rb"ref: refs/heads/([^\t\n\0]+)\tHEAD\n")
 _SYMREF_BYTES = 8192
 
 
