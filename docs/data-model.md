@@ -140,7 +140,7 @@ CREATE TABLE kb_ingest_runs (
   chunks_upserted  int,
   status           text NOT NULL DEFAULT 'running',
   -- running | ok | partial | failed  (D32. CHECK 를 걸지 않는다 — D25)
-  failures         jsonb,      -- D98. [{"path", "reason"}] 의 앞 몇 개. run 의 실패는 path 가 null
+  failures         jsonb,      -- D98. [{"path", "reason"}] 의 앞 열둘. run 의 실패는 path 가 null
   error            text
 );
 

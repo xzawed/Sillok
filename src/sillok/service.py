@@ -748,7 +748,7 @@ _PAYLOAD_START = re.compile(r"\{\s*[\"']")
 
 
 def _clip(text: object) -> str:
-    """error 는 첫 실패의 첫 줄이고 상한에서 자른다. run 하나가 로그가 되면 안 된다 (D32).
+    """error 는 첫 실패(run 이 멈췄으면 멈춘 까닭)의 첫 줄이고 상한에서 자른다. run 하나가 로그가 되면 안 된다 (D32).
 
     **D31 이 요구하는 것이 하나 더 있다 — `키·DSN·응답 본문을 싣지 않는다`.**
     D32 의 첫 줄 자르기는 그것을 못 한다: 제공자 예외는 본문을 *같은 줄에* 붙여 온다.
@@ -1172,7 +1172,8 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
         status, error = "failed", _run_error(exc)
         if not failed or len(failed) != counters["files_seen"]:
-            reason = "git" if isinstance(exc, gitsource.GitFailed) else getattr(exc, "reason", "error")
+            # 우리 예외의 `reason` 만 읽는다 — `UnicodeError` 에도 같은 이름의 자유 문구가 있다.
+            reason = "git" if isinstance(exc, gitsource.GitFailed) else exc.reason if isinstance(exc, IngestFailed) else "error"
             run_failure = [{"path": None, "reason": reason}]
 
     # **연결이 끊기면** 여기부터 예외가 그대로 올라간다 — 종료 UPDATE 와 `ingest()` 의 락 해제 모두 (D32).

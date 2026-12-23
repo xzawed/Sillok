@@ -1504,7 +1504,7 @@ SELECT pg_try_advisory_lock(hashtext('sillok:ingest'), hashtext(%(project)s));
   `{"` 가 든 경로는 D31 의 직렬화 경계에서 잘린다 — 받아들인다. 세정을 경로마다 끄는 손잡이가 더 위험하다
 - **`error` 는 첫 실패의 첫 줄이고 500자에서 자른다.** 전체 목록도 트레이스백도 담지 않는다 —
   담으면 run 하나가 로그가 된다. D30 은 첫 실패에서 멈추므로 실패 파일은 늘 하나다 — 수를 싣지 않는다.
-  → **2026-12-23 D98 ③**: 멈추지 않는다. `error` 는 여전히 첫 실패의 첫 줄이고, 수는 `files_failed`, 앞의 몇은 `failures` 가 싣는다
+  → **2026-12-23 D98 ③**: 멈추지 않는다. `error` 는 `partial` 이면 첫 실패, `failed` 이면 run 을 멈춘 것의 첫 줄이고, 수는 `files_failed`, 앞의 몇은 `failures` 가 싣는다
 - `error` 는 DSN 을 가리는 기존 함수를 통과시킨다. 그리고 **HTTP 응답에 싣지 않는다** —
   D21 의 `INTERNAL` 본문은 고정 문자열이다. CLI 는 그 행을 Service 함수로 읽어 stderr 에 싣는다 (D19 —
   CLI 는 SQL 을 갖지 않는다). 예전에는 어디에도 나오지 않아 5432 를 열어야 읽혔다 (2026-09-26 감사)
@@ -5202,7 +5202,7 @@ D30 §2 의 `run 을 실패로 끝낸다` · D30 §7 의 taxonomy 거절 · D32 
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D98 | A | ① 문서 하나에서 난 실패는 그 문서만 빠뜨리고 run 은 나머지를 계속한다. 그 문서의 실패는 UTF-8 이 아님 · NUL · 담을 수 없는 이름 · 이 저장소가 갖지 않은 blob · DB 가 값 · 제약 · 한도로 거절한 것 · 그 문서를 다루다 난 DB 밖의 예외다. 연결 · 디스크 · 권한처럼 다음 문서에서도 같은 DB 오류와 git 의 거절 · 문서 0건은 run 의 실패(`failed`)이고 삭제를 반영하지 않는다. 싣지 못한 문서가 있으면 `partial`, 스캔한 문서를 하나도 읽지 못했으면 `failed` 다. ② `partial` 도 삭제를 반영한다. 읽지 못한 문서의 옛 행은 사유가 `not-utf8` · `nul` 이면 지우고, 그 밖이면 남긴다. ③ 사유는 닫힌 코드다 — 문서는 `not-utf8` · `nul` · `name` · `blob-missing` · `too-large` · `error`, run 은 `git` · `no-docs` · `interrupted` · `error`. `POST /v1/ingest` 의 응답이 `files_failed` 와 `failed: [{path, reason}]` 전부를 싣고, `kb_ingest_runs` 의 새 컬럼 `files_failed` · `failures` 가 수와 앞의 열둘을 남긴다. run 의 실패는 `path` 가 `null` 이고 맨 앞이다. 사람이 읽는 문구는 `error` 에만 있고 HTTP 에 싣지 않는다(D32). ④ 순서 가드의 S 는 마지막 `ok` 또는 `partial` run 의 커밋이다. 빠른 끝은 `ok` 만 본다. ⑤ taxonomy 밖의 `doc_type` · `status` 는 적힌 값을 표시형으로 예순넷 글자까지 싣는다. 검색 필터는 지금처럼 taxonomy 값만 받는다. 이 저장소의 문서는 게이트가 막는다. ⑥ `kb_status` 가 `last_run` 을 싣는다 — 상태를 가리지 않은 가장 최근 run 의 `status` · `started_at` · `finished_at` · `commit_sha` · `files_failed` · `failures`, 없으면 `null`. ⑦ CLI 는 못 실은 문서와 사유를 stderr 에 한 줄씩 쓰고 `partial` 에도 1 로 끝난다(D32) | D30 §2 · §7 · D32 · D70 ② · D89 ② |
+| D98 | A | ① 문서 하나에서 난 실패는 그 문서만 빠뜨리고 run 은 나머지를 계속한다. 그 문서의 실패는 UTF-8 이 아님 · NUL · 담을 수 없는 이름 · 이 저장소가 갖지 않은 blob · DB 가 값 · 제약 · 한도로 거절한 것 · 그 문서를 다루다 난 DB 밖의 예외다. 연결 · 디스크 · 권한처럼 다음 문서에서도 같은 DB 오류와 git 의 거절 · 문서 0건은 run 의 실패(`failed`)이고 삭제를 반영하지 않는다. 싣지 못한 문서가 있으면 `partial`, 스캔한 문서를 하나도 읽지 못했으면 `failed` 다. ② `partial` 도 삭제를 반영한다. 읽지 못한 문서의 옛 행은 사유가 `not-utf8` · `nul` 이면 지우고, 그 밖이면 남긴다. ③ 사유는 닫힌 코드다 — 문서는 `not-utf8` · `nul` · `name` · `blob-missing` · `too-large` · `error`, run 은 `git` · `no-docs` · `interrupted` · `error`. `POST /v1/ingest` 의 응답이 `files_failed` 와 `failed: [{path, reason}]` 전부를 싣고, `kb_ingest_runs` 의 새 컬럼 `files_failed` · `failures` 가 수와 앞의 열둘을 남긴다. run 의 실패는 `path` 가 `null` 이고 맨 앞이다. 사람이 읽는 문구는 `error` 에만 있고 HTTP 에 싣지 않는다(D32). ④ 순서 가드의 S 는 마지막 `ok` 또는 `partial` run 의 커밋이다. 빠른 끝은 `ok` 만 본다. ⑤ taxonomy 밖의 `doc_type` · `status` 는 적힌 값을 표시형으로 예순넷 글자까지 싣는다. 이 두 값만 감싼 따옴표 한 쌍을 벗긴다(D30 §7 은 벗기지 않는다). 검색 필터는 지금처럼 taxonomy 값만 받는다. 이 저장소의 문서는 게이트가 막는다. ⑥ `kb_status` 가 `last_run` 을 싣는다 — 상태를 가리지 않은 가장 최근 run 의 `status` · `started_at` · `finished_at` · `commit_sha` · `files_failed` · `failures`, 없으면 `null`. MCP 도구 `kb_status` 의 설명이 빈 검색 뒤에 이것을 보라고 적는다. ⑦ CLI 는 못 실은 문서와 사유를 stderr 에 한 줄씩 쓰고 `partial` 에도 1 로 끝난다(D32) | D30 §2 · §7 · D32 · D70 ② · D89 ② |
 
 ### 왜
 
@@ -5239,10 +5239,13 @@ D30 이 그렇게 정한 까닭은 "조용히 빠진 문서는 검색 0건과 �
 - **스키마 도장이 하나 오른다.** 공유 DB 의 주인이 `sillok migrate` 를 한 번 돌려야 새 판의 PC 가 뜬다(D92)
 - **옛 판은 `partial` 을 S 로 세지 않는다.** 한 DSN 을 쓰는 PC 를 같은 판으로 올리는 것이 지금처럼 운영 규칙이다(D89)
 - `partial` 로 끝난 커밋에서는 빠른 끝이 없다 — 세션마다 run 을 돈다. 본문이 같은 문서는 쓰지 않으므로 드는 것은 스캔이다
+- 문장 시한 · 교착 · 잠금 시한은 run 의 실패로 남는다. 큰 문서 하나가 시한을 넘기면 뒤의 문서가 전부 막히는 옛 증상이 그 자리에는 남는다
+- 남긴 옛 행(`blob-missing` · `too-large` · `error`)은 검색 응답에 표시가 없다. `failures` 의 경로와 행의 `commit_sha` 로만 안다
 - `kb_status` 의 응답이 길어진다. 실패를 앞의 열둘에서 자르므로 문서 수를 따라 늘지 않는다
 
 ### D98 이 닫지 않는 것
 
+- 죽은 run 은 다음 run 이 올 때까지 `last_run` 에 `running` 으로 보인다. `interrupted` 는 회수된 행에 적히고, 그때는 새 run 이 가장 최근이다
 - **순서 가드의 건너뜀은 `kb_status` 에 남지 않는다.** 행을 만들지 않는 것은 D89 ③ 그대로다. 라벨이 겹친 저장소의 `unknown-base` 를 모델이 알 길은 아직 없다
 
 ## 나중에 바꿔도 되는 것 (v1 비범위)

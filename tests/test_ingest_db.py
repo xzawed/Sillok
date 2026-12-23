@@ -814,6 +814,19 @@ def test_a_failure_outside_the_documents_returns_failed(db, clean, workspace, mo
     assert len(docs(db)) == 3
 
 
+def test_a_foreign_reason_attribute_is_not_a_run_reason(db, clean, workspace, monkeypatch):
+    """`UnicodeError.reason` 은 자유 문구다 — 닫힌 코드로 읽으면 `_finish` 가 거절해 run 이 `running` 으로 남고 500 이 됐다
+    (#171 1차 리뷰 실측)."""
+
+    def boom(*a, **k):
+        "\U0001f600".encode("cp949")
+
+    monkeypatch.setattr(service.gitsource, "commit_time", boom)
+    got = run(workspace)
+    assert (got["status"], got["failed"]) == ("failed", [])
+    assert service.kb_status(DSN, PROJECT)["last_run"]["failures"] == [{"path": None, "reason": "error"}]
+
+
 def test_a_statement_level_db_error_names_the_document(db, clean, workspace, monkeypatch, caplog):
     """OSError 만 보면 '문장 수준 DB 오류' 를 다시 올리는 회귀가 초록이었다 (2026-09-26 리뷰 주입).
     사유에 어느 파일인지 붙고, 서버 로그에는 트레이스백이 남는다 (D21)."""

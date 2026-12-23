@@ -367,7 +367,8 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 ```
 
 `failures` 는 앞의 열둘까지이고 전체 수는 `files_failed` 다. 사유는 아래 [색인](#색인)의 코드다. run 자체의 실패는 `path` 가 `null` 이고 사유가
-`git`(저장소가 아니거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `interrupted`(끝나지 못했다) · `error` 중 하나다.
+`git`(저장소가 아니거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `error` ·
+`interrupted`(끝나지 못해 다음 run 이 회수했다 — 원장의 행에만 있고 가장 최근 run 의 사유로는 보이지 않는다) 중 하나다.
 `status` 가 `running` 이면 도는 중이거나 죽은 run 이다 — 다음 run 이 가른다 (D32). 문구는 싣지 않는다 — CLI 의 stderr 에 있다.
 순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).
 `zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
@@ -419,8 +420,8 @@ run 이 시작됐으면 결과가 무엇이든 처리된 것이다. `status`를 
 run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL` 하나다 (D32).
 실패 문구(`kb_ingest_runs.error`)는 이 응답에 싣지 않는다 — CLI 가 stderr 에 싣는다 (D32).
 
-**문서 하나의 실패는 그 문서만 빠뜨린다 (D98).** run 은 나머지를 싣고 삭제도 반영한 뒤 `partial` 로 끝나고, 빠진 문서는 `failed[]` 에 있다.
-스캔한 문서를 하나도 읽지 못했거나 run 자체가 멈췄으면(git · DB 연결 · 문서 0건) `failed` 이고 삭제를 반영하지 않는다.
+**문서 하나의 실패는 그 문서만 빠뜨린다 (D98).** run 은 나머지를 싣고 삭제도 반영한 뒤 `partial` 로 끝나고, 빠진 문서는 `failed[]` 에 있다. `failed[]` 에는 문서만 있다 — run 이 멈춘 까닭은 `kb_status.last_run.failures` 와 CLI 의 stderr 가 말한다.
+스캔한 문서를 하나도 읽지 못했거나 run 자체가 멈췄으면(git · DB 의 연결·디스크·권한 · 문서 0건) `failed` 이고 삭제를 반영하지 않는다.
 
 | `failed[].reason` | 뜻 | 그 문서의 옛 행 |
 |---|---|---|
@@ -572,7 +573,7 @@ JSON 으로 파싱되지 않는 본문(짝 없는 서로게이트가 든 키 등
   `repeat_causes` 의 `module`·`root_cause`(200·2000자) 12쌍이 전부이고, 나머지는 enum 키와 수다 (D23·D58·D68).
   글자로 재면 JSON 직렬화의 이스케이프만큼 길 수 있고, 천장 전에 저장된 행은 이 상한 밖이다.
   `tests/test_service.py` 가 그 상한에 닿는 원장을 만들어 잰다 (감사 F004)
-- `ingest`의 `skipped[]`에는 천장이 없다 (D58). MCP 도구가 아니고 운영자는 목록 전체를 원한다.
+- `ingest`의 `skipped[]`·`failed[]`에는 천장이 없다 (D58·D98). MCP 도구가 아니고 운영자는 목록 전체를 원한다.
 - 목록은 8개가 기본.
 - 빈 결과는 `{ "results": [] }`. 모델이 채울 문장을 넣지 않음.
 

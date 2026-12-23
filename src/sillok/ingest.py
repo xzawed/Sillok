@@ -600,6 +600,9 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
     for key, allowed in (("doc_type", DOC_TYPES), ("status", STATUSES)):
         # 이 저장소에서는 게이트가 막는 값이다. 다른 저장소의 `accepted` 를 `current` 로 옮기면 `deprecated` 도 그렇게 된다 —
         # 적힌 말을 그대로 싣는다 (D98 ⑤). 모델이 읽는 응답에 실리므로 표시형이고 길이를 자른다.
+        # 감싼 따옴표는 YAML 의 것이지 값이 아니다 — `status: "current"` 가 `status=current` 필터에서 빠진다.
+        if len(out[key]) > 2 and out[key][0] == out[key][-1] and out[key][0] in "\"'":
+            out[key] = out[key][1:-1]
         if out[key] not in allowed:
             out[key] = printable(out[key])[:FOREIGN_META_MAX]
     if _FRONT_MATTER.match(text) is None:

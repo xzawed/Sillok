@@ -565,6 +565,6 @@ def test_the_documented_failure_reasons_are_the_code_sets():
     table = text.split("| `failed[].reason` |", 1)[1].split("\n\n", 1)[0]
     cells = [line.split("|")[1] for line in table.splitlines()[2:]]
     assert {code for cell in cells for code in re.findall(r"`([a-z0-9-]+)`", cell)} == service.FILE_FAILURES
-    run_reasons = text.split("run 자체의 실패는 `path` 가 `null` 이고 사유가", 1)[1].split("중 하나다", 1)[0]
+    run_reasons = text.split("run 자체의 실패는 `path` 가 `null` 이고 사유가", 1)[1].split(") 중 하나다", 1)[0]
     assert set(re.findall(r"`([a-z0-9-]+)`", run_reasons)) == service.RUN_FAILURES
     assert "`failures` 는 앞의 열둘까지" in text and service.FAILURES_KEPT == 12

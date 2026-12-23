@@ -339,9 +339,9 @@ docker compose build test
 ## ingest 가 `partial` 이나 `failed` 로 끝날 때
 
 `docker compose exec api sillok ingest --project <name>` 은 `ok` 가 아니면 종료 코드 `1` 이고(순서 가드의 건너뜀은 `0`, D89),
-**stderr 마지막 줄이 첫 실패의 사유다** (D32).
+**stderr 마지막 줄이 사유다** (D32) — `partial` 이면 첫 실패, `failed` 이면 run 을 멈춘 것이다.
 `partial` 은 문서 몇이 빠졌다는 뜻이고 나머지는 색인됐다 (D98). 빠진 문서는 `못 실음 <경로> (<사유>)` 줄에 하나씩 있다 —
-사유 코드의 뜻은 [service-and-mcp.md](service-and-mcp.md) 의 색인 절이 갖는다. UTF-8 이 아니거나 NUL 이 든 문서는 고칠 때까지 검색에서 빠진다.
+사유 코드의 뜻은 [service-and-mcp.md](service-and-mcp.md) 의 색인 절이 갖는다. UTF-8 이 아니거나 NUL 이 든 문서는 고칠 때까지 검색에서 빠지고, 나머지는 전에 색인된 옛 내용이 있으면 그것이 남는다.
 예상 밖 실패(`error`·`too-large`)는 트레이스백이 그 위에 먼저 찍힌다. 그 문서를 고쳐 커밋하고 다시 돌리면 된다.
 `failed` 는 run 자체가 멈췄거나 읽은 문서가 하나도 없는 것이고 삭제를 반영하지 않는다 — 색인에서 문서가 사라지지 않는다.
 CLI 를 돌리지 않은 PC 에서는 `GET /v1/status` 나 도구 `kb_status` 의 `last_run` 이 같은 것을 말한다.
