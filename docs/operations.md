@@ -378,15 +378,21 @@ CLI 를 돌리지 않은 PC 에서는 `GET /v1/status` 나 도구 `kb_status` �
 사유에 `safe.directory` 가 있으면 저장소의 주인이 이 계정인지 git 이 확인하지 못한 것이다 (D103) — 다른 계정이 만든 폴더나, 주인을 기록하지 않는 외장 드라이브(exFAT)에서 난다. 믿는 저장소면 그 줄의 명령을 저장소 뿌리의 경로로 돌린다.
 사유에는 git 이 찍은 줄이 없다 — 디스크 경로가 있어 공유 DB 에 적지 않고, 그 run 을 돈 PC 의 stderr 에 먼저 찍는다 (D103).
 `건너뜀 (behind)` 이 받아 오기에 성공한 세션마다 나오면 이 클론이 옛 브랜치에 머물렀거나, 원격이 뒤에 있는 브랜치를 기본값으로 바꾼 것이다 (D103).
-까닭을 가리지 말고 아래를 먼저 돌린다 — 좁힌 `remote.origin.fetch` 를 모든 브랜치로 되돌리고 원격의 지금 기본값 브랜치로 옮긴다:
+까닭을 가리지 말고 아래를 한 줄씩 돌린다 — 모든 브랜치를 받게 하고 원격의 지금 기본값 브랜치로 옮긴다. 첫 줄은 `remote.origin.fetch` 에 손으로 더한 줄도 지운다
+(`git config --get-all remote.origin.fetch` 로 먼저 본다). 따옴표는 겹따옴표여야 한다 — `cmd` 는 홑따옴표를 벗기지 않아 아무 브랜치도 받지 않는 설정이 된다.
 
 ```bash
-git remote set-branches origin '*' && git fetch origin && git remote set-head origin -a
+git remote set-branches origin "*"
+git fetch origin
+git remote set-head origin -a
+git ls-remote origin HEAD
+git rev-parse origin/HEAD
 ```
 
-셋이 다 성공한 뒤 `sillok ingest` 도 `behind` 이면 원격이 뒤로 간 것이다(`develop` 에서 `main` 으로). 의도한 것이면 `sillok ingest --force` 를 한 번 돌린다 (D89 ④).
-위를 하지 않았거나 하나라도 실패한 PC 에서는 `--force` 를 쓰지 않는다 — 공유 색인이 되돌아간다.
-세 OS 의 호스트에서 그대로 돈다.
+마지막 두 줄의 SHA 가 같은데도 `sillok ingest` 가 `behind` 이면 원격이 뒤로 간 것이다(`develop` 에서 `main` 으로). 의도한 것이면 `sillok ingest --force` 를 한 번 돌린다 (D89 ④).
+SHA 가 다르거나 견주지 않은 PC 에서는 `--force` 를 쓰지 않는다 — 공유 색인이 되돌아간다.
+
+`sillok ingest` 는 세 OS 의 호스트에서 그대로 돈다.
 사유를 보려고 `5432` 를 열지 않는다 (D16).
 
 **`바뀐 0` 인데 `청크` 가 문서 전체만큼이면** 실패가 아니다 — 청크·제목을 만드는 규칙의 판(`RULES_VERSION`)이
