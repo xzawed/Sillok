@@ -27,6 +27,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -88,9 +89,9 @@ class FetchRefused(GitFailed):
     """저장소 설정 때문에 자동 fetch 를 하지 않았다 (D99). 사유는 설정의 이름이나 전송의 이름뿐이다 — 값은 싣지 않는다."""
 
 
-# fetch 가 읽는 구역에서 저장소 설정에 있어도 되는 키 (D99 ①). **여기 없는 키가 있으면 fetch 하지 않는다** — 명령을 실행하거나
-# (`core.sshCommand` · `credential.helper` · `remote.*.uploadpack`), 다른 곳으로 보내거나(`http.proxy` · `fetch.bundleURI`),
-# 검증을 끄는(`http.sslVerify`) 키를 하나씩 막는 목록은 git 이 키를 더할 때마다 샌다. 적히지 않은 구역은 fetch 가 읽지 않는다.
+# fetch 가 읽는 구역에서 저장소 설정에 있어도 되는 키 (D99 ①). **여기에도 `_IDLE_SECTIONS` 에도 없으면 fetch 하지 않는다** —
+# 명령을 실행하거나(`core.sshCommand` · `credential.helper` · `remote.*.uploadpack`), 다른 곳으로 보내거나(`http.proxy` ·
+# `fetch.bundleURI`), 검증을 끄는(`http.sslVerify`) 키를 하나씩 막는 목록은 git 이 키를 더할 때마다 샌다.
 _FETCH_KEYS = {
     "core": frozenset("""
         repositoryformatversion filemode bare logallrefupdates symlinks ignorecase precomposeunicode longpaths fscache
@@ -103,20 +104,30 @@ _FETCH_KEYS = {
     """.split()),  # 끝의 셋은 명령을 가리키지만 위에서 이미 덮는다 (`GIT_ASKPASS` · `_GIT_FLAGS`)
     "remote": frozenset("""
         url pushurl fetch push mirror prune prunetags tagopt skipdefaultupdate skipfetchall promisor partialclonefilter
-        receivepack pushdefault followremotehead gh-resolved
+        receivepack pushdefault followremotehead
+        gh-resolved glab-resolved puttykeyfile lfsurl lfspushurl lfsdefault lfspushdefault
     """.split()),
     "remotes": frozenset(),  # `git fetch origin` 의 origin 이 원격 묶음의 이름이 된다
-    "url": frozenset({"insteadof", "pushinsteadof"}),  # 바뀐 주소를 본다 (`_refuse_url`)
+    "url": frozenset({"insteadof", "pushinsteadof"}),  # 바뀐 주소를 본다 (`_refused_url`)
     "fetch": frozenset("""
         prune prunetags parallel output all showforcedupdates negotiationalgorithm unpacklimit writecommitgraph
         recursesubmodules fsckobjects
     """.split()),
     "transfer": frozenset("fsckobjects unpacklimit hiderefs credentialsinurl advertisesid advertiseobjectinfo".split()),
-    "credential": frozenset({"username", "usehttppath"}),
-    "http": frozenset("postbuffer lowspeedlimit lowspeedtime maxrequests minsessions noepsv version".split()),
+    "credential": frozenset({"username", "usehttppath", "validate"}),
+    "http": frozenset("postbuffer lowspeedlimit lowspeedtime maxrequests minsessions noepsv version sslbackend".split()),
     "protocol": frozenset({"version", "allow"}),  # 전송은 `GIT_ALLOW_PROTOCOL` 이 정한다 — git 은 그것을 앞세운다
     "ssh": frozenset({"variant"}),
 }
+# 이 fetch 가 명령을 찾지 않는 구역. **모르는 구역도 막는다** — git 이 더한 `hook` 구역은 `core.hooksPath` 를 비워도 돌았다
+# (2.55 실측, PR #172 리뷰). 거의 모든 저장소가 적는 `branch` · `user` 와 흔한 도구의 것을 적었다.
+_IDLE_SECTIONS = frozenset("""
+    advice alias am apply attr author blame branch browser bugtraq checkout clean color column commit committer diff
+    difftool extensions feature filter format gc gitflow gpg grep gui guitool help i18n include includeif index init
+    interactive lfs log mailinfo mailmap maintenance man merge mergetool notes pack pager pull push rebase receive rerere
+    revert sendemail sequencer showbranch splitindex stash status submodule svn svn-remote tag tgit trace2 trailer
+    uploadarchive uploadpack user versionsort web worktree
+""".split())
 
 
 _MISSING = "git 을 찾을 수 없다 — PATH 에 git 이 있어야 한다 (D88)"
@@ -137,6 +148,8 @@ class Entry:
 _REPO_ENV = frozenset({
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    # `git config` 만 이 파일을 읽고 fetch 는 읽지 않는다 — 두면 D99 의 검사가 다른 파일을 본다 (PR #172 리뷰).
+    "GIT_CONFIG",
     # 전역 pathspec 모드는 `GIT_LITERAL_PATHSPECS` 와 함께 받지 않는다 — git 이 거절해 모든 호출이 실패했다 (3라운드 리뷰).
     "GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
     "SSH_ASKPASS",
@@ -395,9 +408,10 @@ def _refused_key(raw: bytes) -> str | None:
         if scope not in ("local", "worktree"):
             continue
         section, _, rest = key.partition(".")
+        if section.lower() in _IDLE_SECTIONS:
+            continue
         name = rest.rpartition(".")[2]
-        allowed = _FETCH_KEYS.get(section.lower())
-        if allowed is not None and name.lower() not in allowed:
+        if name.lower() not in _FETCH_KEYS.get(section.lower(), ()):
             return f"{section}.*.{name}" if "." in rest else key
     return None
 
@@ -411,18 +425,22 @@ def _refused_url(url: str) -> bool:
     return path.startswith("//")
 
 
-def _check_fetch(root: str, timeout: float) -> None:
+def _left(deadline: float) -> float:
+    return max(deadline - time.monotonic(), 0.01)
+
+
+def _check_fetch(root: str, deadline: float) -> None:
     """저장소 설정이 fetch 에게 시키는 것을 본다 (D99). 하지 않을 것이면 `FetchRefused` 다.
 
     받아 온 클론의 `.git/config` 는 사용자가 쓴 것이지만, 통째로 건네받은 폴더(압축 파일 · 공유 폴더)의 것은 아니다.
     사람이 `git fetch` 를 치는 것과 달리 자동 fetch 는 그 폴더에서 AI 세션을 여는 것만으로 돈다.
     """
-    listed = _git(root, "config", "--show-scope", "--includes", "--list", "-z", "--name-only", timeout=timeout, flags=_NO_BARE)
+    listed = _git(root, "config", "--show-scope", "--includes", "--list", "-z", "--name-only", timeout=_left(deadline), flags=_NO_BARE)
     key = _refused_key(listed)
     if key:
         raise FetchRefused(f"저장소 설정 {key} (D99)")
     if sys.platform == "win32":
-        url = _git(root, "ls-remote", "--get-url", "origin", timeout=timeout, flags=_NO_BARE)
+        url = _git(root, "ls-remote", "--get-url", "origin", timeout=_left(deadline), flags=_NO_BARE)
         if _refused_url(url.decode("utf-8", "replace").strip()):
             raise FetchRefused("origin 이 네트워크 공유다 (D99)")
 
@@ -441,8 +459,9 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     **시한이 지나면 프로세스 묶음째 죽인다.** git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐고 남았다 —
     세션마다 하나씩 (PR #164 1라운드 리뷰 실측).
     """
+    deadline = time.monotonic() + timeout  # 앞의 검사까지 한 시한이다
     try:
-        _check_fetch(root, timeout)
+        _check_fetch(root, deadline)
         proc = subprocess.Popen(
             [
                 _git_exe(), *_GIT_FLAGS, *_NO_BARE, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
@@ -460,7 +479,7 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     except (GitFailed, OSError):
         return False
     try:
-        return proc.wait(timeout=timeout) == 0
+        return proc.wait(timeout=_left(deadline)) == 0
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
         return False

@@ -339,7 +339,7 @@ docker compose build test
 ## 자동 색인이 `fetch 하지 않았다` 고 할 때
 
 `sillok mcp` 가 뜰 때의 stderr 한 줄이다. 저장소 설정(`.git/config`)에 Sillok 이 모르는 키가 있어 받아 오지 않고 있는 커밋으로 색인했다는 뜻이다 (D99) —
-받아 온 폴더의 설정이 사용자의 권한으로 명령을 돌리는 길을 막는다. 줄에 키의 이름이 있다.
+받아 온 폴더의 설정이 사용자의 권한으로 명령을 돌리는 길을 막는다. 줄에 키의 이름이 있다. 가운데가 `*` 면 가린 것이라 `git config --local --name-only --list` 에서 온전한 이름을 찾는다.
 내가 적은 설정이면 셋 중 하나다 — 그때그때 `git fetch` 를 치거나, 필요 없으면 지우거나(`git config --local --unset <키>`),
 전역 설정으로 옮긴다(`~/.gitconfig` 의 `[includeIf "gitdir:<저장소>/"]` 가 여는 파일). 내가 적지 않은 설정이면 그 저장소를 준 사람을 의심한다.
 `origin` 이 네트워크 공유(Windows)여도 같은 줄이 나온다. 평문 `http://` 원격은 `fetch 실패` 로 나온다 — 믿는 망이면 `GIT_ALLOW_PROTOCOL=http:https:ssh` 를 셸에 둔다.

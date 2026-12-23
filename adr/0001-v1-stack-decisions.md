@@ -5258,7 +5258,7 @@ D88 ⑥ 의 git 을 부르는 방식과 D90 ① 의 fetch 를 좁힌다. 자동�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. fetch 가 읽는 구역(`core` · `remote` · `remotes` · `url` · `fetch` · `transfer` · `credential` · `http` · `protocol` · `ssh`)에 해가 없다고 적어 둔 키 말고 다른 키가 있으면 fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 빈 값을 주어 어떤 전송도 열지 않는다. Windows 에서는 `origin` 의 주소(`insteadOf` 를 거친 것)가 네트워크 공유면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
+| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. 이 fetch 가 명령을 찾지 않는 구역(`_IDLE_SECTIONS` — `branch` · `user` 같은 것)은 지나가고, 나머지 구역에 해가 없다고 적어 둔 키(`_FETCH_KEYS`) 말고 다른 키가 있으면 — 모르는 구역이면 무슨 키든 — fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 빈 값을 주어 어떤 전송도 열지 않는다. Windows 에서는 `origin` 의 주소(`insteadOf` 를 거친 것)가 네트워크 공유면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
 
 ### 왜
 
@@ -5268,6 +5268,7 @@ D88 ⑥ 의 git 을 부르는 방식과 D90 ① 의 fetch 를 좁힌다. 자동�
 fetch 는 ref 를 옮길 때 `reference-transaction` 훅도 돌린다(실측).
 
 **막을 키가 아니라 둘 키를 적는다**(①). 명령을 돌리는 키, 다른 곳으로 보내는 키(`http.proxy` · `fetch.bundleURI`), 검증을 끄는 키(`http.sslVerify`)를 하나씩 적는 목록은 git 이 키를 더할 때마다 샌다.
+구역도 같다 — 처음 판은 적지 않은 구역을 "fetch 가 읽지 않는다" 며 지나갔는데, git 이 뒤에 더한 `hook` 구역의 명령은 `core.hooksPath` 를 비워도 fetch 때 돌았다(git 2.55 실측, PR #172 의 리뷰).
 틀렸을 때의 값도 다르다 — 해가 없는 키를 빠뜨리면 fetch 를 한 번 손으로 치면 되고, 해로운 키를 빠뜨리면 남의 명령이 돈다.
 
 ③ — Windows 의 `CreateProcess` 는 이름만 받으면 PATH 보다 현재 디렉터리를 먼저 본다. 색인할 저장소의 뿌리에 커밋된 `git.exe` 가 돈다. 이것은 **평범한 클론으로도 온다.**
@@ -5290,6 +5291,7 @@ fetch 는 ref 를 옮길 때 `reference-transaction` 훅도 돌린다(실측).
 
 ### D99 가 받아들이는 대가
 
+- 도구가 저장소 설정에 새 구역을 적으면 그것을 목록에 더할 때까지 자동 fetch 가 멈춘다. git 의 `hook.*` 로 커밋 훅을 단 저장소도 그렇다. 2026-12-23 에 이 PC 의 저장소 스물을 셌더니 구역은 `branch` · `core` · `remote` · `user` · `http` 뿐이었다
 - 저장소마다 `core.sshCommand` 로 키를 가르거나 `http.extraHeader` 로 토큰을 싣는 PC 는 그 저장소에서 자동 fetch 가 멈춘다. 손으로 fetch 하거나 그 설정을 전역의 `includeIf` 로 옮긴다
 - 사내 `http://` 원격과 Windows 의 공유 폴더 원격도 자동 fetch 가 멈춘다. `http` 는 사용자가 `GIT_ALLOW_PROTOCOL=http:https:ssh` 처럼 두면 연다
 - 세션이 뜰 때 git 을 한두 번 더 부른다

@@ -568,6 +568,8 @@ def behind(tmp_path, monkeypatch):
         ("fetch.bundleURI", "fetch.bundleuri"),
         ("transfer.bundleURI", "transfer.bundleuri"),
         ("core.aKeyGitAddsLater", "core.akeygitaddslater"),
+        ("hook.x.command", "hook.*.command"),  # git 2.55 는 이것을 `core.hooksPath` 와 무관하게 돌린다
+        ("aSectionGitAddsLater.command", "asectiongitaddslater.command"),
     ],
 )
 def test_a_repository_setting_that_steers_fetch_stops_it(behind, key, shown):
@@ -613,10 +615,46 @@ def test_ordinary_repository_settings_do_not_stop_fetch(behind):
         "user.email": "a@example.invalid", "fetch.prune": "true", "credential.username": "someone", "alias.x": "!false",
         "pull.rebase": "true", "submodule.active": ".", "remote.upstream.url": "https://example.invalid/x.git",
         "lfs.repositoryformatversion": "0", "filter.lfs.process": "git-lfs filter-process", "http.postBuffer": "1",
+        "http.sslBackend": "schannel", "credential.validate": "false", "remote.origin.lfsurl": "https://example.invalid/l",
+        "remote.lfsDefault": "origin", "remote.origin.puttykeyfile": "k.ppk", "gui.encoding": "utf-8", "gc.auto": "0",
     }.items():
         git(clone, "config", key, value)
     assert gitsource.fetch(str(clone)) is True
     assert gitsource.resolve_target(str(clone)) == newer
+
+
+def test_git_config_env_does_not_blind_the_check(behind, tmp_path, monkeypatch):
+    """`GIT_CONFIG` 는 `git config` 만 읽는다 — 남겨 두면 검사는 빈 파일을 보고 fetch 는 저장소의 것을 읽는다."""
+    clone, _newer, script, marker = behind
+    git(clone, "config", "remote.origin.uploadpack", script)
+    empty = tmp_path / "empty.cfg"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG", str(empty))
+    with pytest.raises(gitsource.FetchRefused):
+        gitsource.fetch(str(clone))
+    assert not marker.exists()
+
+
+def test_the_check_and_the_fetch_share_one_time_limit(behind, monkeypatch):
+    clone, _newer, _script, _marker = behind
+    now = [100.0]
+    seen = []
+
+    def slow(root, *args, timeout, flags):
+        seen.append(timeout)
+        now[0] += 8
+        return b""
+
+    class Proc:
+        def wait(self, timeout):
+            seen.append(timeout)
+            return 0
+
+    monkeypatch.setattr(gitsource.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(gitsource, "_git", slow)
+    monkeypatch.setattr(gitsource.subprocess, "Popen", lambda *a, **k: Proc())
+    assert gitsource.fetch(str(clone), timeout=20) is True
+    assert seen == ([20, 12, 4] if sys.platform == "win32" else [20, 12])
 
 
 def test_the_user_s_own_settings_are_not_judged(behind, tmp_path, monkeypatch):
