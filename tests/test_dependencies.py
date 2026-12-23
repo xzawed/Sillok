@@ -19,9 +19,12 @@ D28 이 만든 부분 완화는 **새 임포트가 생겼을 때만** 문다 —
 
 from __future__ import annotations
 
+import re
 import tomllib
 from importlib.metadata import distributions
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "uv.lock"
@@ -166,3 +169,75 @@ def test_the_app_imports_nothing_that_only_the_dev_group_installs():
                 continue
             found += [f"{path.relative_to(ROOT)}:{node.lineno} {n}" for n in names if n.split(".")[0] in dev_only]
     assert not found, found
+
+
+# --- 플러그인이 도는 플랫폼 (D107) -------------------------------------------------------------------------------
+
+# 이름 → (PEP 508 의 sys_platform, os_name, platform_machine, 휠의 플랫폼 태그)
+PLATFORMS = {
+    "Windows x64": ("win32", "nt", "AMD64", r"win_amd64"),
+    "macOS Apple Silicon": ("darwin", "posix", "arm64", r"macosx_\d+_\d+_(arm64|universal2)"),
+    "Linux x64": ("linux", "posix", "x86_64", r"manylinux\w*_x86_64"),
+    "Linux arm64": ("linux", "posix", "aarch64", r"manylinux\w*_aarch64"),
+}
+UNSUPPORTED = {
+    "Windows ARM64": ("win32", "nt", "ARM64", r"win_arm64"),
+    "macOS Intel": ("darwin", "posix", "x86_64", r"macosx_\d+_\d+_(x86_64|universal2)"),
+}
+
+
+def _without_wheel(platform: tuple[str, str, str, str]) -> set[str]:
+    """그 플랫폼에 깔리는 런타임 의존성(전이 포함) 가운데 CPython 3.12 의 휠이 없는 것."""
+    from packaging.markers import Marker
+    from packaging.utils import parse_wheel_filename
+
+    sys_platform, os_name, machine, tag = platform
+    env = {
+        "sys_platform": sys_platform, "os_name": os_name, "platform_machine": machine, "platform_system": "",
+        "implementation_name": "cpython", "platform_python_implementation": "CPython",
+        "python_version": "3.12", "python_full_version": "3.12.0", "extra": "",
+    }
+    packages: dict[str, list[dict]] = {}
+    for package in tomllib.loads(LOCK.read_text(encoding="utf-8"))["package"]:
+        packages.setdefault(package["name"], []).append(package)
+
+    def fits(wheel: dict) -> bool:
+        for t in parse_wheel_filename(wheel["url"].rsplit("/", 1)[1])[3]:
+            minor = re.fullmatch(r"cp3(\d+)", t.interpreter)
+            python = t.interpreter.startswith("py") or t.interpreter == "cp312" or (
+                t.abi == "abi3" and minor is not None and int(minor[1]) <= 12)
+            if python and t.abi in ("cp312", "abi3", "none") and (t.platform == "any" or re.fullmatch(tag, t.platform)):
+                return True
+        return False
+
+    seen: set[tuple[str, str]] = set()
+    missing: set[str] = set()
+    todo = [("sillok", "")]
+    while todo:
+        name, extra = todo.pop()
+        if (name, extra) in seen:
+            continue
+        seen.add((name, extra))
+        for package in packages[name]:
+            if name != "sillok" and not any(fits(w) for w in package.get("wheels", [])):
+                missing.add(name)
+            wanted = package.get("optional-dependencies", {}).get(extra, []) if extra else package.get("dependencies", [])
+            for dep in wanted:
+                if "marker" in dep and not Marker(dep["marker"]).evaluate(env):
+                    continue
+                todo += [(dep["name"], e) for e in ("", *dep.get("extra", []))]
+    assert ("psycopg-binary", "") in seen and ("cryptography", "") in seen, "걸음이 의존성에 닿지 않았다"
+    return missing
+
+
+@pytest.mark.parametrize("name", PLATFORMS)
+def test_every_runtime_dependency_has_a_wheel_on_a_supported_platform(name):
+    """휠이 없으면 플러그인이 소스 빌드로 넘어가 컴파일러 없는 PC 에서 연결 실패로만 보인다 (D107 ③)."""
+    assert _without_wheel(PLATFORMS[name]) == set()
+
+
+@pytest.mark.parametrize("name", UNSUPPORTED)
+def test_the_unsupported_platforms_are_still_unsupported(name):
+    """모든 의존성에 휠이 생기면 운다 — README 가 안 된다고 말하는 곳이 되기 시작했으니 D107 을 고친다. 위 검사의 대조군이기도 하다.
+    어느 의존성인지는 보지 않는다 — 하나가 휠을 내기 시작해도 다른 하나가 남으면 여전히 안 된다."""
+    assert _without_wheel(UNSUPPORTED[name]) != set()
