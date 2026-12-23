@@ -34,7 +34,7 @@ STRIP_ROUNDS = 3            # 조사·어미를 되풀이해 떼는 횟수 (D96 
 WEIGHT_FLOOR = 300          # 무게를 셀 때 project 의 행 수는 적어도 이만큼으로 본다 (D96 ③)
 WEIGHT_DIGITS = 9           # 무게 합을 접는 자리 — 수학적으로 같은 합이 끝자리로 갈리지 않는다 (D96 ⑤)
 
-# 낱말 끝에서 떼는 한글 조사·어미 (D96 ①). 사전이 아니라 손으로 고른 목록이다 — 고르는 셋으로 쟀다.
+# 낱말 끝에서 떼는 한글 조사·어미 (D96 ① · D101 ①). 사전이 아니라 손으로 고른 목록이다 — 고르는 셋으로 쟀다.
 # 가장 긴 것부터 본다. 같은 길이의 둘이 한 낱말의 꼬리가 될 수는 없으므로 길이 다음 순서는 판정을 바꾸지 않는다.
 KO_TAILS: tuple[str, ...] = tuple(
     sorted(
@@ -44,6 +44,8 @@ KO_TAILS: tuple[str, ...] = tuple(
             하려면 되려면 하나요 되나요 인가요 한가요 하는가 되는가 됩니까 합니까 입니까 하는지 되는지 인지
             에서 에게 한테 까지 부터 마다 처럼 보다 으로 로는 로도 로서 로써 에는 에도 와는 과는 이나 이란 라는 라고 이며 이고 이다
             인가 하나 되나 나요 까요 는가 은가 하면 되면 려면 으면 하는 되는 하기 되기 한다 된다 했다 됐다 하고 되고 해야 돼야 는지 은지
+            합니다 됩니다 입니다 습니다 하세요 할지 될지 할까 될까 해서 돼서 되어 하여 하며 되며 해도 돼도 하도록 되도록
+            하려고 되려고 하거나 되거나 했던 하던 했을 됐을 했는지 됐는지 하였다 되었다 하지 되지 인데 하는데 되는데 한다면 된다면
             할 될 한 된 은 는 이 가 을 를 의 에 로 와 과 도 만 나 요 랑 엔 면
             """.split()
         ),
@@ -58,6 +60,9 @@ KO_LONE_TAILS = frozenset(KO_TAILS) - frozenset("인가 하나 이란 인지".sp
 # 떼면 한글 한 자가 남을 때 떼는 한 자 꼬리 (D96 ①). 나머지 한 자 꼬리는 낱말의 끝소리이기도 하다 —
 # `평가` · `추가` · `차이` · `회의` · `수요` 를 `평` · `추` · `차` 로 줄이면 머리가 같은 남의 낱말이 걸린다.
 KO_AFTER_ONE_SYLLABLE = frozenset("은 는 을 를 에 와 엔 랑".split())
+# 두 자 이상의 꼬리는 첫 글자가 이것이면, 떼어서 한글 한 자가 남을 때 떼지 않는다 (D101 ②) — 그 글자도 낱말의 것이기 쉽다.
+# `결과는` · `경로는` · `변하는` 은 `과는` · `로는` · `하는` 이 아니라 `는` 을 떼어 `결과` · `경로` · `변하` 가 된다.
+KO_NOT_AFTER_ONE_SYLLABLE = frozenset("과로이인하한되됐됩된했해할될합입라돼")
 
 # 묻는 말에만 있고 문서에는 거의 없는 낱말 (D96 ①). 떼는 중에 이 꼴이 되면 더 떼지 않는다 — `누가` 는 `누` 가 되지 않는다.
 KO_QUESTION_WORDS = frozenset("어디서 어떻게 왜 무엇 뭐 뭘 무슨 어디 어느 어떤 누가 누구 언제 몇 얼마 얼마나 그 이 저 것 수 때 뭐가 것이 것도 때가 때도".split())
@@ -72,7 +77,7 @@ def strip_tail(lexeme: str) -> str:
     한 번에는 가장 긴 꼬리 하나를 뗀다. 떼면 아무것도 남지 않는 꼬리는 건너뛰고 더 짧은 꼬리를 본다
     (`에서` 한 낱말은 그대로다). 떼고 남는 것이 `으` 로 끝나면 그 낱말은 더 떼지 않는다 —
     `으로` 한 낱말에서 `로` 만 떼어 `으` 를 만들지 않는다. 남는 것이 한글 한 자면 한 자 꼬리는
-    `KO_AFTER_ONE_SYLLABLE` 만 뗀다. 의문사가 되면 거기서 멈춘다.
+    `KO_AFTER_ONE_SYLLABLE` 만 떼고, 더 긴 꼬리는 `_belongs_to_stem` 이면 건너뛴다. 의문사가 되면 거기서 멈춘다.
     """
     for _ in range(STRIP_ROUNDS):
         if lexeme in KO_QUESTION_WORDS:
@@ -84,6 +89,16 @@ def strip_tail(lexeme: str) -> str:
     return lexeme
 
 
+def _belongs_to_stem(stem: str, tail: str) -> bool:
+    """한 자 `stem` 뒤의 긴 `tail` 이 첫 글자부터 꼬리인지 의심스러운가 (D101 ②).
+
+    `이` 로 시작하는 꼬리는 받침 뒤에서만 바로 붙는다 — `값이나` 는 `값` 이고, 받침이 없는 `차이나` 는 `차이` + `나` 다.
+    """
+    if tail[0] == "이" and (ord(stem) - ord("가")) % 28:
+        return False
+    return tail[0] in KO_NOT_AFTER_ONE_SYLLABLE
+
+
 def _strip_once(lexeme: str) -> str:
     for tail in KO_TAILS:
         if lexeme.endswith(tail):
@@ -92,8 +107,11 @@ def _strip_once(lexeme: str) -> str:
                 continue
             if stem.endswith("으"):
                 return lexeme
-            if len(stem) == len(tail) == 1 and "가" <= stem <= "힣" and tail not in KO_AFTER_ONE_SYLLABLE:
-                return lexeme
+            if len(stem) == 1 and "가" <= stem <= "힣":
+                if len(tail) == 1 and tail not in KO_AFTER_ONE_SYLLABLE:
+                    return lexeme
+                if len(tail) > 1 and _belongs_to_stem(stem, tail):
+                    continue
             return stem
     return lexeme
 

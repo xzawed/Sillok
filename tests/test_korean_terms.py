@@ -42,10 +42,35 @@ def _texts(lexemes):
         ("sillok", "sillok"),
         ("d80", "d80"),
         ("데이터베이스에서는", "데이터베이스"),
+        # D101 ① — 묻는 말에 흔한 어미
+        ("저장할지", "저장"),
+        ("저장하도록", "저장"),
+        ("검증합니다", "검증"),
+        ("설정했는지", "설정"),
+        ("백업해서", "백업"),
+        # D101 ② — 긴 꼬리를 떼면 한 자가 남을 때, 첫 글자가 낱말의 것이면 더 짧은 꼬리를 뗀다
+        ("결과는", "결과"),            # `결` 이 되면 `결정` 이 걸린다
+        ("경로는", "경로"),
+        ("변하는", "변하"),
+        ("원인지", "원인지"),          # 더 짧은 꼬리가 없으면 그대로다
+        ("정할지", "정할지"),
+        ("차이나", "차이"),            # 받침 없는 `차` 뒤의 `이나` 는 `차이` + `나` 다
+        ("값이나", "값"),              # 받침이 있으면 `이나` 가 꼬리다
+        ("값이란", "값"),
+        ("값에서는", "값"),            # 첫 글자가 낱말의 끝소리로 쓰이지 않는 긴 꼬리는 한 자 뒤에서도 뗀다
+        ("확인하는", "확인"),          # 두 자가 남으면 이 규칙이 아니다
     ],
 )
 def test_strip_tail(lexeme, term):
     assert search.strip_tail(lexeme) == term
+
+
+def test_a_two_syllable_noun_keeps_both_syllables_under_every_long_tail():
+    """D101 ② — 명사마다 꼬리 전부를 붙여 본다. 한 자로 줄면 머리가 같은 남의 낱말이 걸린다 (`결` → `결정`)."""
+    nouns = "결과 효과 통과 경로 회로 차이 사이 원인 확인 기한 권한 평가 증가 주의 정도 완료 필요 화면".split()
+    cut = [(noun + tail, search.strip_tail(noun + tail)) for noun in nouns for tail in search.KO_TAILS
+           if len(search.strip_tail(noun + tail)) < 2]
+    assert cut == []
 
 
 def test_strip_tail_stops_after_three_rounds():
