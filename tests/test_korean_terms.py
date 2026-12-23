@@ -119,7 +119,7 @@ def test_every_short_noun_is_kept_by_the_tail_it_is_listed_for():
         결과는 효과는 성과는 통과는 초과는 경과는 부과는 사과는 학과는
         경로는 회로는 도로는 진로는 통로는 선로는 항로는 미로는 세로는 가로는 서로는
         부하는 이하는 저하는 지하는 상하는 인하는 낙하는
-        이해도 피해도 오해도 손해도 방해도 침해도 저해도 견해도
+        이해도 피해도 오해도 손해도 방해도 침해도 저해도 견해도 재해도 분해도
         차이란 사이란 길이란 높이란 깊이란 넓이란 나이란 놀이란 나라는 정보다
     """.split()
     assert [search.strip_tail(form) for form in forms] == [form[:2] for form in forms]
