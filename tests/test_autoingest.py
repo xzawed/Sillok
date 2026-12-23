@@ -158,6 +158,12 @@ def test_shallow_diverged_points_at_unshallow(no_git, monkeypatch):
     assert line.index("--unshallow") < line.index("--force")
 
 
+def test_a_big_tree_says_how_big_and_what_to_do(no_git, monkeypatch):
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: _run(run_id=None, status="skipped", skip_reason="too-big", document_bytes=34_200_000))
+    line = autoingest.run_once(_cfg(), "R", "t_auto")
+    assert "(too-big)" in line and "34 MB" in line and "20 MB" in line and "sillok ingest" in line and "--force" not in line
+
+
 def test_unknown_base_never_offers_force_before_fetch(no_git, monkeypatch):
     monkeypatch.setattr(service, "ingest", lambda *a, **k: _run(run_id=None, status="skipped", skip_reason="unknown-base"))
     line = autoingest.run_once(_cfg(), "R", "t_auto")

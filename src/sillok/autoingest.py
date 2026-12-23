@@ -61,6 +61,9 @@ def run_once(cfg: Config, root: str | None, project: str | None) -> str:
         run = service.ingest(cfg.database_url, project, root, auto=True)
         if run["status"] == "skipped":
             reason = run["skip_reason"]
+            if reason == "too-big":
+                return (f"{_TAG}: 건너뜀 (too-big) — 색인에 실리는 크기가 {run['document_bytes'] / 1e6:.0f} MB 다. 자동으로는 {service.AUTO_TOTAL_BYTES / 1e6:.0f} MB 까지 색인한다"
+                        f" · 공유 DB 의 남은 용량을 보고 손으로 sillok ingest 를 돌린다 (D105){fetched}")
             return (f"{_TAG}: 건너뜀 ({reason}) — 커밋 {run['commit_sha'][:12]} 은 색인하지 않았다"
                     f"{skip_hint(reason, root)}{fetched}")
         line = (f"{_TAG}: run {run['run_id']} {run['status']} · 본 {run['files_seen']} · 바뀐 {run['files_changed']}"

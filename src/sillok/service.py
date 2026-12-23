@@ -144,6 +144,9 @@ REPEAT_LIMIT = 12
 # `ingest` 의 `skipped[]` 에 천장이 없는 것은 그것이 도구가 아니기 때문이고, 그것도 결정이다.
 BY_MODULE_LIMIT = 12
 PAYLOAD_MAX = 2000
+# D105 ②. 자동 색인이 스스로 싣는 문서의 실리는 크기의 합(바이트). 넘으면 `too-big` 으로 건너뛰고 사람에게 맡긴다 — 방금 받은 남의 저장소도
+# 열기만 하면 색인되고, 그 DB 에는 다시 만들 수 없는 원장이 같이 있다.
+AUTO_TOTAL_BYTES = 20_000_000
 # D83. `zero_hit_queries` 가 세는 최근 창(일). 행은 지우지 않는다(D51) — 세는 범위만 좁힌다. 응답의 `zero_hit_window_days` 가
 # 이 값을 그대로 싣고, 문서의 응답 예시가 이 값과 같은지는 검사가 본다. 원장이 자라도 집계는 창 안의 행만 걷는다.
 ZERO_HIT_WINDOW_DAYS = 30
@@ -1028,7 +1031,12 @@ def _index_file(
         return
     meta = ingest_rules.derive_meta(item.path, text)
     _, body = ingest_rules.split_front_matter(text)
-    pieces = ingest_rules.chunk(body)
+    pieces, size = ingest_rules.measured_chunks(body, ingest_rules.MAX_DOCUMENT_BYTES)
+    if size > ingest_rules.MAX_DOCUMENT_BYTES:
+        raise ingest_rules.FileFailed(
+            f"{ingest_rules.printable(item.path)}: 파일은 {len(raw):,} 바이트지만 절마다 제목을 다시 실어 {ingest_rules.MAX_DOCUMENT_BYTES:,} 바이트를 넘는다"
+            " — 문서를 나누거나 짧은 절을 합친다 (D105)", "too-large"
+        )
     _write_document(
         conn,
         project,
@@ -1143,6 +1151,30 @@ def _skipped(project: str, commit: str, reason: str) -> dict[str, Any]:
     }
 
 
+def _document_bytes(root: str, commit: str) -> int:
+    """`commit` 을 색인하면 실리는 크기의 합 (D105 ②). 같은 내용이라도 경로마다 행이므로 경로마다 센다. 실을 수 없는 문서는 세지 않는다.
+    파일의 크기만 더해도 상한을 넘으면 읽지 않고 그 합을 낸다."""
+    files, _ = ingest_rules.scan_tree(gitsource.list_entries(root, commit))
+    sizes = gitsource.blob_sizes(root, [f.oid for f in files if f.storable])
+    limit = ingest_rules.MAX_DOCUMENT_BYTES
+    wanted = [f for f in files if f.storable and sizes.get(f.oid, limit + 1) <= limit]
+    plain = sum(sizes[f.oid] for f in wanted)
+    if plain > AUTO_TOTAL_BYTES:
+        return plain
+    blobs = gitsource.read_blobs(root, list(dict.fromkeys(f.oid for f in wanted)))
+    stored: dict[str, int] = {}
+    for f in wanted:
+        if f.oid in stored or f.oid not in blobs:
+            continue
+        try:
+            _, body = ingest_rules.split_front_matter(ingest_rules.normalize(blobs[f.oid], f.path))
+        except ingest_rules.FileFailed:
+            continue
+        _, size = ingest_rules.measured_chunks(body, limit)
+        stored[f.oid] = size if size <= limit else 0
+    return sum(stored.get(f.oid, 0) for f in wanted)
+
+
 def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto: bool) -> dict[str, Any]:
     # 커밋을 먼저 정한다 — 순서 가드(D89)는 run 행을 만들기 전에 판정한다. 정하지 못한 사유는 run 의 실패로 남긴다 (D88 ⑥).
     commit: str | None = None
@@ -1159,6 +1191,13 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
             # debug 다 — 두 얼굴(CLI · 자동 색인)이 사유를 stderr 한 줄로 이미 쓴다 (D89 ③ · D90 ①). info 면 두 줄이었다.
             log.debug("ingest %s: 커밋 %s 을 건너뛴다 (%s, D89)", project, commit[:12], reason)
             return _skipped(project, commit, reason)
+    if commit is not None and auto:
+        try:
+            total = _document_bytes(root, commit)
+        except gitsource.GitFailed:
+            total = 0  # 트리를 읽지 못하는 사유는 아래의 run 이 남긴다
+        if total > AUTO_TOTAL_BYTES:
+            return dict(_skipped(project, commit, "too-big"), document_bytes=total)
 
     with conn.cursor() as cur:
         # 락이 그 행들이 죽었다는 증거다 — 살아 있는 run 이 있었다면 락을 못 얻었다.
@@ -1208,12 +1247,18 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
 
         # blob 은 한 프로세스로 한 번에 읽는다 (D88). 없는 blob 은 그 문서의 실패다 — 받으러 가지 않는다.
         # 문서의 실패는 그 경로의 차례에서 적고 다음 문서로 간다 (D98 ①).
-        blobs = gitsource.read_blobs(root, [f.oid for f in files if f.storable])
+        # 큰 blob 은 읽지도 않는다 (D105 ①) — 크기를 먼저 묻는다.
+        sizes = gitsource.blob_sizes(root, [f.oid for f in files if f.storable])
+        blobs = gitsource.read_blobs(root, [oid for oid, size in sizes.items() if size <= ingest_rules.MAX_DOCUMENT_BYTES])
         source = (commit, gitsource.commit_time(root, commit))
         for item in files:
             # 사유·서버 로그에 싣는 경로는 표시형이다 (D32).
             shown = ingest_rules.printable(item.path)
             try:
+                if item.storable and sizes.get(item.oid, 0) > ingest_rules.MAX_DOCUMENT_BYTES:
+                    raise ingest_rules.FileFailed(
+                        f"{shown}: 문서가 {sizes[item.oid]:,} 바이트다 — 하나에 {ingest_rules.MAX_DOCUMENT_BYTES:,} 까지 싣는다 (D105)", "too-large"
+                    )
                 if item.storable and item.oid not in blobs:
                     raise ingest_rules.FileFailed(
                         f"{shown}: 이 저장소가 그 blob 을 갖지 않았다 — 부분 클론에서는 받으러 가지 않는다 (D88)", "blob-missing"
@@ -1232,6 +1277,9 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
                 counters["files_failed"] += 1
                 if error is None:
                     error = _run_error(failure)
+                elif isinstance(exc, ingest_rules.FileFailed) and exc.reason == "too-large":
+                    # `error` 는 첫 실패만 갖는다 — 고칠 길(얼마나 큰가)이 여기 말고는 없다 (D105 ①).
+                    log.warning("ingest run %s: %s", run_id, _run_error(exc))
 
         if len(failed) == len(files):
             # 하나도 읽지 못했으면 0건 스캔과 같다 — 삭제를 반영하지 않는다 (D30 §4 · D98 ①).

@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 from sillok import service
 
 import gitrepo
-from dbcheck import DSN, needs_db
+from dbcheck import DSN, LABEL_PURGE, LABEL_SIZES, needs_db
 
 PROJECT = "t_step5"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
@@ -613,13 +613,13 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
         "SELECT path, content_hash FROM kb_documents WHERE project = %s ORDER BY path", (PROJECT,)
     ).fetchall()
     before = [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)]
-    real_chunk = service.ingest_rules.chunk
+    real_chunks = service.ingest_rules.measured_chunks
 
-    def twins(body):
-        pieces = real_chunk(body)
-        return [pieces[0], pieces[0]] if pieces else pieces
+    def twins(body, limit):
+        pieces, size = real_chunks(body, limit)
+        return ([pieces[0], pieces[0]] if pieces else pieces), size
 
-    monkeypatch.setattr(service.ingest_rules, "chunk", twins)
+    monkeypatch.setattr(service.ingest_rules, "measured_chunks", twins)
     (workspace / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8", newline="\n")
     got = run(workspace)
     monkeypatch.undo()
@@ -1548,3 +1548,107 @@ def test_no_base_proceeds(db, workspace, history):
     )
     _at(workspace, c1)
     assert _ingest(workspace)["status"] == "ok"
+
+
+# --- 크기의 상한 (D105) -------------------------------------------------------------------------------------
+
+
+def test_a_document_over_the_limit_is_never_read_and_keeps_its_old_row(db, clean, workspace, monkeypatch):
+    run(workspace)
+    path = workspace / "docs" / "a.md"
+    limit = 2 * service.ingest_rules.ROW_BYTES + 100  # 문서 한 행 · 청크 한 행 · 본문 100
+    assert len(FM) < 300
+    monkeypatch.setattr(service.ingest_rules, "MAX_DOCUMENT_BYTES", limit)
+    path.write_text(FM + "x" * limit, encoding="utf-8", newline="\n")
+    read, real = [], service.gitsource.read_blobs
+    monkeypatch.setattr(service.gitsource, "read_blobs", lambda root, oids: read.extend(oids) or real(root, oids))
+    got = run(workspace)
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/a.md", "reason": "too-large"}]
+    assert gitrepo.git(workspace, "rev-parse", "HEAD:docs/a.md") not in read
+    assert "본문 가" in _texts(db)
+    path.write_text(FM + "x" * 101, encoding="utf-8", newline="\n")  # 파일은 작지만 실리는 크기가 하나 넘는다
+    assert run(workspace)["failed"] == [{"path": "docs/a.md", "reason": "too-large"}]
+    assert "본문 가" in _texts(db)
+    path.write_text(FM + "x" * 100, encoding="utf-8", newline="\n")  # 딱 그 크기는 싣는다
+    assert run(workspace)["status"] == "ok"
+
+
+def test_repeated_headings_count_and_every_large_document_says_so(db, clean, workspace, monkeypatch, caplog):
+    """청크마다 제목 경로를 다시 싣는다 — 파일의 크기로는 막지 못한다. 첫 실패가 아니어도 까닭이 남는다 (D105 ①)."""
+    body = FM + "# " + "긴 제목 " * 200 + "\n" + "## a\nb\n" * 200
+    for name in ("m", "n"):
+        (workspace / "docs" / f"{name}.md").write_text(body, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(service.ingest_rules, "MAX_DOCUMENT_BYTES", 20 * len(body.encode("utf-8")))
+    got = run(workspace)
+    assert got["failed"] == [{"path": f"docs/{n}.md", "reason": "too-large"} for n in ("m", "n")]
+    assert "docs/m.md" in _error(db, got["run_id"]) and "D105" in _error(db, got["run_id"])
+    assert "docs/n.md" in caplog.text and "D105" in caplog.text
+
+
+def _stored(root) -> int:
+    rules, total = service.ingest_rules, 0
+    for path in [*(p for d in ("docs", "adr") for p in (root / d).rglob("*.md")), *root.glob("README*.md")]:
+        _, body = rules.split_front_matter(path.read_text(encoding="utf-8"))
+        pieces = rules.chunk(body)
+        total += rules.ROW_BYTES * (1 + len(pieces)) + sum(len((c.heading_path or "").encode()) + len(c.content.encode()) for c in pieces)
+    return total
+
+
+def test_an_automatic_run_leaves_a_big_tree_to_the_user(db, clean, workspace, monkeypatch):
+    """같은 내용이라도 경로마다 행이다 — 작은 파일 하나를 이름만 바꿔 늘어놓은 저장소도 센다. 빈 문서도 행이다."""
+    for n in range(4):
+        (workspace / "docs" / f"same{n}.md").write_text(FM + "# 같다\n", encoding="utf-8", newline="\n")
+        (workspace / "docs" / f"empty{n}.md").write_text("", encoding="utf-8")
+    gitrepo.commit_all(workspace)
+    total = _stored(workspace)
+    monkeypatch.setattr(service, "AUTO_TOTAL_BYTES", total - 1)
+    got = service.ingest(DSN, PROJECT, str(workspace), auto=True)
+    assert (got["status"], got["skip_reason"], got["document_bytes"], got["run_id"]) == ("skipped", "too-big", total, None)
+    assert db.execute("SELECT count(*) AS n FROM kb_ingest_runs WHERE project = %s", (PROJECT,)).fetchone()["n"] == 0
+    assert run(workspace)["status"] == "ok"  # 손으로 부른 것은 막지 않는다
+    # 이미 끝난 커밋이면 크기를 말하지 않는다 — 순서 가드가 먼저다.
+    assert service.ingest(DSN, PROJECT, str(workspace), auto=True)["skip_reason"] == "up-to-date"
+    monkeypatch.setattr(service, "AUTO_TOTAL_BYTES", total)
+    (workspace / "docs" / "same0.md").write_text(FM + "# 다르\n", encoding="utf-8", newline="\n")
+    gitrepo.commit_all(workspace)
+    assert service.ingest(DSN, PROJECT, str(workspace), auto=True)["status"] == "ok"
+
+
+def test_files_that_are_too_big_together_are_not_read(db, clean, workspace, monkeypatch):
+    gitrepo.commit_all(workspace)
+    monkeypatch.setattr(service, "AUTO_TOTAL_BYTES", 10)
+    monkeypatch.setattr(service.gitsource, "read_blobs", lambda *a: pytest.fail("읽었다"))
+    assert service.ingest(DSN, PROJECT, str(workspace), auto=True)["skip_reason"] == "too-big"
+
+
+def test_documents_that_cannot_be_indexed_do_not_count_against_the_automatic_total(db, clean, workspace, monkeypatch):
+    """싣지 않을 문서 때문에 나머지까지 자동 색인에서 빠지지 않는다."""
+    total = _stored(workspace)
+    limit = 2 * total
+    (workspace / "docs" / "big.md").write_text("x" * (limit + 1), encoding="utf-8", newline="\n")
+    (workspace / "docs" / "heads.md").write_text("# " + "t" * (limit // 4) + "\n" + "## a\nb\n" * 9, encoding="utf-8", newline="\n")
+    (workspace / "docs" / "latin.md").write_bytes(b"\xff" * 50)
+    gitrepo.commit_all(workspace)
+    monkeypatch.setattr(service.ingest_rules, "MAX_DOCUMENT_BYTES", limit)
+    monkeypatch.setattr(service, "AUTO_TOTAL_BYTES", limit)
+    got = service.ingest(DSN, PROJECT, str(workspace), auto=True)
+    assert (got["status"], [f["path"] for f in got["failed"]]) == ("partial", ["docs/big.md", "docs/heads.md", "docs/latin.md"])
+
+
+def test_the_documented_sql_removes_one_label_and_nothing_else(db, clean, workspace):
+    """운영 문서의 SQL 이다 (D105 ④) — 이웃 라벨과 사건은 남아야 한다. 문서와 글자가 같은지는 test_documented_surface 가 본다."""
+    other = f"{PROJECT}_other"
+    try:
+        run(workspace)
+        run(workspace, other)
+        service.save_event(DSN, {"project": PROJECT, "kind": "success", "title": "t", "summary": "s", "occurred_at": "2026-12-24T00:00:00+09:00", "result": "success"})
+        assert {PROJECT, other} <= {row["project"] for row in db.execute(LABEL_SIZES).fetchall()}
+        db.execute(LABEL_PURGE.replace("some-label", PROJECT))
+        left = service.kb_status(DSN, PROJECT)
+        assert (left["documents"], left["chunks"], left["events"]) == (0, 0, 1)
+        assert service.kb_status(DSN, other)["documents"] == 3
+        assert run(workspace)["files_changed"] == 3  # 다시 만들 수 있다
+    finally:
+        for table in ("kb_documents", "kb_ingest_runs", "kb_events"):
+            db.execute(f"DELETE FROM {table} WHERE project = ANY(%s)", ([PROJECT, other],))

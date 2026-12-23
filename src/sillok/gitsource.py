@@ -346,6 +346,19 @@ def list_entries(root: str, commit: str) -> list[Entry]:
     return list(found.values())
 
 
+def blob_sizes(root: str, oids: list[str]) -> dict[str, int]:
+    """blob 의 크기(바이트). 내용을 읽지 않는다 (D105). 없는 blob 은 결과에 없다."""
+    if not oids:
+        return {}
+    wanted = "".join(f"{o}\n" for o in dict.fromkeys(oids)).encode("ascii")
+    sizes: dict[str, int] = {}
+    for line in _git(root, "cat-file", "--batch-check", input=wanted).decode("ascii", "replace").splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[1] == "blob":
+            sizes[parts[0]] = int(parts[2])
+    return sizes
+
+
 def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
     """blob 바이트. `cat-file --batch` 프로세스 하나로 읽는다. 없는 blob 은 결과에 없다 — 부분 클론에서 받으러 가지 않고,
     실패는 호출자가 그 경로의 차례에서 경로와 함께 낸다 (D88 대가 · D30 §2 의 순서)."""

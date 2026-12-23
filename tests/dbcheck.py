@@ -42,3 +42,15 @@ def db_available() -> bool:
 # 한 번만 잰다. `conftest.py` 가 같은 판정으로 스키마를 세운다 — 두 번 재면 둘이 갈라질 수 있다.
 AVAILABLE = db_available()
 needs_db = pytest.mark.skipif(not AVAILABLE, reason=SKIP_REASON)
+
+# 운영 문서의 "라벨 하나의 색인을 지울 때" 의 두 문장 (D105 ④). 시험 컨테이너에는 docs/ 가 없다 — DB 검사는 이것을 돌리고,
+# 문서와 글자가 같은지는 문서가 있는 자리(test_documented_surface)에서 본다.
+LABEL_SIZES = """\
+SELECT d.project, count(DISTINCT d.id) AS documents, count(c.id) AS chunks,
+       pg_size_pretty(sum(pg_column_size(c.*))::bigint) AS chunk_rows
+FROM kb_documents d LEFT JOIN kb_chunks c ON c.document_id = d.id
+GROUP BY d.project ORDER BY count(c.id) DESC;
+"""
+LABEL_PURGE = """\
+DELETE FROM kb_documents WHERE project = 'some-label';
+"""

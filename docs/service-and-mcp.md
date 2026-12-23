@@ -436,7 +436,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `UNAVAILAB
 | `not-utf8` · `nul` | 그 커밋의 내용을 글로 읽을 수 없다 | 지운다 |
 | `name` | 이름을 UTF-8 로 담을 수 없다. `path` 는 표시형이다 (D70) | 행이 없다 |
 | `blob-missing` | 이 PC 의 저장소가 그 내용을 갖지 않았다(부분 클론) | 남긴다 |
-| `too-large` | 청크가 DB 의 한도를 넘었다 | 남긴다 |
+| `too-large` | 파일이나 실리는 크기(청크마다 제목을 다시 싣는다)가 상한(`src/sillok/ingest.py` 의 `MAX_DOCUMENT_BYTES`, D105)을 넘었거나 청크가 DB 의 한도를 넘었다 | 남긴다 |
 | `error` | 그 밖의 예외. 트레이스백은 서버 로그에 있다 | 남긴다 |
 
 락을 얻지 못하면 본문 대신 `CONFLICT` 409다. 요청 DB 자리가 없으면 run 을 시작하기 전에 `BUSY` 503이고, DB 에 붙지 못하면 `UNAVAILABLE` 503이다 (D82 · D100).
@@ -449,7 +449,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `UNAVAILAB
 
 **순서 가드 (D89).** 같은 project 의 `commit_sha` 가 있는 마지막 `ok`·`partial` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
 S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았거나(`outdated-software`), 색인이 다른 저장소의 것이면(`other-origin`) 시작하지 않는다.
-S = N 이면 앞의 `outdated-software` · `other-origin` 이 아닌 한 run 을 돈다 — 그 밖에 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
+S = N 이면 앞의 `outdated-software` · `other-origin` 이 아닌 한 run 을 돈다 — 그 밖에 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)와 문서의 합계가 상한을 넘을 때(`too-big`)뿐이다.
 DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 판정 순서의 정본은 D89 ② 다. 건너뛸 때 응답은 run 없이 이렇다.
 
 ```json
@@ -461,7 +461,7 @@ DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것�
 ```
 
 `skip_reason` 은 `behind`(그 커밋의 조상) · `unknown-base`(마지막 커밋이 이 저장소에 없다) · `diverged`(서로 조상이 아니다) ·
-`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `other-origin`(이 라벨의 색인은 다른 저장소의 것이다, D102) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) 중 하나다.
+`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `other-origin`(이 라벨의 색인은 다른 저장소의 것이다, D102) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) · `too-big`(자동 색인만 — 실리는 크기의 합계가 상한을 넘었다, D105) 중 하나다.
 `skipped` 가 아닌 응답에는 `skip_reason` 이 없다. 건너뜀은 `kb_ingest_runs` 에 행을 남기지 않는다. CLI 는 사유를 stderr 한 줄에 쓰고 0 으로 끝난다.
 
 **운영자 진입점은 이 엔드포인트가 아니라 CLI `sillok ingest`다 (D8·D20).**
