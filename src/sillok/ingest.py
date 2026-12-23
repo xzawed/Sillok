@@ -39,8 +39,8 @@ _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_c
 # front matter 의 두 울타리 (D30 §7 · D106). 닫는 줄은 `---` 뿐인 줄이다 — `----` 나 `---글` 은 본문이다.
 _FRONT_MATTER = re.compile(r"^\ufeff?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)")
 # 0열에서 시작하는 키 (D106 ①). 콜론 뒤는 빈칸이거나 줄 끝이다 — `https://…` 는 키가 아니다. 이름은 따옴표로 감쌌거나, YAML 이나 마크다운이
-# 줄 앞에 따로 쓰는 글자(`**주의**:` · `> 인용:`)로 시작하지 않는 글이다.
-_NAME_START = r"""[^\s:#*&!|>%@`<\[\]{},"'+-]"""
+# 줄 앞에 따로 쓰는 글자(`**주의**:` · `> 인용:`)로 시작하지 않는 글이다. 번호 목록(`1. 목표:`)과 밑줄로 감싼 강조(`__주의__:`)도 글이다.
+_NAME_START = r"""(?![0-9]+[.)][ \t]|_[^:]*_[ \t]*:)[^\s:#*&!|>%@`<\[\]{},"'+~-]"""
 _META_KEY = re.compile(rf"""(?:"[^"]*"|'[^']*'|<<|{_NAME_START}[^\s:]*(?::[^\s:]+)*)[ \t]*:(?=[ \t]|$)""")
 # 이름에 빈칸이 든 키(`last updated:`). 산문 한 줄과 같은 꼴이라 빈칸 없는 키가 하나는 있어야 하고 길이에 끝이 있다.
 _META_SPACED = re.compile(rf"{_NAME_START}[^:]*(?::[^\s:][^:]*)*:(?=[ \t]|$)")
@@ -305,12 +305,15 @@ def _front_matter(text: str) -> re.Match[str] | None:
     rest = None  # 앞 키의 뒤에 0열로 올 수 있는 것
     for raw in m.group(1).split("\n"):
         line = raw.rstrip()
+        if seen and not line and rest is _META_ITEM:
+            rest = None  # `할 일:` 다음에 빈 줄을 두고 시작하는 목록은 글이다
         if line.startswith("#") or (seen and (not line or line[0] in " \t")):
             continue  # 주석이거나, 앞 키의 이어진 값이다
         key = _META_KEY.match(line)
         spaced = None if key else _META_SPACED.match(line)
         if key or (spaced and spaced.end() <= _SPACED_MAX):
-            seen, plain = True, plain or key is not None
+            # 따옴표로 감싼 이름도 빈칸이 들었으면 `"첫째 원칙": 단순하게` 같은 글과 가릴 수 없다.
+            seen, plain = True, plain or (key is not None and not re.search(r"\s", key.group().rstrip(" \t:")))
             value = _cut_comment(line[(key or spaced).end() :]).strip()
             # `Related: [ADR-3](3.md)` 처럼 그 줄에서 닫힌 괄호는 연 것이 아니다 — 뒤의 목록은 글이다.
             opened = value[:1] in ("[", "{") and sum(map(value.count, "[{")) > sum(map(value.count, "]}"))

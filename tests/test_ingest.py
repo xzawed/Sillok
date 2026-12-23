@@ -488,7 +488,7 @@ _DERIVATION_DIGEST = {
     # 4: 유도 규칙은 그대로다. 원천은 커밋 트리다 — 그래서 행마다 `commit_sha` 를 채우려고 한 번 다시 쓴다 (D88 · D71).
     4: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
     # 5: 키가 있는 블록만 front matter 다 — 구분선 사이의 글을 메타로 떼지 않는다. 표본에 그런 글을 더했다 (D106).
-    5: "2b4693ecd565c6204aa0b9bc84c4857fcf3cf481a6c324191efe402a51a5f485",
+    5: "c498749bc1fce245f20df311d8311ac80e4aec1edd906ee36361d2fac08343ae",
 }
 
 
@@ -717,6 +717,16 @@ _RULE_CASES = [
     "---\ntags: [\n- 하나\n]\n---\n# 다음\n",
     "---\ntags:\n]\n---\n# 다음\n",
     "---\ntags: [a]\n]\n---\n# 다음\n",
+    '---\n"첫째 원칙": 단순하게\n---\n# 다음\n',
+    # 목록과 강조는 키 꼴이어도 글이다 (#180 2차 리뷰)
+    "---\nStatus: draft\n\n1. Goal: fast\n2. Scope: small\n\n---\n\n# Design\n",
+    "---\nx: 1\n12) 목표: 빠르게\n---\n# 다음\n",
+    "---\n__Note__: outdated\n---\n# 다음\n",
+    "---\nx: 1\n_주의 사항_ : 낡았다\n---\n# 다음\n",
+    "---\nx: 1\n~~주의~~: 낡았다\n---\n# 다음\n",
+    "---\nStatus: draft\n\nGoals:\n\n- fast\n- small\n\n---\n\n# Design\n",
+    "---\nRelated:\n\n## Context\n\n- we need X\n\n---\n\n# Design\n",
+    "---\nTags:\nStatus: draft\n- 글\n---\n# 다음\n",  # 값이 있는 키가 앞 키의 허용을 지운다
     "---\ntags: [\n] 뒤의 글\n---\n# 다음\n",
     "---\ntags: [\n]글\n---\n# 다음\n",
     *(f"---\nx: 1\n{mark}주의: 글\n---\n# 다음\n" for mark in "*&!|>%@`<[]{},\"'+-"),
@@ -738,6 +748,13 @@ _META_BLOCKS = [
     "title: T  \nurl:",
     "title: T\n" + "a " * 19 + "b: 1",  # 빈칸이 든 이름의 상한
     "title: T\nmap: {a: [1],\n  b: 2\n}",
+    "title: T\n\"last updated\" : 2024",
+    "title: T\na: [\n],",
+    "title: T\na: [\n\n]",
+    "title: T\ntags:\n-\n-\ta\n# 주석\n- b",
+    "title: T\ndesc: >\n\t글",
+    "title: T\na b:c d: 1",
+    "title: T\n_id: 1\n__typename: x\n2024: y\n1.0: z",
     "title: T\na: [{\n  b: 1\n}]  # 끝\nc: 1",
 ]
 
@@ -747,6 +764,10 @@ def test_text_between_two_rules_stays_in_the_body(text):
     """메타로 읽은 글은 색인에서 말없이 사라진다."""
     assert ingest.split_front_matter(text) == ({}, text)
     assert ingest.derive_meta("docs/a.md", text)["title"] == ingest.first_h1(text)
+
+
+def test_a_name_with_a_colon_inside_is_a_name_without_spaces():
+    assert ingest.split_front_matter("---\nog:title: T\n---\n본문\n")[1] == "본문\n"
 
 
 @pytest.mark.parametrize("block", _META_BLOCKS)
