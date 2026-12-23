@@ -279,7 +279,7 @@ class _Counted(psycopg.Connection):
             self.close()
         if isinstance(failure, psycopg.Error) and _is_lost(failure, closed):
             reason = self._why or _clip(migrations.scrub_driver_text(str(failure), self._dsn))
-            log.warning("DB 연결이 끊겼다 (D100): %s", reason)
+            log.warning("DB 연결이 끊겼다 (D100): %s", ingest_rules.printable(reason))
             raise Unavailable(LOST_MESSAGE, reason) from None
 
     def close(self) -> None:
@@ -348,7 +348,7 @@ def _open(dsn: str, autocommit: bool) -> _Counted:
 
 
 def _unreachable(reason: str) -> Unavailable:
-    log.warning("DB 에 붙지 못했다 (D100): %s", _clip(reason))
+    log.warning("DB 에 붙지 못했다 (D100): %s", ingest_rules.printable(_clip(reason)))
     return Unavailable(UNREACHABLE_MESSAGE, _clip(reason))
 
 

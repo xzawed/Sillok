@@ -244,6 +244,10 @@ class _Relay:
 
     def close(self) -> None:
         for s in (self._door, *self._open):
+            try:
+                s.shutdown(socket.SHUT_RDWR)  # `close` 만으로는 recv 에 선 스레드가 연결을 쥔다 — 백엔드가 락을 쥔 채 남는다
+            except OSError:
+                pass
             s.close()
 
 
@@ -276,6 +280,29 @@ def test_a_connection_the_server_ends_is_lost_not_a_server_fault(slots, autocomm
         with service.connect(DSN, autocommit=autocommit) as conn:
             conn.execute("SELECT pg_terminate_backend(pg_backend_pid())")
     assert str(caught.value) == service.LOST_MESSAGE
+
+
+@needs_db
+def test_the_first_reason_survives_a_body_that_swallowed_it(slots, caplog):
+    """끊긴 까닭은 첫 오류에만 있다. 그것을 삼키고 같은 연결을 다시 쓰면 드라이버는 "닫혔다" 라고만 한다."""
+    caplog.set_level(logging.WARNING, logger="sillok")
+    with pytest.raises(service.Unavailable) as caught:
+        with service.connect(DSN, autocommit=True) as conn:
+            with pytest.raises(psycopg.Error):
+                conn.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+            conn.execute("SELECT 1")
+    assert "administrator command" in caught.value.reason
+
+
+@needs_db
+def test_a_lost_connection_reason_hides_the_password_and_control_characters(slots, caplog):
+    caplog.set_level(logging.WARNING, logger="sillok")
+    with pytest.raises(service.Unavailable) as caught:
+        with service.connect(DSN, autocommit=True) as conn:
+            conn._dsn = DEAD_DSN  # 이 연결의 암호는 `sillok` 이라 문구에 흔하다
+            conn.execute("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P01', MESSAGE = E'gone SeCrEt \\x1b[2J'; END $$")
+    assert "gone" in caught.value.reason and "SeCrEt" not in caught.value.reason
+    assert "SeCrEt" not in caplog.text and "\x1b" not in caplog.text
 
 
 @needs_db
