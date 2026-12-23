@@ -4768,7 +4768,7 @@ D30 §3 이 `commit_sha` 를 비운 까닭은 "해시하는 것은 디스크의 
 - **git 이 PATH 에 있어야 한다** — Docker 이미지에 `git` 을 넣고 시스템 gitconfig 로 `/workspace` 를 `safe.directory` 로 건다. 코드는 `safe.directory` 를 걸지 않는다
 - ingest 는 부분 클론에서 읽을 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다(→ 2026-12-23 D98 ① — 그 문서만 `blob-missing` 으로 빠진다) — `get_file` · `save_doc` 은 같은 경우에 `NOT_FOUND` 다(⑤). 막는 것은 git 판에 기댄다 — 이 변수를 모르는 git 은 그 blob 을 `origin` 에서 받아 온다
 - 링크 · 서브모듈로 건너뛰어 남긴 행(D30 §1)은 다시 쓰지도 커밋을 새로 찍지도 않는다 — 그 커밋이 버려진 기록이거나 이 PC 에 없거나 D88 전의 빈 값이면 그 경로가 다시 문서가 되어 색인될 때까지 그 행은 `NOT_FOUND` 다. 그 행의 판이 낡았으면(`rules_version < RULES_VERSION`) 낡은 채 남으므로 그런 행이 있는 project 는 D89 의 빠른 끝이 서지 않고 세션마다 run 이 돈다(바뀌는 것은 없다)
-- `git worktree` 로 만든 작업 디렉터리를 컨테이너에 마운트하면 `.git` 파일이 가리키는 호스트 경로를 컨테이너가 풀지 못한다 — 저장소가 아니라는 사유로 `failed` 다. 마운트는 주 클론이어야 한다
+- `git worktree` 로 만든 작업 디렉터리를 컨테이너에 마운트하면 `.git` 파일이 가리키는 호스트 경로를 컨테이너가 풀지 못한다 — 저장소를 열지 못했다는 사유로 `failed` 다. 마운트는 주 클론이어야 한다
 
 ### D88 이 바꾸지 않는 것
 
@@ -5266,7 +5266,7 @@ D88 ⑥ 의 git 을 부르는 방식과 D90 ① 의 fetch 를 좁힌다. 자동�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. 이 fetch 가 명령을 찾지 않는 구역(`_IDLE_SECTIONS` — `branch` · `user` 같은 것)은 지나가고, 나머지 구역에 해가 없다고 적어 둔 키(`_FETCH_KEYS`) 말고 다른 키가 있으면 — 모르는 구역이면 무슨 키든 — fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 전송의 이름이 될 수 없는 값을 주어 어떤 전송도 열지 않는다. `origin` 의 주소(`insteadOf` 를 거친 것)가 전송 도우미를 지목하는 `이름::주소` 꼴이거나, Windows 에서 네트워크 공유(`file://` 의 `%2F` 를 푼 뒤에 보고, `\??\` 꼴도 센다)면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
+| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. 이 fetch 가 명령을 찾지 않는 구역(`_IDLE_SECTIONS` — `branch` · `user` 같은 것)은 지나가고, 나머지 구역에 해가 없다고 적어 둔 키(`_FETCH_KEYS`) 말고 다른 키가 있으면 — 모르는 구역이면 무슨 키든 — fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 전송의 이름이 될 수 없는 값을 주어 어떤 전송도 열지 않는다. (→ 2026-12-24 D103 — fetch 에 이어 기본값 브랜치를 묻는 `ls-remote` 도 같은 전송으로 원격에 닿는다.) `origin` 의 주소(`insteadOf` 를 거친 것)가 전송 도우미를 지목하는 `이름::주소` 꼴이거나, Windows 에서 네트워크 공유(`file://` 의 `%2F` 를 푼 뒤에 보고, `\??\` 꼴도 센다)면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
 
 ### 왜
 
@@ -5482,7 +5482,7 @@ D89 ② 의 판정에 하나를 더한다. 라벨(D90)의 유도와 `force` 는 
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D103 | A | ① 자동 fetch 가 성공하면 같은 시한 안에서 원격에 기본값 브랜치를 묻고(`git ls-remote --symref origin HEAD`), 이 클론이 그 브랜치를 받아 두었으면 `refs/remotes/origin/HEAD` 를 그리로 옮긴다(`git symbolic-ref`). 묻거나 옮기지 못해도 fetch 는 성공이고 있는 이름으로 계속한다. `remote.origin.followRemoteHEAD` 가 어느 설정에든 있으면 하지 않는다 — 그 이름을 어떻게 다룰지는 git 과 사용자의 것이다. 손으로 부른 `sillok ingest` 는 지금처럼 원격에 닿지 않는다. ② git 이 저장소를 열지 못하면 run 의 사유와 자동 색인의 `꺼짐` 줄이 git 이 말한 까닭을 싣는다. 주인이 다른 계정이라 거절한 것(`safe.directory`)은 고치는 명령을 우리 말로 적고 디스크 경로를 싣지 않는다. ③ 행이나 run 에 적힌 커밋은 SHA 전체(소문자 16진 40자 또는 64자)일 때만 git 에 넘긴다 — 아니면 이 저장소에 없는 커밋이다. `get_file` · `save_doc` 은 ingest 가 문서로 실을 수 없는 경로(D9 밖 · `.md` 아님 · D47 목록)를 행이 있어도 `NOT_FOUND` 로 답한다 | D36 의 허용 목록 · D88 ① 의 `origin/HEAD` · D88 ⑥ 의 사유 · D90 ① 의 fetch |
+| D103 | A | ① 자동 fetch 가 성공하면 같은 시한 안에서 원격에 기본값 브랜치를 묻고(`git ls-remote --symref origin HEAD`), 이 클론에 그 브랜치가 원격이 말한 커밋으로 있으면 `refs/remotes/origin/HEAD` 를 그리로 옮긴다(`git symbolic-ref`). 묻거나 옮기지 못해도 fetch 는 성공이고 있는 이름으로 계속한다. `remote.origin.followRemoteHEAD` 가 어느 설정에든 있으면 하지 않는다 — 그 이름을 어떻게 다룰지는 git 과 사용자의 것이다. 손으로 부른 `sillok ingest` 는 지금처럼 원격에 닿지 않는다. ② git 이 저장소를 열지 못하면 까닭을 가른다 — 저장소가 아니다 · 주인을 확인하지 못했다(`safe.directory` 를 더하는 명령을 싣는다) · 그 밖(깨진 설정, 사라진 주 클론 따위)은 `git status` 로 보라고 한다. run 의 사유는 공유 DB 에 남으므로 이 고정 문장만 싣고, git 이 찍은 줄은 디스크 경로가 있어 이 PC 의 stderr 에 찍는 `꺼짐` 줄에만 싣는다. ③ 행이나 run 에 적힌 커밋은 SHA 전체(소문자 16진 40자 또는 64자)일 때만 git 에 넘긴다 — 아니면 이 저장소에 없는 커밋이다. `get_file` · `save_doc` 은 ingest 가 문서로 실을 수 없는 경로(D9 밖 · `.md` 아님 · D47 목록)를 행이 있어도 `NOT_FOUND` 로 답한다 | D36 의 허용 목록 · D88 ① 의 `origin/HEAD` · D88 ⑥ 의 사유 · D90 ① 의 fetch · D99 ② 의 전송 |
 
 ### 왜
 
@@ -5505,14 +5505,16 @@ D89 ② 의 판정에 하나를 더한다. 라벨(D90)의 유도와 `force` 는 
 | 구현에서 버린 것 | 까닭 |
 |---|---|
 | `git remote set-head origin --auto` 하나로 한다 | git 2.47 의 그 명령은 `core.hooksPath` 를 비워도 저장소의 `reference-transaction` 훅을 돌렸다(실측). D99 가 막은 길이 다시 열린다 |
-| git 의 첫 줄을 언제나 그대로 싣는다 | 주인 문제의 첫 줄에는 디스크 경로가 있고, run 의 사유는 공유 DB 에 남는다. 그 문장은 로케일마다 번역되지만 함께 찍히는 `safe.directory` 는 그대로다 |
+| git 의 첫 줄을 run 의 사유에 그대로 싣는다 | 주인 문제 · 사라진 주 클론 · 깨진 `.git` 파일의 첫 줄에는 사용자 이름이 든 디스크 경로가 있고, run 의 사유는 공유 DB 에 남는다 |
+| 받아 둔 이름만 있으면 옮긴다 | 받는 브랜치를 좁힌 클론에 남은 옛 `origin/trunk` 로 옮겨, `main` 을 따라가던 색인이 멈췄다(실측) |
 | 행의 커밋이 대상 커밋의 조상인지도 본다 | 기록을 다시 쓴 저장소의 온전한 행이 다음 색인까지 열리지 않는다. SHA 를 아는 사람만 남는 길이다 |
 
 ### D103 이 받아들이는 대가
 
 - 세션이 뜰 때 원격에 한 번 더 붙는다. 같은 20초 안이다
+- 받는 사이와 묻는 사이에 새 커밋이 푸시되면 이번에는 옮기지 않는다. 다음 세션이 옮긴다
 - `origin/HEAD` 를 일부러 다른 브랜치로 둔 저장소는 다음 세션에 원격의 것으로 돌아간다. 그대로 두려면 `git config remote.origin.followRemoteHEAD never` 다
-- 새 기본값 브랜치가 마지막으로 색인한 커밋을 품지 않으면 순서 가드가 `diverged` 로 건너뛴다(D89). 전에는 옛 브랜치를 말없이 따라갔다. 의도한 것이면 한 번 `--force` 다
+- 새 기본값 브랜치가 마지막으로 색인한 커밋을 품지 않으면 순서 가드가 건너뛴다(D89) — 갈라졌으면 `diverged`, 그 커밋의 조상이면(`develop` 에서 `main` 으로 바꾼 저장소) `behind` 다. 전에는 옛 브랜치를 말없이 따라갔다. 의도한 것이면 한 번 `--force` 다
 - 브랜치 하나만 받는 클론(`--single-branch`)은 새 기본값 브랜치를 받지 않아 옛 이름에 머문다
 - 공유 DSN 을 든 사람이 SHA 를 알면, 그 커밋의 D9 문서는 여전히 행으로 가리킬 수 있다
 

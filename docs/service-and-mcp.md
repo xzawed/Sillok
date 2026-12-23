@@ -370,7 +370,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 ```
 
 `failures` 는 앞의 열둘까지이고 전체 수는 `files_failed` 다. 사유는 아래 [색인](#색인)의 코드다. run 자체의 실패는 `path` 가 `null` 이고 사유가
-`git`(저장소가 아니거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `error` ·
+`git`(저장소가 아니거나 git 이 열지 못했거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `error` ·
 `interrupted`(끝나지 못해 다음 run 이 회수했다 — 원장의 행에만 있고 가장 최근 run 의 사유로는 보이지 않는다) 중 하나다.
 `status` 가 `running` 이면 도는 중이거나 죽은 run 이다 — 다음 run 이 가른다 (D32). 문구는 싣지 않는다 — CLI 의 stderr 에 있다.
 순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).

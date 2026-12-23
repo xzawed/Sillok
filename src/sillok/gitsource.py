@@ -169,7 +169,7 @@ _REPO_ENV = frozenset({
 
 
 def _env(protocols: str = _NO_PROTOCOL) -> dict[str, str]:
-    """git 의 환경. `protocols` 를 주지 않으면 어떤 전송도 열리지 않는다 — fetch 말고는 원격에 닿을 일이 없다 (D99 ②)."""
+    """git 의 환경. `protocols` 를 주지 않으면 어떤 전송도 열리지 않는다 — 함수 `fetch` 말고는 원격에 닿을 일이 없다 (D99 ②)."""
     kept = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
     return {**kept, **_ENV, "GIT_ALLOW_PROTOCOL": protocols}
 
@@ -189,7 +189,8 @@ def _git_exe() -> str:
 
 
 def _run(
-    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
+    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """git 하나를 돌린다. 종료 코드는 부르는 쪽이 읽는다."""
     try:
@@ -198,7 +199,7 @@ def _run(
             input=input if input is not None else b"",
             capture_output=True,
             timeout=timeout,
-            env=_env(),
+            env=_env() if env is None else env,
             creationflags=_CREATION_FLAGS,
             check=False,
         )
@@ -241,19 +242,22 @@ def toplevel(path: str) -> str | None:
     return top or None
 
 
-def closed_reason(path: str, *, auto: bool = False) -> str | None:
-    """git 이 `path` 를 저장소로 열지 못하는 까닭, 열리면 None (D103 ②). git 이 없으면 `GitMissing` 이다.
+def closed_reason(path: str, *, auto: bool = False) -> tuple[str, str] | None:
+    """git 이 `path` 를 저장소로 열지 못하는 까닭 — (우리 문장, git 의 첫 줄). 열리면 None (D103 ②). git 이 없으면 `GitMissing` 이다.
 
-    "저장소가 아니다" 로 뭉뚱그리지 않는다 — 주인이 다른 폴더(외장 드라이브 · 다른 계정)를 git 이 거절한 것과 설정 파일이
-    깨진 것은 고칠 길이 다르다. 주인 문제는 git 이 함께 찍는 명령(`safe.directory`)으로 가른다 — 문장은 로케일마다 번역되고,
-    첫 줄에는 디스크 경로가 있어 공유 DB 의 `error` 에 싣지 않는다. `auto` 는 자동으로 도는 자리의 앞머리다 (D99 ④).
+    "저장소가 아니다" 로 뭉뚱그리지 않는다 — git 이 주인 때문에 거절한 것과 설정 파일이 깨진 것은 고칠 길이 다르다.
+    공유 DB 의 `error` 에는 우리 문장만 싣는다. git 의 줄에는 이 PC 의 디스크 경로가 있다. 가르는 글은 번역되지 않게
+    `LC_ALL=C` 로 받는다. `auto` 는 자동으로 도는 자리의 앞머리다 (D99 ④).
     """
-    done = _run(path, "rev-parse", "--git-dir", flags=_NO_BARE if auto else ())
+    done = _run(path, "rev-parse", "--git-dir", flags=_NO_BARE if auto else (), env={**_env(), "LC_ALL": "C"})
     if done.returncode == 0:
         return None
-    if b"safe.directory" in done.stderr:
-        return "저장소의 주인이 다른 계정이라 git 이 열지 않는다 — 믿는 저장소면 git config --global --add safe.directory <뿌리> 뒤에 다시"
-    return _first_line(done.stderr) or f"git rev-parse 가 {done.returncode} 로 끝났다"
+    said = _first_line(done.stderr) or f"git rev-parse 가 {done.returncode} 로 끝났다"
+    if b"--add safe.directory" in done.stderr:
+        return "저장소의 주인이 이 계정인지 git 이 확인하지 못했다 — 믿는 저장소면 git config --global --add safe.directory <뿌리> 뒤에 다시", said
+    if b"not a git repository (or any" in done.stderr:
+        return "Git 저장소가 아니다", said
+    return "git 이 저장소를 열지 못했다 — 그 폴더에서 git status 가 까닭을 말한다", said
 
 
 def has_origin(root: str) -> bool:
@@ -283,7 +287,7 @@ def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
     closed = closed_reason(root)
     if closed is not None:
-        raise GitFailed(f"Git 저장소로 열 수 없다 — {closed} (D88)")
+        raise GitFailed(f"{closed[0]} (D88)")
     if has_origin(root):
         for ref in _TARGETS:
             sha = _rev(root, ref)
@@ -528,18 +532,21 @@ def _follow_head(root: str, deadline: float) -> None:
                 return
             out.seek(0)
             found = _SYMREF.match(out.read(_SYMREF_BYTES))
-        if found is None:  # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다
+        # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다. `HEAD` 라는 브랜치는 자기를 가리키게 만든다.
+        if found is None or found[1] == b"HEAD":
             return
         ref = f"refs/remotes/origin/{found[1].decode('utf-8', 'surrogateescape')}"
-        # 이 클론이 받지 않는 브랜치면 옮기지 않는다. 이름은 원격의 말이라 글자 그대로 있는 ref 인지만 본다.
-        if _run(root, "show-ref", "--verify", "--quiet", ref, timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
+        # 방금 받은 커밋일 때만 옮긴다 — refspec 이 좁은 클론에 남은 옛 `origin/trunk` 로 옮기면 색인이 거기 멈춘다.
+        # 이름은 원격의 말이라 글자 그대로 있는 ref 만 본다 (`--verify`).
+        have = _run(root, "show-ref", "--verify", "--hash", ref, timeout=_left(deadline), flags=_NO_BARE)
+        if have.returncode == 0 and have.stdout.strip() == found[2]:
             _git(root, "symbolic-ref", _TARGETS[0], ref, timeout=_left(deadline), flags=_NO_BARE)
     except (GitFailed, OSError, ValueError):
         pass  # 받아 온 것은 그대로다
 
 
-# `ls-remote --symref origin HEAD` 의 첫 줄.
-_SYMREF = re.compile(rb"ref: refs/heads/([^\t\n\0]+)\tHEAD\n")
+# `ls-remote --symref origin HEAD` 의 두 줄 — 브랜치의 이름과 그 커밋.
+_SYMREF = re.compile(rb"ref: refs/heads/([^\t\n\0]+)\tHEAD\n([0-9a-f]+)\tHEAD\n")
 _SYMREF_BYTES = 8192
 
 

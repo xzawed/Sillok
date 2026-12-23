@@ -2236,11 +2236,12 @@ def repo_root(path: str) -> str | None:
 
 
 def closed_reason(path: str) -> str:
-    """`repo_root` 가 None 인 까닭 (D103 ②). UNC·장치 경로는 여기서도 git 을 부르지 않는다 (D78)."""
+    """`repo_root` 가 None 인 까닭. 이 PC 의 stderr 에만 찍으므로 git 의 줄도 싣는다 (D103 ②). UNC·장치 경로는 여기서도 git 을 부르지 않는다 (D78)."""
     if _unc_or_device(path):
         return UNC_WORKSPACE_MESSAGE
     try:
-        return gitsource.closed_reason(path, auto=True) or "작업 트리가 없는 저장소다"
+        closed = gitsource.closed_reason(path, auto=True)
+        return f"{closed[0]} ({closed[1]})" if closed else "작업 트리가 없는 저장소다"
     except gitsource.GitFailed as exc:
         return str(exc)
     except OSError as exc:

@@ -141,7 +141,8 @@ def in_index_paths(rel: str) -> bool:
 
 def is_document(rel: str) -> bool:
     """ingest 가 문서로 실을 수 있는 경로인가 (D9 · D30 · D47). `get_file` · `save_doc` 이 행의 경로에 묻는다 (D103 ③)."""
-    return in_index_paths(rel) and rel.endswith(MD_SUFFIX) and not any(part in _SKIP_DIRS for part in rel.split("/"))
+    # 빈 마디와 점 마디는 커밋 트리에 없다.
+    return in_index_paths(rel) and rel.endswith(MD_SUFFIX) and not any(part in _SKIP_DIRS or part in ("", ".", "..") for part in rel.split("/"))
 
 
 def scan_tree(entries: list[gitsource.Entry]) -> tuple[list[Scanned], list[Skipped]]:

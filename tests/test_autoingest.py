@@ -333,3 +333,19 @@ def test_the_reason_never_hands_a_network_path_to_git(monkeypatch, path):
     """까닭을 묻는 자리도 공유 폴더를 git 에 넘기지 않는다 (D78 · D103 ②)."""
     monkeypatch.setattr(gitsource, "closed_reason", lambda *a, **kw: pytest.fail("git 을 불렀다"))
     assert service.closed_reason(path) == service.UNC_WORKSPACE_MESSAGE
+
+
+def test_the_closed_line_says_why_and_shows_git_s_own_words(tmp_path, monkeypatch, capsys):
+    """이 PC 의 stderr 에는 git 의 줄도 찍는다 — 경로가 있어야 어느 폴더인지 안다 (D103 ②)."""
+    gitrepo.commit_all(tmp_path)
+    (tmp_path / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    assert autoingest.start(_cfg(SILLOK_WORKSPACE=str(tmp_path)), None, None) is None
+    line = capsys.readouterr().err
+    assert "꺼짐" in line and "git status" in line and "bad config" in line
+
+
+def test_the_closed_line_is_about_how_the_background_opens_it(tmp_path):
+    """자동으로 도는 자리는 bare 저장소를 저절로 열지 않는다 (D99 ④). 까닭도 그 앞머리로 물어야 나온다."""
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "b")], check=True)
+    assert gitsource.closed_reason(str(tmp_path / "b")) is None
+    assert "bare" in service.closed_reason(str(tmp_path / "b"))

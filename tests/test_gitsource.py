@@ -896,6 +896,20 @@ def test_a_default_branch_this_clone_does_not_fetch_is_not_a_failure(renamed):
     assert gitsource.resolve_target(str(clone)) == git(origin, "rev-parse", "main")
 
 
+def test_a_stale_copy_of_the_default_branch_is_not_followed(renamed):
+    """전에 한 번 받은 `origin/trunk` 가 남은 좁은 클론이다. 옮기면 `main` 을 따라가던 색인이 그 옛 커밋에 멈춘다 (D103 ①)."""
+    clone, on_trunk = renamed
+    origin = Path(git(clone, "config", "remote.origin.url"))
+    git(clone, "fetch", "-q", "origin")
+    git(origin, "branch", "main", "trunk")
+    git(clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+    _write(origin, "docs/d.md")
+    commit_all(origin, "later on trunk")
+    assert gitsource.fetch(str(clone)) is True
+    assert git(clone, "rev-parse", "refs/remotes/origin/trunk") == on_trunk
+    assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
+
+
 def test_following_the_default_branch_shares_the_time_limit(behind, monkeypatch):
     """기본값 브랜치를 묻는 것도 원격에 닿는다 — 제 시한을 따로 가지면 세션의 fetch 가 두 배로 길어진다."""
     clone, _newer, _script, _marker = behind
@@ -951,7 +965,29 @@ def test_a_refused_owner_is_not_called_a_missing_repository(foreign):
 def test_a_broken_config_is_told_from_a_missing_repository(tmp_path):
     commit_all(tmp_path)
     (tmp_path / ".git" / "config").write_text("[broken\n", encoding="utf-8")
-    assert "config" in gitsource.closed_reason(str(tmp_path))
+    ours, said = gitsource.closed_reason(str(tmp_path))
+    assert "저장소가 아니" not in ours and "config" in said
+
+
+@pytest.mark.parametrize("kind", ["plain", "moved", "gitfile", "gone"])
+def test_the_reason_that_reaches_the_shared_db_names_no_path(tmp_path, monkeypatch, kind):
+    """run 의 사유는 공유 DB 에 남는다. git 의 첫 줄에는 사용자 이름이 든 경로가 있다 (D103 ②)."""
+    _isolate(monkeypatch)
+    here = tmp_path / "here"
+    here.mkdir()
+    if kind == "moved":
+        commit_all(tmp_path / "main")
+        git(tmp_path / "main", "worktree", "add", "-q", str(tmp_path / "wt"))
+        here = tmp_path / "wt"
+        (tmp_path / "main").rename(tmp_path / "elsewhere")
+    elif kind == "gitfile":
+        (here / ".git").write_text("nonsense\n", encoding="utf-8")
+    elif kind == "gone":
+        here = tmp_path / "none"
+    with pytest.raises(gitsource.GitFailed) as failed:
+        gitsource.resolve_target(str(here))
+    assert tmp_path.name not in str(failed.value) and "/" not in str(failed.value).replace("(D88)", "")
+    assert ("저장소가 아니다" in str(failed.value)) is (kind == "plain")
 
 
 def test_an_openable_repository_has_no_reason(tmp_path):
@@ -980,17 +1016,18 @@ def test_a_sha256_repository_is_read(tmp_path):
 
 @pytest.mark.parametrize(
     "answer",
-    [b"", b"0123\tHEAD\n", b"ref: refs/tags/trunk\tHEAD\n", b"ref: refs/heads/none\tHEAD\n", b"ref: refs/heads/main^{/x}\tHEAD\n",
+    [b"", b"0123\tHEAD\n", b"ref: refs/tags/trunk\tHEAD\n", b"ref: refs/heads/none\tHEAD\n", b"ref: refs/heads/HEAD\tHEAD\n", b"ref: refs/heads/trunk\tHEAD\n0123\tHEAD\n", b"ref: refs/heads/main^{/x}\tHEAD\n",
      b"ref: refs/heads/../../heads/main\tHEAD\n", b"ref: refs/heads/\xff\tHEAD\n"],
 )
 def test_the_remote_s_word_moves_nothing_it_should_not(behind, monkeypatch, answer):
     """이름은 원격의 말이다 — 받아 온 브랜치를 글자 그대로 가리킬 때만 옮긴다."""
     clone, _newer, _script, _marker = behind
-    git(clone, "update-ref", "refs/remotes/origin/trunk", "refs/remotes/origin/main")  # 이름만 맞으면 옮길 자리가 있다
+    git(clone, "update-ref", "refs/remotes/origin/trunk", "refs/remotes/origin/main")  # 이름과 커밋이 맞으면 옮길 자리가 있다
+    tip = git(clone, "rev-parse", "refs/remotes/origin/main")
 
     def talk(root, deadline, *args, stdout=None):
         if stdout is not None:
-            stdout.write(answer)
+            stdout.write(answer if answer.count(b"\n") != 1 else answer + tip.encode() + b"\tHEAD\n")
         return True
 
     monkeypatch.setattr(gitsource, "_talk", talk)

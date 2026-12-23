@@ -1147,8 +1147,7 @@ def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory)
     (bare_dir / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8", newline="\n")
     got = service.ingest(DSN, PROJECT, str(bare_dir))
     assert got["status"] == "failed" and got["commit_sha"] == ""
-    error = _error(db, got["run_id"])
-    assert "Git 저장소로 열 수 없다" in error and "not a git repository" in error  # git 의 말을 함께 싣는다 (D103 ②)
+    assert "Git 저장소가 아니다" in _error(db, got["run_id"])
     assert service.kb_status(DSN, PROJECT)["last_run"]["failures"] == [{"path": None, "reason": "git"}]
     assert docs(db) == []
 

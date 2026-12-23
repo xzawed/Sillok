@@ -643,3 +643,9 @@ def test_is_document_agrees_with_the_scan(path, yes):
     files, _ = ingest.scan_tree([gitsource.Entry(path, "100644", "0" * 40)])
     assert ingest.is_document(path) is yes
     assert bool(files) is yes
+
+
+@pytest.mark.parametrize("path", ["docs/../src/a.md", "docs/./a.md", "docs//a.md"])
+def test_a_path_no_tree_holds_is_not_a_document(path):
+    """커밋 트리에 없는 꼴이다. 받으면 `save_doc` 이 그 이름의 새 문서를 제안한다 (D103 ③)."""
+    assert not ingest.is_document(path)
