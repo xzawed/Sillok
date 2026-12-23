@@ -1147,7 +1147,8 @@ def test_git_s_own_words_stay_on_this_pc(db, clean, tmp_path_factory, caplog):
     (top / "base" / "docs").mkdir(parents=True)
     (top / "base" / "docs" / "a.md").write_text(FM + "# 가\n\n본문\n", encoding="utf-8", newline="\n")
     gitrepo.commit_all(top / "base")
-    subprocess.run(["git", "clone", "-q", "--shared", str(top / "base"), str(top / "copy")], check=True)
+    # Git for Windows 의 기본값(`core.autocrlf=true`)으로 풀면 다음 커밋이 `docs` 의 트리를 이쪽에 새로 쓴다 — 그러면 잃을 객체가 없다.
+    subprocess.run(["git", "-c", "core.autocrlf=false", "clone", "-q", "--shared", str(top / "base"), str(top / "copy")], check=True)
     gitrepo.git(top / "copy", "remote", "remove", "origin")
     (top / "copy" / "new.txt").write_text("새 커밋은 여기 있다\n", encoding="utf-8")
     gitrepo.commit_all(top / "copy", "after")  # 새 커밋은 있고 `docs` 의 트리만 기준 클론에 있다
