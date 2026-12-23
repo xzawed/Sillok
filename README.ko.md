@@ -195,7 +195,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 게시되는 포트는 `8080` 하나입니다.
@@ -214,13 +214,17 @@ docker compose exec api sillok ingest --project sillok
 그 문서는 검색에서 빠지거나, 전에 색인된 옛 내용이 남습니다.
 run이 `ok`이면 종료 코드 `0`, 아니면 `1`로 끝납니다.
 커밋이 마지막으로 색인한 커밋의 조상(더 옛 커밋)이거나, 그 마지막 커밋을 이 저장소가 모르거나,
-기록이 갈라졌거나, 색인 규칙의 판(`RULES_VERSION`)이 더 높은 Sillok이 이미 색인을 썼으면
+기록이 갈라졌거나, 그 라벨의 색인이 다른 저장소나 포크의 것이거나,
+색인 규칙의 판(`RULES_VERSION`)이 더 높은 Sillok이 이미 색인을 썼으면
 run을 시작하지 않습니다.
 그때는 사유를 stderr 한 줄에 쓰고 `0`으로 끝납니다.
 마지막 커밋을 모르는 것은 대개 다른 PC가 더 새 커밋을 색인한 것입니다.
 그때는 `git fetch`(얕은 클론이면 `git fetch --unshallow`) 뒤에 다시 돌립니다.
-그래도 같으면 라벨이 겹친 다른 저장소이거나(`SILLOK_PROJECT`로 가릅니다) 기록을 다시 쓴 것입니다.
-`--force`는 가드를 건너뜁니다 — 받아 온 뒤, 의도한 기록 재작성에만 씁니다.
+그래도 같으면 라벨이 겹친 다른 저장소이거나 기록을 다시 쓴 것입니다.
+라벨이 겹쳤으면 한쪽에 `SILLOK_PROJECT`를 따로 줍니다.
+다른 저장소가 마지막으로 색인했어도 멈춥니다. 내 저장소가 옮겨 간 것이면
+모든 PC의 `origin`을 새 주소로 고치고, 받아 온 뒤 `--force`를 한 번 씁니다.
+`--force`는 가드를 건너뜁니다 — 받아 온 뒤, 이사와 의도한 기록 재작성에만 씁니다.
 `--project`는 디렉터리가 아니라 **원장의 라벨**입니다.
 색인하는 경로는 언제나 셋입니다: `docs/**`, 루트 `README*`, `adr/**`.
 
@@ -453,6 +457,10 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   한 번도 본 적 없는 라벨은 `NOT_FOUND`가 아니라 0을 보입니다.
   `last_run`은 가장 최근 색인 run입니다.
   상태와, 싣지 못한 문서를 사유와 함께 보입니다.
+  `index_origin`은 실패하지 않은 마지막 색인의 저장소입니다. 예: `github.com/you/app`.
+  그 색인이 원격 주소를 적지 않았으면 `null`입니다.
+  소유자와 이름이 내 것과 다르면 다른 저장소가 같은 라벨을 쓰거나,
+  내 저장소가 옮겨 간 것입니다.
   `zero_hit_queries`는 0행을 돌려준 검색의 수입니다.
   최근 `zero_hit_window_days`일 동안만 셉니다.
   그보다 오래된 행은 원장에 남지만 세지 않으므로 이 수는 줄 수 있습니다.
@@ -668,7 +676,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 healthcheck가 토큰을 스스로 보내므로 `up --wait`은 그대로 통과합니다.

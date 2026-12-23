@@ -377,12 +377,14 @@ def test_a_failed_migration_stops_every_entry_point_with_its_file_name(command, 
     calls = _runner_spies(monkeypatch)
 
     def fail(dsn, **kwargs):
-        raise cli.migrations.MigrationFailed("007_service_role.sql 을 적용하지 못했다: permission denied to create role (D17)")
+        raise cli.migrations.MigrationFailed("007_service_role.sql 을 적용하지 못했다: permission denied to create role\n\tIs the server running? \x1b[2J (D17)")
 
     monkeypatch.setattr(cli.migrations, "apply", fail)
     assert cli.main([command]) == 1
     assert ("bind",) not in calls and ("stdio",) not in calls
-    assert "007_service_role.sql" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "007_service_role.sql" in err and "\x1b" not in err and "\n  Is the server" in err  # 서버의 말이 터미널을 움직이지 못한다
+    assert len(err.splitlines()) == 2
 
 
 def test_ingest_refuses_a_unc_workspace_before_it_resolves_or_reaches_the_db(capsys, monkeypatch):
@@ -526,6 +528,8 @@ def test_cli_force_reaches_the_service(monkeypatch, tmp_path, argv, force):
         ("diverged", "--force", "git fetch"),
         ("behind", None, "--force"),
         ("outdated-software", None, "--force"),
+        ("other-origin", "SILLOK_PROJECT", None),
+        ("other-origin", "git fetch", None),
     ],
 )
 def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, monkeypatch, tmp_path, reason, wanted, unwanted):
@@ -546,6 +550,8 @@ def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, 
         assert wanted in err
     if unwanted:
         assert unwanted not in err
+    if reason == "other-origin":
+        assert err.index("origin 을 새 주소로") < err.index("git fetch")
     if "--force" in err and "git fetch" in err:
         # 받아 오지 않은 PC 의 force 는 되돌림이다 — fetch 가 먼저 나온다 (D89 대가).
         assert err.index("git fetch") < err.index("--force")

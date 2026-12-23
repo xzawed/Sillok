@@ -40,6 +40,8 @@ _TARGETS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remote
 _INDEX_DIRS = ("docs", "adr")
 # 세션 시작의 fetch 시한 (D90). 실패해도 색인은 이미 있는 커밋으로 계속한다.
 FETCH_TIMEOUT = 20.0
+# 공유 DB 에 싣는 `origin` 의 천장 (D102). 넘으면 모르는 것으로 둔다.
+ORIGIN_MAX = 300
 _ENV = {
     "GIT_TERMINAL_PROMPT": "0",
     "GCM_INTERACTIVE": "never",
@@ -521,6 +523,55 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
+
+
+# `호스트:경로` (scp 꼴). 앞의 사용자는 버린다. 한 글자 호스트는 Windows 의 드라이브다.
+_SCP_URL = re.compile(r"(?:[^/@]*@)?([^/:@]{2,}):(?!//)(.+)")
+_WEB_URL = re.compile(r"(?:https?|ssh|git)(?:\+ssh)?://(?:[^/]*@)?([^/:@]+|\[[^\]/]*\])(?::\d*)?/(.+)", re.IGNORECASE)
+
+
+# 443 포트로 ssh 를 받는 호스트는 이름이 다르다. 아는 셋만 접는다 — 남의 `ssh.회사.com` 은 다른 서버일 수 있다.
+_SSH_443_HOSTS = {"ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com", "altssh.bitbucket.org": "bitbucket.org"}
+
+
+def repo_origin(root: str) -> str | None:
+    """`remote.origin.url` 이 가리키는 저장소 — `호스트/경로` 꼴이다 (D102 ①). 모르면 None.
+
+    `https` 와 `ssh` 로 받은 두 PC 가 같은 값을 낸다. 사용자 이름 · 토큰 · 포트 · 질의는 버린다 — 이 값은 공유 DB 와
+    `kb_status` 에 실린다. 디스크 경로와 공유 폴더는 PC 의 것이라 비교할 수 없고, 실으면 사용자 이름이 샌다.
+    """
+    try:
+        out = _git(root, "config", "--get-all", "remote.origin.url")
+    except (GitFailed, OSError):
+        return None
+    lines = out.decode("utf-8", "replace").splitlines()  # 주소가 여럿이면 fetch 는 첫 줄에서 받는다
+    return _normal_origin(lines[0].strip()) if lines else None
+
+
+def _normal_origin(url: str) -> str | None:
+    found = _WEB_URL.fullmatch(url) or (None if "://" in url else _SCP_URL.fullmatch(url))
+    if found is None:
+        return None
+    host, path = found[1].lower().removeprefix("www."), found[2].partition("?")[0].partition("#")[0]
+    host = _SSH_443_HOSTS.get(host, host)
+    parts = [part for part in path.lower().split("/") if part]
+    if not parts or re.search(r"[\\@:\s]", path):  # 디스크 경로나 명령이 섞인 주소다 (`\\?\C:\…` · `ext::ssh -i …`)
+        return None
+    parts[-1] = parts[-1].removesuffix(".git")
+    text = "/".join([host, *parts])
+    return text if parts[-1] and text.isprintable() and len(text) <= ORIGIN_MAX else None
+
+
+def same_origin(one: str, two: str) -> bool:
+    """같은 저장소의 두 이름인가 (D102 ②). 한쪽 호스트가 `~/.ssh/config` 의 별칭이면 경로만 본다."""
+    (host1, _, path1), (host2, _, path2) = one.partition("/"), two.partition("/")
+    return path1 == path2 and (host1 == host2 or _is_ssh_alias(host1) or _is_ssh_alias(host2))
+
+
+def _is_ssh_alias(host: str) -> bool:
+    """인터넷의 이름일 수 없는 호스트인가 — 점이 없거나, 끝 마디에 `-` 가 있다 (`github.com-work`). 최상위 도메인의 `-` 는 `xn--` 뿐이다."""
+    last = host.rpartition(".")[2]
+    return "." not in host or ("-" in last and not last.startswith("xn--"))
 
 
 def origin_label(root: str) -> str | None:

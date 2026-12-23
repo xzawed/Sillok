@@ -49,6 +49,7 @@ def test_discover_orders_by_version():
         "007_service_role.sql",
         "008_schema_stamp.sql",
         "009_ingest_failures.sql",
+        "010_ingest_origin.sql",
     ]
 
 
@@ -580,6 +581,7 @@ def test_apply_returns_what_it_applied(applied):
         "007_service_role.sql",
         "008_schema_stamp.sql",
         "009_ingest_failures.sql",
+        "010_ingest_origin.sql",
     ]
 
 

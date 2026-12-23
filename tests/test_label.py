@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sillok import service
+from sillok import gitsource, service
 
 import gitrepo
 
@@ -31,6 +31,75 @@ def test_the_origin_name_is_folded(tmp_path, url, label):
     gitrepo.init(tmp_path)
     gitrepo.set_origin(tmp_path, url)
     assert service.instance_label("", str(tmp_path)) == label
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://github.com/xzawed/Sillok.git", "github.com/xzawed/sillok"),
+        ("git@github.com:xzawed/Sillok.git", "github.com/xzawed/sillok"),
+        ("ssh://git@ssh.github.com:443/xzawed/Sillok", "github.com/xzawed/sillok"),
+        ("https://user:to@ken@GitHub.com:8443//xzawed/Sillok.git/?token=x#y", "github.com/xzawed/sillok"),
+        ("github-work:xzawed/sillok", "github-work/xzawed/sillok"),
+        ("https://[::1]:3000/a/b", "[::1]/a/b"),
+        # PC 의 경로는 비교할 수 없고, 실으면 사용자 이름이 공유 DB 로 간다
+        ("C:\\Users\\me\\sillok", None),
+        ("C:/Users/me/sillok", None),
+        ("/home/me/sillok.git", None),
+        ("../sillok", None),
+        ("file:///home/me/sillok", None),
+        ("\\\\server\\share\\sillok", None),
+        ("\\\\?\\C:\\Users\\me\\sillok", None),
+        ("ext::ssh -i /home/me/key host/x", None),
+        ("git+ssh://git@www.example.com/a/b", "example.com/a/b"),
+        ("ssh://git@altssh.bitbucket.org:443/a/b.git", "bitbucket.org/a/b"),
+        ("https://user:12/ken@github.com/me/app", None),   # 토큰에 `/` 가 있으면 조각이 경로에 남는다
+        ("https://host.example/a:b/c", None),
+        ("https://host.example/a b/c", None),
+        ("https://host.example/a\x7f/c", None),
+        ("https://ssh.example.com/a/b", "ssh.example.com/a/b"),  # 아는 호스트만 접는다
+        ("ssh://git@altssh.gitlab.com:443/a/b.git", "gitlab.com/a/b"),
+        ("https://github.com/", None),
+        ("https://github.com/.git", None),
+        ("https://github.com/" + "a" * 400, None),
+    ],
+)
+def test_the_origin_is_the_same_for_every_way_to_clone_and_carries_no_secret(tmp_path, url, origin):
+    """D102 ①. 호스트와 경로만이다 — 사용자 · 토큰 · 포트 · 질의는 버린다."""
+    gitrepo.init(tmp_path)
+    gitrepo.set_origin(tmp_path, url)
+    assert gitsource.repo_origin(str(tmp_path)) == origin
+
+
+def test_the_first_url_is_the_one_fetch_uses(tmp_path):
+    gitrepo.init(tmp_path)
+    gitrepo.set_origin(tmp_path, "https://github.com/up/x.git")
+    gitrepo.git(tmp_path, "config", "--add", "remote.origin.url", "https://gitlab.com/mirror/x.git")
+    assert gitsource.repo_origin(str(tmp_path)) == "github.com/up/x"
+
+
+def test_no_origin_is_unknown(tmp_path):
+    gitrepo.init(tmp_path)
+    assert gitsource.repo_origin(str(tmp_path)) is None
+    assert gitsource.repo_origin(str(tmp_path / "없음")) is None
+
+
+@pytest.mark.parametrize(
+    ("one", "two", "same"),
+    [
+        ("github.com/a/x", "github.com/a/x", True),
+        ("github.com/a/x", "github.com/b/x", False),       # 포크
+        ("github.com/a/x", "gitlab.com/a/x", False),
+        ("github-work/a/x", "github.com/a/x", True),       # `~/.ssh/config` 의 별칭
+        ("github-work/b/x", "github.com/a/x", False),
+        ("github.com-work/a/x", "github.com/a/x", True),   # 계정이 둘일 때 흔한 꼴
+        ("github.com-work/b/x", "github.com/a/x", False),
+        ("git.xn--p1ai/a/x", "github.com/a/x", False),     # 실제 최상위 도메인이다
+        ("my-git.corp.com/a/x", "github.com/a/x", False),
+    ],
+)
+def test_a_host_that_cannot_be_a_domain_is_an_ssh_alias(one, two, same):
+    assert gitsource.same_origin(one, two) is same and gitsource.same_origin(two, one) is same
 
 
 def test_without_origin_the_toplevel_name_is_folded(tmp_path):

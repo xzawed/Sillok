@@ -1313,6 +1313,108 @@ def test_unknown_base_skips(db, workspace, history, tmp_path_factory):
     assert _run_count(db) == runs
 
 
+def _clone_of(workspace, url):
+    """지금 HEAD 가 원격의 기본값 브랜치인 클론이 된다."""
+    gitrepo.set_origin(workspace, url)
+    gitrepo.git(workspace, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def _index_origin():
+    return service.kb_status(DSN, PROJECT)["index_origin"]
+
+
+def test_a_fork_does_not_take_over_the_index(db, workspace, history):
+    """포크는 S 를 품고 커밋을 하나 더 얹는다 — 커밋만 보면 앞으로 간 것이라 공유 색인이 포크의 것이 됐다 (D102, 감사 실측)."""
+    c1, c2 = history
+    _at(workspace, c1)
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok" and _index_origin() == "github.com/up/x"
+    before, runs = docs(db), _run_count(db)
+    _at(workspace, c2)
+    _clone_of(workspace, "git@github.com:me/x.git")
+    assert _ingest(workspace) == _skip("other-origin", c2)
+    assert (docs(db), _run_count(db), _index_origin()) == (before, runs, "github.com/up/x")
+    # 같은 저장소를 다른 꼴로 받은 PC 는 지나간다
+    _clone_of(workspace, "ssh://git@github.com/Up/X")
+    assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "git@github.com-work:up/x.git")  # `~/.ssh/config` 의 별칭
+    assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "git@github.com-work:me/x.git")
+    assert _ingest(workspace)["skip_reason"] == "other-origin"
+
+
+def test_the_first_run_after_the_upgrade_claims_the_index(db, workspace, history):
+    """주인을 모르는 색인에서는 `up-to-date` 로 끝내지 않는다 — 원본의 PC 가 주인을 적기 전에 앞서간 포크가 가져갔다 (리뷰 실측)."""
+    c1, c2 = history
+    _at(workspace, c1)
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute("UPDATE kb_ingest_runs SET origin = NULL WHERE project = %s", (PROJECT,))
+    assert _ingest(workspace, auto=True)["status"] == "ok" and _index_origin() == "github.com/up/x"
+    assert _ingest(workspace, auto=True) == _skip("up-to-date", c1)
+    _at(workspace, c2)
+    _clone_of(workspace, "https://github.com/me/x.git")
+    assert _ingest(workspace, auto=True) == _skip("other-origin", c2)
+
+
+def test_the_owner_is_per_label_and_a_partial_run_counts(db, workspace, history):
+    _clone_of(workspace, "https://github.com/up/x.git")
+    db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES ('t_another', 'ok', %s, 'github.com/me/x')",
+               (history[1],))
+    try:
+        assert _index_origin() is None and _ingest(workspace)["status"] == "ok"
+        db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES ('t_another', 'ok', %s, 'github.com/me/x')",
+                   (history[1],))
+        assert _index_origin() == "github.com/up/x" and _ingest(workspace)["status"] == "ok"
+    finally:
+        db.execute("DELETE FROM kb_ingest_runs WHERE project = 't_another'")
+    db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES (%s, 'partial', %s, 'github.com/new/x')",
+               (PROJECT, history[1]))
+    assert _index_origin() == "github.com/new/x" and _ingest(workspace)["skip_reason"] == "other-origin"
+
+
+def test_other_origin_is_judged_before_the_commits(db, workspace, history):
+    """같은 커밋이거나 모르는 커밋이어도 사유는 `other-origin` 이다 — 다음 걸음이 fetch 가 아니라 라벨이다."""
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "https://github.com/me/x.git")
+    assert _ingest(workspace) == _skip("other-origin", history[1])
+    assert _ingest(workspace, auto=True) == _skip("other-origin", history[1])
+
+
+def test_force_moves_the_index_to_the_new_origin(db, workspace, history):
+    """저장소가 옮겨 갔다 — 한 번 `force` 면 그 뒤로는 새 주소의 것이다."""
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "https://github.com/new/x.git")
+    assert _ingest(workspace, force=True)["status"] == "ok" and _index_origin() == "github.com/new/x"
+    assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["skip_reason"] == "other-origin"
+
+
+def test_a_run_of_unknown_origin_does_not_open_the_index_to_others(db, workspace, history):
+    """원격을 모르는 run 은 지금처럼 커밋으로만 본다. 그 뒤에도 색인의 주인은 마지막으로 알려진 저장소다."""
+    c1, c2 = history
+    _at(workspace, c1)
+    assert _ingest(workspace)["status"] == "ok" and _index_origin() is None
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok" and _index_origin() == "github.com/up/x"  # 처음 알려진 쪽이 주인이다
+    gitrepo.git(workspace, "remote", "remove", "origin")
+    _at(workspace, c2)
+    assert _ingest(workspace)["status"] == "ok" and _index_origin() is None  # 본문이 온 곳은 모른다고 답한다
+    _clone_of(workspace, "https://github.com/me/x.git")
+    assert _ingest(workspace)["skip_reason"] == "other-origin"
+
+
+def test_a_failed_run_does_not_claim_the_index(db, workspace, history):
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES (%s, 'failed', %s, 'github.com/me/x')",
+               (PROJECT, history[1]))
+    assert _index_origin() == "github.com/up/x" and _ingest(workspace)["status"] == "ok"
+
+
 def test_diverged_skips_and_force_proceeds(db, workspace, history, write):
     """서로 조상이 아니면 건너뛴다 — 의도한 재작성은 `force` 로 한다 (D89 ② · ④)."""
     c1, c2 = history
@@ -1332,12 +1434,14 @@ def test_outdated_software_skips(db, workspace, history):
     """이 프로그램보다 새 판이 쓴 행이 있으면 옛 판이 옛 규칙으로 덮지 않는다 — S 와 무관하게 먼저 본다."""
     c1, c2 = history
     _at(workspace, c1)
+    _clone_of(workspace, "https://github.com/up/x.git")
     assert _ingest(workspace)["status"] == "ok"
     db.execute(
         "UPDATE kb_documents SET rules_version = %s WHERE project = %s AND path = 'docs/a.md'",
         (ingest_rules.RULES_VERSION + 1, PROJECT),
     )
     _at(workspace, c2)
+    _clone_of(workspace, "https://github.com/me/x.git")  # 다른 저장소여도 옛 판이라는 말이 먼저다 (D102 ②)
     assert _ingest(workspace) == _skip("outdated-software", c2)
     assert _ingest(workspace, force=True)["status"] == "ok"
 

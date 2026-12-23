@@ -125,7 +125,7 @@ def test_run_once_swallows_ingest_locked(no_git, monkeypatch):
     assert "locked" in line and "\n" not in line
 
 
-@pytest.mark.parametrize("reason", ["behind", "up-to-date", "diverged", "unknown-base", "outdated-software"])
+@pytest.mark.parametrize("reason", ["behind", "up-to-date", "diverged", "unknown-base", "outdated-software", "other-origin"])
 def test_run_once_reports_skip_reason(no_git, monkeypatch, reason):
     monkeypatch.setattr(service, "ingest", lambda *a, **k: _run(
         run_id=None, status="skipped", skip_reason=reason, files_seen=0, files_changed=0, chunks_upserted=0))

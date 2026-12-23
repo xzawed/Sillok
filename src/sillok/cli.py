@@ -18,6 +18,13 @@ import sys
 from . import config, migrations
 
 
+def _print_failure(exc: Exception) -> None:
+    """러너의 실패를 stderr 에. 서버의 말이 섞이므로 줄마다 제어 문자를 이스케이프한다 — 터미널에 그대로 닿지 않게."""
+    from .ingest import printable
+
+    print("\n".join(printable(line.expandtabs(2)) for line in str(exc).splitlines()), file=sys.stderr)
+
+
 def _port(raw: str) -> int:
     """`--port`. 규칙은 SILLOK_PORT 와 하나다 (D16) — 틀리면 argparse 의 인자 오류(종료 코드 2)."""
     try:
@@ -216,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         except _MIGRATE_FAILED as exc:
             # 스택 트레이스 대신 무엇을 어디로 시도했는지 보여준다.
             # 메시지는 러너가 이미 암호를 가려서 만든 것이다.
-            print(str(exc), file=sys.stderr)
+            _print_failure(exc)
             return 1
         # "적용" 이 아니라 "실행" 이다. IF NOT EXISTS 라 대부분은 no-op 이고,
         # 러너는 무엇이 실제로 바뀌었는지 모른다. 아는 것보다 더 주장하지 않는다.
@@ -247,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             report = _migrate(cfg)
         except _MIGRATE_FAILED as exc:
-            print(str(exc), file=sys.stderr)
+            _print_failure(exc)
             return 1
         print(f"마이그레이션 — {report}", file=sys.stderr)
 
@@ -269,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             report = _migrate(cfg)
         except _MIGRATE_FAILED as exc:
-            print(str(exc), file=sys.stderr)
+            _print_failure(exc)
             return 1
         print(f"마이그레이션 — {report}", file=sys.stderr)
 
