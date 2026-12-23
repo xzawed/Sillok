@@ -1029,7 +1029,7 @@ def _order_skip(conn: psycopg.Connection, project: str, root: str, commit: str, 
 
 
 def _skipped(project: str, commit: str, reason: str) -> dict[str, Any]:
-    """건너뜀의 응답 (D89 ③). run 행을 만들지 않는다 — 상태 집합과 "마지막 ok run" 판정이 그대로다."""
+    """건너뜀의 응답 (D89 ③). run 행을 만들지 않는다 — 상태 집합과 순서 가드의 S(D98 ④)가 그대로다."""
     return {
         "run_id": None,
         "project": project,
@@ -1167,7 +1167,7 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         # 적고 다시 올려 HTTP 가 INTERNAL 500 이었고 CLI 는 요약 줄 없이 죽었다 (2026-09-26 감사).
         # 예상한 실패가 아니면 서버 로그에 트레이스백을 남긴다 (D21). 메시지 줄은 세정한다 (D31) —
         # 트레이스백 본문은 D21 이 서버 로그에 두기로 한 원문이다.
-        # git 의 거절(저장소가 아니다 · 커밋이 없다 · blob 이 없다, D88 ⑥)도 예상한 실패다 — 사유가 전부다.
+        # git 의 거절(저장소가 아니다 · 커밋이 없다 · 트리를 읽지 못한다, D88 ⑥)도 예상한 실패다 — 사유가 전부다.
         if not isinstance(exc, (IngestFailed, gitsource.GitFailed)):
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
         status, error = "failed", _run_error(exc)

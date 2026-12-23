@@ -343,7 +343,8 @@ Lines worth putting in the agent's instructions, from the contract:
 ```text
 If the evidence array is empty, say "not in Sillok" and do not guess.
 If a document search is empty, check last_run in kb_status first —
-partial or failed means the index is incomplete, so say that instead.
+null means never indexed, running means search again shortly,
+partial or failed means the index is incomplete; say so instead of "not in Sillok".
 If there are rows, check that the excerpt (for events, the body from get_event) answers the query —
 a row may match only part of it.
 Use only documents with status: current as current rules.

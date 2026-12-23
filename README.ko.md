@@ -344,7 +344,8 @@ flowchart TD
 
 ```text
 근거가 빈 배열이면 “Sillok에 없음”이라고 하고 추측하지 말 것.
-다만 문서 검색이 비었으면 kb_status 의 last_run 을 먼저 본다 — partial · failed 이면 색인이 온전하지 않다고 말한다.
+다만 문서 검색이 비었으면 kb_status 의 last_run 을 먼저 본다 —
+null 이면 색인한 적이 없는 것이고, running 이면 잠시 뒤에 다시 찾고, partial · failed 이면 색인이 온전하지 않다고 말한다.
 행이 있으면 발췌가(이벤트는 get_event 로 본문이) 질의에 맞는지 본다 — 질의의 일부만 맞힌 행일 수 있다.
 status: current 문서만 현재 규칙으로 쓴다.
 통계 숫자는 event_stats만 믿는다.
