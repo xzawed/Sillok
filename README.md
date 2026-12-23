@@ -194,7 +194,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 Only `8080` is published.
@@ -206,8 +206,11 @@ Postgres stays on the internal Compose network, so nothing outside it reaches th
 docker compose exec api sillok ingest --project sillok
 ```
 
-It prints one summary line — the run id, the status (`ok` or `failed`)
-and how many files it saw, changed and deleted — and exits `0` when the run is `ok`, `1` otherwise.
+It prints one summary line — the run id, the status (`ok`, `partial` or `failed`)
+and how many files it saw, changed, deleted and could not index — and exits `0` when the run is `ok`, `1` otherwise.
+`partial` means some documents could not be indexed and the rest were.
+Each of them gets its own line with the reason;
+it is missing from search, or still shows its older text.
 It starts no run when the commit is an ancestor of the last indexed one,
 when that last commit is unknown to this repository, when the history diverged,
 or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
@@ -339,6 +342,9 @@ Lines worth putting in the agent's instructions, from the contract:
 
 ```text
 If the evidence array is empty, say "not in Sillok" and do not guess.
+If a document search is empty, check last_run in kb_status first —
+null means never indexed, running means search again shortly,
+partial or failed means the index is incomplete; say so instead of "not in Sillok".
 If there are rows, check that the excerpt (for events, the body from get_event) answers the query —
 a row may match only part of it.
 Use only documents with status: current as current rules.
@@ -445,6 +451,7 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
   It never writes to Git. With `base_hash`, a document that changed underneath gets `CONFLICT`.
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
+  `last_run` is the newest index run: its status, and the documents it could not index with a reason.
   `zero_hit_queries` counts the searches that returned no rows.
   Only the last `zero_hit_window_days` days are counted.
   Older rows stay in the ledger but are not counted, so the number can go down.
@@ -662,7 +669,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.
@@ -692,7 +699,7 @@ Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저�
 | The build fails resolving a host | The build sandbox has no proxy or DNS that the runtime has | See the section below |
 | `up` fails with the port already allocated | Something else listens on `127.0.0.1:8080` | Stop it, or move Sillok with a local override whose `ports` carries `!override` — [docs/operations.md](docs/operations.md#다른-저장소를-섬기는-스택) shows one |
 | An ingest run ends `failed` with no files seen | The tree has none of `docs/**`, `adr/**`, a root `README*` | Index a tree that has them. See [docs/operations.md](docs/operations.md) |
-| Search returns `"results": []` | The label was never indexed, or no row matched enough of the query | Check the label with `kb_status`, then search again with the one word that matters most. If it is still empty, that is the correct answer |
+| Search returns `"results": []` | The label was never indexed, the last run left documents out, or no row matched enough of the query | Check the label and `last_run` with `kb_status`, then search again with the one word that matters most. If it is still empty, that is the correct answer |
 | `422` with `host not allowed` | The request reached the api under a non-loopback name in local mode | Use `127.0.0.1` or `localhost`, or set a token for exposed mode |
 | Claude Code shows `sillok` as failed to connect | `SILLOK_DATABASE_URL` is missing from the terminal that started it, the database cannot be reached, or an update needs a migration the owner has not applied | Open a new terminal after setting it, or [apply the migration](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). The reason is the `Server stderr` line in Claude Code's MCP log — on Windows under `%LOCALAPPDATA%\claude-cli-nodejs\Cache`, in `mcp-logs-plugin-sillok-sillok` |
 | A JSON body fails to parse from PowerShell | PowerShell rewrites the quoting on its way to `curl.exe` | Use the `Invoke-Sillok` helper above, Git Bash or WSL |

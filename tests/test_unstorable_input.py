@@ -337,9 +337,9 @@ def test_ingest_cli_prints_a_non_ok_run_without_crashing(capsys, monkeypatch, st
         "commit_sha": "",
         "files_seen": 1,
         "files_changed": 0,
-        "files_deleted": 0,
+        "files_deleted": 0, "files_failed": 0,
         "chunks_upserted": 0,
-        "skipped": [],
+        "skipped": [], "failed": [],
     }
     # `cli` 는 `service` 를 함수 안에서 늦게 import 한다 (D19 의 이유). 모듈 속성을 민다.
     monkeypatch.setattr(service, "ingest", lambda *a, **k: run)

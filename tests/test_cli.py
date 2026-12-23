@@ -91,9 +91,10 @@ def test_ingest_prints_paths_and_the_reason_in_display_form(capsys, monkeypatch,
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
     monkeypatch.setenv("SILLOK_PROJECT", "t_cli")  # 라벨 (D89 ⑤)
     failed = {
-        "run_id": 1, "status": "failed", "files_seen": 1, "files_changed": 0, "files_deleted": 0,
+        "run_id": 1, "status": "failed", "files_seen": 1, "files_changed": 0, "files_deleted": 0, "files_failed": 0,
         "chunks_upserted": 0,
         "skipped": [{"path": "docs/\x1b[2Jwipe.json", "reason": "not-md"}],
+        "failed": [{"path": "docs/\x1b[2Jbad.md", "reason": "nul"}],
     }
     monkeypatch.setattr(service, "ingest", lambda *a, **k: failed)
     monkeypatch.setattr(service, "ingest_run_error", lambda *a, **k: "docs/a.md: 사유\x1b]0;제목\x07")
@@ -103,6 +104,7 @@ def test_ingest_prints_paths_and_the_reason_in_display_form(capsys, monkeypatch,
     assert "\x1b" not in err
     assert "\x07" not in err
     assert "docs/\\x1b[2Jwipe.json (not-md)" in err
+    assert "docs/\\x1b[2Jbad.md (nul)" in err
     assert "docs/a.md: 사유\\x1b]0;제목\\x07" in err
 
 
@@ -487,7 +489,7 @@ def test_cli_skipped_exits_zero_with_reason_line(capsys, monkeypatch, tmp_path):
     _ingest_env(monkeypatch, tmp_path)
     skipped = {
         "run_id": None, "project": "t_cli", "status": "skipped", "skip_reason": "behind", "commit_sha": "a" * 40,
-        "files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0, "skipped": [],
+        "files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 0, "skipped": [], "failed": [],
     }
     monkeypatch.setattr(service, "ingest", lambda *a, **k: skipped)
     monkeypatch.setattr(service, "ingest_run_error", lambda *a, **k: pytest.fail("run 이 없는데 사유를 읽었다"))
@@ -507,8 +509,8 @@ def test_cli_force_reaches_the_service(monkeypatch, tmp_path, argv, force):
 
     def fake(*args, **kwargs):
         seen.update(kwargs)
-        return {"run_id": 1, "status": "ok", "files_seen": 1, "files_changed": 0, "files_deleted": 0,
-                "chunks_upserted": 0, "skipped": []}
+        return {"run_id": 1, "status": "ok", "files_seen": 1, "files_changed": 0, "files_deleted": 0, "files_failed": 0,
+                "chunks_upserted": 0, "skipped": [], "failed": []}
 
     monkeypatch.setattr(service, "ingest", fake)
     assert cli.main(argv) == 0
@@ -532,7 +534,7 @@ def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, 
     _ingest_env(monkeypatch, tmp_path)
     skipped = {
         "run_id": None, "project": "t_cli", "status": "skipped", "skip_reason": reason, "commit_sha": "b" * 40,
-        "files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0, "skipped": [],
+        "files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 0, "skipped": [], "failed": [],
     }
     monkeypatch.setattr(service, "ingest", lambda *a, **k: skipped)
     assert cli.main(["ingest"]) == 0

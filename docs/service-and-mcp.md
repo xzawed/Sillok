@@ -189,7 +189,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 500 이 아니고 원장에도 남지 않는다. 문서 검색은 연산자를 읽지 않으므로 같은 입력이 200 이다.
 **기간은 `[since, until)`이다** — `since`는 포함, `until`은 배제. `since >= until`이면 `VALIDATION` `since is not before until` (D69).
 **필터 값은 벗긴 뒤 본다** (D69) — 비면 거르지 않고, `kind`가 허용 값이 아니면 `kind must be one of [...]` 다.
-`search_docs`의 `doc_type`·`status`도 같다(taxonomy 밖이면 거절, SQL 전). `module`은 열린 값이라 벗기기만 한다.
+`search_docs`의 `doc_type`·`status`도 같다(taxonomy 밖이면 거절, SQL 전 — 다른 저장소가 적은 taxonomy 밖의 값은 응답에는 실리지만 거를 수 없다, D98). `module`은 열린 값이라 벗기기만 한다.
 
 ### 단건
 
@@ -341,7 +341,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 
 `GET /v1/status?project=`
 
-문서 수, 청크 수, 이벤트 수, 마지막 ingest, 최근 창의 hit_count=0 질의 수와 그 창의 길이(일).
+문서 수, 청크 수, 이벤트 수, 마지막 ingest, 가장 최근 run, 최근 창의 hit_count=0 질의 수와 그 창의 길이(일).
 
 ```json
 {
@@ -349,14 +349,28 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "chunks": 0,
   "events": 0,
   "last_ingest_at": null,
+  "last_run": null,
   "zero_hit_queries": 0,
   "zero_hit_window_days": 30
 }
 ```
 
-`last_ingest_at`은 `status`가 `ok`나 `partial`인 run 의 마지막 `finished_at`이다 (D32). `partial` 은 D86 이전 run 의 행에만 있다.
+`last_ingest_at`은 `status`가 `ok`나 `partial`인 run 의 마지막 `finished_at`이다 (D32). `partial` 은 읽을 수 있는 문서를 다 실은 run 이다 (D98).
 실패한 run 은 세지 않는다 — 세면 실패가 마지막 색인으로 보고된다.
 성공한 run 이 한 번도 없는 project 는 `null`이다.
+`last_run`은 **상태를 가리지 않은** 가장 최근 run 이다 (D98) — 색인이 비었거나 낡은 까닭이 여기 있다. run 이 없으면 `null` 이다.
+
+```json
+{ "status": "partial", "started_at": "2026-12-23T09:00:00+00:00", "finished_at": "2026-12-23T09:00:02+00:00",
+  "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969", "files_failed": 1,
+  "failures": [{ "path": "docs/legacy.md", "reason": "not-utf8" }] }
+```
+
+`failures` 는 앞의 열둘까지이고 전체 수는 `files_failed` 다. 사유는 아래 [색인](#색인)의 코드다. run 자체의 실패는 `path` 가 `null` 이고 사유가
+`git`(저장소가 아니거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `error` ·
+`interrupted`(끝나지 못해 다음 run 이 회수했다 — 원장의 행에만 있고 가장 최근 run 의 사유로는 보이지 않는다) 중 하나다.
+`status` 가 `running` 이면 도는 중이거나 죽은 run 이다 — 다음 run 이 가른다 (D32). 문구는 싣지 않는다 — CLI 의 stderr 에 있다.
+순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).
 `zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
 창의 정본은 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 이고 응답이 그 값을 싣는다. 창 밖의 행은 지우지 않고 세지만 않는다 (D51).
 그래서 이 수는 줄 수 있다 — 0건 질의가 창 밖으로 나가거나 검색이 뜸해도 준다. 줄었다고 문서가 나아진 것은 아니다.
@@ -394,16 +408,29 @@ UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자
 ```json
 { "ok": true, "data": {
   "run_id": 7, "project": "sillok", "status": "ok", "commit_sha": "5bf43381f48aa908192708043b60579bdda0f969",
-  "files_seen": 10, "files_changed": 3, "files_deleted": 0, "chunks_upserted": 41,
-  "skipped": [{ "path": "docs/skills/sillok-storage/example.json", "reason": "not-md" }]
+  "files_seen": 10, "files_changed": 3, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 41,
+  "skipped": [{ "path": "docs/skills/sillok-storage/example.json", "reason": "not-md" }],
+  "failed": []
 } }
 ```
 
 `commit_sha` 는 이 run 이 읽은 커밋이다 (D88).
-`status`는 `ok` | `failed` | `skipped` 중 하나다 (D32 · D86 — `partial` 은 백필 실패만 냈다 · D89). **`failed`도 봉투는 `ok: true`다** —
+`status`는 `ok` | `partial` | `failed` | `skipped` 중 하나다 (D32 · D98 · D89). **`failed`도 봉투는 `ok: true`다** —
 run 이 시작됐으면 결과가 무엇이든 처리된 것이다. `status`를 안 읽는 클라이언트는 그것을 놓친다.
 run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL` 하나다 (D32).
-실패 사유(`kb_ingest_runs.error`)는 이 응답에 싣지 않는다 — CLI 가 stderr 에 싣는다 (D32).
+실패 문구(`kb_ingest_runs.error`)는 이 응답에 싣지 않는다 — CLI 가 stderr 에 싣는다 (D32).
+
+**문서 하나의 실패는 그 문서만 빠뜨린다 (D98).** run 은 나머지를 싣고 삭제도 반영한 뒤 `partial` 로 끝나고, 빠진 문서는 `failed[]` 에 있다. `failed[]` 에는 문서만 있다 — run 이 멈춘 까닭은 `kb_status.last_run.failures` 와 CLI 의 stderr 가 말한다.
+스캔한 문서를 하나도 읽지 못했거나 run 자체가 멈췄으면(git · DB 의 연결·디스크·권한 · 문서 0건) `failed` 이고 삭제를 반영하지 않는다.
+
+| `failed[].reason` | 뜻 | 그 문서의 옛 행 |
+|---|---|---|
+| `not-utf8` · `nul` | 그 커밋의 내용을 글로 읽을 수 없다 | 지운다 |
+| `name` | 이름을 UTF-8 로 담을 수 없다. `path` 는 표시형이다 (D70) | 행이 없다 |
+| `blob-missing` | 이 PC 의 저장소가 그 내용을 갖지 않았다(부분 클론) | 남긴다 |
+| `too-large` | 청크가 DB 의 한도를 넘었다 | 남긴다 |
+| `error` | 그 밖의 예외. 트레이스백은 서버 로그에 있다 | 남긴다 |
+
 락을 얻지 못하면 본문 대신 `CONFLICT` 409다. 요청 DB 자리가 없으면 run 을 시작하기 전에 `BUSY` 503이다 (D82).
 `files_changed`는 새로 넣었거나 본문이 바뀐 문서다. 유도 규칙의 판만 낡아 다시 만든 문서는 세지 않고
 그 청크는 `chunks_upserted`가 센다 (D71) — `files_changed: 0` 인데 `chunks_upserted` 가 크면 판이 오른 run 이다.
@@ -412,7 +439,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL`
 이름이 유니코드로 담기지 않으면 `path` 는 표시형이고 삭제 판정의 키가 아니다 (D70).
 링크로 건너뛴 경로와 **그 아래**의 행은 지우지 않는다 (D30 §1).
 
-**순서 가드 (D89).** 같은 project 의 `commit_sha` 가 있는 마지막 `ok` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
+**순서 가드 (D89).** 같은 project 의 `commit_sha` 가 있는 마지막 `ok`·`partial` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
 S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았으면(`outdated-software`) 시작하지 않는다.
 S = N 이면 run 을 돈다 — 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
 DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 판정 순서의 정본은 D89 ② 다. 건너뛸 때 응답은 run 없이 이렇다.
@@ -420,8 +447,8 @@ DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것�
 ```json
 { "ok": true, "data": {
   "run_id": null, "project": "sillok", "status": "skipped", "skip_reason": "behind",
-  "commit_sha": "…", "files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0,
-  "skipped": []
+  "commit_sha": "…", "files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 0,
+  "skipped": [], "failed": []
 } }
 ```
 
@@ -546,13 +573,14 @@ JSON 으로 파싱되지 않는 본문(짝 없는 서로게이트가 든 키 등
   `repeat_causes` 의 `module`·`root_cause`(200·2000자) 12쌍이 전부이고, 나머지는 enum 키와 수다 (D23·D58·D68).
   글자로 재면 JSON 직렬화의 이스케이프만큼 길 수 있고, 천장 전에 저장된 행은 이 상한 밖이다.
   `tests/test_service.py` 가 그 상한에 닿는 원장을 만들어 잰다 (감사 F004)
-- `ingest`의 `skipped[]`에는 천장이 없다 (D58). MCP 도구가 아니고 운영자는 목록 전체를 원한다.
+- `ingest`의 `skipped[]`·`failed[]`에는 천장이 없다 (D58·D98). MCP 도구가 아니고 운영자는 목록 전체를 원한다.
 - 목록은 8개가 기본.
 - 빈 결과는 `{ "results": [] }`. 모델이 채울 문장을 넣지 않음.
 
 ## 프롬프트에 넣을 한 줄 (클라이언트)
 
 근거가 빈 배열이면 “Sillok에 없음”이라고 하고 추측하지 말 것.  
+다만 문서 검색이 비었으면 `kb_status` 의 `last_run` 을 먼저 본다 — `null` 이면 색인한 적이 없는 것이고, `running` 이면 잠시 뒤에 다시 찾고, `partial` · `failed` 이면 색인이 온전하지 않다고 말한다.  
 행이 있으면 발췌가(이벤트는 get_event 로 본문이) 질의에 맞는지 본다 — 질의의 일부만 맞힌 행일 수 있다.  
 `status: current` 문서만 현재 규칙으로 쓴다.  
 통계 숫자는 `event_stats`만 믿는다.

@@ -224,7 +224,7 @@ def build(cfg: Config) -> MCPServer:
             )
         )
 
-    @mcp.tool(name="kb_status", description="색인·원장 현황", structured_output=False)
+    @mcp.tool(name="kb_status", description="색인·원장 현황. 문서 검색이 비었으면 last_run 을 본다", structured_output=False)
     def kb_status(project: str | None = None) -> str:
         return _text(lambda: service.kb_status(cfg.database_url, project))
 

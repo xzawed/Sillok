@@ -143,12 +143,14 @@ def _ingest(args: argparse.Namespace) -> int:
     # 러너와 같은 어투다 — 아는 것보다 더 주장하지 않는다.
     print(
         f"run {run['run_id']} {run['status']}: "
-        f"본 {run['files_seen']} · 바뀐 {run['files_changed']} · 지운 {run['files_deleted']} · "
+        f"본 {run['files_seen']} · 바뀐 {run['files_changed']} · 지운 {run['files_deleted']} · 못 실은 {run['files_failed']} · "
         f"청크 {run['chunks_upserted']}"
     )
     # 파일 이름은 운영자 터미널에 닿는다 — 표시형으로 싣는다 (D32). ESC 가 그대로 닿았다.
     for item in run["skipped"]:
         print(f"  건너뜀 {printable(item['path'])} ({item['reason']})", file=sys.stderr)
+    for item in run["failed"]:
+        print(f"  못 실음 {printable(item['path'])} ({item['reason']})", file=sys.stderr)
     if run["status"] != "ok":
         # 사유는 `kb_ingest_runs.error` 에만 있다 — `service.ingest` 의 dict 에는 없다(D32: HTTP 에
         # 싣지 않는다). Service 함수로 그 행을 읽어 stderr 에 싣는다 (D19: CLI 는 SQL 을 갖지 않는다).
@@ -159,7 +161,7 @@ def _ingest(args: argparse.Namespace) -> int:
         except Exception:  # noqa: BLE001 - 운영자에게 보이는 문구 하나를 위한 자리다
             reason = None
         print(printable(reason) if reason else run["status"], file=sys.stderr)
-    # ok(와 위의 건너뜀)에만 0 이다. failed·락 거절(D86 전의 partial 도)은 1 이고, 그 구분은
+    # ok(와 위의 건너뜀)에만 0 이다. partial(D98)·failed·락 거절은 1 이고, 그 구분은
     # 종료 코드가 아니라 stderr 문구와 run 행이 한다 (D32).
     return 0 if run["status"] == "ok" else 1
 

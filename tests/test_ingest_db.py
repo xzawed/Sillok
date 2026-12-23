@@ -344,14 +344,120 @@ def test_failed_run_records_the_error(db, clean, tmp_path):
     assert len(row["error"]) <= service.ERROR_MAX
 
 
-def test_decode_failure_fails_the_run_and_skips_deletion(db, clean, workspace):
-    """못 읽은 파일과 사라진 파일을 구분할 수 없다 (D30 §2)."""
+def test_an_unreadable_document_leaves_the_rest_indexed(db, clean, workspace, write):
+    """문서 하나를 못 읽어도 정렬상 뒤의 문서가 실리고 사라진 문서가 지워진다 (D98 ①②). 예전에는 그 자리에서 멈췄다."""
     run(workspace)
     (workspace / "docs" / "bad.md").write_bytes(b"\xff\xfe\x00\x01")
+    write("docs/z_after.md", FM + "# 뒤\n\n뒤의 본문\n")
+    (workspace / "adr" / "b.md").unlink()
     got = run(workspace)
-    assert got["status"] == "failed"
-    assert got["files_deleted"] == 0
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/bad.md", "reason": "not-utf8"}]
+    assert (got["files_seen"], got["files_changed"], got["files_deleted"], got["files_failed"]) == (4, 1, 1, 1)
+    assert [r["path"] for r in docs(db)] == ["README.md", "docs/a.md", "docs/z_after.md"]
+    row = db.execute("SELECT * FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
+    assert (row["status"], row["files_failed"], row["failures"]) == ("partial", 1, got["failed"])
+    assert row["error"] == "UTF-8 로 읽을 수 없다: docs/bad.md"
+    assert row["finished_at"] is not None
+
+
+@pytest.mark.parametrize(("data", "reason"), [(b"\xff\xfe\x00\x01", "not-utf8"), (b"# N\n\na\x00b\n", "nul")])
+def test_an_indexed_document_that_became_unreadable_loses_its_old_row(db, clean, workspace, data, reason):
+    """옛 청크를 두면 지금은 없는 글이 표시 없이 검색에 나온다 (D98 ②)."""
+    run(workspace)
+    (workspace / "docs" / "a.md").write_bytes(data)
+    got = run(workspace)
+    assert (got["status"], got["files_deleted"]) == ("partial", 1)
+    assert got["failed"] == [{"path": "docs/a.md", "reason": reason}]
+    assert [r["path"] for r in docs(db)] == ["README.md", "adr/b.md"]
+
+
+def test_a_run_that_reads_nothing_fails_and_deletes_nothing(db, clean, workspace):
+    """하나도 읽지 못했으면 0건 스캔과 같다 — `partial` 로 삭제를 반영하면 색인이 통째로 빈다 (D98 ①)."""
+    run(workspace)
+    for rel in ("docs/a.md", "adr/b.md", "README.md"):
+        (workspace / rel).write_bytes(b"\xff")
+    got = run(workspace)
+    assert (got["status"], got["files_failed"], got["files_deleted"]) == ("failed", 3, 0)
+    assert [f["path"] for f in got["failed"]] == ["README.md", "adr/b.md", "docs/a.md"]
     assert len(docs(db)) == 3
+    # 문서의 사유가 이미 다 있다 — run 의 사유를 따로 만들지 않는다.
+    assert service.kb_status(DSN, PROJECT)["last_run"]["failures"] == got["failed"]
+
+
+def test_the_row_keeps_the_first_failures_and_the_whole_count(db, clean, workspace):
+    """`kb_status` 는 모델이 읽는다 — 목록은 자르고 수는 다 센다 (D98 ③). 응답의 `failed` 는 자르지 않는다."""
+    many = service.FAILURES_KEPT + 3
+    for i in range(many):
+        (workspace / "docs" / f"bad{i:02}.md").write_bytes(b"\xff")
+    got = run(workspace)
+    assert (got["status"], got["files_failed"], len(got["failed"])) == ("partial", many, many)
+    last = service.kb_status(DSN, PROJECT)["last_run"]
+    assert last["files_failed"] == many
+    assert last["failures"] == got["failed"][: service.FAILURES_KEPT]
+
+
+def test_status_reports_the_last_run_whatever_its_status(db, clean, workspace, tmp_path):
+    """`last_ingest_at` 의 null 은 "돈 적이 없다" 와 "매번 실패한다" 를 가르지 못했다 (D98 ⑥)."""
+    assert service.kb_status(DSN, PROJECT)["last_run"] is None
+    empty = tmp_path / "none"
+    empty.mkdir()
+    failed = run(empty)
+    got = service.kb_status(DSN, PROJECT)
+    assert got["last_ingest_at"] is None
+    last = got["last_run"]
+    assert set(last) == {"status", "started_at", "finished_at", "commit_sha", "files_failed", "failures"}  # `error` 는 싣지 않는다 (D32)
+    assert (last["status"], last["commit_sha"], last["files_failed"]) == ("failed", failed["commit_sha"], 0)
+    assert last["failures"] == [{"path": None, "reason": "no-docs"}]
+    assert last["finished_at"] is not None
+
+    ok = run(workspace)
+    last = service.kb_status(DSN, PROJECT)["last_run"]
+    assert (last["status"], last["commit_sha"], last["failures"]) == ("ok", ok["commit_sha"], [])
+    # 카운터를 쓰기 전의 행(도는 중이거나 죽은 run)도 읽는다.
+    db.execute("INSERT INTO kb_ingest_runs (project, status) VALUES (%s, 'running')", (PROJECT,))
+    last = service.kb_status(DSN, PROJECT)["last_run"]
+    assert (last["status"], last["finished_at"], last["commit_sha"], last["files_failed"], last["failures"]) == (
+        "running", None, "", 0, [],
+    )
+
+
+@pytest.mark.parametrize("exc", [psycopg.errors.DiskFull("disk"), psycopg.errors.InsufficientPrivilege("no")])
+def test_a_database_failure_that_is_not_the_document_stops_the_run(db, clean, workspace, write, monkeypatch, exc):
+    """다음 문서에서도 같을 오류를 문서마다 `error` 로 적으면 삭제까지 반영한다 (D98 ①)."""
+    run(workspace)
+    tried = []
+
+    def boom(conn, project, item, *a, **k):
+        tried.append(item)
+        raise exc
+
+    monkeypatch.setattr(service, "_write_document", boom)
+    (workspace / "docs" / "m_bad.md").write_bytes(b"\xff")
+    write("docs/n1.md", FM + "# 새\n")
+    write("docs/n2.md", FM + "# 새\n")
+    (workspace / "adr" / "b.md").unlink()
+    got = run(workspace)
+    assert (got["status"], got["files_deleted"], len(tried)) == ("failed", 0, 1)
+    assert got["failed"] == [{"path": "docs/m_bad.md", "reason": "not-utf8"}]
+    assert _error(db, got["run_id"]).startswith("docs/n1.md: ")
+    # run 의 사유가 맨 앞이다 — 문서의 실패가 많아도 잘려 나가지 않는다 (D98 ③).
+    assert service.kb_status(DSN, PROJECT)["last_run"]["failures"] == [{"path": None, "reason": "error"}, *got["failed"]]
+
+
+def test_a_document_too_large_for_the_database_keeps_its_old_row(db, clean, workspace, monkeypatch):
+    """한도는 이 프로그램의 사정이다 — 지우면 검색에서 사라진다 (D98 ②). SQLSTATE 54 는 `DataError` 가 아니다."""
+    run(workspace)
+
+    def boom(*a, **k):
+        raise psycopg.errors.ProgramLimitExceeded("string is too long for tsvector")
+
+    monkeypatch.setattr(service, "_write_document", boom)
+    (workspace / "docs" / "a.md").write_text(FM + "# 가\n\n바뀐 본문\n", encoding="utf-8", newline="\n")
+    got = run(workspace)
+    assert (got["status"], got["files_deleted"]) == ("partial", 0)
+    assert got["failed"] == [{"path": "docs/a.md", "reason": "too-large"}]
+    assert "본문 가" in _texts(db)
 
 
 def test_a_stale_running_row_is_reclaimed(db, clean, workspace):
@@ -364,21 +470,20 @@ def test_a_stale_running_row_is_reclaimed(db, clean, workspace):
     row = db.execute("SELECT * FROM kb_ingest_runs WHERE id = %s", (stale,)).fetchone()
     assert row["status"] == "failed"
     assert row["error"] == service.INTERRUPTED
+    assert row["failures"] == [{"path": None, "reason": service.INTERRUPTED}]  # D98 ③
     # 언제 죽었는지 모르는데 지금 시각을 넣으면 그것이 새 거짓말이다.
     assert row["finished_at"] is None
 
 
-def test_taxonomy_violation_fails_the_run(db, clean, workspace, write):
-    """검증은 서비스에 두고 DDL 에 CHECK 를 넣지 않는다 (D25)."""
-    write(
-        "docs/bad.md", "---\ntitle: T\ndoc_type: 발명\nstatus: current\nmodule: null\n---\n\nx\n"
-    )
+def test_a_foreign_taxonomy_value_is_stored_as_written(db, clean, workspace, write):
+    """남의 저장소의 말을 접지 않는다 — `rejected` 가 `current` 로 읽히면 안 된다 (D98 ⑤). 검증도 CHECK 도 없다 (D25)."""
+    write("docs/bad.md", "---\ntitle: T\ndoc_type: 발명\nstatus: rejected\nmodule: null\n---\n\nx\n")
     got = run(workspace)
-    assert got["status"] == "failed"
-    assert "taxonomy" in (
-        db.execute("SELECT error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],))
-        .fetchone()["error"]
-    )
+    assert (got["status"], got["failed"]) == ("ok", [])
+    row = db.execute(
+        "SELECT doc_type, status FROM kb_documents WHERE project = %s AND path = 'docs/bad.md'", (PROJECT,)
+    ).fetchone()
+    assert (row["doc_type"], row["status"]) == ("발명", "rejected")
 
 
 # --- 동시 실행 (D32) --------------------------------------------------------
@@ -500,7 +605,7 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
     다른 실패 검사는 `_write_document` 를 통째로 바꿔 이 길에 닿지 않는다. 여기서는 재색인 때 같은 `chunk_idx` 를
     둘 내게 해 `UNIQUE (document_id, chunk_idx)` 가 배치의 둘째 행에서 터지게 한다 — 사유에 그 제약 이름이 있어야
     다른 실패 길(쓰기 전 검증 따위)이 아니라 이 길을 지난 것이다. 옛 문서 행과 옛 청크(DELETE 전)가 남고,
-    같은 연결에서 run 이 `failed` 로 닫힌다(연결이 성하다는 증거). 고친 뒤 다음 run 은 새 본문으로 회복한다.
+    같은 연결에서 run 이 `partial` 로 닫힌다(연결이 성하다는 증거, D98). 고친 뒤 다음 run 은 새 본문으로 회복한다.
     """
     run(workspace)
     before_docs = db.execute(
@@ -518,9 +623,10 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
     got = run(workspace)
     monkeypatch.undo()
 
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/a.md", "reason": "error"}]
     row = db.execute("SELECT status, error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
-    assert row["status"] == "failed"
+    assert row["status"] == "partial"
     assert row["error"].startswith("docs/a.md: ")
     assert "kb_chunks_document_id_chunk_idx_key" in row["error"]
     assert db.execute(
@@ -636,11 +742,20 @@ def test_an_unknown_run_status_is_rejected(db, clean, workspace, monkeypatch):
     """
     real = service._finish
     monkeypatch.setattr(
-        service, "_finish", lambda conn, run_id, status, error, counters: real(
-            conn, run_id, "발명한상태", error, counters
+        service, "_finish", lambda conn, run_id, status, error, counters, failures: real(
+            conn, run_id, "발명한상태", error, counters, failures
         )
     )
     with pytest.raises(service.IngestFailed, match="unknown ingest status"):
+        run(workspace)
+
+
+@pytest.mark.parametrize("item", [{"path": None, "reason": "nul"}, {"path": "docs/a.md", "reason": "git"}])
+def test_an_unknown_failure_reason_is_rejected(db, clean, workspace, monkeypatch, item):
+    """사유는 닫힌 코드이고 run 의 것과 문서의 것이 다르다 (D98 ③)."""
+    real = service._finish
+    monkeypatch.setattr(service, "_finish", lambda *a: real(*a[:-1], [item]))
+    with pytest.raises(service.IngestFailed, match="unknown failure reason"):
         run(workspace)
 
 
@@ -650,7 +765,7 @@ def test_kb_status_counts_exactly_the_declared_statuses(db, clean, workspace):
     상수와 대조하면 상수를 바꿀 때 기대값도 같이 바뀌어 자기 자신과 비교하게 된다 —
     주입으로 확인했다: COUNTED 에 failed 를 더해도 그런 검사는 그대로 통과한다.
     """
-    # D86. 새 run 은 `partial` 을 쓰지 않지만 옛 행이 그 값을 든다 — 값 집합과 `last_ingest_at` 이 센다.
+    # `partial` 은 읽을 수 있는 문서를 다 실은 run 이다 (D98) — `last_ingest_at` 이 센다.
     assert service.INGEST_STATUSES == {"running", "ok", "partial", "failed"}
     assert service.INGEST_COUNTED_STATUSES == {"ok", "partial"}
     for status, counted in (("ok", True), ("partial", True), ("failed", False)):
@@ -667,9 +782,9 @@ def test_kb_status_counts_exactly_the_declared_statuses(db, clean, workspace):
 # --- run 행이 생긴 뒤의 실패는 전부 failed 로 끝나고 정상 반환한다 (D32 — 2026-09-26 감사 F070) --------
 
 
-def test_an_unexpected_failure_after_the_run_row_returns_failed(db, clean, workspace, monkeypatch):
+def test_an_unexpected_failure_on_one_document_is_that_documents(db, clean, workspace, monkeypatch):
     """예전에는 failed 를 적고 다시 올려 HTTP 가 INTERNAL 500, CLI 가 트레이스백이었다.
-    D32: run 행이 생긴 모든 경우에 ok:true 와 data.status 다."""
+    D32: run 행이 생긴 모든 경우에 ok:true 와 data.status 다. D98: 나머지는 이어 간다."""
     run(workspace)
 
     def boom(*a, **k):
@@ -678,14 +793,41 @@ def test_an_unexpected_failure_after_the_run_row_returns_failed(db, clean, works
     monkeypatch.setattr(service, "_write_document", boom)
     (workspace / "docs" / "new.md").write_text(FM + "# 새\n\n본문\n", encoding="utf-8", newline="\n")
     got = run(workspace)
-    assert got["status"] == "failed"
-    assert got["files_deleted"] == 0  # 실패한 run 은 삭제를 반영하지 않는다
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/new.md", "reason": "error"}]
     row = db.execute("SELECT status, error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
-    assert row["status"] == "failed"
+    assert row["status"] == "partial"
     assert "디스크가 사라졌다" in row["error"]
 
 
-def test_a_statement_level_db_error_also_returns_failed_with_the_path(db, clean, workspace, monkeypatch, caplog):
+def test_a_failure_outside_the_documents_returns_failed(db, clean, workspace, monkeypatch):
+    """문서 밖(나열)에서 난 예외는 run 의 실패다 — 정상 반환하고 삭제를 반영하지 않는다 (D32 · D98 ①)."""
+    run(workspace)
+
+    def boom(*a, **k):
+        raise OSError("디스크가 사라졌다")
+
+    monkeypatch.setattr(service.gitsource, "list_entries", boom)
+    got = run(workspace)
+    assert (got["status"], got["files_deleted"], got["failed"]) == ("failed", 0, [])
+    assert "디스크가 사라졌다" in _error(db, got["run_id"])
+    assert len(docs(db)) == 3
+
+
+def test_a_foreign_reason_attribute_is_not_a_run_reason(db, clean, workspace, monkeypatch):
+    """`UnicodeError.reason` 은 자유 문구다 — 닫힌 코드로 읽으면 `_finish` 가 거절해 run 이 `running` 으로 남고 500 이 됐다
+    (#171 1차 리뷰 실측)."""
+
+    def boom(*a, **k):
+        "\U0001f600".encode("cp949")
+
+    monkeypatch.setattr(service.gitsource, "commit_time", boom)
+    got = run(workspace)
+    assert (got["status"], got["failed"]) == ("failed", [])
+    assert service.kb_status(DSN, PROJECT)["last_run"]["failures"] == [{"path": None, "reason": "error"}]
+
+
+def test_a_statement_level_db_error_names_the_document(db, clean, workspace, monkeypatch, caplog):
     """OSError 만 보면 '문장 수준 DB 오류' 를 다시 올리는 회귀가 초록이었다 (2026-09-26 리뷰 주입).
     사유에 어느 파일인지 붙고, 서버 로그에는 트레이스백이 남는다 (D21)."""
     import logging
@@ -699,7 +841,8 @@ def test_a_statement_level_db_error_also_returns_failed_with_the_path(db, clean,
     (workspace / "docs" / "long.md").write_text(FM + "# 긴\n\n본문\n", encoding="utf-8", newline="\n")
     with caplog.at_level(logging.ERROR, logger="sillok.service"):
         got = run(workspace)
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/long.md", "reason": "error"}]
     row = db.execute("SELECT error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
     assert row["error"].startswith("docs/long.md: ")
     assert "tsvector" in row["error"]
@@ -707,24 +850,24 @@ def test_a_statement_level_db_error_also_returns_failed_with_the_path(db, clean,
 
 
 def test_an_expected_failure_leaves_no_traceback(db, clean, workspace, caplog):
-    """디코드·NUL·taxonomy 는 예상한 실패다 — 사유 한 줄이면 되고 트레이스백은 소음이다."""
+    """디코드·NUL 은 예상한 실패다 — 사유 한 줄이면 되고 트레이스백은 소음이다."""
     import logging
 
     (workspace / "docs" / "nulbyte.md").write_bytes(b"# N\n\na\x00b\n")
     with caplog.at_level(logging.ERROR, logger="sillok.service"):
-        assert run(workspace)["status"] == "failed"
+        assert run(workspace)["status"] == "partial"
     assert not [r for r in caplog.records if r.name == "sillok.service" and r.levelno >= logging.ERROR]
 
 
-def test_a_nul_document_fails_the_run_with_its_path(db, clean, workspace):
+def test_a_nul_document_is_reported_with_its_path(db, clean, workspace):
     run(workspace)
     (workspace / "docs" / "nulbyte.md").write_bytes(b"# N\n\na\x00b\n")
     got = run(workspace)
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/nulbyte.md", "reason": "nul"}]
     assert got["files_deleted"] == 0
     assert len(docs(db)) == 3
-    row = db.execute("SELECT error FROM kb_ingest_runs WHERE id = %s", (got["run_id"],)).fetchone()
-    assert "docs/nulbyte.md" in row["error"]
+    assert "docs/nulbyte.md" in _error(db, got["run_id"])
 
 
 def test_http_ingest_reports_a_failed_run_as_ok_true(db, clean, workspace, monkeypatch):
@@ -749,8 +892,10 @@ def test_the_cli_prints_the_failure_reason(db, clean, workspace, monkeypatch, ca
     monkeypatch.setenv("SILLOK_PROJECT", PROJECT)
     monkeypatch.setenv("DATABASE_URL", DSN)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(workspace))
-    assert cli.main(["ingest", "--project", PROJECT]) == 1
-    assert "docs/nulbyte.md" in capsys.readouterr().err
+    assert cli.main(["ingest", "--project", PROJECT]) == 1  # `partial` 도 1 이다 (D98 ⑦)
+    err = capsys.readouterr().err
+    assert "못 실음 docs/nulbyte.md (nul)" in err
+    assert err.rstrip().endswith("NUL 을 담을 수 없다: docs/nulbyte.md")
 
 
 # --- 파일시스템의 가장자리 (D30 §1 · D36 · D70) ------------------------------
@@ -831,20 +976,21 @@ undecodable_names = pytest.mark.skipif(
 
 
 @undecodable_names
-def test_an_undecodable_md_name_fails_the_run_with_a_display_path(db, clean, workspace):
+def test_an_undecodable_md_name_is_reported_with_a_display_path(db, clean, workspace):
     """예전에는 정렬 키가 터져 사유에 경로가 없었다 (D70 ②)."""
     run(workspace)
     _entry(workspace, os.fsdecode(b"docs/\xff.md"), FM.encode("utf-8"))
 
     got = _ingest_tree(workspace)
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/\\udcff.md", "reason": "name"}]
     assert got["files_deleted"] == 0
     # 문구까지 본다 — 이 판정이 빠져도 드라이버의 인코드 오류가 경로를 달고 와 `in` 은 초록이었다 (2026-09-26 주입).
     assert _error(db, got["run_id"]) == "경로를 UTF-8 로 담을 수 없다: docs/\\udcff.md"
 
 
 @undecodable_names
-def test_an_unstorable_name_fails_in_sort_order_like_nul(db, clean, workspace, write):
+def test_failures_come_in_sort_order(db, clean, workspace, write):
     """이름 실패도 **정렬 순서의 제자리에서** 난다 (D30 §2 · D70 ②). 예전 구현은 스캔에서 터뜨려
     앞 순서의 NUL 실패보다 먼저 나왔고, 앞 파일의 변경도 색인되지 않았다 (2026-09-26 리뷰 실측)."""
     run(workspace)
@@ -854,9 +1000,10 @@ def test_an_unstorable_name_fails_in_sort_order_like_nul(db, clean, workspace, w
     _entry(workspace, os.fsdecode(b"docs/\xff.md"), FM.encode("utf-8"))
 
     got = _ingest_tree(workspace)
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
     assert _error(db, got["run_id"]) == "NUL 을 담을 수 없다: docs/a.md"  # 순서상 먼저인 실패
-    assert got["files_changed"] == 1  # docs/0.md 는 그 앞이라 색인됐다
+    assert [f["reason"] for f in got["failed"]] == ["nul", "name"]
+    assert got["files_changed"] == 1  # docs/0.md
     assert "새로 바뀐 본문" in _texts(db)
     assert got["files_seen"] == 5
 
@@ -967,18 +1114,30 @@ def test_stale_rules_win_over_a_restamp(db, clean, workspace):
     assert _chunk_ids(db).isdisjoint(chunk_ids)
 
 
-def test_a_missing_blob_fails_the_run_at_its_turn_with_its_path(db, clean, workspace, write):
-    """부분 클론에서 받지 않은 blob 은 빈 본문이 아니라 그 경로의 실패다 — 정렬상 앞 파일은 먼저 색인된다
-    (D88 대가 · D30 §2, 2라운드 리뷰). 빈 본문으로 떨어지면 run 이 `ok` 로 끝나 문서가 비었다."""
+def test_a_missing_blob_is_that_documents_failure(db, clean, workspace, write):
+    """부분 클론에서 받지 않은 blob 은 빈 본문이 아니라 그 경로의 실패다 — 다른 문서는 색인된다
+    (D88 대가 · D98 ①, 2라운드 리뷰). 빈 본문으로 떨어지면 run 이 `ok` 로 끝나 문서가 비었다."""
     write("docs/zz_last.md", FM + "# 끝\n\n본문\n")
     sha = gitrepo.commit_all(workspace, "zz")
     gitrepo.drop_blob(workspace, sha, "docs/zz_last.md")
     got = service.ingest(DSN, PROJECT, str(workspace))
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
+    assert got["failed"] == [{"path": "docs/zz_last.md", "reason": "blob-missing"}]
     assert _error(db, got["run_id"]).startswith("docs/zz_last.md:")
     paths = [r["path"] for r in docs(db)]
     assert "docs/zz_last.md" not in paths
     assert "docs/a.md" in paths
+
+
+def test_a_missing_blob_keeps_the_row_another_pc_wrote(db, clean, workspace, write):
+    """blob 이 없는 것은 이 PC 의 사정이다 — 지우면 다른 PC 가 실은 문서가 사라진다 (D98 ②)."""
+    run(workspace)
+    write("docs/a.md", FM + "# 가\n\n새 본문\n")
+    sha = gitrepo.commit_all(workspace, "new a")
+    gitrepo.drop_blob(workspace, sha, "docs/a.md")
+    got = service.ingest(DSN, PROJECT, str(workspace))
+    assert (got["status"], got["files_deleted"]) == ("partial", 0)
+    assert "본문 가" in _texts(db)
 
 
 def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory):
@@ -989,6 +1148,7 @@ def test_a_workspace_that_is_not_a_repository_fails(db, clean, tmp_path_factory)
     got = service.ingest(DSN, PROJECT, str(bare_dir))
     assert got["status"] == "failed" and got["commit_sha"] == ""
     assert "Git 저장소가 아니다" in _error(db, got["run_id"])
+    assert service.kb_status(DSN, PROJECT)["last_run"]["failures"] == [{"path": None, "reason": "git"}]
     assert docs(db) == []
 
 
@@ -1039,8 +1199,9 @@ def test_a_line_break_in_a_path_stays_on_one_line_in_the_error(db, clean, worksp
     _entry(workspace, "docs/a\nb.md", (FM + "# 새\n\n본문\n").encode())
     with caplog.at_level(logging.ERROR, logger="sillok.service"):
         got = _ingest_tree(workspace)
-    assert got["status"] == "failed"
+    assert got["status"] == "partial"
     assert got["skipped"] == [{"path": "docs/x\ny.json", "reason": "not-md"}]
+    assert got["failed"] == [{"path": "docs/a\nb.md", "reason": "error"}]
     error = _error(db, got["run_id"])
     assert error.startswith("docs/a\\x0ab.md: ")
     assert "디스크가 사라졌다" in error
@@ -1072,14 +1233,16 @@ def test_the_cli_escapes_what_it_prints(db, clean, workspace, write, monkeypatch
     assert stored == "UTF-8 로 읽을 수 없다: docs/bad\\x07.md"
 
 
-def test_a_taxonomy_violation_names_the_path_in_display_form(db, clean, workspace, write):
-    """taxonomy 사유도 경로를 앞에 단다 — 줄바꿈이 든 이름이 사유를 자르지 않는다 (D32).
-    값도 표시형이다 — front matter 의 ESC 가 행에 그대로 들어갔다 (2026-09-26 리뷰)."""
+def test_a_foreign_taxonomy_value_is_stored_in_display_form(db, clean, workspace):
+    """모델이 읽는 응답에 실리는 값이다 — 제어 문자는 표시형이고 길이를 자른다 (D98 ⑤)."""
     gitrepo.commit_all(workspace)
-    _entry(workspace, "docs/c\nd.md", (FM.replace("doc_type: other", "doc_type: bo\x1b[31mgus") + "# 다\n").encode())
-    got = _ingest_tree(workspace)
-    assert got["status"] == "failed"
-    assert _error(db, got["run_id"]) == 'docs/c\\x0ad.md: doc_type "bo\\x1b[31mgus" is outside the taxonomy'
+    text = FM.replace("doc_type: other", "doc_type: bo\x1b[31mgus").replace("status: current", "status: " + "길" * 100)
+    _entry(workspace, "docs/c\nd.md", (text + "# 다\n").encode())
+    assert _ingest_tree(workspace)["status"] == "ok"
+    row = db.execute(
+        "SELECT doc_type, status FROM kb_documents WHERE project = %s AND path = %s", (PROJECT, "docs/c\nd.md")
+    ).fetchone()
+    assert (row["doc_type"], row["status"]) == ("bo\\x1b[31mgus", "길" * 64)
 
 
 # --- 순서 가드 (D89 ①–④) -----------------------------------------------------
@@ -1087,7 +1250,10 @@ def test_a_taxonomy_violation_names_the_path_in_display_form(db, clean, workspac
 
 from sillok import ingest as ingest_rules  # noqa: E402
 
-_SKIPPED_ZERO = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0, "skipped": []}
+_SKIPPED_ZERO = {
+    "files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 0,
+    "skipped": [], "failed": [],
+}
 
 
 def _ingest(workspace, **kwargs):
@@ -1198,6 +1364,22 @@ def test_failed_run_after_ok_defeats_fast_path(db, workspace, history):
     runs = _run_count(db)
     got = _ingest(workspace, auto=True)
     assert (got["status"], _run_count(db)) == ("ok", runs + 1)
+
+
+def test_a_partial_run_is_the_base_but_not_the_fast_end(db, workspace, history):
+    """`partial` 도 색인을 그 커밋으로 옮겼다 — S 로 세지 않으면 옛 커밋이 되돌린다 (D98 ④). 빠른 끝은 `ok` 만 본다."""
+    c1, c2 = history
+    _at(workspace, c1)
+    assert _ingest(workspace)["status"] == "ok"
+    gitrepo.git(workspace, "checkout", "-q", "--detach", c2)
+    (workspace / "docs" / "bad.md").write_bytes(b"\xff")
+    c3 = gitrepo.commit_all(workspace, "bad")
+    assert _ingest(workspace)["status"] == "partial"
+    _at(workspace, c2)
+    assert _ingest(workspace) == _skip("behind", c2)
+    _at(workspace, c3)
+    got = _ingest(workspace, auto=True)
+    assert (got["status"], got["files_changed"]) == ("partial", 0)
 
 
 def test_a_stale_row_defeats_fast_path(db, workspace, history):

@@ -551,3 +551,20 @@ def test_status_examples_carry_the_window_the_code_returns(name):
     # 위 펜스 밖(```JSON·~~~·인라인 코드)으로 옮긴 예시는 짝 맞추기를 비켜 간다 — 파일 전체의 수와 맞춰 그 길을 닫는다
     everywhere = len(re.findall(r'"zero_hit_queries"\s*:', text))
     assert len(statuses) == everywhere, f"{name}: 응답 예시 {everywhere} 곳 중 ```json 펜스 안에서 읽은 것 {len(statuses)}"
+
+
+# --- 싣지 못한 문서의 사유 코드 (D98 ③) -------------------------------------------
+
+
+@needs_repo_docs
+def test_the_documented_failure_reasons_are_the_code_sets():
+    """모델과 운영자는 코드의 뜻을 문서의 표에서 읽는다 — 한쪽에만 있는 사유는 뜻이 없다."""
+    from sillok import service
+
+    text = (REPO / "docs" / "service-and-mcp.md").read_text(encoding="utf-8")
+    table = text.split("| `failed[].reason` |", 1)[1].split("\n\n", 1)[0]
+    cells = [line.split("|")[1] for line in table.splitlines()[2:]]
+    assert {code for cell in cells for code in re.findall(r"`([a-z0-9-]+)`", cell)} == service.FILE_FAILURES
+    run_reasons = text.split("run 자체의 실패는 `path` 가 `null` 이고 사유가", 1)[1].split(") 중 하나다", 1)[0]
+    assert set(re.findall(r"`([a-z0-9-]+)`", run_reasons)) == service.RUN_FAILURES
+    assert "`failures` 는 앞의 열둘까지" in text and service.FAILURES_KEPT == 12

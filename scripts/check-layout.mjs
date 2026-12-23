@@ -3706,6 +3706,9 @@ const RETIRED = [
   ['plan.md §5 가 이름을 소유한다', '도구 이름은 service-and-mcp.md 의 MCP 도구 절이 소유한다 — plan §5 의 표는 사본'],
   ['The names are fixed in [docs/plan.md]', 'tool names are owned by docs/service-and-mcp.md — plan §5 only says they never change'],
   ['이름은 [docs/plan.md](docs/plan.md) §5가 고정합니다', '도구 이름은 service-and-mcp.md 가 소유한다 — plan §5 는 바꾸지 않는다는 규칙만'],
+  // 2026-12-23 — 문서 하나의 실패는 run 을 멈추지 않고 `partial` 이 다시 쓰인다
+  ['은 D86 이전 run 의 행에만 있다', '`partial` 은 싣지 못한 문서가 있는 채 끝까지 간 run 이다 (D98)'],
+  ['디코드 실패·NUL·taxonomy 밖 값이면', 'taxonomy 밖의 값은 실패가 아니고, 문서 하나의 실패는 그 문서만 빠뜨린다 (D98)'],
 ]
 // **런북의 로컬 산출물은 게이트의 것이 아니다.**
 // `docs/operations.md` 는 덤프를 저장소 **밖**에 두라고 한다 (D37, 2026-09-27) — 그 전에는 여기 두라고 했으므로
