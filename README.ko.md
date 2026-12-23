@@ -455,7 +455,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   한 번도 본 적 없는 라벨은 `NOT_FOUND`가 아니라 0을 보입니다.
   `last_run`은 가장 최근 색인 run입니다.
   상태와, 싣지 못한 문서를 사유와 함께 보입니다.
-  `index_origin`은 그 문서들이 온 저장소입니다. 예: `github.com/you/app`.
+  `index_origin`은 마지막 색인이 읽은 저장소입니다. 예: `github.com/you/app`.
+  원격 주소를 모르면 `null`입니다.
   내 저장소가 아니면 다른 저장소가 같은 라벨을 쓰는 것입니다.
   `zero_hit_queries`는 0행을 돌려준 검색의 수입니다.
   최근 `zero_hit_window_days`일 동안만 셉니다.

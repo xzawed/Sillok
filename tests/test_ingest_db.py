@@ -1337,6 +1337,26 @@ def test_a_fork_does_not_take_over_the_index(db, workspace, history):
     # 같은 저장소를 다른 꼴로 받은 PC 는 지나간다
     _clone_of(workspace, "ssh://git@github.com/Up/X")
     assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "git@github.com-work:up/x.git")  # `~/.ssh/config` 의 별칭
+    assert _ingest(workspace)["status"] == "ok"
+    _clone_of(workspace, "git@github.com-work:me/x.git")
+    assert _ingest(workspace)["skip_reason"] == "other-origin"
+
+
+def test_the_owner_is_per_label_and_a_partial_run_counts(db, workspace, history):
+    _clone_of(workspace, "https://github.com/up/x.git")
+    db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES ('t_another', 'ok', %s, 'github.com/me/x')",
+               (history[1],))
+    try:
+        assert _index_origin() is None and _ingest(workspace)["status"] == "ok"
+        db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES ('t_another', 'ok', %s, 'github.com/me/x')",
+                   (history[1],))
+        assert _index_origin() == "github.com/up/x" and _ingest(workspace)["status"] == "ok"
+    finally:
+        db.execute("DELETE FROM kb_ingest_runs WHERE project = 't_another'")
+    db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES (%s, 'partial', %s, 'github.com/new/x')",
+               (PROJECT, history[1]))
+    assert _index_origin() == "github.com/new/x" and _ingest(workspace)["skip_reason"] == "other-origin"
 
 
 def test_other_origin_is_judged_before_the_commits(db, workspace, history):
@@ -1368,7 +1388,7 @@ def test_a_run_of_unknown_origin_does_not_open_the_index_to_others(db, workspace
     assert _ingest(workspace)["status"] == "ok" and _index_origin() == "github.com/up/x"  # 처음 알려진 쪽이 주인이다
     gitrepo.git(workspace, "remote", "remove", "origin")
     _at(workspace, c2)
-    assert _ingest(workspace)["status"] == "ok" and _index_origin() == "github.com/up/x"
+    assert _ingest(workspace)["status"] == "ok" and _index_origin() is None  # 본문이 온 곳은 모른다고 답한다
     _clone_of(workspace, "https://github.com/me/x.git")
     assert _ingest(workspace)["skip_reason"] == "other-origin"
 
@@ -1400,12 +1420,14 @@ def test_outdated_software_skips(db, workspace, history):
     """이 프로그램보다 새 판이 쓴 행이 있으면 옛 판이 옛 규칙으로 덮지 않는다 — S 와 무관하게 먼저 본다."""
     c1, c2 = history
     _at(workspace, c1)
+    _clone_of(workspace, "https://github.com/up/x.git")
     assert _ingest(workspace)["status"] == "ok"
     db.execute(
         "UPDATE kb_documents SET rules_version = %s WHERE project = %s AND path = 'docs/a.md'",
         (ingest_rules.RULES_VERSION + 1, PROJECT),
     )
     _at(workspace, c2)
+    _clone_of(workspace, "https://github.com/me/x.git")  # 다른 저장소여도 옛 판이라는 말이 먼저다 (D102 ②)
     assert _ingest(workspace) == _skip("outdated-software", c2)
     assert _ingest(workspace, force=True)["status"] == "ok"
 

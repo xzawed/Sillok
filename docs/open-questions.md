@@ -878,4 +878,4 @@ DB 에 붙지 못한 것은 `INTERNAL` `internal error` 다 — 부르는 모델
 - 무엇을 공유 DB 에 적는가 — 주소에는 토큰과 사용자 이름이 들 수 있다
 - 저장소가 옮겨 가면 어떻게 잇는가
 
-→ **D102.** run 마다 `origin` 의 호스트와 경로만 적고, 둘 다 알고 다르면 `other-origin` 으로 건너뛴다. 옮겨 간 저장소는 `--force` 한 번이다. `kb_status` 의 `index_origin` 이 색인의 저장소를 말한다.
+→ **D102.** run 마다 `origin` 의 호스트와 경로만 적고, 둘 다 알고 다르면 `other-origin` 으로 건너뛴다. 옮겨 간 저장소는 `origin` 을 고치고 fetch 한 뒤 `--force` 한 번이다. `kb_status` 의 `index_origin` 이 색인의 저장소를 말한다.

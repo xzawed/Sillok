@@ -537,10 +537,11 @@ def repo_origin(root: str) -> str | None:
     `kb_status` 에 실린다. 디스크 경로와 공유 폴더는 PC 의 것이라 비교할 수 없고, 실으면 사용자 이름이 샌다.
     """
     try:
-        out = _git(root, "config", "--get", "remote.origin.url")
+        out = _git(root, "config", "--get-all", "remote.origin.url")
     except (GitFailed, OSError):
         return None
-    return _normal_origin(out.decode("utf-8", "replace").strip())
+    lines = out.decode("utf-8", "replace").splitlines()  # 주소가 여럿이면 fetch 는 첫 줄에서 받는다
+    return _normal_origin(lines[0].strip()) if lines else None
 
 
 def _normal_origin(url: str) -> str | None:
@@ -551,7 +552,7 @@ def _normal_origin(url: str) -> str | None:
     for front in ("ssh.", "altssh.", "www."):  # 443 으로 받는 ssh 의 호스트가 다르다 (`ssh.github.com`)
         host = host.removeprefix(front)
     parts = [part for part in path.lower().split("/") if part]
-    if not parts:
+    if not parts or re.search(r"[\\@:\s]", path):  # 디스크 경로나 명령이 섞인 주소다 (`\\?\C:\…` · `ext::ssh -i …`)
         return None
     parts[-1] = parts[-1].removesuffix(".git")
     text = "/".join([host, *parts])
@@ -559,9 +560,15 @@ def _normal_origin(url: str) -> str | None:
 
 
 def same_origin(one: str, two: str) -> bool:
-    """같은 저장소의 두 이름인가 (D102 ②). 점이 없는 호스트는 `~/.ssh/config` 의 별칭일 수 있어 경로만 본다."""
+    """같은 저장소의 두 이름인가 (D102 ②). 한쪽 호스트가 `~/.ssh/config` 의 별칭이면 경로만 본다."""
     (host1, _, path1), (host2, _, path2) = one.partition("/"), two.partition("/")
-    return path1 == path2 and (host1 == host2 or "." not in host1 or "." not in host2)
+    return path1 == path2 and (host1 == host2 or _is_ssh_alias(host1) or _is_ssh_alias(host2))
+
+
+def _is_ssh_alias(host: str) -> bool:
+    """인터넷의 이름일 수 없는 호스트인가 — 점이 없거나, 끝 마디에 `-` 가 있다 (`github.com-work`). 최상위 도메인의 `-` 는 `xn--` 뿐이다."""
+    last = host.rpartition(".")[2]
+    return "." not in host or ("-" in last and not last.startswith("xn--"))
 
 
 def origin_label(root: str) -> str | None:

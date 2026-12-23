@@ -30,7 +30,7 @@ _SKIP_HINTS = {
     "diverged": " · 의도한 기록 재작성이면 --force",
     "other-origin": (
         " · 이 라벨의 색인은 다른 저장소의 것이다(kb_status 의 index_origin) — SILLOK_PROJECT 로 라벨을 가른다."
-        " 저장소가 옮겨 간 것이면 한 번 --force"
+        " 저장소가 옮겨 간 것이면 origin 을 새 주소로 고치고 git fetch 한 뒤에 한 번 --force"
     ),
 }
 # 얕은 클론은 앞으로 간 커밋도 `diverged` 다 (D88 대가). 그대로 두면 세션마다 같은 줄이 나온다.

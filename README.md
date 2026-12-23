@@ -453,7 +453,8 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
   `last_run` is the newest index run: its status, and the documents it could not index with a reason.
-  `index_origin` is the repository the documents came from, such as `github.com/you/app`.
+  `index_origin` is the repository the last index run read, such as `github.com/you/app`.
+  It is `null` when that run knew no remote address.
   If it is not yours, another repository uses the same label.
   `zero_hit_queries` counts the searches that returned no rows.
   Only the last `zero_hit_window_days` days are counted.

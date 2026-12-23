@@ -747,7 +747,11 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
             " FROM kb_ingest_runs WHERE project = %s ORDER BY id DESC LIMIT 1",
             (project,),
         ).fetchone()
-        origin = _index_origin(cur, project)
+        # 가드의 주인(`_index_origin`)이 아니라 지금 본문이 온 곳이다 — 원격을 모르는 run 뒤에는 모른다고 답한다 (D102 ④).
+        source = cur.execute(
+            "SELECT origin FROM kb_ingest_runs WHERE project = %s AND status = ANY(%s) ORDER BY id DESC LIMIT 1",
+            (project, sorted(INGEST_COUNTED_STATUSES)),
+        ).fetchone()
 
     last = row["last_ingest_at"]
     return {
@@ -756,7 +760,7 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
         "events": row["events"],
         "last_ingest_at": last.isoformat() if last is not None else None,
         "last_run": _last_run(run),
-        "index_origin": origin,
+        "index_origin": source["origin"] if source is not None else None,
         "zero_hit_queries": row["zero_hit_queries"],
         "zero_hit_window_days": ZERO_HIT_WINDOW_DAYS,
     }
@@ -1070,7 +1074,7 @@ def _restamp(conn: psycopg.Connection, project: str, path: str, commit: str, com
 
 
 def _index_origin(cur: psycopg.Cursor, project: str) -> str | None:
-    """이 라벨의 색인이 실린 저장소 (D102). 원격을 모르는 run 은 건너뛴다 — 그 run 뒤에 아무나 색인을 가져가지 않게."""
+    """이 라벨의 색인의 주인 (D102 ②). 원격을 모르는 run 은 건너뛴다 — 그 run 뒤에 아무나 색인을 가져가지 않게."""
     row = cur.execute(
         "SELECT origin FROM kb_ingest_runs WHERE project = %s AND status = ANY(%s) AND origin IS NOT NULL"
         " ORDER BY id DESC LIMIT 1",
@@ -2149,7 +2153,7 @@ def require_force(raw: object) -> bool:
 def require_label(project: object, label: str | None) -> str:
     """ingest 의 `project` 는 이 인스턴스의 라벨이어야 한다 (D89 ⑤). 두 얼굴(CLI·HTTP)이 같이 부른다 (D20).
 
-    다른 라벨로 색인해 두면 그 행은 이 인스턴스가 열지 못하고, 그 라벨의 진짜 저장소는 `unknown-base` 로 막힌다.
+    다른 라벨로 색인해 두면 그 행은 이 인스턴스가 열지 못하고, 그 라벨의 진짜 저장소는 `other-origin` 이나 `unknown-base` 로 막힌다.
     """
     project = normalize_project(project)  # 형식이 라벨보다 먼저다 (D89 ④)
     if label is None:

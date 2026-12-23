@@ -49,6 +49,10 @@ def test_the_origin_name_is_folded(tmp_path, url, label):
         ("../sillok", None),
         ("file:///home/me/sillok", None),
         ("\\\\server\\share\\sillok", None),
+        ("\\\\?\\C:\\Users\\me\\sillok", None),
+        ("ext::ssh -i /home/me/key host/x", None),
+        ("git+ssh://git@www.example.com/a/b", "example.com/a/b"),
+        ("ssh://git@altssh.bitbucket.org:443/a/b.git", "bitbucket.org/a/b"),
         ("https://github.com/", None),
         ("https://github.com/.git", None),
         ("https://github.com/" + "a" * 400, None),
@@ -59,6 +63,13 @@ def test_the_origin_is_the_same_for_every_way_to_clone_and_carries_no_secret(tmp
     gitrepo.init(tmp_path)
     gitrepo.set_origin(tmp_path, url)
     assert gitsource.repo_origin(str(tmp_path)) == origin
+
+
+def test_the_first_url_is_the_one_fetch_uses(tmp_path):
+    gitrepo.init(tmp_path)
+    gitrepo.set_origin(tmp_path, "https://github.com/up/x.git")
+    gitrepo.git(tmp_path, "config", "--add", "remote.origin.url", "https://gitlab.com/mirror/x.git")
+    assert gitsource.repo_origin(str(tmp_path)) == "github.com/up/x"
 
 
 def test_no_origin_is_unknown(tmp_path):
@@ -75,9 +86,13 @@ def test_no_origin_is_unknown(tmp_path):
         ("github.com/a/x", "gitlab.com/a/x", False),
         ("github-work/a/x", "github.com/a/x", True),       # `~/.ssh/config` 의 별칭
         ("github-work/b/x", "github.com/a/x", False),
+        ("github.com-work/a/x", "github.com/a/x", True),   # 계정이 둘일 때 흔한 꼴
+        ("github.com-work/b/x", "github.com/a/x", False),
+        ("git.xn--p1ai/a/x", "github.com/a/x", False),     # 실제 최상위 도메인이다
+        ("my-git.corp.com/a/x", "github.com/a/x", False),
     ],
 )
-def test_a_host_without_a_dot_may_be_an_ssh_alias(one, two, same):
+def test_a_host_that_cannot_be_a_domain_is_an_ssh_alias(one, two, same):
     assert gitsource.same_origin(one, two) is same and gitsource.same_origin(two, one) is same
 
 
