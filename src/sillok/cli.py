@@ -276,8 +276,7 @@ class _Ready:
                         return
                 self._failures += 1
                 if isinstance(exc, _REFUSED):
-                    _print_failure(exc)
-                    _quit()
+                    _stop(exc)
                 else:
                     logging.getLogger(__name__).error("시작 확인이 실패했다", exc_info=exc)
 
@@ -308,13 +307,16 @@ class _Ready:
             except migrations.Unreachable:
                 raise service.Unavailable(service.UNREACHABLE_MESSAGE) from None
             except _REFUSED as exc:
-                _print_failure(exc)
-                _quit()
+                _stop(exc)
 
 
-def _quit() -> None:
-    sys.stderr.flush()
-    os._exit(1)
+def _stop(exc: Exception) -> None:
+    """사유를 적고 프로세스를 끝낸다. 클라이언트가 stderr 를 닫았어도 끝낸다."""
+    try:
+        _print_failure(exc)
+        sys.stderr.flush()
+    finally:
+        os._exit(1)
 
 
 def main(argv: list[str] | None = None) -> int:

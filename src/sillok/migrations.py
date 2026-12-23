@@ -414,8 +414,10 @@ def _connect(dsn: str, name: str, timed: bool = False) -> psycopg.Connection:
     refused = transaction_pooler(dsn)
     if refused:
         raise ConnectionFailed(f"DB 에 붙지 않는다: {name} — {refused}")
+    tls: dict[str, str] | None = None
     try:
-        return (_Timed.connect if timed else psycopg.connect)(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls_params(dsn))
+        tls = tls_params(dsn)
+        return (_Timed.connect if timed else psycopg.connect)(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls)
     except psycopg.ProgrammingError:
         # 형식이 틀린 DSN 의 구문 오류 문구는 DSN 조각(때로 URI 전체)을 따옴표로 되읊는다 — 싣지 않는다.
         # `from None` 으로 사슬도 끊는다 — 트레이스백을 찍는 로거가 원인을 다시 내보낸다 (2026-09-27 감사 F061).
@@ -423,7 +425,8 @@ def _connect(dsn: str, name: str, timed: bool = False) -> psycopg.Connection:
         # `postgresql+psycopg://`, 리뷰 실측). 고정 문구가 전부다.
         raise ConnectionFailed(f"DB 에 붙을 수 없다: {name} 형식을 읽을 수 없다") from None
     except psycopg.OperationalError as exc:
-        raise Unreachable(
+        # 소켓을 열기 전에 우리가 거절한 것(인증서의 경로를 libpq 가 열지 못한다, D95)은 기다려도 풀리지 않는다 (D104 ①).
+        raise (ConnectionFailed if tls is None else Unreachable)(
             f"DB 에 붙을 수 없다 ({redact_dsn(dsn)}): {scrub_driver_text(str(exc).strip(), dsn)}"
         ) from None  # 원래 문구는 암호 조각을 되읊을 수 있다 — 사슬로도 남기지 않는다
 
