@@ -379,7 +379,9 @@ D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INT
 - stdio(`sillok mcp`)는 별도 프로세스라 그 줄이 `api` 로그가 아니라 그 프로세스의 stderr,
   곧 MCP 클라이언트가 보여 주는 서버 로그로 간다
 - 자리가 없어 거절된 것은 `INTERNAL` 이 아니라 `BUSY` 503 이다 (D82)
-- DB 에 붙지 못했거나 연결이 끊긴 것은 `UNAVAILABLE` 503 이다. 사유는 같은 로그의 `D100` 이 든 줄에 있다
+- DB 에 붙지 못했거나 연결이 끊긴 것은 `UNAVAILABLE` 503 이다. 사유는 같은 로그의 `D100` 이 든 줄에 있다.
+  망이 끊겼다 돌아온 뒤 색인이 `ingest already running` 으로 거절되면 끊긴 연결의 백엔드가 서버에 남은 것이다 — 서버가 알아챌 때까지 기다리거나,
+  도는 색인이 없는 것을 확인하고 주인의 DSN 으로 `pg_locks` 의 `advisory` 를 쥔 `pid` 를 `pg_terminate_backend` 로 끊는다
 
 ## 마이그레이션이 실패할 때
 

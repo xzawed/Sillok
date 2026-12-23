@@ -20,6 +20,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from sillok import api, autoingest, cli, service
 from sillok.config import Config
 
+import gitrepo
 from dbcheck import DSN, needs_db
 
 DEAD_DSN = "postgresql://sillok:SeCrEt@127.0.0.1:1/sillok"
@@ -75,6 +76,30 @@ def test_the_session_line_says_the_database_was_not_reached(tmp_path, monkeypatc
     monkeypatch.setattr(autoingest.gitsource, "has_origin", lambda root: False)
     cfg = Config(database_url=DEAD_DSN, host="127.0.0.1", port=8080, workspace=str(tmp_path), bearer_token="", project=PROJECT)
     assert service.UNREACHABLE_MESSAGE in autoingest.run_once(cfg, str(tmp_path), PROJECT)
+
+
+def test_a_reason_cannot_draw_on_the_terminal(tmp_path, monkeypatch, capsys):
+    """사유는 드라이버와 서버의 말이다 — 제어 문자를 그대로 찍으면 화면을 바꾼다 (D70)."""
+    def lost(*_a, **_k):
+        raise service.Unavailable(service.LOST_MESSAGE, "gone\x1b[2J")
+
+    monkeypatch.setattr(service, "ingest", lost)
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("SILLOK_PROJECT", PROJECT)
+    monkeypatch.setenv("DATABASE_URL", DEAD_DSN)
+    assert cli.main(["ingest"]) == 1
+    err = capsys.readouterr().err
+    assert "gone" in err and "\x1b" not in err
+
+
+def test_a_query_log_that_cannot_connect_says_why(caplog):
+    caplog.set_level(logging.WARNING, logger="sillok")
+    service._log_query(
+        DEAD_DSN, client="http", tool="search_docs", project=PROJECT, query="q", params={}, results=[], with_paths=True,
+        started=time.perf_counter(),
+    )
+    line = next(r.getMessage() for r in caplog.records if "질의 로그" in r.getMessage())
+    assert line.partition("): ")[2] and "SeCrEt" not in line and service.UNREACHABLE_MESSAGE not in line  # 문구는 OS 마다 다르다
 
 
 # --- 시한 ----------------------------------------------------------------------------
@@ -287,3 +312,29 @@ def test_ingest_waits_longer_than_a_request(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "connect", lambda dsn, **k: seen.append(k.get("limit")) or real(dsn, **k))
     service.ingest(DSN, PROJECT, str(tmp_path))
     assert seen == [service.INGEST_LIMIT]
+
+
+@needs_db
+def test_the_query_log_waits_less_than_a_request(monkeypatch):
+    seen = []
+    real = service.connect
+    monkeypatch.setattr(service, "connect", lambda dsn, **k: seen.append(k.get("limit")) or real(dsn, **k))
+    service.search_events(DSN, {"project": PROJECT, "query": "q"})
+    assert seen == [None, service.LOG_LIMIT]
+
+
+@needs_db
+def test_an_index_run_that_lost_its_connection_says_the_first_reason(monkeypatch, tmp_path, slots, relay):
+    """색인은 첫 오류를 삼키고 닫힌 연결로 뒷정리를 한다 — 사유가 `the connection is closed` 뿐이던 자리다."""
+    gitrepo.init(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("# a\n\n본문\n", encoding="utf-8")
+    gitrepo.commit_all(tmp_path)
+    monkeypatch.setattr(service, "INGEST_LIMIT", 0.5)
+    monkeypatch.setattr(service, "CANCEL_LIMIT", 0.5)
+    real = service.gitsource.commit_time
+    monkeypatch.setattr(service.gitsource, "commit_time", lambda *a: relay.freeze() or real(*a))
+    with pytest.raises(service.Unavailable) as caught:
+        service.ingest(relay.dsn, PROJECT, str(tmp_path))
+    assert str(caught.value) == service.LOST_MESSAGE
+    assert caught.value.reason == "no answer from the database within 0.5s"

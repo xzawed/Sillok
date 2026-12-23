@@ -133,7 +133,7 @@ def _ingest(args: argparse.Namespace) -> int:
     except service.ValidationFailed as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except service.Unavailable as exc:  # D100 — 트레이스백 대신 사유 한 줄이다
+    except service.Unavailable as exc:  # D100 — 마지막 줄이 문구와 사유다
         print(printable(f"{exc}: {exc.reason}"), file=sys.stderr)
         return 1
 

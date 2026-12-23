@@ -351,6 +351,7 @@ Exception                                    -> INTERNAL / 500
 
 **계약 밖 상태는 살아남지 않는다.** 프레임워크가 405 같은 상태를 들고 오면 위 표의 코드로 접고,
 나가는 상태는 **그 코드의 상태**다(405 → `VALIDATION` → 422). 코드↔상태를 1:1로 유지하기 위해서다.
+(→ 2026-12-23 D100 — 503 은 `BUSY` 와 `UNAVAILABLE` 둘이다. 코드가 상태를 정하는 것은 그대로이고, 프레임워크의 503 은 `BUSY` 로 접는다)
 5xx는 `INTERNAL`, 나머지 4xx는 `VALIDATION`으로 접는다. 코드를 늘리는 것은 계약 변경이다.
 
 → **2026-12-08 (감사 F054·F053): `언제나` 가 참이 아닌 곳이 둘이다.**
@@ -4539,7 +4540,7 @@ v1 은 연결 풀이 없고(D32) 요청에 시한도 없어, 막힌 표 하나�
   D50 대로 경고 한 줄이다. `BUSY` 로 거절된 검색은 기록 전에 끝나 원장에 없다
 - **키가 있으면 `search_docs` 는 자리를 잡기 전에 질의를 임베딩한다** — 연결을 쥔 채 외부 호출을 기다리지 않으려는 순서라,
   `BUSY` 로 끝나는 요청도 임베딩 호출은 이미 했다
-- **프레임워크가 503 을 들고 오면 표대로 `BUSY` 다** — D21 의 코드↔상태 1:1 이 그렇게 접는다. `src/sillok` 에서 503 을 내는 곳은 `Busy` 뿐이다
+- **프레임워크가 503 을 들고 오면 표대로 `BUSY` 다** — D21 의 코드↔상태 1:1 이 그렇게 접는다. `src/sillok` 에서 503 을 내는 곳은 `Busy` 뿐이다 (→ 2026-12-23 D100 — `Unavailable` 도 503 이다)
 - **`sillok ingest` 는 `Busy` 를 따로 다루지 않는다** — 한 프로세스에 요청이 하나라 자리가 차지 않는다.
   `sillok mcp`(stdio)는 동시 요청을 받고, 그 `Busy` 는 HTTP 얼굴과 같은 봉투로 접힌다
 
@@ -5315,7 +5316,7 @@ D21 의 코드 표에 한 줄을 더하고, D82 가 남긴 "막힌 요청은 여
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D100 | A | ① Service 가 여는 모든 연결은 **왕복 하나마다** 시한을 갖는다. 요청 · 색인 · 질의 원장 기록이 저마다 갖고, 값은 `src/sillok/service.py` 의 `REQUEST_LIMIT` · `INGEST_LIMIT` · `LOG_LIMIT` 이다. 재는 쪽은 서버가 아니라 이 프로세스다. 시한을 넘기면 서버에 취소를 청하고 연결을 닫는다. ② 새 코드 `UNAVAILABLE` 503 의 문구는 둘뿐이다 — 붙지 못했으면 `database unreachable; nothing was written`, 붙은 연결이 끊겼거나 시한을 넘겼으면 `database connection lost; a write may or may not have been saved`. ③ 사유(호스트 이름 · 드라이버의 말)는 봉투에 싣지 않고 서버 로그와 `sillok ingest` 의 stderr 한 줄에만 싣는다. DSN 의 암호 조각은 거기서도 지운다. ④ 연결은 살아 있는데 서버가 문장을 거절한 것과 읽을 수 없는 DSN 은 그대로 `INTERNAL` 이다. ⑤ Service 는 어떤 요청도 스스로 다시 보내지 않는다 | D21 의 코드 표 · D82 가 받아들인 대가 · D32 의 "연결이 끊긴 경우의 `INTERNAL`" |
+| D100 | A | ① Service 가 여는 모든 연결은 **왕복 하나마다** 시한을 갖는다. 요청 · 색인 · 질의 원장 기록이 저마다 갖고, 값은 `src/sillok/service.py` 의 `REQUEST_LIMIT` · `INGEST_LIMIT` · `LOG_LIMIT` 이다. 재는 쪽은 서버가 아니라 이 프로세스다. 시한을 넘기면 서버에 취소를 청하고 연결을 닫는다. ② 새 코드 `UNAVAILABLE` 503 의 문구는 둘뿐이다 — 붙지 못했으면 `database unreachable; nothing was written`, 붙은 연결이 끊겼거나 시한을 넘겼으면 `database connection lost; a write may or may not have been saved`. ③ 사유(호스트 이름 · 드라이버의 말)는 봉투에 싣지 않고 서버 로그와 `sillok ingest` 의 stderr 에만 싣는다. DSN 의 암호 조각은 거기서도 지운다. ④ 연결은 살아 있는데 서버가 문장을 거절한 것과 읽을 수 없는 DSN 은 그대로 `INTERNAL` 이다. ⑤ Service 는 어떤 요청도 스스로 다시 보내지 않는다 | D21 의 코드 표 · D82 가 받아들인 대가 · D32 의 "연결이 끊긴 경우의 `INTERNAL`" |
 
 ### 왜
 
@@ -5349,7 +5350,8 @@ DB 가 꺼져 있을 때의 답도 `INTERNAL` `internal error` 하나였다. 모
 - 시한이 지난 요청은 취소를 청하는 동안 `CANCEL_LIMIT` 만큼 더 선다
 - 망이 끊긴 채 취소도 닿지 못하면 서버의 백엔드는 서버가 알아챌 때까지 남는다
 - `database connection lost` 는 쓰지 않는 도구에서도 같은 문구다. 읽기였으면 그냥 다시 부르면 된다
-- 색인 중에 끊기면 run 행은 `running` 으로 남고 다음 run 이 회수한다 (D32)
+- 색인 중에 끊기면 run 행은 `running` 으로 남고 다음 run 이 회수한다 (D32). 취소도 닿지 못한 끊김이면 남은 백엔드가 색인의 락을 쥐고 있어, 서버가 알아챌 때까지 그 `project` 의 색인은 `CONFLICT` 다
+- 망이 조용할 때 누른 Ctrl-C 는 시한이 지나야 듣고 `UNAVAILABLE` 로 끝난다. 드라이버가 먼저 취소를 청하고 답을 기다린다
 
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 

@@ -244,16 +244,24 @@ class _Counted(psycopg.Connection):
 
     _slot: threading.BoundedSemaphore | None = None
     _limit = REQUEST_LIMIT
+    _dsn = ""
+    # 연결을 잃은 **첫** 사유. 색인은 첫 오류를 삼키고 뒷정리에서 닫힌 연결에 다시 부딪힌다 — 그 문구는 "닫혔다" 뿐이다.
+    _why = ""
 
     def wait(self, gen: Any, *args: Any, **kwargs: Any) -> Any:
         try:
             return super().wait(_within(gen, self._limit), *args, **kwargs)
-        except _TimedOut:
+        except _TimedOut as timed_out:
+            self._why = self._why or str(timed_out)
             try:
                 self.cancel_safe(timeout=CANCEL_LIMIT)
             except Exception as exc:  # noqa: BLE001 - 닿지 않는 서버면 취소도 닿지 않는다
                 log.debug("질의 취소 실패: %s", _clip(exc))
             self.close()
+            raise
+        except psycopg.Error as exc:
+            if _is_lost(exc, self.closed):
+                self._why = self._why or _clip(migrations.scrub_driver_text(str(exc), self._dsn))
             raise
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -270,7 +278,7 @@ class _Counted(psycopg.Connection):
         finally:
             self.close()
         if isinstance(failure, psycopg.Error) and _is_lost(failure, closed):
-            reason = _clip(failure)
+            reason = self._why or _clip(migrations.scrub_driver_text(str(failure), self._dsn))
             log.warning("DB 연결이 끊겼다 (D100): %s", reason)
             raise Unavailable(LOST_MESSAGE, reason) from None
 
@@ -301,7 +309,7 @@ def connect(
         if slot is not None:
             slot.release()
         raise
-    conn._slot = slot
+    conn._slot, conn._dsn = slot, dsn
     conn._limit = REQUEST_LIMIT if limit is None else limit
     return conn
 
