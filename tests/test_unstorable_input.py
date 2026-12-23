@@ -254,16 +254,16 @@ def test_unstorable_input_is_validation_not_internal(client, name, method, path,
     assert response.status_code == 422, (name, envelope)
 
 
-def test_the_dead_dsn_really_would_have_produced_internal(client):
+def test_the_dead_dsn_really_would_have_been_reached(client):
     """위 검사들이 **무엇과 갈라지는지** 못 박는다.
 
-    같은 라우트에 담을 수 있는 값을 주면 연결까지 내려가 `INTERNAL` 이 된다.
+    같은 라우트에 담을 수 있는 값을 주면 연결까지 내려가 `UNAVAILABLE` 이 된다 (D100).
     이 검사가 없으면 위 22 건이 `VALIDATION` 인 이유가 가드 때문인지
     라우트가 원래 못 도는 것인지 구분되지 않는다.
     """
     response = client.post("/v1/search/docs", json={"project": "t_p", "query": "정상"})
-    assert response.status_code == 500
-    assert response.json()["error"]["code"] == "INTERNAL"
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "UNAVAILABLE"
 
 
 # --- 두 얼굴이 같은 답을 낸다 (D46) --------------------------------------------

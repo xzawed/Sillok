@@ -170,7 +170,7 @@ def test_an_unknown_doc_filter_is_refused_before_sql(field, bad):
 @pytest.mark.parametrize("value", ["  failure  ", "   "])
 def test_filters_are_stripped_before_the_enum_check(value):
     """벗긴 뒤에 본다 — `"  failure  "` 는 통과하고 공백뿐이면 필터가 아니다. 순서가 바뀌면 둘 다 거절된다."""
-    with pytest.raises(psycopg.OperationalError):  # 검증을 지나 죽은 DSN 에서 멈춘다
+    with pytest.raises(service.Unavailable):  # 검증을 지나 죽은 DSN 에서 멈춘다
         service.search_events(DEAD_DSN, {"project": "t_semantics", "kind": value}, client="http")
 
 
@@ -191,7 +191,7 @@ def test_a_period_that_holds_no_instant_is_refused(since, until):
 
 def test_a_real_period_passes():
     body = {"project": "t_semantics", "since": "2026-01-01T00:00:00Z", "until": "2026-01-01T00:00:01Z"}
-    with pytest.raises(psycopg.OperationalError):
+    with pytest.raises(service.Unavailable):
         service.search_events(DEAD_DSN, body, client="http")
 
 

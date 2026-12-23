@@ -371,7 +371,7 @@ docker compose exec api sillok ingest --project <name>
 
 ## `search_docs` 가 `INTERNAL` 일 때
 
-D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INTERNAL` 은 DB 쪽 고장이나 예상 밖 예외다 (D21).
+D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INTERNAL` 은 DB 가 문장을 거절했거나 예상 밖 예외다 (D21).
 응답은 고정 문구뿐이라 원인은 로그에만 있다.
 
 - HTTP 로 부른 것은 `docker compose logs api` 에서 `처리되지 않은 예외: POST /v1/search/docs` 줄과 그 아래 예외를 찾는다.
@@ -379,6 +379,7 @@ D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INT
 - stdio(`sillok mcp`)는 별도 프로세스라 그 줄이 `api` 로그가 아니라 그 프로세스의 stderr,
   곧 MCP 클라이언트가 보여 주는 서버 로그로 간다
 - 자리가 없어 거절된 것은 `INTERNAL` 이 아니라 `BUSY` 503 이다 (D82)
+- DB 에 붙지 못했거나 연결이 끊긴 것은 `UNAVAILABLE` 503 이다. 사유는 같은 로그의 `D100` 이 든 줄에 있다
 
 ## 마이그레이션이 실패할 때
 

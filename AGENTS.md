@@ -171,7 +171,8 @@ DECIDED: sillok ingest calls Service functions in-process; the CLI owns no SQL
 DECIDED: POST /v1/ingest = same function over HTTP; operator entry point is the CLI
 DECIDED: error code -> HTTP: VALIDATION 422, UNAUTHORIZED 401, NOT_FOUND 404,
          CONFLICT 409 (D32: concurrent ingest on the same project; D38: save_doc base_hash mismatch), INTERNAL 500,
-         BUSY 503 (D82: every request DB slot is taken; fixed message, no waiting)
+         BUSY 503 (D82: every request DB slot is taken; fixed message, no waiting),
+         UNAVAILABLE 503 (D100: DB unreachable, or the connection was lost or timed out; two fixed messages)
 DECIDED: every body the app sends outside /mcp is the {ok, data|error} envelope (D21, D43); INTERNAL message is a fixed string
 DECIDED: no token -> loopback Host/Origin gate on every path, VALIDATION (D67); token -> bearer only
 DECIDED: client values never become INTERNAL; ceilings on fields, search query, 4 MiB body (D68)

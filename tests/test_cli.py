@@ -67,19 +67,21 @@ def test_ingest_refuses_a_different_workspace(capsys, monkeypatch, tmp_path):
     assert "secret" not in err
 
 
-def test_ingest_accepts_the_same_tree_spelled_differently(monkeypatch, tmp_path):
+def test_ingest_accepts_the_same_tree_spelled_differently(capsys, monkeypatch, tmp_path):
     """`.` 과 절대 경로가 같은 곳을 가리키면 통과한다 — 거절은 문자열이 아니라 경로를 본다.
 
-    거절되지 않았다는 것은 **DB 까지 갔다**는 뜻이고, 죽은 DSN 이라 거기서 끝난다.
+    거절되지 않았다는 것은 **DB 까지 갔다**는 뜻이고, 죽은 DSN 이라 거기서 끝난다 (D100 의 사유 한 줄).
     """
+    from sillok import service
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SILLOK_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
     monkeypatch.setenv("SILLOK_PROJECT", "t_cli")  # 라벨 (D89 ⑤)
 
-    with pytest.raises(Exception) as exc:
-        cli.main(["ingest", "--project", "t_cli", "--workspace", "."])
-    assert "SILLOK_WORKSPACE" not in str(exc.value)
+    assert cli.main(["ingest", "--project", "t_cli", "--workspace", "."]) == 1
+    err = capsys.readouterr().err
+    assert service.UNREACHABLE_MESSAGE in err and "SILLOK_WORKSPACE" not in err
 
 
 def test_ingest_prints_paths_and_the_reason_in_display_form(capsys, monkeypatch, tmp_path):

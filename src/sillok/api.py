@@ -46,6 +46,7 @@ class ErrorCode:
     CONFLICT = "CONFLICT"
     INTERNAL = "INTERNAL"
     BUSY = "BUSY"
+    UNAVAILABLE = "UNAVAILABLE"
 
 
 STATUS_FOR_CODE = {
@@ -55,10 +56,12 @@ STATUS_FOR_CODE = {
     ErrorCode.CONFLICT: 409,
     ErrorCode.INTERNAL: 500,
     ErrorCode.BUSY: 503,
+    ErrorCode.UNAVAILABLE: 503,
 }
 
-# 역방향. 프레임워크가 상태코드만 들고 올 때 쓴다.
-_CODE_FOR_STATUS = {status: code for code, status in STATUS_FOR_CODE.items()}
+# 역방향. 프레임워크가 상태코드만 들고 올 때 쓴다. 503 은 둘이고 먼저 적힌 `BUSY` 다 — `UNAVAILABLE` 은 쓰기의 결과를
+# 말하는 코드라 프레임워크의 503 에 붙이지 않는다 (D100).
+_CODE_FOR_STATUS = {status: code for code, status in reversed(STATUS_FOR_CODE.items())}
 
 # INTERNAL 은 고정 문자열이다. 예외 문구를 실어 보내지 않는다 —
 # psycopg 예외는 DSN 을 품는 일이 잦고 토큰·키도 같은 길로 샌다 (D21).
@@ -72,6 +75,7 @@ NOT_FOUND_FALLBACK = "not found"
 NOT_FOUND_MESSAGES = frozenset(
     {service.NOT_FOUND_EVENT, service.NOT_FOUND_FILE, service.NOT_FOUND_DOC}
 )
+UNAVAILABLE_MESSAGES = frozenset({service.UNREACHABLE_MESSAGE, service.LOST_MESSAGE})  # D100
 
 
 def envelope_ok(data: object = None) -> dict[str, Any]:
@@ -137,6 +141,14 @@ def classify(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, service.Busy):
         # D82. 포괄 예외 핸들러에 걸리면 붐빔이 서버 결함(500)으로 보고된다.
         return ErrorCode.BUSY, service.BUSY_MESSAGE
+    if isinstance(exc, service.Unavailable):
+        # D100. 포괄 예외 핸들러에 걸리면 DB 가 닿지 않는 것이 서버 결함(500)으로 보고되고, 쓰기가 남았는지도 말하지 못한다.
+        # 사유에는 호스트 이름과 드라이버의 말이 있어 두 문구 밖이면 버린다 — 더 조심스러운 쪽(썼을 수도 있다)으로.
+        message = str(exc)
+        if message not in UNAVAILABLE_MESSAGES:
+            log.error("계약에 없는 UNAVAILABLE 문구를 버렸다: %r", message)
+            message = service.LOST_MESSAGE
+        return ErrorCode.UNAVAILABLE, message
     return ErrorCode.INTERNAL, INTERNAL_MESSAGE
 
 

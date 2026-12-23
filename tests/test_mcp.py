@@ -169,10 +169,10 @@ def test_validation_failures_are_normal_results(client):
     ] == "VALIDATION"
 
 
-def test_a_dead_database_is_internal_with_the_fixed_message(client):
-    """DSN 은 예외 문구를 품는다. MCP 얼굴에도 같은 고정 장치가 걸린다 (D21)."""
+def test_a_dead_database_is_unavailable_with_the_fixed_message(client):
+    """드라이버의 문구는 호스트와 DSN 조각을 품는다. MCP 얼굴에도 같은 고정 장치가 걸린다 (D21 · D100)."""
     body = call(client, "kb_status", {"project": "t_sillok"})
-    assert body == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
+    assert body == {"ok": False, "error": {"code": "UNAVAILABLE", "message": service.UNREACHABLE_MESSAGE}}
 
 
 def test_the_envelope_is_the_only_shape(client):
@@ -350,6 +350,8 @@ def test_both_faces_fold_failures_with_the_same_mapping(client):
         (service.BaseHashMismatch("무시된다"), ("CONFLICT", service.BASE_HASH_MESSAGE)),
         (service.IngestLocked("무시된다"), ("CONFLICT", service.LOCKED_MESSAGE)),
         (service.Busy("자리 32 개가 다 찼다"), ("BUSY", service.BUSY_MESSAGE)),  # D82
+        (service.Unavailable(service.LOST_MESSAGE, "host db.internal"), ("UNAVAILABLE", service.LOST_MESSAGE)),  # D100
+        (service.Unavailable("host db.internal"), ("UNAVAILABLE", service.LOST_MESSAGE)),
         (RuntimeError("postgresql://u:hunter2@h/db"), ("INTERNAL", "internal error")),
     ):
         code, message = api.classify(exc)
@@ -716,7 +718,7 @@ def test_tool_results_are_one_envelope_on_both_eras(client, era):
     assert len(result["content"]) == 1 and result["content"][0]["type"] == "text"
     assert json.loads(result["content"][0]["text"]) == {
         "ok": False,
-        "error": {"code": "INTERNAL", "message": "internal error"},
+        "error": {"code": "UNAVAILABLE", "message": service.UNREACHABLE_MESSAGE},
     }
 
 

@@ -192,19 +192,87 @@ class Busy(ContractFailure):
     """요청 연결의 자리가 다 찼다 (D82). api 가 BUSY 503 으로 접는다 — 기다리지 않고 바로 거절한다."""
 
 
+# D100. DB 왕복 하나를 기다리는 최대 시간(초). 요청 · 색인 · 질의 원장 기록이 저마다 갖는다. 서버의 `statement_timeout` 이 아니라
+# 클라이언트의 시계다 — 망이 조용히 끊긴 연결에는 서버의 말이 오지 않는다. 자리(D82)도 이 시한이 지나면 돌아온다.
+REQUEST_LIMIT = 30.0
+INGEST_LIMIT = 120.0
+LOG_LIMIT = 5.0
+# 시한을 넘긴 질의를 서버에서도 끊는 요청의 시한. 끊지 않으면 락 뒤에 선 백엔드가 요청마다 하나씩 쌓인다.
+CANCEL_LIMIT = 2.0
+# 두 문구가 전부다. 사유(호스트 이름 · 드라이버의 말)는 서버 로그와 CLI 의 stderr 에만 싣는다.
+UNREACHABLE_MESSAGE = "database unreachable; nothing was written"
+LOST_MESSAGE = "database connection lost; a write may or may not have been saved"
+
+
+class Unavailable(ContractFailure):
+    """DB 에 붙지 못했거나 붙은 연결이 끊겼다 (D100). api 가 UNAVAILABLE 503 으로 접는다. 문구는 위의 둘 중 하나다."""
+
+    def __init__(self, message: str, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class _TimedOut(psycopg.OperationalError):
+    """왕복 하나가 시한을 넘겼다. 이 예외가 나면 연결은 이미 닫혀 있다."""
+
+
+def _within(gen: Any, limit: float) -> Any:
+    """드라이버의 기다림을 시한 안에 둔다. psycopg 는 기다리는 동안 0.1초마다 이 제너레이터로 돌아온다(3.3.4 의 C · 파이썬 구현 실측)."""
+    deadline = time.monotonic() + limit
+    try:
+        ready = next(gen)
+        while True:
+            got = yield ready
+            if time.monotonic() > deadline:
+                raise _TimedOut(f"no answer from the database within {limit:g}s")
+            ready = gen.send(got)
+    except StopIteration as done:
+        return done.value
+
+
+def _is_lost(exc: psycopg.Error, closed: bool) -> bool:
+    """연결이 끊긴 오류인가. 서버가 끊을 때의 말(`57P0x` · `08xxx` · `25P03`)은 소켓이 닫히기 전에 온다 — 닫힘만 보면 놓친다."""
+    state = exc.sqlstate or ""
+    return closed or state.startswith(("08", "57P0")) or state == "25P03"
+
+
 class _Counted(psycopg.Connection):
-    """닫힐 때 쥔 자리를 놓는 연결. `with connect(...)` 가 닫으므로 호출자가 따로 놓지 않는다."""
+    """닫힐 때 쥔 자리를 놓는 연결. `with connect(...)` 가 닫으므로 호출자가 따로 놓지 않는다.
+
+    왕복마다 시한을 보고, 끊긴 연결의 오류를 `Unavailable` 로 바꾸는 것도 여기다 (D100) — 연결을 여는 자리마다 적지 않는다.
+    """
 
     _slot: threading.BoundedSemaphore | None = None
+    _limit = REQUEST_LIMIT
+
+    def wait(self, gen: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().wait(_within(gen, self._limit), *args, **kwargs)
+        except _TimedOut:
+            try:
+                self.cancel_safe(timeout=CANCEL_LIMIT)
+            except Exception as exc:  # noqa: BLE001 - 닿지 않는 서버면 취소도 닿지 않는다
+                log.debug("질의 취소 실패: %s", _clip(exc))
+            self.close()
+            raise
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         # psycopg 의 `__exit__` 는 연결이 이미 닫혔으면(끊긴 연결은 늘 `closed` 다) 바로 돌아오고, `commit()` 이
         # 실패해도 `close()` 에 닿지 않는다 — 어느 쪽이든 자리가 영영 돌아오지 않는다. 락 뒤에 선 요청들의 백엔드를
         # 운영자가 끊으면 자리가 한꺼번에 새어 재기동 전까지 모든 요청이 BUSY 다(리뷰 지적, psycopg 3.3.4 소스).
+        failure, closed = exc_val, self.closed
         try:
             super().__exit__(exc_type, exc_val, exc_tb)
+        except psycopg.Error as exc:  # commit 의 실패다
+            failure, closed = exc, self.closed
+            if not _is_lost(exc, closed):
+                raise
         finally:
             self.close()
+        if isinstance(failure, psycopg.Error) and _is_lost(failure, closed):
+            reason = _clip(failure)
+            log.warning("DB 연결이 끊겼다 (D100): %s", reason)
+            raise Unavailable(LOST_MESSAGE, reason) from None
 
     def close(self) -> None:
         try:
@@ -215,8 +283,11 @@ class _Counted(psycopg.Connection):
                 slot.release()
 
 
-def connect(dsn: str, *, autocommit: bool = False, counted: bool = True) -> psycopg.Connection:
-    """요청의 연결. 자리(D82)가 없으면 붙지 않고 `Busy` 를 올린다.
+def connect(
+    dsn: str, *, autocommit: bool = False, counted: bool = True, limit: float | None = None
+) -> psycopg.Connection:
+    """요청의 연결. 자리(D82)가 없으면 붙지 않고 `Busy` 를 올린다. 붙지 못하면 `Unavailable` 이다 (D100).
+    `limit` 은 왕복 하나의 시한이다. 없으면 `REQUEST_LIMIT` 이다.
 
     `counted=False` 는 질의 원장 기록(D50)만 쓴다. 기록은 요청의 연결이 닫혀 자리를 놓은 **뒤에** 붙는다 — 세면 그 틈에
     다른 요청이 자리를 채워 원장이 `Busy` 로 빠지고 D50 이 그 실패를 경고 한 줄로 삼킨다. 0건 질의가 붐빌 때 사라진다 (D82 ③).
@@ -231,11 +302,12 @@ def connect(dsn: str, *, autocommit: bool = False, counted: bool = True) -> psyc
             slot.release()
         raise
     conn._slot = slot
+    conn._limit = REQUEST_LIMIT if limit is None else limit
     return conn
 
 
 def _open(dsn: str, autocommit: bool) -> _Counted:
-    """psycopg 예외를 그대로 올린다. 감싸는 것은 호출자의 몫이다.
+    """붙지 못하면 까닭을 가리지 않고 `Unavailable` 이다 (D100) — 아무것도 쓰지 않았다. 읽을 수 없는 DSN 만 psycopg 의 예외다.
 
     **타임아웃을 반드시 준다.** 없으면 DB 가 닿지 않을 때 요청이 무한히 매달린다 —
     마이그레이션 러너에서 같은 결함을 이미 한 번 고쳤는데(D17 기동 경로) 여기서 되풀이했다.
@@ -248,7 +320,7 @@ def _open(dsn: str, autocommit: bool) -> _Counted:
     """
     refused = migrations.transaction_pooler(dsn)
     if refused:
-        raise psycopg.OperationalError(refused)  # D93 ④ — 붙기 전에 거절한다. 문구에 DSN 이 없다
+        raise _unreachable(refused)  # D93 ④ — 붙기 전에 거절한다. 문구에 DSN 이 없다
     try:
         return _Counted.connect(
             dsn,
@@ -263,8 +335,13 @@ def _open(dsn: str, autocommit: bool) -> _Counted:
         raise psycopg.ProgrammingError("DATABASE_URL 형식을 읽을 수 없다") from None
     except psycopg.OperationalError as exc:
         # libpq 는 userinfo 를 첫 `@` 에서 끊어 암호의 나머지를 host 로 되읊는다(`failed to resolve host 'SeCrEt@db'`,
-        # 리뷰 실측). 형은 두고 문구에서 암호 조각을 지운다.
-        raise psycopg.OperationalError(migrations.scrub_driver_text(str(exc).strip(), dsn)) from None
+        # 리뷰 실측). 문구에서 암호 조각을 지운다.
+        raise _unreachable(migrations.scrub_driver_text(str(exc).strip(), dsn)) from None
+
+
+def _unreachable(reason: str) -> Unavailable:
+    log.warning("DB 에 붙지 못했다 (D100): %s", _clip(reason))
+    return Unavailable(UNREACHABLE_MESSAGE, _clip(reason))
 
 
 # --- 검증 (D25) ------------------------------------------------------------
@@ -850,7 +927,7 @@ def ingest(dsn: str, project: object, workspace: str, *, force: bool = False, au
     project = normalize_project(project)
     root = os.fspath(workspace)
 
-    with connect(dsn, autocommit=True) as conn:
+    with connect(dsn, autocommit=True, limit=INGEST_LIMIT) as conn:
         with conn.cursor() as cur:
             got = cur.execute(
                 "SELECT pg_try_advisory_lock(hashtext(%s), hashtext(%s)) AS got",
@@ -1178,7 +1255,7 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
 
     # **연결이 끊기면** 여기부터 예외가 그대로 올라간다 — 종료 UPDATE 와 `ingest()` 의 락 해제 모두 (D32).
     # 종료 UPDATE 전이면 행은 running 으로 남고 다음 run 이 회수한다.
-    # 응답을 만들 수 없는 경우이고, run 행이 생긴 뒤의 INTERNAL 은 이것뿐이다.
+    # 응답을 만들 수 없는 경우다. 연결을 닫는 자리가 `Unavailable` 로 바꾼다 (D100).
     _finish(conn, run_id, status, error, counters, run_failure + failed)
 
     return {
@@ -1411,7 +1488,7 @@ def _log_query(
             "hit_count": len(results),
             "latency_ms": latency_ms,
         }
-        with connect(dsn, autocommit=True, counted=False) as conn, conn.cursor() as cur:
+        with connect(dsn, autocommit=True, counted=False, limit=LOG_LIMIT) as conn, conn.cursor() as cur:
             # D82 ④. 자리를 세지 않는 이 연결이 표 락 뒤에 서면 요청의 스레드를 쥔 채 기다린다 — `kb_query_logs` 를
             # ACCESS EXCLUSIVE 로 쥐자 검색 45 개가 풀을 다 쥐어 무관한 `event_stats` 가 11.1초였다(2026-12-18 실측).
             # 시한을 넘으면 기록 하나가 빠지고 D50 대로 경고 한 줄이다.
@@ -1428,7 +1505,7 @@ def _log_query(
                 row,
             )
     except Exception as exc:  # noqa: BLE001 - 원장이 질의를 죽이면 안 된다 (D50)
-        log.warning("질의 로그를 남기지 못했다 (tool=%s): %s", tool, _clip(exc))
+        log.warning("질의 로그를 남기지 못했다 (tool=%s): %s", tool, _clip(getattr(exc, "reason", None) or exc))
 
 
 def _bounded_query(query: str) -> str:
