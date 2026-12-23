@@ -30,7 +30,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
-- ADR의 결정은 D1–D102 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
+- ADR의 결정은 D1–D103 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
@@ -39,7 +39,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 [docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 하나도 없다** —
 U절의 Q48(D63 해시 범위)을 D85가 닫았다.
-새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D103 이후로 적는다.
+새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D104 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
@@ -53,7 +53,7 @@ U절의 Q48(D63 해시 범위)을 D85가 닫았다.
 - **D48–D52** — 로그를 남기는 표면은 검색 둘, `client` 는 `http`·`mcp`, `hit_count` 는 돌려준 행 수다
 - **D88–D90** — 문서는 원격 기본값 브랜치의 **커밋 트리**에서 읽는다. 작업 트리의 파일을 열지 않는다 (D88).
   한 DSN 을 여러 PC·저장소가 같이 쓰고, 색인은 커밋 순서로만 앞으로 간다 — 뒤·모르는 커밋·갈라진 기록·다른 `origin`(D102)은 건너뛴다 (D89, D66 개정).
-  `sillok mcp` 가 뜨면 뒤에서 fetch·색인한다. 인스턴스는 자기 라벨(`SILLOK_PROJECT`, 없으면 `origin` 이름을 소문자로)만 연다 (D90).
+  `sillok mcp` 가 뜨면 뒤에서 fetch 하고 `origin/HEAD` 를 원격의 기본값 브랜치로 옮긴 뒤(D103) 색인한다. 인스턴스는 자기 라벨(`SILLOK_PROJECT`, 없으면 `origin` 이름을 소문자로)만 연다 (D90).
   가드 없는 옛 판은 색인을 되돌리는 것을 못 막는다 — DSN 을 공유하는 PC 는 모두 D89 이후의 판이어야 한다
 - **D92–D95** — 공유 DB(Supabase)를 쓰는 PC 는 Service 의 DSN 하나만 든다. 그 역할이 superuser 가 아니고 `sillok_service` 를 상속하며 표의 주인 그 자체가 아니면(표가 없어도) 적용하지 않고
   도장(`kb_schema.version`)만 읽는다 — 적용은 주인의 DSN 으로 `sillok migrate` 를 한 번. 옛 마이그레이션 파일은 스키마를 바꾸지 않고만 고친다 (D92).
@@ -64,7 +64,8 @@ U절의 Q48(D63 해시 범위)을 D85가 닫았다.
   사용자 범위로 깔면 여는 저장소마다 자동 색인이 돈다. 휠은 설치 길이 아니다
 - **D98** — 문서 하나의 실패는 그 문서만 빠뜨리고 run 은 `partial` 로 끝난다(삭제도 반영). 다음 문서에서도 같을 실패(디스크·권한·시한·git)와 읽은 문서 0건은 `failed` 이고, 연결이 끊기면 행이 `running` 으로 남아 다음 run 이 회수한다.
   순서 가드의 S 는 마지막 `ok`·`partial` run 이다. 사유는 닫힌 코드로 `kb_status` 의 `last_run` 에 실리고 문구(`error`)는 HTTP 에 싣지 않는다. taxonomy 밖의 `doc_type`·`status` 는 적힌 그대로 싣는다
-- **D99** — 자동 fetch 는 저장소 설정(`.git/config`)에 허용 목록 밖의 키가 있으면 돌지 않는다(색인은 계속). 새 git 호출은 `gitsource._git` 을 거친다 — 절대 경로 · 훅 끔 · 전송 닫힘.
+- **D99** — 자동 fetch 는 저장소 설정(`.git/config`)에 허용 목록 밖의 키가 있으면 돌지 않는다(색인은 계속). 새 git 호출은 `gitsource._run`(원격에 닿으면 `_talk`)을 거친다 — 절대 경로 · 훅 끔 · 전송 닫힘.
+  함정 — `git remote set-head` 는 `core.hooksPath` 를 비워도 저장소의 훅을 돌린다 (git 2.47 실측, D103).
   허용 목록은 `gitsource._FETCH_KEYS`(키) · `_IDLE_SECTIONS`(구역)이고, 해가 없다는 것을 두 판의 git 으로 확인한 것만 더한다
 
 ## 핵심 불변식

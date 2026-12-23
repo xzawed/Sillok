@@ -628,3 +628,25 @@ def test_a_nul_in_the_body_is_a_decode_failure_that_names_the_file():
     with pytest.raises(ingest.DecodeFailed) as exc:
         ingest.normalize(b"# A\n\na\x00b\n", "docs/x.md")
     assert "docs/x.md" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("path", "yes"),
+    [
+        ("docs/a.md", True), ("adr/0001.md", True), ("README.md", True), ("readme.ko.md", True), ("docs/깊은 곳/나.md", True),
+        ("src/a.md", False), ("notes.md", False), ("docs/a.txt", False), ("docs/a.MD", False), ("README", False),
+        ("docs/node_modules/a.md", False), ("docs", False), ("", False),
+    ],
+)
+def test_is_document_agrees_with_the_scan(path, yes):
+    """`get_file` 이 묻는 규칙(D103 ③)과 스캔의 판정이 갈라지면 색인한 문서를 열지 못한다."""
+    files, _ = ingest.scan_tree([gitsource.Entry(path, "100644", "0" * 40)])
+    assert ingest.is_document(path) is yes
+    assert bool(files) is yes
+
+
+@pytest.mark.parametrize("path", ["docs/../src/a.md", "docs/./a.md", "docs//a.md", "docs/..", "docs/a/../b.md"])
+def test_a_path_with_dot_segments_is_not_a_document(path):
+    """git 이 만들지 않는 꼴이다. 스캔도 `is_document` 도 받지 않는다 — 받으면 `save_doc` 이 그 이름의 새 문서를 제안한다 (D103 ③)."""
+    assert not ingest.is_document(path) and not ingest.in_index_paths(path)
+    assert ingest.scan_tree([gitsource.Entry(path, "100644", "0" * 40)])[0] == []

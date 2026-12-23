@@ -35,6 +35,7 @@ Knowledge Service가 DB의 유일한 문이다.
 앱이 내는 모든 응답(두 모드)에 `X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin` 이 붙는다 (D77).
 
 `get_file`은 그 행의 커밋에서 blob 을 읽는다 — 작업 트리의 파일을 열지 않는다 (D88).  
+행이 있어도 ingest 가 실을 수 없는 경로이거나 커밋이 SHA 전체가 아니면 `NOT_FOUND` 다 (D103).  
 `save_doc`은 Git에 쓰지 않고 제안 본문/diff만 반환한다.  
 색인 CLI: `sillok ingest`. 대상은 `docs/**`, 루트 `README*`, `adr/**`.  
 MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
@@ -369,7 +370,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 ```
 
 `failures` 는 앞의 열둘까지이고 전체 수는 `files_failed` 다. 사유는 아래 [색인](#색인)의 코드다. run 자체의 실패는 `path` 가 `null` 이고 사유가
-`git`(저장소가 아니거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `error` ·
+`git`(저장소가 아니거나 git 이 열지 못했거나 받아 온 적이 없다) · `no-docs`(색인할 `.md` 가 없다) · `error` ·
 `interrupted`(끝나지 못해 다음 run 이 회수했다 — 원장의 행에만 있고 가장 최근 run 의 사유로는 보이지 않는다) 중 하나다.
 `status` 가 `running` 이면 도는 중이거나 죽은 run 이다 — 다음 run 이 가른다 (D32). 문구는 싣지 않는다 — CLI 의 stderr 에 있다.
 순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).
@@ -407,6 +408,7 @@ UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자
 ```
 
 원천은 원격 기본값 브랜치의 커밋 트리다 — `origin/HEAD` → `origin/main` → `origin/master` → (원격이 없으면) `HEAD` (D88).
+`origin/HEAD` 는 `sillok mcp` 의 자동 fetch 가 원격의 지금 기본값 브랜치로 옮긴다 (D103) — 이 호출은 원격에 닿지 않는다.
 해시 비교 후 변경분만 다시 쪼갠다. 임베딩 패스는 없다 (D86).
 
 ```json

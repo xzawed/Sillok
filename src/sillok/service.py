@@ -1281,6 +1281,9 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         # git 의 거절(저장소가 아니다 · 커밋이 없다 · 트리를 읽지 못한다, D88 ⑥)도 예상한 실패다 — 사유가 전부다.
         if not isinstance(exc, (IngestFailed, gitsource.GitFailed)):
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
+        elif isinstance(exc, gitsource.GitFailed) and exc.said:
+            # 디스크 경로가 섞인 줄이라 원장에 적지 않는다 (D103 ②).
+            log.warning("ingest run %s: %s", run_id, ingest_rules.printable(exc.said))
         status, error = "failed", _run_error(exc)
         if not failed or len(failed) != counters["files_seen"]:
             # 우리 예외의 `reason` 만 읽는다 — `UnicodeError` 에도 같은 이름의 자유 문구가 있다.
@@ -1927,7 +1930,12 @@ def _indexed(dsn: str, project: str, path: str) -> str | None:
     """허용 목록은 `kb_documents` 다 (D36). 있으면 그 행의 커밋을 돌려준다 — 원문은 그 커밋에서 읽는다 (D88 ⑤).
 
     `repo = ''` 는 ingest 가 넣는 값이다 (D37). `repo` 를 두 번째 뿌리로 쓰면 Q20 이 되살아난다.
+
+    ingest 가 실을 수 없는 경로는 행이 있어도 없는 것이다 (D103 ③) — 공유 DSN 을 든 누구나 행을 넣을 수 있고,
+    `src/settings.py` 를 적은 행이 이 PC 의 그 파일을 열었다.
     """
+    if not ingest_rules.is_document(path):
+        return None
     with connect(dsn) as conn, conn.cursor() as cur:
         row = cur.execute(
             "SELECT commit_sha FROM kb_documents WHERE project = %s AND repo = '' AND path = %s",
@@ -1975,10 +1983,10 @@ def _blob(workspace: str, commit: str, path: str, what: str, missing: str) -> by
     try:
         raw = gitsource.read_blob_at(workspace, commit, path)
     except gitsource.BlobUnavailable:
-        log.warning("%s: 행의 커밋 %s 의 blob 을 이 저장소가 갖지 않았다: %s", what, commit[:12], ingest_rules.printable(path))
+        log.warning("%s: 행의 커밋 %s 의 blob 을 이 저장소가 갖지 않았다: %s", what, ingest_rules.printable(commit[:12]), ingest_rules.printable(path))
         raise NotFound(missing) from None
     if raw is None:
-        log.warning("%s: 행의 커밋 %s 에서 읽지 못했다: %s", what, commit[:12] or "(없음)", ingest_rules.printable(path))
+        log.warning("%s: 행의 커밋 %s 에서 읽지 못했다: %s", what, ingest_rules.printable(commit[:12]) or "(없음)", ingest_rules.printable(path))
     return raw
 
 
@@ -2097,7 +2105,7 @@ def save_doc(dsn: str, body: dict[str, Any], workspace: str, instance_project: s
     # 현재 내용은 행의 커밋의 blob 이다 — 커밋하지 않은 수정은 보지 않는다 (D88). 이 저장소에 그 커밋이 없으면
     # 행을 열 수 없다 (D88 ⑤). 커밋은 있는데 경로가 없으면 부재다 (D41).
     if not gitsource.has_commit(workspace, commit):
-        log.warning("save_doc: 행의 커밋 %s 가 이 저장소에 없다: %s", commit[:12] or "(없음)", ingest_rules.printable(path))
+        log.warning("save_doc: 행의 커밋 %s 가 이 저장소에 없다: %s", ingest_rules.printable(commit[:12]) or "(없음)", ingest_rules.printable(path))
         raise NotFound(NOT_FOUND_DOC)
     raw = _blob(workspace, commit, path, "save_doc", NOT_FOUND_DOC)
     # D30 의 정규화를 거친다 (D41). 해시와 diff 가 같은 텍스트를 봐야 응답이 자기모순이 되지 않는다.
@@ -2228,6 +2236,19 @@ def repo_root(path: str) -> str | None:
     if _unc_or_device(path):
         return None
     return gitsource.toplevel(path)
+
+
+def closed_reason(path: str) -> str:
+    """`repo_root` 가 None 인 까닭. 이 PC 의 stderr 에만 찍으므로 git 의 줄도 싣는다 (D103 ②). UNC·장치 경로는 여기서도 git 을 부르지 않는다 (D78)."""
+    if _unc_or_device(path):
+        return UNC_WORKSPACE_MESSAGE
+    try:
+        closed = gitsource.closed_reason(path, auto=True)
+        return f"{closed[0]} ({closed[1]})" if closed else "작업 트리가 없는 저장소다"
+    except gitsource.GitFailed as exc:
+        return str(exc)
+    except OSError as exc:
+        return type(exc).__name__
 
 
 def _unc_or_device(path: str) -> bool:

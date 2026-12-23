@@ -13,7 +13,7 @@ git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
 - 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
 - 그 PC 에만 있는 `git replace` · grafts 를 따르지 않는다 — `GIT_NO_REPLACE_OBJECTS=1` · `GIT_GRAFT_FILE` 은 빈 파일,
   그 폐기 안내는 `-c advice.graftFileDeprecated=false` 로 끈다
-- git 은 PATH 의 절대 경로로 부르고, 원격을 쓰는 것은 `fetch` 하나다 — 그 앞에서 저장소 설정을 가린다 (D99)
+- git 은 PATH 의 절대 경로로 부르고, 원격에 닿는 것은 함수 `fetch` 하나다 — 그 앞에서 저장소 설정을 가린다 (D99)
 
 `safe.directory` 는 걸지 않는다 — 남의 소유인 저장소를 믿을지는 운영자의 판단이다.
 Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
@@ -28,10 +28,12 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import IO
 
 # 대상 커밋의 차례 (D88). 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다 —
 # 머지 안 된 브랜치가 앞선 커밋으로 순서 가드(D89)를 지나 공유 색인에 실리는 길이 된다.
@@ -75,7 +77,12 @@ _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == 
 
 
 class GitFailed(Exception):
-    """git 을 부르지 못했거나 git 이 거절했다. 사유는 사람이 읽는 한 줄이다."""
+    """git 이 거절했다. 문구는 공유 DB 의 run 사유가 되므로 디스크 경로가 없다. git 이 찍은 줄은 `said` 에 두고
+    이 PC 의 로그에만 찍는다 (D103 ②)."""
+
+    def __init__(self, message: str, said: str = "") -> None:
+        super().__init__(message)
+        self.said = said
 
 
 class GitMissing(GitFailed):
@@ -167,7 +174,7 @@ _REPO_ENV = frozenset({
 
 
 def _env(protocols: str = _NO_PROTOCOL) -> dict[str, str]:
-    """git 의 환경. `protocols` 를 주지 않으면 어떤 전송도 열리지 않는다 — fetch 말고는 원격에 닿을 일이 없다 (D99 ②)."""
+    """git 의 환경. `protocols` 를 주지 않으면 어떤 전송도 열리지 않는다 — 함수 `fetch` 말고는 원격에 닿을 일이 없다 (D99 ②)."""
     kept = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
     return {**kept, **_ENV, "GIT_ALLOW_PROTOCOL": protocols}
 
@@ -186,17 +193,18 @@ def _git_exe() -> str:
     raise GitMissing(_MISSING)
 
 
-def _git(
-    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
-) -> bytes:
-    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
+def _run(
+    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = (),
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """git 하나를 돌린다. 종료 코드는 부르는 쪽이 읽는다."""
     try:
-        done = subprocess.run(
+        return subprocess.run(
             [_git_exe(), *_GIT_FLAGS, *flags, "-C", root, *args],
             input=input if input is not None else b"",
             capture_output=True,
             timeout=timeout,
-            env=_env(),
+            env=_env() if env is None else env,
             creationflags=_CREATION_FLAGS,
             check=False,
         )
@@ -204,26 +212,21 @@ def _git(
         raise GitMissing(_MISSING) from None
     except subprocess.TimeoutExpired:
         raise GitFailed(f"git {args[0]} 이 시한 안에 끝나지 않았다") from None
+
+
+def _git(
+    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
+) -> bytes:
+    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다."""
+    done = _run(root, *args, input=input, timeout=timeout, flags=flags)
     if done.returncode != 0:
-        raise GitFailed(_first_line(done.stderr) or f"git {args[0]} 이 {done.returncode} 로 끝났다")
+        raise GitFailed(f"git {args[0]} 이 {done.returncode} 로 끝났다", _first_line(done.stderr))
     return done.stdout
 
 
 def _ok(root: str, *args: str) -> bool:
     """종료 코드만 본다. git 이 없으면 `GitFailed` 다 — "아니다" 와 "모른다" 를 섞지 않는다."""
-    try:
-        done = subprocess.run(
-            [_git_exe(), *_GIT_FLAGS, "-C", root, *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=_env(),
-            creationflags=_CREATION_FLAGS,
-            check=False,
-        )
-    except FileNotFoundError:
-        raise GitMissing(_MISSING) from None
-    return done.returncode == 0
+    return _run(root, *args).returncode == 0
 
 
 def _first_line(raw: bytes) -> str:
@@ -242,6 +245,24 @@ def toplevel(path: str) -> str | None:
         return None
     top = out.decode("utf-8", "surrogateescape").strip()
     return top or None
+
+
+def closed_reason(path: str, *, auto: bool = False) -> tuple[str, str] | None:
+    """git 이 `path` 를 저장소로 열지 못하는 까닭 — (우리 문장, git 의 첫 줄). 열리면 None (D103 ②). git 이 없으면 `GitMissing` 이다.
+
+    "저장소가 아니다" 로 뭉뚱그리지 않는다 — git 이 주인 때문에 거절한 것과 설정 파일이 깨진 것은 고칠 길이 다르다.
+    공유 DB 의 `error` 에는 우리 문장만 싣는다. git 의 줄에는 이 PC 의 디스크 경로가 있다. 가르는 글은 번역되지 않게
+    `LC_ALL=C` 로 받는다. `auto` 는 자동으로 도는 자리의 앞머리다 (D99 ④).
+    """
+    done = _run(path, "rev-parse", "--git-dir", flags=_NO_BARE if auto else (), env={**_env(), "LC_ALL": "C"})
+    if done.returncode == 0:
+        return None
+    said = _first_line(done.stderr) or f"git rev-parse 가 {done.returncode} 로 끝났다"
+    if b"--add safe.directory" in done.stderr:
+        return "저장소의 주인이 이 계정인지 git 이 확인하지 못했다 — 믿는 저장소면 git config --global --add safe.directory <뿌리> 뒤에 다시", said
+    if b"not a git repository (or any" in done.stderr:
+        return "Git 저장소가 아니다", said
+    return "git 이 저장소를 열지 못했다 — 그 폴더에서 git status 가 까닭을 말한다", said
 
 
 def has_origin(root: str) -> bool:
@@ -267,18 +288,31 @@ def _rev(root: str, ref: str) -> str | None:
     return sha or None
 
 
+def _check_tip(root: str, *refs: str) -> None:
+    """이름은 있는데 그 커밋을 읽지 못하면 그렇게 말한다 — 기준 클론을 잃은 `--shared` 클론에 fetch 를 권하거나
+    커밋이 없다고 하지 않는다 (D103 ②)."""
+    for ref in refs:
+        if _ok(root, "rev-parse", "--verify", "--quiet", ref):
+            done = _run(root, "cat-file", "-e", f"{ref}^{{commit}}")
+            if done.returncode:
+                raise GitFailed(f"git 이 {ref} 의 커밋을 읽지 못했다 — 그 폴더에서 git fsck 가 까닭을 말한다 (D88)", _first_line(done.stderr))
+
+
 def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
-    if not _ok(root, "rev-parse", "--git-dir"):
-        raise GitFailed("Git 저장소가 아니다 — 원천은 커밋 트리다 (D88)")
+    closed = closed_reason(root)
+    if closed is not None:
+        raise GitFailed(f"{closed[0]} (D88)", closed[1])
     if has_origin(root):
         for ref in _TARGETS:
             sha = _rev(root, ref)
             if sha:
                 return sha
+        _check_tip(root, *_TARGETS)
         raise GitFailed("origin 의 기본값 브랜치를 찾을 수 없다 — git fetch origin 을 돌리고, 그래도 같으면 git remote set-head origin -a 뒤에 다시 돌린다 (D88)")
     sha = _rev(root, "HEAD")
     if not sha:
+        _check_tip(root, "HEAD")
         raise GitFailed("커밋이 없는 저장소다 — 원천은 커밋 트리다 (D88)")
     return sha
 
@@ -328,7 +362,7 @@ def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
         if len(header) == 2 and header[1] == "missing":
             continue
         if len(header) != 3 or header[1] != "blob":
-            raise GitFailed(f"blob 을 읽을 수 없다: {oid} ({' '.join(header[1:]) or '응답 없음'})")
+            raise GitFailed(f"blob 을 읽을 수 없다: {oid}", " ".join(header))
         size = int(header[2])
         blobs[oid] = out[pos : pos + size]
         pos += size + 1  # 내용 뒤 개행 하나
@@ -386,9 +420,17 @@ def commit_time(root: str, commit: str) -> datetime:
     raise GitFailed(f"커밋 {commit} 에 committer 줄이 없다")
 
 
+# ingest 가 적는 커밋의 꼴 — SHA-1 이나 SHA-256 전체다.
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
 def has_commit(root: str, sha: str) -> bool:
-    """그 커밋이 이 저장소에 있는가 (D89 `unknown-base` · D88 ⑤)."""
-    if not sha:
+    """그 커밋이 이 저장소에 있는가 (D89 `unknown-base` · D88 ⑤).
+
+    값은 공유 DB 의 행에서 온다. SHA 전체가 아니면 git 에 넘기지 않는다 — `HEAD` 나 `refs/heads/…` 를 적은 행이
+    푸시하지 않은 브랜치의 파일을 열었다 (D103 ③).
+    """
+    if not _SHA.fullmatch(sha or ""):
         return False
     return _ok(root, "cat-file", "-e", f"{sha}^{{commit}}")
 
@@ -476,25 +518,74 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     **시한이 지나면 프로세스 묶음째 죽인다.** git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐고 남았다 —
     세션마다 하나씩 (PR #164 1라운드 리뷰 실측).
     """
-    deadline = time.monotonic() + timeout  # 앞의 검사까지 한 시한이다
+    deadline = time.monotonic() + timeout  # 앞의 검사와 뒤의 `origin/HEAD` 까지 한 시한이다
     try:
         _check_fetch(root, deadline)
-        proc = subprocess.Popen(
-            [
-                _git_exe(), *_GIT_FLAGS, *_NO_BARE, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
-                "-C", root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=_env(os.environ.get("GIT_ALLOW_PROTOCOL", _FETCH_PROTOCOLS)),
-            creationflags=_CREATION_FLAGS,
-            start_new_session=sys.platform != "win32",
-        )
+        if not _talk(root, deadline, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin"):
+            return False
+        _follow_head(root, deadline)
     except FetchRefused:
         raise
     except (GitFailed, OSError):
         return False
+    return True
+
+
+def _follow_head(root: str, deadline: float) -> None:
+    """`origin/HEAD` 를 원격의 지금 기본값 브랜치로 옮긴다 (D103 ①).
+
+    fetch 는 이 이름을 옮기지 않는다 — 원격이 `main` 을 `trunk` 로 바꾸면 색인은 `main` 의 마지막 커밋에 말없이 멈췄다.
+    못 옮겨도 실패가 아니다 — 있는 이름으로 계속한다. 사용자가 `followRemoteHEAD` 를 두었으면 git 에 맡긴다.
+
+    `git remote set-head --auto` 를 쓰지 않는다 — git 2.47 의 그 명령은 `core.hooksPath` 를 비워도 저장소의
+    `reference-transaction` 훅을 돌렸다 (실측). 묻는 것(`ls-remote`)과 옮기는 것(`symbolic-ref`)은 돌리지 않는다.
+    """
+    try:
+        if _run(root, "config", "--get-regexp", _FOLLOW_KEYS, timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
+            return
+        # 파이프가 아니라 파일로 받는다 — 시한에 git 을 죽여도 자식이 파이프를 쥐면 그것을 기다린다 (`fetch` 와 같은 까닭).
+        with tempfile.TemporaryFile() as out:
+            if not _talk(root, deadline, "ls-remote", "--symref", "origin", "HEAD", stdout=out):
+                return
+            out.seek(0)
+            found = _SYMREF.match(out.read(_SYMREF_BYTES))
+        # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다. `HEAD` 라는 브랜치는 자기를 가리키게 만든다 —
+        # 대소문자를 가리지 않는 파일 시스템에서는 `head` 도 같다.
+        if found is None or found[1].upper() == b"HEAD":
+            return
+        # 이 클론이 받는 브랜치일 때만 옮긴다 — refspec 을 좁힌 클론에 남은 옛 `origin/trunk` 로 옮기면 색인이 거기 멈춘다.
+        # 커밋이 지금 같은지로는 가를 수 없다 — 다음 fetch 부터 받지 않는다. 모르는 꼴의 refspec 이면 옮기지 않는다.
+        name = found[1]
+        specs = _git(root, "config", "-z", "--get-all", "remote.origin.fetch", timeout=_left(deadline), flags=_NO_BARE).split(b"\0")
+        known = {b"refs/heads/*:refs/remotes/origin/*", b"refs/heads/" + name + b":refs/remotes/origin/" + name}
+        if any(s.startswith(b"^") for s in specs) or not any(s.removeprefix(b"+") in known for s in specs):
+            return
+        ref = f"refs/remotes/origin/{name.decode('utf-8', 'surrogateescape')}"
+        # 이름은 원격의 말이라 글자 그대로 있는 ref 만 본다 (`--verify`).
+        if _run(root, "show-ref", "--verify", "--quiet", ref, timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
+            _git(root, "symbolic-ref", _TARGETS[0], ref, timeout=_left(deadline), flags=_NO_BARE)
+    except (GitFailed, OSError, ValueError):
+        pass  # 받아 온 것은 그대로다
+
+
+# 사용자가 `origin/HEAD` 를 어떻게 다룰지 정한 키. `fetch.` 쪽은 git 2.55 뒤의 판이 읽는다.
+_FOLLOW_KEYS = r"^(remote\.origin|fetch)\.followremotehead$"
+# `ls-remote --symref origin HEAD` 의 첫 줄.
+_SYMREF = re.compile(rb"ref: refs/heads/([^\t\n\0]+)\tHEAD\n")
+_SYMREF_BYTES = 8192
+
+
+def _talk(root: str, deadline: float, *args: str, stdout: int | IO[bytes] = subprocess.DEVNULL) -> bool:
+    """원격에 닿는 git 하나. 앞에서 `_check_fetch` 를 지난 자리에서만 부른다 (D99). 시한이 지나면 묶음째 죽이고 거짓이다."""
+    proc = subprocess.Popen(
+        [_git_exe(), *_GIT_FLAGS, *_NO_BARE, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", root, *args],
+        stdin=subprocess.DEVNULL,
+        stdout=stdout,
+        stderr=subprocess.DEVNULL,
+        env=_env(os.environ.get("GIT_ALLOW_PROTOCOL", _FETCH_PROTOCOLS)),
+        creationflags=_CREATION_FLAGS,
+        start_new_session=sys.platform != "win32",
+    )
     try:
         return proc.wait(timeout=_left(deadline)) == 0
     except subprocess.TimeoutExpired:

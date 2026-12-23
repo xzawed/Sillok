@@ -96,7 +96,8 @@ def start(cfg: Config, root: str | None, project: str | None) -> threading.Threa
     if not cfg.auto_ingest:
         return None
     if not root:
-        print(f"{_TAG}: 꺼짐 — workspace 가 Git 저장소가 아니거나 git 이 없다", file=sys.stderr, flush=True)
+        reason = _one_line(service.closed_reason(cfg.workspace))
+        print(f"{_TAG}: 꺼짐 — workspace 를 Git 저장소로 열 수 없다: {reason}", file=sys.stderr, flush=True)
         return None
     if not project:
         print(f"{_TAG}: 꺼짐 — 라벨이 없다. 올바른 SILLOK_PROJECT 를 둔다", file=sys.stderr, flush=True)
