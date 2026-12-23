@@ -324,9 +324,10 @@ def test_strip_inline_keeps_code_spans_and_strips_only_real_markup(raw, want):
         "".join("`" * k + "x" for k in range(1, 500)),  # 못 닫는 백틱 줄기마다 줄 끝까지 다시 훑었다
         "[" * 100_000,  # 실패한 링크 시도를 되풀이했다 (옛 정규식도 제곱이었다)
         "*" * 100_000 + "a" + "_" * 100_000,
+        "!*a" * 20_000 + "_**" * 20_000,  # 바닥으로 적어 둔 구분자가 목록에서 빠져 매번 처음까지 걸었다 (#179 리뷰)
     ],
     # 입력 자체를 id 로 쓰면 pytest 가 그것을 환경 변수에 넣어 Windows 의 32767자 한도에 걸린다.
-    ids=["unmatched-closers", "unclosed-backtick-runs", "brackets", "long-runs"],
+    ids=["unmatched-closers", "unclosed-backtick-runs", "brackets", "long-runs", "removed-bottom"],
 )
 def test_strip_inline_is_near_linear(heading):
     """ingest 는 모든 헤딩을 이 함수에 넣고 run 내내 락을 쥔다 (D32). 처음 구현은 3만 자에 1.4초, 12만 자에 20초였다

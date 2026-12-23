@@ -1115,6 +1115,18 @@ def test_stale_rules_win_over_a_restamp(db, clean, workspace):
     assert _chunk_ids(db).isdisjoint(chunk_ids)
 
 
+def test_an_automatic_run_measures_a_partial_clone_and_still_leaves_a_run(db, clean, workspace, write):
+    """크기를 재는 길도 없는 blob · 없는 트리를 만난다 — 거기서 죽으면 사유가 run 에 남지 않는다 (D105 ②)."""
+    write("docs/zz_last.md", FM + "# 끝\n\n본문\n")
+    sha = gitrepo.commit_all(workspace, "zz")
+    gitrepo.drop_blob(workspace, sha, "docs/zz_last.md")
+    got = service.ingest(DSN, PROJECT, str(workspace), auto=True)
+    assert (got["status"], got["failed"]) == ("partial", [{"path": "docs/zz_last.md", "reason": "blob-missing"}])
+    gitrepo.drop_blob(workspace, sha, "docs")  # 트리 객체다
+    got = service.ingest(DSN, PROJECT, str(workspace), auto=True)
+    assert got["status"] == "failed" and got["run_id"] is not None and _error(db, got["run_id"])
+
+
 def test_a_missing_blob_is_that_documents_failure(db, clean, workspace, write):
     """부분 클론에서 받지 않은 blob 은 빈 본문이 아니라 그 경로의 실패다 — 다른 문서는 색인된다
     (D88 대가 · D98 ①, 2라운드 리뷰). 빈 본문으로 떨어지면 run 이 `ok` 로 끝나 문서가 비었다."""

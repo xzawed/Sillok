@@ -360,6 +360,7 @@ class _Delim:
     can_open: bool
     can_close: bool
     length: int = 0  # 원래 길이 — 3의 배수 규칙이 본다
+    pos: int = 0  # 줄 안의 차례. 목록에서 빠진 뒤에도 남는다
     prev: _Delim | None = None
     next: _Delim | None = None
 
@@ -516,19 +517,19 @@ def _emphasis(tokens: list[str | _Delim]) -> list[str]:
     """
     delims = [t for t in tokens if isinstance(t, _Delim)]
     for a, b in zip(delims, delims[1:]):
-        a.next, b.prev = b, a
-    bottoms: dict[tuple[str, bool, int], _Delim | None] = {}
+        a.next, b.prev, b.pos = b, a, a.pos + 1
+    bottoms: dict[tuple[str, bool, int], int] = {}  # 구분자 자체를 두면 그것이 목록에서 빠진 뒤로 매번 처음까지 걷는다
     closer = delims[0] if delims else None
     while closer is not None:
         if not closer.can_close:
             closer = closer.next
             continue
         key = (closer.char, closer.can_open, closer.length % 3)
-        opener = _find_opener(closer, bottoms.get(key))
+        opener = _find_opener(closer, bottoms.get(key, -1))
         if opener is not None:
             closer = _pair(opener, closer)
             continue
-        bottoms[key] = closer.prev
+        bottoms[key] = -1 if closer.prev is None else closer.prev.pos
         following = closer.next
         if not closer.can_open:
             _unlink(closer)
@@ -536,11 +537,11 @@ def _emphasis(tokens: list[str | _Delim]) -> list[str]:
     return [tok if isinstance(tok, str) else tok.char * tok.count for tok in tokens]
 
 
-def _find_opener(closer: _Delim, bottom: _Delim | None) -> _Delim | None:
+def _find_opener(closer: _Delim, bottom: int) -> _Delim | None:
     opener = closer.prev
-    while opener is not None and opener is not bottom and not _can_pair(opener, closer):
+    while opener is not None and opener.pos > bottom and not _can_pair(opener, closer):
         opener = opener.prev
-    return None if opener is bottom else opener
+    return opener if opener is not None and opener.pos > bottom else None
 
 
 def _pair(opener: _Delim, closer: _Delim) -> _Delim | None:
