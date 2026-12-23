@@ -194,7 +194,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 Only `8080` is published.
@@ -213,12 +213,13 @@ Each of them gets its own line with the reason;
 it is missing from search, or still shows its older text.
 It starts no run when the commit is an ancestor of the last indexed one,
 when that last commit is unknown to this repository, when the history diverged,
+when the label's index came from another repository or a fork,
 or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
 It then prints the reason on one stderr line and exits `0`.
 An unknown last commit usually means another PC indexed a newer one —
 `git fetch` (`git fetch --unshallow` in a shallow clone) and run again.
-If it stays, either another repository took the same label (set `SILLOK_PROJECT`)
-or the history was rewritten.
+If it stays, either another repository took the same label or the history was rewritten.
+For a shared label, give one of them its own `SILLOK_PROJECT`.
 `--force` overrides the guard; use it only after fetching, for an intended history rewrite.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
@@ -452,6 +453,8 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
   `last_run` is the newest index run: its status, and the documents it could not index with a reason.
+  `index_origin` is the repository the documents came from, such as `github.com/you/app`.
+  If it is not yours, another repository uses the same label.
   `zero_hit_queries` counts the searches that returned no rows.
   Only the last `zero_hit_window_days` days are counted.
   Older rows stay in the ledger but are not counted, so the number can go down.
@@ -670,7 +673,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.

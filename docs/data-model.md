@@ -133,6 +133,7 @@ CREATE TABLE kb_ingest_runs (
   started_at       timestamptz NOT NULL DEFAULT now(),
   finished_at      timestamptz,
   commit_sha       text,
+  origin           text,       -- D102. 색인한 저장소의 `호스트/경로`. NULL 은 모름. 010 이 더한다
   files_seen       int,
   files_changed    int,
   files_deleted    int,        -- D30. 삭제는 files_changed 에 접지 않는다

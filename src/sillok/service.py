@@ -747,6 +747,7 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
             " FROM kb_ingest_runs WHERE project = %s ORDER BY id DESC LIMIT 1",
             (project,),
         ).fetchone()
+        origin = _index_origin(cur, project)
 
     last = row["last_ingest_at"]
     return {
@@ -755,6 +756,7 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
         "events": row["events"],
         "last_ingest_at": last.isoformat() if last is not None else None,
         "last_run": _last_run(run),
+        "index_origin": origin,
         "zero_hit_queries": row["zero_hit_queries"],
         "zero_hit_window_days": ZERO_HIT_WINDOW_DAYS,
     }
@@ -1067,7 +1069,19 @@ def _restamp(conn: psycopg.Connection, project: str, path: str, commit: str, com
         )
 
 
-def _order_skip(conn: psycopg.Connection, project: str, root: str, commit: str, *, auto: bool) -> str | None:
+def _index_origin(cur: psycopg.Cursor, project: str) -> str | None:
+    """이 라벨의 색인이 실린 저장소 (D102). 원격을 모르는 run 은 건너뛴다 — 그 run 뒤에 아무나 색인을 가져가지 않게."""
+    row = cur.execute(
+        "SELECT origin FROM kb_ingest_runs WHERE project = %s AND status = ANY(%s) AND origin IS NOT NULL"
+        " ORDER BY id DESC LIMIT 1",
+        (project, sorted(INGEST_COUNTED_STATUSES)),
+    ).fetchone()
+    return row["origin"] if row is not None else None
+
+
+def _order_skip(
+    conn: psycopg.Connection, project: str, root: str, commit: str, origin: str | None, *, auto: bool
+) -> str | None:
     """순서 가드 (D89 ②). 건너뛸 사유, 진행이면 None. D32 의 advisory 락 **안에서** 부른다 — 밖에서 보면
     판정과 run 사이에 다른 run 이 S 를 옮긴다. `force` 는 부르는 쪽이 먼저 본다 (위에서 첫째 줄).
 
@@ -1081,6 +1095,10 @@ def _order_skip(conn: psycopg.Connection, project: str, root: str, commit: str, 
         # 새 판이 쓴 색인을 옛 판이 옛 규칙으로 덮지 않는다 — S 와 무관하게 먼저 본다.
         if newest is not None and newest > ingest_rules.RULES_VERSION:
             return "outdated-software"
+        # 커밋보다 먼저 본다 — 포크는 S 를 품고 있어 커밋만 보면 앞으로 간 것이다 (D102 ②).
+        known = _index_origin(cur, project)
+        if origin is not None and known is not None and not gitsource.same_origin(origin, known):
+            return "other-origin"
         # D88 전의 run 은 커밋이 없다 — S 가 아니다.
         base = cur.execute(
             "SELECT commit_sha FROM kb_ingest_runs WHERE project = %s AND status = ANY(%s)"
@@ -1139,9 +1157,10 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         commit = gitsource.resolve_target(root)
     except gitsource.GitFailed as exc:
         unresolved = exc
+    origin = gitsource.repo_origin(root) if commit is not None else None
 
     if commit is not None and not force:
-        reason = _order_skip(conn, project, root, commit, auto=auto)
+        reason = _order_skip(conn, project, root, commit, origin, auto=auto)
         if reason is not None:
             # debug 다 — 두 얼굴(CLI · 자동 색인)이 사유를 stderr 한 줄로 이미 쓴다 (D89 ③ · D90 ①). info 면 두 줄이었다.
             log.debug("ingest %s: 커밋 %s 을 건너뛴다 (%s, D89)", project, commit[:12], reason)
@@ -1156,8 +1175,8 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
             (INTERRUPTED, psycopg.types.json.Jsonb([{"path": None, "reason": INTERRUPTED}]), project),
         )
         run_id = cur.execute(
-            "INSERT INTO kb_ingest_runs (project, status, commit_sha) VALUES (%s, 'running', %s) RETURNING id",
-            (project, commit),
+            "INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES (%s, 'running', %s, %s) RETURNING id",
+            (project, commit, origin),
         ).fetchone()["id"]
 
     counters = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 0}

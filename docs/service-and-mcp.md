@@ -351,6 +351,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "events": 0,
   "last_ingest_at": null,
   "last_run": null,
+  "index_origin": null,
   "zero_hit_queries": 0,
   "zero_hit_window_days": 30
 }
@@ -372,6 +373,8 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 `interrupted`(끝나지 못해 다음 run 이 회수했다 — 원장의 행에만 있고 가장 최근 run 의 사유로는 보이지 않는다) 중 하나다.
 `status` 가 `running` 이면 도는 중이거나 죽은 run 이다 — 다음 run 이 가른다 (D32). 문구는 싣지 않는다 — CLI 의 stderr 에 있다.
 순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).
+`index_origin` 은 이 라벨의 색인이 실린 저장소의 `호스트/경로` 다 (D102) — 예: `github.com/xzawed/sillok`. 지금 저장소의 `origin` 과 다르면
+문서 검색은 **남의 저장소의 것**을 돌려주고 있다. 원격이 없거나 디스크 경로이거나 그 컬럼 전의 run 뿐이면 `null`(모름)이다.
 `zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
 창의 정본은 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 이고 응답이 그 값을 싣는다. 창 밖의 행은 지우지 않고 세지만 않는다 (D51).
 그래서 이 수는 줄 수 있다 — 0건 질의가 창 밖으로 나가거나 검색이 뜸해도 준다. 줄었다고 문서가 나아진 것은 아니다.
@@ -441,7 +444,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `UNAVAILAB
 링크로 건너뛴 경로와 **그 아래**의 행은 지우지 않는다 (D30 §1).
 
 **순서 가드 (D89).** 같은 project 의 `commit_sha` 가 있는 마지막 `ok`·`partial` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
-S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았으면(`outdated-software`) 시작하지 않는다.
+S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았거나(`outdated-software`), 색인이 다른 저장소의 것이면(`other-origin`) 시작하지 않는다.
 S = N 이면 run 을 돈다 — 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
 DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 판정 순서의 정본은 D89 ② 다. 건너뛸 때 응답은 run 없이 이렇다.
 
@@ -454,7 +457,7 @@ DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것�
 ```
 
 `skip_reason` 은 `behind`(그 커밋의 조상) · `unknown-base`(마지막 커밋이 이 저장소에 없다) · `diverged`(서로 조상이 아니다) ·
-`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) 중 하나다.
+`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `other-origin`(이 라벨의 색인은 다른 저장소의 것이다, D102) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) 중 하나다.
 `skipped` 가 아닌 응답에는 `skip_reason` 이 없다. 건너뜀은 `kb_ingest_runs` 에 행을 남기지 않는다. CLI 는 사유를 stderr 한 줄에 쓰고 0 으로 끝난다.
 
 **운영자 진입점은 이 엔드포인트가 아니라 CLI `sillok ingest`다 (D8·D20).**

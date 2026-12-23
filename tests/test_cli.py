@@ -526,6 +526,7 @@ def test_cli_force_reaches_the_service(monkeypatch, tmp_path, argv, force):
         ("diverged", "--force", "git fetch"),
         ("behind", None, "--force"),
         ("outdated-software", None, "--force"),
+        ("other-origin", "SILLOK_PROJECT", None),
     ],
 )
 def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, monkeypatch, tmp_path, reason, wanted, unwanted):
