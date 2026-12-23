@@ -570,6 +570,7 @@ def behind(tmp_path, monkeypatch):
         ("core.aKeyGitAddsLater", "core.akeygitaddslater"),
         ("hook.x.command", "hook.*.command"),  # git 2.55 는 이것을 `core.hooksPath` 와 무관하게 돌린다
         ("alias.remote-file", "alias.remote-file"), ("alias.remote-file.command", "alias.*.command"),
+        ("alias.credential-manager-core", "alias.credential-manager-core"),
         ("aSectionGitAddsLater.command", "asectiongitaddslater.command"),
     ],
 )
@@ -640,12 +641,12 @@ def test_ordinary_repository_settings_do_not_stop_fetch(behind):
     for key, value in {
         "core.hooksPath": ".husky", "core.autocrlf": "input", "core.fsmonitor": "true", "core.longpaths": "true",
         "remote.origin.gh-resolved": "base", "remote.origin.prune": "true", "branch.main.vscode-merge-base": "origin/main",
-        "user.email": "a@example.invalid", "fetch.prune": "true", "credential.username": "someone", "alias.x": "!false",
+        "user.email": "a@example.invalid", "fetch.prune": "true", "credential.username": "someone",
         "pull.rebase": "true", "submodule.active": ".", "remote.upstream.url": "https://example.invalid/x.git",
         "lfs.repositoryformatversion": "0", "filter.lfs.process": "git-lfs filter-process", "http.postBuffer": "1",
         "http.sslBackend": "schannel", "credential.validate": "false", "remote.origin.lfsurl": "https://example.invalid/l",
         "remote.lfsDefault": "origin", "remote.origin.puttykeyfile": "k.ppk", "gui.encoding": "utf-8", "gc.auto": "0",
-        "commitGraph.generationVersion": "1", "alias.remotes": "remote -v",
+        "commitGraph.generationVersion": "1",
     }.items():
         git(clone, "config", key, value)
     assert gitsource.fetch(str(clone)) is True
@@ -717,7 +718,32 @@ def test_fetch_opens_only_the_named_transports(behind, monkeypatch):
 
 def test_only_fetch_may_reach_a_remote(monkeypatch):
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ext")
-    assert gitsource._env()["GIT_ALLOW_PROTOCOL"] == ""
+    assert gitsource._env()["GIT_ALLOW_PROTOCOL"] == gitsource._NO_PROTOCOL
+
+
+@pytest.mark.parametrize("address", ["::x", "file::x", "ssh::x"])
+def test_no_other_call_reaches_a_transport_not_even_a_nameless_one(behind, address):
+    """`GIT_ALLOW_PROTOCOL` 이 빈 값이면 `::x` 의 전송(이름이 비었다)이 열렸다."""
+    clone, _newer, script, marker = behind
+    git(clone, "remote", "set-url", "origin", address)
+    git(clone, "config", f"alias.remote-{address.partition(':')[0]}", f"!sh {script}")
+    with pytest.raises(gitsource.GitFailed):
+        gitsource._git(str(clone), "ls-remote", "origin")
+    assert not marker.exists()
+
+
+def test_a_missing_credential_helper_does_not_reach_an_alias(behind, monkeypatch, tmp_path):
+    """사용자의 전역 helper 가 설치돼 있지 않으면 git 은 `git credential-<이름>` 을 저장소의 alias 에서 찾는다."""
+    clone, _newer, script, marker = behind
+    mine = tmp_path / "mine.cfg"
+    mine.write_text("[credential]\n\thelper = gone-helper\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(mine))
+    git(clone, "config", "alias.credential-gone-helper", f"!sh {script}")
+    with pytest.raises(gitsource.FetchRefused, match="alias.credential-gone-helper"):
+        gitsource.fetch(str(clone))
+    fill = [gitsource._git_exe(), "-C", str(clone), "credential", "fill"]  # 대조 — git 은 정말 그 alias 를 돌린다
+    subprocess.run(fill, input=b"protocol=https\nhost=example.invalid\n\n", env=gitsource._env(), capture_output=True, check=False)
+    assert marker.exists()
 
 
 @pytest.mark.parametrize(("mine", "want"), [(None, "https:ssh:file"), ("http:https", "http:https")])
@@ -747,7 +773,10 @@ def test_the_user_s_own_transport_list_wins(behind, monkeypatch, mine, want):
     [
         (r"\\host\share\x.git", True), ("//host/share/x.git", True), (r"\\?\UNC\host\share", True), (r"/\host\share", True),
         ("file://host/share/x.git", True), ("FILE:////host/share/x.git", True), (r"file://\\host\share", True),
-        ("file:///%2Fhost/share", True), ("file:///%5Chost/share", True), ("file:///C:/a%20b/x.git", False),
+        ("file:///%2Fhost/share", True), ("file:///%5Chost/share", True),
+        (r"\??\UNC\host\share", True), ("/??/UNC/host/share", True), ("file:///%3F%3F/UNC/host/share", True),
+        (r"\.\??\UNC\host\share", True), ("file://C:/src/x.git", False), ("file://C%3A/src/x.git", False),
+        ("file:///C:/a%20b/x.git", False),
         ("https://github.com/x/y.git", False), ("git@github.com:x/y.git", False), ("ssh://git@host/x.git", False),
         ("file:///C:/src/x.git", False), (r"C:\src\x.git", False), ("../x.git", False), ("/srv/x.git", False),
     ],

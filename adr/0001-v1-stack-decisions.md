@@ -5258,7 +5258,7 @@ D88 ⑥ 의 git 을 부르는 방식과 D90 ① 의 fetch 를 좁힌다. 자동�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. 이 fetch 가 명령을 찾지 않는 구역(`_IDLE_SECTIONS` — `branch` · `user` 같은 것, `alias` 는 `remote-` 로 시작하는 이름만 빼고)은 지나가고, 나머지 구역에 해가 없다고 적어 둔 키(`_FETCH_KEYS`) 말고 다른 키가 있으면 — 모르는 구역이면 무슨 키든 — fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 빈 값을 주어 어떤 전송도 열지 않는다. `origin` 의 주소(`insteadOf` 를 거친 것)가 전송 도우미를 지목하는 `이름::주소` 꼴이거나, Windows 에서 네트워크 공유(`file://` 의 `%2F` 를 푼 뒤에 본다)면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
+| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. 이 fetch 가 명령을 찾지 않는 구역(`_IDLE_SECTIONS` — `branch` · `user` 같은 것)은 지나가고, 나머지 구역에 해가 없다고 적어 둔 키(`_FETCH_KEYS`) 말고 다른 키가 있으면 — 모르는 구역이면 무슨 키든 — fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 전송의 이름이 될 수 없는 값을 주어 어떤 전송도 열지 않는다. `origin` 의 주소(`insteadOf` 를 거친 것)가 전송 도우미를 지목하는 `이름::주소` 꼴이거나, Windows 에서 네트워크 공유(`file://` 의 `%2F` 를 푼 뒤에 보고, `\??\` 꼴도 센다)면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
 
 ### 왜
 
@@ -5275,7 +5275,8 @@ fetch 는 ref 를 옮길 때 `reference-transaction` 훅도 돌린다(실측).
 
 ④ — 커밋된 디렉터리는 `.git` 을 품지 못하지만 bare 저장소의 꼴(`HEAD` · `objects` · `refs` · `config`)은 품는다. 그 안에서 세션을 열면 git 은 그 `config` 를 읽는다. 이것도 평범한 클론으로 온다.
 
-② — `file::x` 는 git 에게 `git remote-file` 을 부르게 하고, 그런 명령이 없으면 git 은 저장소의 `alias.remote-file` 을 돌린다. 전송의 이름이 `file` 이라 `GIT_ALLOW_PROTOCOL` 은 막지 않는다(git 2.45 · 2.55 실측, PR #172 의 리뷰). 주소와 alias 를 둘 다 막는다.
+② — `file::x` 는 git 에게 `git remote-file` 을 부르게 하고, 그런 명령이 없으면 git 은 저장소의 `alias.remote-file` 을 돌린다. 전송의 이름이 `file` 이라 `GIT_ALLOW_PROTOCOL` 은 막지 않는다(git 2.45 · 2.55 실측, PR #172 의 리뷰). 자격 증명의 도우미도 같다 — 사용자의 `credential.helper` 가 설치돼 있지 않으면 저장소의 `alias.credential-<이름>` 이 돈다. 그래서 저장소의 `alias` 구역을 통째로 막고, 주소의 꼴도 따로 본다.
+빈 `GIT_ALLOW_PROTOCOL` 은 "없음" 이 아니라 이름이 빈 전송을 허락한다 — `::x` 가 `alias.remote-` 를 돌렸다(같은 실측).
 평문 `http` 와 `git://` 은 가운데에서 바꿀 수 있고, 바뀐 문서는 공유 색인에 실려 모든 PC 에 간다. Windows 는 `\\host\share` 를 여는 것만으로 로그인 해시를 그 호스트에 보낸다.
 
 ### D99 선택지
@@ -5293,6 +5294,8 @@ fetch 는 ref 를 옮길 때 `reference-transaction` 훅도 돌린다(실측).
 ### D99 가 받아들이는 대가
 
 - 도구가 저장소 설정에 새 구역을 적으면 그것을 목록에 더할 때까지 자동 fetch 가 멈춘다. git 의 `hook.*` 로 커밋 훅을 단 저장소도 그렇다. 2026-12-23 에 이 PC 의 저장소 스물을 셌더니 구역은 `branch` · `core` · `remote` · `user` · `http` 뿐이었다
+- 저장소에만 둔 `alias` 가 있으면 자동 fetch 가 멈춘다. alias 는 전역 설정에 둔다
+- `codecommit::…` 처럼 전송 도우미를 쓰는 원격은 손으로 fetch 한다 — 그런 프로그램이 설치돼 있어도 주소의 꼴로 거절한다
 - 저장소마다 `core.sshCommand` 로 키를 가르거나 `http.extraHeader` 로 토큰을 싣는 PC 는 그 저장소에서 자동 fetch 가 멈춘다. 손으로 fetch 하거나 그 설정을 전역의 `includeIf` 로 옮긴다
 - 사내 `http://` 원격과 Windows 의 공유 폴더 원격도 자동 fetch 가 멈춘다. `http` 는 사용자가 `GIT_ALLOW_PROTOCOL=http:https:ssh` 처럼 두면 연다
 - 세션이 뜰 때 git 을 한두 번 더 부른다

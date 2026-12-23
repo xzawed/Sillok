@@ -65,6 +65,8 @@ _GIT_FLAGS = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-
 _NO_BARE = ("-c", "safe.bareRepository=explicit")
 # fetch 가 쓰는 전송 (D99 ②). 사용자가 `GIT_ALLOW_PROTOCOL` 을 두었으면 그것을 따른다.
 _FETCH_PROTOCOLS = "https:ssh:file"
+# 다른 모든 호출의 것. 전송의 이름이 될 수 없는 글자다 — 빈 값은 "없음" 이 아니라 이름이 빈 전송(`::주소`)을 허락한다 (PR #172 리뷰).
+_NO_PROTOCOL = "/"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # Windows 에서 콘솔 창을 띄우지 않는다 — `sillok mcp` 는 AI 클라이언트의 자식이라 창이 없는 프로세스다.
 _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -121,12 +123,13 @@ _FETCH_KEYS = {
     "protocol": frozenset({"version", "allow"}),  # 전송은 `GIT_ALLOW_PROTOCOL` 이 정한다 — git 은 그것을 앞세운다
     "ssh": frozenset({"variant"}),
 }
-# 이 fetch 가 명령을 찾지 않는 구역 — `alias` 만 다르다(`_refused_key`). **모르는 구역도 막는다** — git 이 더한 `hook` 구역은 `core.hooksPath` 를 비워도 돌았다
+# 이 fetch 가 명령을 찾지 않는 구역. **모르는 구역도 막는다** — git 이 더한 `hook` 구역은 `core.hooksPath` 를 비워도 돌았다
 # (2.55 실측, PR #172 리뷰). 거의 모든 저장소가 적는 `branch` · `user` 와 흔한 도구의 것을 적었다.
+# `alias` 는 넣지 않는다 — git 은 도우미 프로그램(`remote-<전송>` · `credential-<이름>`)이 없으면 같은 이름의 alias 를 돌린다.
 _IDLE_SECTIONS = frozenset("""
-    advice alias am apply attr author blame branch browser bugtraq checkout clean clone color column commit commitgraph
-    committer diff
-    difftool extensions feature filter format gc gitflow gitreview gpg grep gui guitool help i18n include includeif index init
+    advice am apply attr author blame branch browser bugtraq checkout clean clone color column commit commitgraph
+    committer diff difftool extensions feature filter format gc gitflow gitreview gpg grep gui guitool help i18n include
+    includeif index init
     interactive lfs log mailinfo mailmap maintenance man merge mergetool notes pack pager pull push rebase receive rerere
     reset revert sendemail sequence sequencer showbranch splitindex stash status submodule svn svn-remote tag tgit trace2 trailer
     uploadarchive uploadpack user versionsort web worktree
@@ -161,8 +164,8 @@ _REPO_ENV = frozenset({
 # 보지 말라고 한 부모 저장소로 올라갔다 (2라운드 리뷰).
 
 
-def _env(protocols: str = "") -> dict[str, str]:
-    """git 의 환경. `protocols` 가 비면 어떤 전송도 열리지 않는다 — fetch 말고는 원격에 닿을 일이 없다 (D99 ②)."""
+def _env(protocols: str = _NO_PROTOCOL) -> dict[str, str]:
+    """git 의 환경. `protocols` 를 주지 않으면 어떤 전송도 열리지 않는다 — fetch 말고는 원격에 닿을 일이 없다 (D99 ②)."""
     kept = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
     return {**kept, **_ENV, "GIT_ALLOW_PROTOCOL": protocols}
 
@@ -411,8 +414,7 @@ def _refused_key(raw: bytes) -> str | None:
         if scope not in ("local", "worktree"):
             continue
         section, _, rest = key.partition(".")
-        # git 은 없는 `git remote-<이름>` 을 alias 에서 찾는다 — 전송의 도우미가 그 이름이다 (PR #172 2차 리뷰 실측).
-        if section.lower() in _IDLE_SECTIONS and not key.lower().startswith("alias.remote-"):
+        if section.lower() in _IDLE_SECTIONS:
             continue
         name = rest.rpartition(".")[2]
         if name.lower() not in _FETCH_KEYS.get(section.lower(), ()):
@@ -428,11 +430,12 @@ def _names_helper(url: str) -> bool:
 
 def _is_share(url: str) -> bool:
     """네트워크 공유를 여는 주소인가 (D99 ②). Windows 는 `\\\\host\\share` 를 여는 것만으로 로그인 해시를 그 호스트에 보낸다."""
-    if url.lower().startswith("file://"):
-        # git 은 `%2F` 를 푼 뒤에 연다 — 풀기 전의 글자를 보면 `file:///%2Fhost/share` 가 지나간다.
-        path = urllib.parse.unquote(url[len("file://"):]).replace("\\", "/")
-        return not path.startswith("/") or path.startswith("//")
-    return url.replace("\\", "/").startswith("//")
+    named = url.lower().startswith("file://")
+    # git 은 `%2F` 를 푼 뒤에 연다 — 풀기 전의 글자를 보면 `file:///%2Fhost/share` 가 지나간다.
+    path = (urllib.parse.unquote(url[len("file://"):]) if named else url).replace("\\", "/")
+    if path.startswith("//") or "/??/" in path:  # `\\??\\UNC\\host\\share` 도 공유다 (D78 의 꼴)
+        return True
+    return named and not path.startswith("/") and re.match(r"[A-Za-z]:/", path) is None  # `file://host/…`. `file://C:/…` 는 드라이브다
 
 
 def _left(deadline: float) -> float:
