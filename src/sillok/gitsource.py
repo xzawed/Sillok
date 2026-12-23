@@ -549,8 +549,9 @@ def _follow_head(root: str, deadline: float) -> None:
                 return
             out.seek(0)
             found = _SYMREF.match(out.read(_SYMREF_BYTES))
-        # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다. `HEAD` 라는 브랜치는 자기를 가리키게 만든다.
-        if found is None or found[1] == b"HEAD":
+        # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다. `HEAD` 라는 브랜치는 자기를 가리키게 만든다 —
+        # 대소문자를 가리지 않는 파일 시스템에서는 `head` 도 같다.
+        if found is None or found[1].upper() == b"HEAD":
             return
         # 이 클론이 받는 브랜치일 때만 옮긴다 — refspec 을 좁힌 클론에 남은 옛 `origin/trunk` 로 옮기면 색인이 거기 멈춘다.
         # 커밋이 지금 같은지로는 가를 수 없다 — 다음 fetch 부터 받지 않는다. 모르는 꼴의 refspec 이면 옮기지 않는다.

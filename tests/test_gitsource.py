@@ -1076,3 +1076,18 @@ def test_the_remote_s_word_moves_nothing_it_should_not(behind, monkeypatch, answ
     monkeypatch.setattr(gitsource, "_talk", talk)
     assert gitsource.fetch(str(clone)) is True
     assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
+
+
+def test_a_default_branch_named_head_never_points_the_name_at_itself(behind, monkeypatch):
+    """대소문자를 가리지 않는 파일 시스템에서 `origin/head` 는 `origin/HEAD` 다 — 그리로 옮기면 아무것도 풀리지 않는다."""
+    clone, _newer, _script, _marker = behind
+    git(clone, "update-ref", "refs/remotes/origin/head", "refs/remotes/origin/main")
+
+    def talk(root, deadline, *args, stdout=None):
+        if stdout is not None:
+            stdout.write(b"ref: refs/heads/head\tHEAD\n")
+        return True
+
+    monkeypatch.setattr(gitsource, "_talk", talk)
+    assert gitsource.fetch(str(clone)) is True
+    assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
