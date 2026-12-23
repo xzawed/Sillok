@@ -433,7 +433,7 @@ def _is_share(url: str) -> bool:
     named = url.lower().startswith("file://")
     # git 은 `%2F` 를 푼 뒤에 연다 — 풀기 전의 글자를 보면 `file:///%2Fhost/share` 가 지나간다.
     path = (urllib.parse.unquote(url[len("file://"):]) if named else url).replace("\\", "/")
-    if path.startswith("//") or "/??/" in path:  # `\\??\\UNC\\host\\share` 도 공유다 (D78 의 꼴)
+    if path.startswith("//") or "/??/" in path:  # `\??\UNC\host\share` 도 공유다 (D78 의 꼴)
         return True
     return named and not path.startswith("/") and re.match(r"[A-Za-z]:/", path) is None  # `file://host/…`. `file://C:/…` 는 드라이브다
 
