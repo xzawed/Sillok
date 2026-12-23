@@ -461,7 +461,7 @@ DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것�
 ```
 
 `skip_reason` 은 `behind`(그 커밋의 조상) · `unknown-base`(마지막 커밋이 이 저장소에 없다) · `diverged`(서로 조상이 아니다) ·
-`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `other-origin`(이 라벨의 색인은 다른 저장소의 것이다, D102) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) · `too-big`(자동 색인만 — 실리는 크기의 합계가 상한을 넘었다, D105) 중 하나다.
+`outdated-software`(이 프로그램보다 새 `RULES_VERSION` 이 쓴 행이 있다) · `other-origin`(이 라벨의 색인은 다른 저장소의 것이다, D102) · `up-to-date`(`sillok mcp` 의 자동 색인만, D90) · `too-big`(자동 색인만 — 실리는 크기의 합계나 파일 크기의 합계가 상한을 넘었다, D105) 중 하나다.
 `skipped` 가 아닌 응답에는 `skip_reason` 이 없다. 건너뜀은 `kb_ingest_runs` 에 행을 남기지 않는다. CLI 는 사유를 stderr 한 줄에 쓰고 0 으로 끝난다.
 
 **운영자 진입점은 이 엔드포인트가 아니라 CLI `sillok ingest`다 (D8·D20).**

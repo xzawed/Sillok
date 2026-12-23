@@ -631,13 +631,13 @@ def chunk(body: str) -> list[Chunk]:
     return list(iter_chunks(body))
 
 
-def measured_chunks(body: str, limit: int) -> tuple[list[Chunk], int]:
-    """청크와 실리는 크기 (D105 ①). 크기가 `limit` 을 넘는 자리에서 멈춘다 — 그때의 목록은 모자란다.
+def measured_chunks(path: str, body: str, limit: int) -> tuple[list[Chunk], int]:
+    """청크와, 이 경로로 실을 때의 실리는 크기 (D105 ①). 크기가 `limit` 을 넘는 자리에서 멈춘다 — 그때의 목록은 모자란다.
 
     파일의 크기로는 모른다. 청크마다 제목 경로를 다시 실으므로 긴 제목 아래 짧은 절을 늘어놓으면 수백 배가 되고, 다 만들면 메모리도 그만큼 쓴다.
     """
     pieces: list[Chunk] = []
-    size = ROW_BYTES
+    size = ROW_BYTES + len(path.encode("utf-8"))
     for piece in iter_chunks(body):
         size += ROW_BYTES + len(piece.content.encode("utf-8")) + len((piece.heading_path or "").encode("utf-8"))
         if size > limit:
@@ -656,14 +656,17 @@ def iter_chunks(body: str) -> Iterator[Chunk]:
     count = 0
     stack: list[tuple[int, str]] = []
     section: list[str] = []
-    heading_path: str | None = None
 
     def flush() -> Iterator[Chunk]:
         nonlocal section, count
-        for text in _fill(section):
+        texts = _fill(section)
+        section = []
+        if not texts:
+            return  # 본문 없는 절의 제목 경로는 잇지 않는다 — 긴 제목 아래 빈 절을 늘어놓으면 그것만으로 분 단위가 된다
+        heading_path = HEADING_SEPARATOR.join(t for _, t in stack) if stack else None
+        for text in texts:
             yield Chunk(count, heading_path, text)
             count += 1
-        section = []
 
     fence: _Fence = None
     for line in body.split("\n"):
@@ -682,7 +685,6 @@ def iter_chunks(body: str) -> Iterator[Chunk]:
         while stack and stack[-1][0] >= level:
             stack.pop()
         stack.append((level, strip_inline(title)))
-        heading_path = HEADING_SEPARATOR.join(t for _, t in stack)
 
     yield from flush()
 

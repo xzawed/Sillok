@@ -658,13 +658,24 @@ def test_measuring_stops_where_the_limit_is_passed(monkeypatch):
     real = ingest.Chunk
     monkeypatch.setattr(ingest, "Chunk", lambda *a: made.append(a) or real(*a))
     body = "# " + "t" * 1000 + "\n" + "## a\nb\n" * 5000
-    pieces, size = ingest.measured_chunks(body, 20_000)
+    pieces, size = ingest.measured_chunks("", body, 20_000)
     assert size > 20_000 and len(made) < 30 and len(pieces) == len(made) - 1
 
 
 def test_a_document_that_fits_is_chunked_the_same_way():
     body = "서두\n\n# 가\n\n본문\n\n## 나\n\n글\n"
-    pieces, size = ingest.measured_chunks(body, 10_000)
+    pieces, size = ingest.measured_chunks("", body, 10_000)
     assert pieces == ingest.chunk(body)
     assert [c.chunk_idx for c in pieces] == list(range(len(pieces)))
     assert size == ingest.ROW_BYTES * (1 + len(pieces)) + sum(len((c.heading_path or "").encode()) + len(c.content.encode()) for c in pieces)
+
+
+def test_empty_sections_do_not_pay_for_a_long_heading():
+    """본문 없는 절은 청크를 내지 않아 상한이 멈추지 못한다 — 절마다 제목 경로를 이으면 이 입력이 분 단위다 (D105)."""
+    import time
+
+    body = "# " + "t" * 1_000_000 + "\n" + "## a\n" * 100_000
+    start = time.perf_counter()
+    pieces, size = ingest.measured_chunks("docs/a.md", body, ingest.MAX_DOCUMENT_BYTES)
+    assert (pieces, size) == ([], ingest.ROW_BYTES + len("docs/a.md"))
+    assert time.perf_counter() - start < 5

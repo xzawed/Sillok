@@ -62,7 +62,9 @@ def run_once(cfg: Config, root: str | None, project: str | None) -> str:
         if run["status"] == "skipped":
             reason = run["skip_reason"]
             if reason == "too-big":
-                return (f"{_TAG}: 건너뜀 (too-big) — 색인에 실리는 크기가 {run['document_bytes'] / 1e6:.0f} MB 다. 자동으로는 {service.AUTO_TOTAL_BYTES / 1e6:.0f} MB 까지 색인한다"
+                size = (f"색인에 실리는 크기가 {run['document_bytes']:,} 바이트다" if run["measured"] else
+                        f"문서 파일만 {run['document_bytes']:,} 바이트다(실리는 크기는 재지 않았다 — 몇 배일 수 있다)")
+                return (f"{_TAG}: 건너뜀 (too-big) — {size}. 자동으로는 실리는 크기 {service.AUTO_TOTAL_BYTES:,} 바이트까지 색인한다"
                         f" · 공유 DB 의 남은 용량을 보고 손으로 sillok ingest 를 돌린다 (D105){fetched}")
             return (f"{_TAG}: 건너뜀 ({reason}) — 커밋 {run['commit_sha'][:12]} 은 색인하지 않았다"
                     f"{skip_hint(reason, root)}{fetched}")

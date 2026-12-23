@@ -143,6 +143,12 @@ def root_ca_path(*, windows: bool | None = None) -> str:
     처음 복사가 동시 호출에 깨졌다(PR #167 2차 리뷰). 안내도 남이 쓸 수 있는 곳(`C:\\` 바로 아래는 모든 로그인 사용자에게
     수정이 상속된다)을 예로 들지 않는다(3차 리뷰)."""
     own = str(SUPABASE_ROOT_CA)
+    try:
+        SUPABASE_ROOT_CA.open("rb").close()
+    except OSError as exc:  # libpq 에 맡기면 같은 고장이 닿지 못한 DB 로 보인다 (D104 ①)
+        raise psycopg.OperationalError(
+            f"동봉한 Supabase 루트 인증서를 열 수 없다({type(exc).__name__}) — 플러그인을 다시 깐다: {own} (D95)"
+        ) from None
     if own.isascii() or not (_IS_WINDOWS if windows is None else windows):
         return own
     short = _short_path(own)

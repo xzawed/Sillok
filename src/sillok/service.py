@@ -1031,11 +1031,11 @@ def _index_file(
         return
     meta = ingest_rules.derive_meta(item.path, text)
     _, body = ingest_rules.split_front_matter(text)
-    pieces, size = ingest_rules.measured_chunks(body, ingest_rules.MAX_DOCUMENT_BYTES)
+    pieces, size = ingest_rules.measured_chunks(item.path, body, ingest_rules.MAX_DOCUMENT_BYTES)
     if size > ingest_rules.MAX_DOCUMENT_BYTES:
         raise ingest_rules.FileFailed(
-            f"{ingest_rules.printable(item.path)}: 파일은 {len(raw):,} 바이트지만 절마다 제목을 다시 실어 {ingest_rules.MAX_DOCUMENT_BYTES:,} 바이트를 넘는다"
-            " — 문서를 나누거나 짧은 절을 합친다 (D105)", "too-large"
+            f"{ingest_rules.printable(item.path)}: 파일은 {len(raw):,} 바이트지만 실리는 크기가 {ingest_rules.MAX_DOCUMENT_BYTES:,} 바이트를 넘는다"
+            f" (청크마다 제목 경로와 {ingest_rules.ROW_BYTES} 바이트를 더 센다) — 문서를 나눈다 (D105)", "too-large"
         )
     _write_document(
         conn,
@@ -1151,16 +1151,16 @@ def _skipped(project: str, commit: str, reason: str) -> dict[str, Any]:
     }
 
 
-def _document_bytes(root: str, commit: str) -> int:
-    """`commit` 을 색인하면 실리는 크기의 합 (D105 ②). 같은 내용이라도 경로마다 행이므로 경로마다 센다. 실을 수 없는 문서는 세지 않는다.
-    파일의 크기만 더해도 상한을 넘으면 읽지 않고 그 합을 낸다."""
+def _document_bytes(root: str, commit: str) -> tuple[int, bool]:
+    """`commit` 을 색인하면 실리는 크기의 합과, 그것을 쟀는지 (D105 ②). 같은 내용이라도 경로마다 행이므로 경로마다 센다. 실을 수 없는 문서는 세지 않는다.
+    파일의 크기만 더해도 상한을 넘으면 읽지 않고 그 합을 False 와 같이 낸다 — 실리는 크기는 그 몇 배일 수 있다."""
     files, _ = ingest_rules.scan_tree(gitsource.list_entries(root, commit))
     sizes = gitsource.blob_sizes(root, [f.oid for f in files if f.storable])
     limit = ingest_rules.MAX_DOCUMENT_BYTES
     wanted = [f for f in files if f.storable and sizes.get(f.oid, limit + 1) <= limit]
     plain = sum(sizes[f.oid] for f in wanted)
     if plain > AUTO_TOTAL_BYTES:
-        return plain
+        return plain, False
     blobs = gitsource.read_blobs(root, list(dict.fromkeys(f.oid for f in wanted)))
     stored: dict[str, int] = {}
     for f in wanted:
@@ -1170,9 +1170,9 @@ def _document_bytes(root: str, commit: str) -> int:
             _, body = ingest_rules.split_front_matter(ingest_rules.normalize(blobs[f.oid], f.path))
         except ingest_rules.FileFailed:
             continue
-        _, size = ingest_rules.measured_chunks(body, limit)
-        stored[f.oid] = size if size <= limit else 0
-    return sum(stored.get(f.oid, 0) for f in wanted)
+        _, stored[f.oid] = ingest_rules.measured_chunks("", body, limit)
+    each = [stored[f.oid] + len(f.path.encode("utf-8")) for f in wanted if f.oid in stored]
+    return sum(size for size in each if size <= limit), True
 
 
 def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto: bool) -> dict[str, Any]:
@@ -1193,11 +1193,11 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
             return _skipped(project, commit, reason)
     if commit is not None and auto:
         try:
-            total = _document_bytes(root, commit)
+            total, measured = _document_bytes(root, commit)
         except gitsource.GitFailed:
-            total = 0  # 트리를 읽지 못하는 사유는 아래의 run 이 남긴다
+            total, measured = 0, False  # 트리를 읽지 못하는 사유는 아래의 run 이 남긴다
         if total > AUTO_TOTAL_BYTES:
-            return dict(_skipped(project, commit, "too-big"), document_bytes=total)
+            return dict(_skipped(project, commit, "too-big"), document_bytes=total, measured=measured)
 
     with conn.cursor() as cur:
         # 락이 그 행들이 죽었다는 증거다 — 살아 있는 run 이 있었다면 락을 못 얻었다.

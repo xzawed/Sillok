@@ -615,8 +615,8 @@ def test_a_batch_that_fails_in_the_database_rolls_the_whole_document_back(db, cl
     before = [(c["path"], c["chunk_idx"], c["content"]) for c in chunks(db)]
     real_chunks = service.ingest_rules.measured_chunks
 
-    def twins(body, limit):
-        pieces, size = real_chunks(body, limit)
+    def twins(path, body, limit):
+        pieces, size = real_chunks(path, body, limit)
         return ([pieces[0], pieces[0]] if pieces else pieces), size
 
     monkeypatch.setattr(service.ingest_rules, "measured_chunks", twins)
@@ -1556,7 +1556,7 @@ def test_no_base_proceeds(db, workspace, history):
 def test_a_document_over_the_limit_is_never_read_and_keeps_its_old_row(db, clean, workspace, monkeypatch):
     run(workspace)
     path = workspace / "docs" / "a.md"
-    limit = 2 * service.ingest_rules.ROW_BYTES + 100  # 문서 한 행 · 청크 한 행 · 본문 100
+    limit = 2 * service.ingest_rules.ROW_BYTES + len("docs/a.md") + 100  # 문서 한 행 · 청크 한 행 · 경로 · 본문 100
     assert len(FM) < 300
     monkeypatch.setattr(service.ingest_rules, "MAX_DOCUMENT_BYTES", limit)
     path.write_text(FM + "x" * limit, encoding="utf-8", newline="\n")
@@ -1591,7 +1591,7 @@ def _stored(root) -> int:
     for path in [*(p for d in ("docs", "adr") for p in (root / d).rglob("*.md")), *root.glob("README*.md")]:
         _, body = rules.split_front_matter(path.read_text(encoding="utf-8"))
         pieces = rules.chunk(body)
-        total += rules.ROW_BYTES * (1 + len(pieces)) + sum(len((c.heading_path or "").encode()) + len(c.content.encode()) for c in pieces)
+        total += len(path.relative_to(root).as_posix().encode()) + rules.ROW_BYTES * (1 + len(pieces)) + sum(len((c.heading_path or "").encode()) + len(c.content.encode()) for c in pieces)
     return total
 
 
@@ -1604,7 +1604,7 @@ def test_an_automatic_run_leaves_a_big_tree_to_the_user(db, clean, workspace, mo
     total = _stored(workspace)
     monkeypatch.setattr(service, "AUTO_TOTAL_BYTES", total - 1)
     got = service.ingest(DSN, PROJECT, str(workspace), auto=True)
-    assert (got["status"], got["skip_reason"], got["document_bytes"], got["run_id"]) == ("skipped", "too-big", total, None)
+    assert (got["status"], got["skip_reason"], got["document_bytes"], got["measured"], got["run_id"]) == ("skipped", "too-big", total, True, None)
     assert db.execute("SELECT count(*) AS n FROM kb_ingest_runs WHERE project = %s", (PROJECT,)).fetchone()["n"] == 0
     assert run(workspace)["status"] == "ok"  # 손으로 부른 것은 막지 않는다
     # 이미 끝난 커밋이면 크기를 말하지 않는다 — 순서 가드가 먼저다.
@@ -1619,7 +1619,10 @@ def test_files_that_are_too_big_together_are_not_read(db, clean, workspace, monk
     gitrepo.commit_all(workspace)
     monkeypatch.setattr(service, "AUTO_TOTAL_BYTES", 10)
     monkeypatch.setattr(service.gitsource, "read_blobs", lambda *a: pytest.fail("읽었다"))
-    assert service.ingest(DSN, PROJECT, str(workspace), auto=True)["skip_reason"] == "too-big"
+    got = service.ingest(DSN, PROJECT, str(workspace), auto=True)
+    files = sum(p.stat().st_size for p in [*(p for d in ("docs", "adr") for p in (workspace / d).rglob("*.md")), *workspace.glob("README*.md")])
+    # 이 수는 파일의 것이다 — 실리는 크기라고 말하면 사용자가 남은 용량을 잘못 견준다.
+    assert (got["skip_reason"], got["document_bytes"], got["measured"]) == ("too-big", files, False)
 
 
 def test_documents_that_cannot_be_indexed_do_not_count_against_the_automatic_total(db, clean, workspace, monkeypatch):

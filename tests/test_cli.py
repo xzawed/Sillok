@@ -792,6 +792,21 @@ def test_a_certificate_path_libpq_cannot_open_stops_mcp(monkeypatch, capsys):
     assert "인증서" in err and "secret" not in err
 
 
+def test_a_missing_bundled_certificate_stops_mcp(monkeypatch, capsys, tmp_path):
+    """설치 폴더가 망가진 것이다 — libpq 까지 가면 DB 에 닿지 못한 것으로 보인다 (D104 ①)."""
+    import anyio
+
+    for name in ("PGSSLMODE", "PGSSLROOTCERT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli.migrations, "SUPABASE_ROOT_CA", tmp_path / "gone.crt")
+    monkeypatch.setattr(cli.migrations.psycopg, "connect", lambda *a, **kw: pytest.fail("붙으려 했다"))
+    monkeypatch.setattr(anyio, "run", lambda *a, **kw: pytest.fail("열었다"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u.ref:secret@x.pooler.supabase.com:5432/postgres")
+    assert cli.main(["mcp"]) == 1
+    err = capsys.readouterr().err
+    assert "gone.crt" in err and "secret" not in err
+
+
 def test_version_says_what_differs_between_pcs(capsys):
     from sillok import service
 
