@@ -336,6 +336,14 @@ docker compose build test
 손으로 고친 잠금 파일이 그 과정에서 다시 풀려 되돌아온다(실측).
 컨테이너는 `--no-sync`로 돌기 때문에 그 자리가 진짜다.
 
+## 자동 색인이 `fetch 하지 않았다` 고 할 때
+
+`sillok mcp` 가 뜰 때의 stderr 한 줄이다. 저장소 설정(`.git/config`)에 Sillok 이 모르는 키가 있어 받아 오지 않고 있는 커밋으로 색인했다는 뜻이다 (D99) —
+받아 온 폴더의 설정이 사용자의 권한으로 명령을 돌리는 길을 막는다. 줄에 키의 이름이 있다.
+내가 적은 설정이면 셋 중 하나다 — 그때그때 `git fetch` 를 치거나, 필요 없으면 지우거나(`git config --local --unset <키>`),
+전역 설정으로 옮긴다(`~/.gitconfig` 의 `[includeIf "gitdir:<저장소>/"]` 가 여는 파일). 내가 적지 않은 설정이면 그 저장소를 준 사람을 의심한다.
+`origin` 이 네트워크 공유(Windows)여도 같은 줄이 나온다. 평문 `http://` 원격은 `fetch 실패` 로 나온다 — 믿는 망이면 `GIT_ALLOW_PROTOCOL=http:https:ssh` 를 셸에 둔다.
+
 ## ingest 가 `partial` 이나 `failed` 로 끝날 때
 
 `docker compose exec api sillok ingest --project <name>` 은 `ok` 가 아니면 종료 코드 `1` 이고(순서 가드의 건너뜀은 `0`, D89),

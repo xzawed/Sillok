@@ -624,7 +624,7 @@ model to fill in.
 | `SILLOK_PORT` | `8080` | Bind port |
 | `SILLOK_WORKSPACE` | `.` | The workspace root. One instance serves one workspace. It is lifted to the Git top level, and documents are read from the default branch's commits, not the working tree (D88) |
 | `SILLOK_PROJECT` | empty | This instance's label. Empty means the `origin` name, lowercased. `get_file`, `save_doc` and ingest open only this label (D89, D90) |
-| `SILLOK_AUTO_INGEST` | empty | `0` turns off what `sillok mcp` does in the background when it starts: fetch `origin`, then index the default branch's commit. The tools answer at once; the result is one stderr line (D90) |
+| `SILLOK_AUTO_INGEST` | empty | `0` turns off what `sillok mcp` does in the background when it starts: fetch `origin`, then index the default branch's commit. The tools answer at once; the result is one stderr line (D90). The fetch is skipped when the repository's own Git config holds a setting Sillok does not know (D99) |
 | `SILLOK_BEARER_TOKEN` | empty | Empty means local, unauthenticated mode. Set it to require `Authorization: Bearer` |
 
 > The source of truth is ADR [D16](adr/0001-v1-stack-decisions.md) — if values differ, the ADR wins.

@@ -345,7 +345,7 @@ flowchart TD
 ```text
 근거가 빈 배열이면 “Sillok에 없음”이라고 하고 추측하지 말 것.
 다만 문서 검색이 비었으면 kb_status 의 last_run 을 먼저 본다 —
-null 이면 색인한 적이 없는 것이고, running 이면 잠시 뒤에 다시 찾고, partial · failed 이면 색인이 온전하지 않다고 말한다.
+null 이면 색인한 적이 없는 것이고, running 이면 잠시 뒤에 다시 찾고, partial · failed 이면 “없음” 대신 색인이 온전하지 않다고 말한다.
 행이 있으면 발췌가(이벤트는 get_event 로 본문이) 질의에 맞는지 본다 — 질의의 일부만 맞힌 행일 수 있다.
 status: current 문서만 현재 규칙으로 쓴다.
 통계 숫자는 event_stats만 믿는다.
@@ -621,7 +621,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다. git 최상위로 올려 쓰고, 문서는 작업 트리가 아니라 기본값 브랜치의 커밋에서 읽는다 (D88) |
 | `SILLOK_PROJECT` | 빈 값 | 이 인스턴스의 라벨. 빈 값이면 `origin` 이름을 소문자로 접은 것이다. `get_file`·`save_doc`·ingest는 이 라벨만 연다 (D89 · D90) |
-| `SILLOK_AUTO_INGEST` | 빈 값 | `0`이면 `sillok mcp`가 뜰 때 뒤에서 하는 일을 끈다 — `origin`을 가져오고 기본값 브랜치의 커밋을 색인한다. 도구는 곧바로 답하고 결과는 stderr 한 줄이다 (D90) |
+| `SILLOK_AUTO_INGEST` | 빈 값 | `0`이면 `sillok mcp`가 뜰 때 뒤에서 하는 일을 끈다 — `origin`을 가져오고 기본값 브랜치의 커밋을 색인한다. 도구는 곧바로 답하고 결과는 stderr 한 줄이다 (D90). 저장소 설정에 Sillok이 모르는 키가 있으면 가져오지 않는다 (D99) |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 로컬 무인증 모드. 값을 두면 `Authorization: Bearer`를 요구한다 |
 
 > 정본은 ADR [D16](adr/0001-v1-stack-decisions.md)입니다 — 값이 다르면 ADR이 이깁니다.

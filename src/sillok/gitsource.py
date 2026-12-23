@@ -13,6 +13,7 @@ git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
 - 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
 - 그 PC 에만 있는 `git replace` · grafts 를 따르지 않는다 — `GIT_NO_REPLACE_OBJECTS=1` · `GIT_GRAFT_FILE` 은 빈 파일,
   그 폐기 안내는 `-c advice.graftFileDeprecated=false` 로 끈다
+- git 은 PATH 의 절대 경로로 부르고, 원격을 쓰는 것은 `fetch` 하나다 — 그 앞에서 저장소 설정을 가린다 (D99)
 
 `safe.directory` 는 걸지 않는다 — 남의 소유인 저장소를 믿을지는 운영자의 판단이다.
 Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
@@ -54,7 +55,13 @@ _ENV = {
 }
 # 모든 git 호출의 앞머리. `GIT_GRAFT_FILE` 을 두면 git 은 grafts 를 읽는 명령마다 stderr 에 폐기 안내(`hint:`)를
 # 찍어 실패의 사유를 덮었다 (4라운드 리뷰) — 그 안내를 끈다.
-_GIT = ("git", "-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false")
+# 저장소의 훅도 부르지 않는다 — fetch 는 ref 를 옮길 때 `reference-transaction` 훅을 돌린다 (D99, 실측).
+_GIT_FLAGS = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "advice.graftFileDeprecated=false")
+# 자동으로 도는 자리(`toplevel` · `fetch`)의 앞머리. 커밋된 디렉터리가 bare 저장소 꼴이면 git 은 그 안의 설정을 읽는다 —
+# 받아 온 저장소가 실어 나를 수 있는 유일한 설정이다 (D99 ④). 사람이 bare 클론을 지목하는 `sillok ingest` 에는 걸지 않는다.
+_NO_BARE = ("-c", "safe.bareRepository=explicit")
+# fetch 가 쓰는 전송 (D99 ②). 사용자가 `GIT_ALLOW_PROTOCOL` 을 두었으면 그것을 따른다.
+_FETCH_PROTOCOLS = "https:ssh:file"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # Windows 에서 콘솔 창을 띄우지 않는다 — `sillok mcp` 는 AI 클라이언트의 자식이라 창이 없는 프로세스다.
 _CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -75,6 +82,41 @@ _DOC_MODES = frozenset({"100644", "100755"})
 class BlobUnavailable(GitFailed):
     """커밋에 그 경로가 있는데 문서로 읽을 수 없다 — 트리나 blob 을 이 저장소가 갖지 않았거나(부분 클론),
     그 커밋에서 링크 · 서브모듈이다. 부재가 아니다 (D88 ⑤)."""
+
+
+class FetchRefused(GitFailed):
+    """저장소 설정 때문에 자동 fetch 를 하지 않았다 (D99). 사유는 설정의 이름이나 전송의 이름뿐이다 — 값은 싣지 않는다."""
+
+
+# fetch 가 읽는 구역에서 저장소 설정에 있어도 되는 키 (D99 ①). **여기 없는 키가 있으면 fetch 하지 않는다** — 명령을 실행하거나
+# (`core.sshCommand` · `credential.helper` · `remote.*.uploadpack`), 다른 곳으로 보내거나(`http.proxy` · `fetch.bundleURI`),
+# 검증을 끄는(`http.sslVerify`) 키를 하나씩 막는 목록은 git 이 키를 더할 때마다 샌다. 적히지 않은 구역은 fetch 가 읽지 않는다.
+_FETCH_KEYS = {
+    "core": frozenset("""
+        repositoryformatversion filemode bare logallrefupdates symlinks ignorecase precomposeunicode longpaths fscache
+        hidedotfiles protecthfs protectntfs autocrlf eol safecrlf whitespace quotepath abbrev excludesfile attributesfile
+        editor pager commentchar commentstring untrackedcache preloadindex trustctime checkstat splitindex sparsecheckout
+        sparsecheckoutcone worktree sharedrepository compression loosecompression bigfilethreshold packedgitlimit
+        packedgitwindowsize deltabasecachelimit commitgraph multipackindex fsync fsyncmethod fsyncobjectfiles
+        filesreflocktimeout packedrefstimeout maxtreedepth notesref warnambiguousrefs usereplacerefs
+        askpass fsmonitor hookspath
+    """.split()),  # 끝의 셋은 명령을 가리키지만 위에서 이미 덮는다 (`GIT_ASKPASS` · `_GIT_FLAGS`)
+    "remote": frozenset("""
+        url pushurl fetch push mirror prune prunetags tagopt skipdefaultupdate skipfetchall promisor partialclonefilter
+        receivepack pushdefault followremotehead gh-resolved
+    """.split()),
+    "remotes": frozenset(),  # `git fetch origin` 의 origin 이 원격 묶음의 이름이 된다
+    "url": frozenset({"insteadof", "pushinsteadof"}),  # 바뀐 주소를 본다 (`_refuse_url`)
+    "fetch": frozenset("""
+        prune prunetags parallel output all showforcedupdates negotiationalgorithm unpacklimit writecommitgraph
+        recursesubmodules fsckobjects
+    """.split()),
+    "transfer": frozenset("fsckobjects unpacklimit hiderefs credentialsinurl advertisesid advertiseobjectinfo".split()),
+    "credential": frozenset({"username", "usehttppath"}),
+    "http": frozenset("postbuffer lowspeedlimit lowspeedtime maxrequests minsessions noepsv version".split()),
+    "protocol": frozenset({"version", "allow"}),  # 전송은 `GIT_ALLOW_PROTOCOL` 이 정한다 — git 은 그것을 앞세운다
+    "ssh": frozenset({"variant"}),
+}
 
 
 _MISSING = "git 을 찾을 수 없다 — PATH 에 git 이 있어야 한다 (D88)"
@@ -103,15 +145,33 @@ _REPO_ENV = frozenset({
 # 보지 말라고 한 부모 저장소로 올라갔다 (2라운드 리뷰).
 
 
-def _env() -> dict[str, str]:
-    return {**{k: v for k, v in os.environ.items() if k not in _REPO_ENV}, **_ENV}
+def _env(protocols: str = "") -> dict[str, str]:
+    """git 의 환경. `protocols` 가 비면 어떤 전송도 열리지 않는다 — fetch 말고는 원격에 닿을 일이 없다 (D99 ②)."""
+    kept = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
+    return {**kept, **_ENV, "GIT_ALLOW_PROTOCOL": protocols}
 
 
-def _git(root: str, *args: str, input: bytes | None = None, timeout: float | None = None) -> bytes:
+def _git_exe() -> str:
+    """git 의 절대 경로 (D99 ③). 이름만 주면 Windows 의 `CreateProcess` 는 PATH 보다 현재 디렉터리를 먼저 본다 —
+    색인할 저장소의 뿌리에 든 `git.exe` 가 돌았다. PATH 의 상대 경로 항목도 현재 디렉터리라 건너뛴다."""
+    windows = sys.platform == "win32"
+    for entry in os.get_exec_path():
+        entry = entry.strip('"') if windows else entry
+        if not os.path.isabs(entry) or (windows and not os.path.splitdrive(entry)[0]):
+            continue
+        exe = os.path.join(entry, "git.exe" if windows else "git")
+        if os.path.isfile(exe) and os.access(exe, os.X_OK):
+            return exe
+    raise GitMissing(_MISSING)
+
+
+def _git(
+    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
+) -> bytes:
     """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
     try:
         done = subprocess.run(
-            [*_GIT, "-C", root, *args],
+            [_git_exe(), *_GIT_FLAGS, *flags, "-C", root, *args],
             input=input if input is not None else b"",
             capture_output=True,
             timeout=timeout,
@@ -132,7 +192,7 @@ def _ok(root: str, *args: str) -> bool:
     """종료 코드만 본다. git 이 없으면 `GitFailed` 다 — "아니다" 와 "모른다" 를 섞지 않는다."""
     try:
         done = subprocess.run(
-            [*_GIT, "-C", root, *args],
+            [_git_exe(), *_GIT_FLAGS, "-C", root, *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -156,7 +216,7 @@ def _first_line(raw: bytes) -> str:
 def toplevel(path: str) -> str | None:
     """`path` 를 품은 저장소의 뿌리. 저장소가 아니거나 git 이 없으면 None 이다 (D90 — 자동 색인만 꺼진다)."""
     try:
-        out = _git(path, "rev-parse", "--show-toplevel")
+        out = _git(path, "rev-parse", "--show-toplevel", flags=_NO_BARE)
     except (GitFailed, OSError):
         return None
     top = out.decode("utf-8", "surrogateescape").strip()
@@ -324,8 +384,52 @@ def is_ancestor(root: str, older: str, newer: str) -> bool:
     return _ok(root, "merge-base", "--is-ancestor", older, newer)
 
 
+def _refused_key(raw: bytes) -> str | None:
+    """`git config --show-scope --includes --list -z --name-only` 의 출력에서 fetch 를 막는 키의 이름 (D99 ①).
+
+    저장소의 설정(`local` · `worktree`)만 본다 — 전역 · 시스템 · 환경변수의 설정은 사용자의 것이다.
+    가운데 이름(원격 이름 · 주소)은 떼고 돌려준다 — 주소에 토큰이 들어 있을 수 있다.
+    """
+    fields = raw.decode("utf-8", "replace").split("\0")
+    for scope, key in zip(fields[::2], fields[1::2]):
+        if scope not in ("local", "worktree"):
+            continue
+        section, _, rest = key.partition(".")
+        name = rest.rpartition(".")[2]
+        allowed = _FETCH_KEYS.get(section.lower())
+        if allowed is not None and name.lower() not in allowed:
+            return f"{section}.*.{name}" if "." in rest else key
+    return None
+
+
+def _refused_url(url: str) -> bool:
+    """네트워크 공유를 여는 주소인가 (D99 ②). Windows 는 `\\\\host\\share` 를 여는 것만으로 로그인 해시를 그 호스트에 보낸다."""
+    path = url.replace("\\", "/")
+    if path.lower().startswith("file://"):
+        path = path[len("file://"):]
+        return not path.startswith("/") or path.startswith("//")
+    return path.startswith("//")
+
+
+def _check_fetch(root: str, timeout: float) -> None:
+    """저장소 설정이 fetch 에게 시키는 것을 본다 (D99). 하지 않을 것이면 `FetchRefused` 다.
+
+    받아 온 클론의 `.git/config` 는 사용자가 쓴 것이지만, 통째로 건네받은 폴더(압축 파일 · 공유 폴더)의 것은 아니다.
+    사람이 `git fetch` 를 치는 것과 달리 자동 fetch 는 그 폴더에서 AI 세션을 여는 것만으로 돈다.
+    """
+    listed = _git(root, "config", "--show-scope", "--includes", "--list", "-z", "--name-only", timeout=timeout, flags=_NO_BARE)
+    key = _refused_key(listed)
+    if key:
+        raise FetchRefused(f"저장소 설정 {key} (D99)")
+    if sys.platform == "win32":
+        url = _git(root, "ls-remote", "--get-url", "origin", timeout=timeout, flags=_NO_BARE)
+        if _refused_url(url.decode("utf-8", "replace").strip()):
+            raise FetchRefused("origin 이 네트워크 공유다 (D99)")
+
+
 def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     """`origin` 을 가져온다 (D90). 실패·시한 초과는 거짓이다 — 호출자는 있는 커밋으로 계속한다.
+    저장소 설정 때문에 하지 않으면 `FetchRefused` 다 (D99) — 이때 원격에도, 설정이 가리키는 명령에도 닿지 않는다.
 
     출력을 파이프로 받지 않는다 — 시한에 git 을 죽여도 자식(`git-remote-https`·`ssh`)이 파이프를 쥐면
     그것을 기다린다. 자동 유지보수(gc)도 돌리지 않는다.
@@ -338,19 +442,22 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     세션마다 하나씩 (PR #164 1라운드 리뷰 실측).
     """
     try:
+        _check_fetch(root, timeout)
         proc = subprocess.Popen(
             [
-                *_GIT, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                _git_exe(), *_GIT_FLAGS, *_NO_BARE, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                 "-C", root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=_env(),
+            env=_env(os.environ.get("GIT_ALLOW_PROTOCOL", _FETCH_PROTOCOLS)),
             creationflags=_CREATION_FLAGS,
             start_new_session=sys.platform != "win32",
         )
-    except OSError:
+    except FetchRefused:
+        raise
+    except (GitFailed, OSError):
         return False
     try:
         return proc.wait(timeout=timeout) == 0
@@ -364,7 +471,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     if sys.platform == "win32":
         try:
             subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"), "/T", "/F", "/PID", str(proc.pid)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=_CREATION_FLAGS, timeout=10, check=False,
             )

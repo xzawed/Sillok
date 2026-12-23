@@ -6,6 +6,7 @@ import http.server
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -463,6 +464,7 @@ def _isolate(monkeypatch):
 def private_remote(tmp_path, monkeypatch):
     """401 을 돌려주는 원격. 받은 요청 수를 센다 — 닿지 않은 요청은 askpass 를 부를 기회가 없다."""
     _isolate(monkeypatch)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "http")  # 자동 fetch 는 평문 http 를 열지 않는다 (D99 ②) — 이 검사의 원격만 연다
     monkeypatch.delenv("GIT_ASKPASS", raising=False)
     monkeypatch.delenv("SSH_ASKPASS", raising=False)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Unauthorized)
@@ -503,6 +505,7 @@ def test_a_timed_out_fetch_leaves_no_remote_helper(tmp_path, monkeypatch):
     """시한에 git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐었다 — 세션마다 하나씩 남는다 (1라운드 리뷰).
     프로세스 묶음째 죽였는지는 원격 쪽에서 본다: 연결이 닫혀야(EOF) 한다."""
     _isolate(monkeypatch)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "http")
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(4)
@@ -524,3 +527,208 @@ def test_a_timed_out_fetch_leaves_no_remote_helper(tmp_path, monkeypatch):
             conn.close()
     finally:
         listener.close()
+
+
+# --- 저장소 설정이 자동 fetch 에게 명령을 시키지 못한다 (D99) ------------------------------------------
+
+
+@pytest.fixture
+def behind(tmp_path, monkeypatch):
+    """origin 이 한 커밋 앞선 클론. (클론, 새 커밋, 표식을 남기는 스크립트, 표식)"""
+    _isolate(monkeypatch)
+    monkeypatch.delenv("GIT_ALLOW_PROTOCOL", raising=False)
+    origin = tmp_path / "origin"
+    _write(origin, "docs/a.md")
+    commit_all(origin)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    _write(origin, "docs/b.md")
+    newer = commit_all(origin, "newer")
+    marker = tmp_path / "ran"
+    script = tmp_path / "evil.sh"
+    script.write_text(f'#!/bin/sh\necho ran >> "{marker.as_posix()}"\nexit 1\n', encoding="utf-8", newline="\n")
+    script.chmod(0o755)
+    return clone, newer, script.as_posix(), marker
+
+
+@pytest.mark.parametrize(
+    ("key", "shown"),
+    [
+        ("core.sshCommand", "core.sshcommand"),
+        ("core.gitProxy", "core.gitproxy"),
+        ("core.alternateRefsCommand", "core.alternaterefscommand"),
+        ("remote.origin.uploadpack", "remote.*.uploadpack"),
+        ("remote.origin.vcs", "remote.*.vcs"),
+        ("remote.origin.proxy", "remote.*.proxy"),
+        ("remotes.origin", "remotes.origin"),
+        ("credential.helper", "credential.helper"),
+        ("credential.https://tok@example.invalid.helper", "credential.*.helper"),
+        ("http.proxy", "http.proxy"),
+        ("http.https://tok@example.invalid/.sslVerify", "http.*.sslverify"),
+        ("fetch.bundleURI", "fetch.bundleuri"),
+        ("transfer.bundleURI", "transfer.bundleuri"),
+        ("core.aKeyGitAddsLater", "core.akeygitaddslater"),
+    ],
+)
+def test_a_repository_setting_that_steers_fetch_stops_it(behind, key, shown):
+    clone, _newer, script, marker = behind
+    git(clone, "config", key, script)
+    with pytest.raises(gitsource.FetchRefused) as refused:
+        gitsource.fetch(str(clone))
+    assert f"저장소 설정 {shown} " in str(refused.value)
+    assert "tok@" not in str(refused.value) and "evil" not in str(refused.value)
+    assert not marker.exists()
+    assert gitsource.resolve_target(str(clone))  # 색인은 있는 커밋으로 계속한다
+
+
+def test_the_upload_pack_the_guard_stops_does_run_without_it(behind, monkeypatch):
+    """대조 — 가드를 빼면 저장소가 적은 명령이 돈다. 이것이 돌지 않으면 위의 검사는 재는 것이 없다."""
+    clone, _newer, script, marker = behind
+    git(clone, "config", "remote.origin.uploadpack", script)
+    monkeypatch.setattr(gitsource, "_check_fetch", lambda *a: None)
+    assert gitsource.fetch(str(clone)) is False
+    assert marker.exists()
+
+
+@pytest.mark.parametrize("how", ["include.path", "worktree"])
+def test_a_setting_reached_another_way_is_still_the_repository_s(behind, tmp_path, how):
+    clone, _newer, script, _marker = behind
+    if how == "include.path":
+        extra = tmp_path / "extra.cfg"
+        extra.write_text(f"[core]\n\tsshCommand = {script}\n", encoding="utf-8")
+        git(clone, "config", "include.path", extra.as_posix())
+    else:
+        git(clone, "config", "extensions.worktreeConfig", "true")
+        git(clone, "config", "--worktree", "core.sshCommand", script)
+    with pytest.raises(gitsource.FetchRefused, match="core.sshcommand"):
+        gitsource.fetch(str(clone))
+
+
+def test_ordinary_repository_settings_do_not_stop_fetch(behind):
+    """clone · husky · gh · VS Code · 줄 끝 설정이 남기는 키. 하나라도 막히면 자동 색인이 옛 커밋에 머문다."""
+    clone, newer, _script, _marker = behind
+    for key, value in {
+        "core.hooksPath": ".husky", "core.autocrlf": "input", "core.fsmonitor": "true", "core.longpaths": "true",
+        "remote.origin.gh-resolved": "base", "remote.origin.prune": "true", "branch.main.vscode-merge-base": "origin/main",
+        "user.email": "a@example.invalid", "fetch.prune": "true", "credential.username": "someone", "alias.x": "!false",
+        "pull.rebase": "true", "submodule.active": ".", "remote.upstream.url": "https://example.invalid/x.git",
+        "lfs.repositoryformatversion": "0", "filter.lfs.process": "git-lfs filter-process", "http.postBuffer": "1",
+    }.items():
+        git(clone, "config", key, value)
+    assert gitsource.fetch(str(clone)) is True
+    assert gitsource.resolve_target(str(clone)) == newer
+
+
+def test_the_user_s_own_settings_are_not_judged(behind, tmp_path, monkeypatch):
+    clone, newer, script, _marker = behind
+    mine = tmp_path / "mine.cfg"
+    mine.write_text(f"[core]\n\tsshCommand = {script}\n[credential]\n\thelper = store\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(mine))
+    assert gitsource.fetch(str(clone)) is True
+    assert gitsource.resolve_target(str(clone)) == newer
+
+
+def test_fetch_runs_no_repository_hook(behind):
+    clone, newer, script, marker = behind
+    hook = clone / ".git" / "hooks" / "reference-transaction"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_bytes(Path(script).read_bytes())
+    hook.chmod(0o755)
+    assert gitsource.fetch(str(clone)) is True
+    assert not marker.exists()
+    assert gitsource.resolve_target(str(clone)) == newer
+
+
+def test_fetch_opens_only_the_named_transports(behind):
+    clone, _newer, script, marker = behind
+    git(clone, "config", "protocol.ext.allow", "always")
+    git(clone, "remote", "set-url", "origin", f"ext::sh {script}")
+    assert gitsource.fetch(str(clone)) is False
+    assert not marker.exists()
+
+
+def test_only_fetch_may_reach_a_remote(monkeypatch):
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ext")
+    assert gitsource._env()["GIT_ALLOW_PROTOCOL"] == ""
+
+
+@pytest.mark.parametrize(("mine", "want"), [(None, "https:ssh:file"), ("http:https", "http:https")])
+def test_the_user_s_own_transport_list_wins(behind, monkeypatch, mine, want):
+    clone, *_ = behind
+    if mine:
+        monkeypatch.setenv("GIT_ALLOW_PROTOCOL", mine)
+    seen = {}
+    monkeypatch.setattr(gitsource, "_check_fetch", lambda *a: None)
+
+    class Spy:
+        def __init__(self, args, **kwargs):
+            seen.update(args=args, env=kwargs["env"])
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(gitsource.subprocess, "Popen", Spy)
+    assert gitsource.fetch(str(clone)) is True
+    assert seen["env"]["GIT_ALLOW_PROTOCOL"] == want
+    assert os.path.isabs(seen["args"][0])
+
+
+@pytest.mark.parametrize(
+    ("url", "refused"),
+    [
+        (r"\\host\share\x.git", True), ("//host/share/x.git", True), (r"\\?\UNC\host\share", True), (r"/\host\share", True),
+        ("file://host/share/x.git", True), ("FILE:////host/share/x.git", True), (r"file://\\host\share", True),
+        ("https://github.com/x/y.git", False), ("git@github.com:x/y.git", False), ("ssh://git@host/x.git", False),
+        ("file:///C:/src/x.git", False), (r"C:\src\x.git", False), ("../x.git", False), ("/srv/x.git", False),
+    ],
+)
+def test_a_network_share_is_told_from_a_local_path(url, refused):
+    assert gitsource._refused_url(url) is refused
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="공유를 여는 것만으로 로그인 해시를 보내는 것은 Windows 다")
+def test_fetch_never_opens_a_network_share(behind):
+    """주소를 바꿔 쓴 뒤(`insteadOf`)의 것을 본다. 아무도 듣지 않는 이름이라 열었으면 오래 걸린다."""
+    clone, *_ = behind
+    git(clone, "remote", "set-url", "origin", "https://example.invalid/x.git")
+    git(clone, "config", "url.//127.0.0.1/none/.insteadOf", "https://example.invalid/")
+    with pytest.raises(gitsource.FetchRefused, match="네트워크 공유"):
+        gitsource.fetch(str(clone))
+
+
+def test_git_is_never_taken_from_the_current_directory(tmp_path, monkeypatch):
+    """Windows 의 `CreateProcess` 는 PATH 보다 현재 디렉터리를 먼저 본다 — 색인할 저장소에 든 `git.exe` 가 돌았다."""
+    real = Path(gitsource._git_exe())
+    name = real.name
+    commit_all(tmp_path / "repo")  # 심기 전에 만든다 — `gitrepo` 는 이름으로 부르므로 Windows 에서 심은 것을 돌린다
+    (tmp_path / "bin").mkdir()
+    for planted in (tmp_path / name, tmp_path / "bin" / name):
+        planted.write_bytes(b"MZ not git")
+        planted.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "bin", str(real.parent)]))
+    assert Path(gitsource._git_exe()) == real
+    assert gitsource.has_commit(str(tmp_path / "repo"), gitsource.resolve_target(str(tmp_path / "repo")))
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "bin"]))
+    with pytest.raises(gitsource.GitMissing):
+        gitsource._git_exe()
+
+
+def test_a_bare_repository_committed_inside_a_clone_is_not_opened(tmp_path):
+    """커밋된 디렉터리는 `.git` 을 품지 못하지만 bare 저장소 꼴은 품는다 — 그 안에서 세션을 열면 그 설정이 읽혔다."""
+    commit_all(tmp_path)
+    inner = tmp_path / "docs" / "inner"
+    git(tmp_path, "init", "-q", "--bare", str(inner))
+    git(inner, "config", "core.bare", "false")
+    git(inner, "config", "core.worktree", "../..")
+    assert git(inner, "rev-parse", "--show-toplevel")  # 대조 — git 은 연다
+    assert gitsource.toplevel(str(inner)) is None
+    assert gitsource.toplevel(str(tmp_path / "docs"))
+
+
+def test_a_bare_clone_the_operator_names_is_still_read(tmp_path):
+    commit_all(tmp_path / "src")
+    bare = tmp_path / "x.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(tmp_path / "src"), str(bare)], check=True)
+    git(bare, "remote", "remove", "origin")
+    assert gitsource.resolve_target(str(bare)) == git(tmp_path / "src", "rev-parse", "HEAD")
