@@ -40,6 +40,7 @@ def test_the_origin_name_is_folded(tmp_path, url, label):
         ("git@github.com:xzawed/Sillok.git", "github.com/xzawed/sillok"),
         ("ssh://git@ssh.github.com:443/xzawed/Sillok", "github.com/xzawed/sillok"),
         ("https://user:to@ken@GitHub.com:8443//xzawed/Sillok.git/?token=x#y", "github.com/xzawed/sillok"),
+        ("https://github.com/xzawed/Sillok#token", "github.com/xzawed/sillok"),
         ("github-work:xzawed/sillok", "github-work/xzawed/sillok"),
         ("https://[::1]:3000/a/b", "[::1]/a/b"),
         # PC 의 경로는 비교할 수 없고, 실으면 사용자 이름이 공유 DB 로 간다
