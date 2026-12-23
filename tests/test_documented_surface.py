@@ -585,3 +585,16 @@ def test_the_label_purge_in_the_guide_is_the_one_the_db_test_runs():
     text = (REPO / "docs/operations.md").read_text(encoding="utf-8")
     section = text.split("## 라벨 하나의 색인을 지울 때", 1)[1].split("\n## ", 1)[0]
     assert re.findall(r"```sql\n(.*?)```", section, re.S) == [LABEL_SIZES, LABEL_PURGE]
+
+
+@needs_repo_docs
+def test_every_document_of_this_repository_still_has_front_matter():
+    """D106 ③. 게이트의 판정은 더 넓다 — 게이트가 통과시킨 문서를 ingest 가 본문으로 읽으면 메타가 말없이 기본값이 된다."""
+    from sillok import ingest
+
+    seen = 0
+    for path in [*(REPO / "docs").rglob("*.md"), *(REPO / "adr").rglob("*.md")]:
+        meta, _ = ingest.split_front_matter(path.read_text(encoding="utf-8"))
+        assert {"title", "doc_type", "status", "module"} <= set(meta), path
+        seen += 1
+    assert seen > 5

@@ -461,6 +461,7 @@ def test_a_long_whitespace_value_is_parsed_in_linear_time():
 # 규칙이 닿는 가장자리를 담은 고정 표본이다. 위의 표들도 함께 digest 에 들어간다.
 # 규칙을 바꾸는 변경은 그 경우를 표본이나 표에 더한다 (D71 이 닫지 않는 것).
 _DERIVATION_SAMPLE = {
+    "docs/rule-first.md": "---\n\n# 소개\n\n본문: 값\n\n---\n\n# 다음\n",  # 구분선 사이의 글은 본문이다 (D106)
     "README.md": '<div align="center">\n# 가짜\n\n# 진짜 `a_b` **굵게**\n\n소개\n',
     "README.ko.md": "---\ntitle: x\n# 주석\n---\n\n# 진짜\n",
     "docs/a.md": (
@@ -486,6 +487,8 @@ _DERIVATION_DIGEST = {
     3: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
     # 4: 유도 규칙은 그대로다. 원천은 커밋 트리다 — 그래서 행마다 `commit_sha` 를 채우려고 한 번 다시 쓴다 (D88 · D71).
     4: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
+    # 5: 키가 있는 블록만 front matter 다 — 구분선 사이의 글을 메타로 떼지 않는다. 표본에 그런 글을 더했다 (D106).
+    5: "13f40cc960397c1d54f3dd99199388c682b5e445ccac94b43886ee1b5c957dda",
 }
 
 
@@ -680,3 +683,64 @@ def test_empty_sections_do_not_pay_for_a_long_heading():
     pieces, size = ingest.measured_chunks("docs/a.md", body, ingest.MAX_DOCUMENT_BYTES)
     assert (pieces, size) == ([], ingest.ROW_BYTES + len("docs/a.md"))
     assert time.perf_counter() - start < 5
+
+
+# --- 구분선은 front matter 가 아니다 (D106) ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\n\n# 소개\n\n본문: 값\n\n---\n\n# 다음\n",  # 구분선으로 시작하는 문서
+        "---\n참고할 글이다\n---\n# 다음\n",
+        "---\nhttps://example.com/x\n---\n# 다음\n",
+        "---\n이 문서의 목적: 설명\n---\n# 다음\n",
+        "---\n- 하나\n- 둘\n---\n# 다음\n",
+        "---\n# 주석뿐\n---\n# 다음\n",
+        "---\n    code\n---\n# 다음\n",
+        "---\n---\n# 다음\n",
+        "---\ntitle: T\n---글\n본문\n",  # 닫는 줄이 아니다
+        "---\ntitle: T\n----\n본문\n",
+        "---\ntitle: T\n\n글 한 줄\n---\n# 다음\n",
+        "---\ntitle: T\n본문이 이어진다\n",
+        "---\nStatus: draft\n\n## Goals\n\n- fast\n- small\n\n---\n\n# Design\n",  # 값이 있는 키 뒤의 목록은 본문이다
+        "---\n- 하나\n주의: 둘\n---\n# 다음\n",  # 목록이 키보다 먼저다
+        "---\n    code\nx: 둘\n---\n# 다음\n",
+        "---\ntags:\n-하나\n---\n# 다음\n",
+        "---\n**주의**: 이 글은 낡았다\n---\n# 다음\n",
+        "---\n> 인용: 글\n---\n# 다음\n",
+        "---\nstd::vector: 컨테이너\n---\n# 다음\n",
+        "---\nx: 1\n" + "길게 이어지는 산문 " * 8 + ": 값\n---\n# 다음\n",
+    ],
+)
+def test_text_between_two_rules_stays_in_the_body(text):
+    """메타로 읽은 글은 색인에서 말없이 사라진다."""
+    assert ingest.split_front_matter(text) == ({}, text)
+    assert ingest.derive_meta("docs/a.md", text)["title"] == ingest.first_h1(text)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "title: T",
+        "# 주석\ntitle: T",
+        "title: T\ntags:\n- a\n- b",
+        "title: T\ntags:\n  - a\n\nsidebar_position: 2",
+        "title: T\ntags: [\n  a,\n]",
+        "title: T\ndesc: >\n  글이\n  이어진다\nmap: {\n}",
+        "title: T\n'x': 1\n\"@type\": 2\nog:title: x\n$schema: y\na.b-c: z\na/b: 1\n<<: *base",
+        "external help file: x.xml\ntitle: T\nonline version:\nlast updated: 2024",
+        "title:\tT",
+        "title: T\ntags: # 목록\n- a",
+        "title : T",
+        "제목: 가\ntitle: T",
+        "title: T\r\nstatus: draft\r",
+        "title: T  \nurl:",
+    ],
+)
+@pytest.mark.parametrize("fence", ["---", "---  ", "\ufeff---"])
+@pytest.mark.parametrize("close", ["---\n본문\n", "---  \n본문\n", "---"])
+def test_real_front_matter_is_still_read(block, fence, close):
+    meta, body = ingest.split_front_matter(f"{fence}\n{block}\n{close}")
+    assert meta["title"] == "T"
+    assert body == ("본문\n" if "본문" in close else "")

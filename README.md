@@ -194,7 +194,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":4,"schema_version":10}}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":5,"schema_version":10}}}
 ```
 
 Only `8080` is published.
@@ -679,7 +679,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":4,"schema_version":10}}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":5,"schema_version":10}}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.

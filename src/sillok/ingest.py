@@ -36,9 +36,17 @@ _DOTTED = re.compile(r"(?:^|/)\.{0,2}/|(?:^|/)\.{1,2}$")
 # D47. 게이트의 walk 와 **같은 목록**이어야 한다 — 두 벌이 되면 갈라진다.
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
 
-# 게이트(scripts/check-layout.mjs)의 FRONT_MATTER 와 같은 것을 본다.
-# GitHub 이 front matter 로 인정하는 것을 기준으로 잡는다 (D29).
-_FRONT_MATTER = re.compile(r"^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?")
+# front matter 의 두 울타리 (D30 §7 · D106). 닫는 줄은 `---` 뿐인 줄이다 — `----` 나 `---글` 은 본문이다.
+_FRONT_MATTER = re.compile(r"^\ufeff?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)")
+# 0열에서 시작하는 키 (D106 ①). 콜론 뒤는 빈칸이거나 줄 끝이다 — `https://…` 는 키가 아니다. 이름은 따옴표로 감쌌거나, YAML 이나 마크다운이
+# 줄 앞에 따로 쓰는 글자(`**주의**:` · `> 인용:`)로 시작하지 않는 글이다.
+_NAME_START = r"""[^\s:#*&!|>%@`<\[\]{},"'+-]"""
+_META_KEY = re.compile(rf"""(?:"[^"]*"|'[^']*'|<<|{_NAME_START}[^\s:]*(?::[^\s:]+)*)[ \t]*:(?=[ \t]|$)""")
+# 이름에 빈칸이 든 키(`last updated:`). 산문 한 줄과 같은 꼴이라 빈칸 없는 키가 하나는 있어야 하고 길이에 끝이 있다.
+_META_SPACED = re.compile(rf"{_NAME_START}[^:]*(?::[^\s:][^:]*)*:(?=[ \t]|$)")
+_SPACED_MAX = 40
+# 값이 빈 키 뒤에 0열로 올 수 있는 나머지: 목록의 칸, 여러 줄 배열·객체의 닫음.
+_META_REST = re.compile(r"-(?:[ \t]|$)|[\]}]")
 
 # taxonomy 정본은 docs/data-model.md 다. 검증은 서비스에 두고 DDL 에 CHECK 를 넣지 않는다 (D25).
 DOC_TYPES = frozenset({"adr", "api", "runbook", "readme", "schema", "other"})
@@ -78,7 +86,7 @@ def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
 
 # 유도 규칙(청크·`heading_path`·메타)의 판 (D71). 규칙이 바뀌면 올린다 — 본문이 같은 문서도 한 번 다시 만든다.
 # 올리지 않고 바꾸면 tests/test_ingest.py 의 digest 검사가 운다.
-RULES_VERSION = 4
+RULES_VERSION = 5
 
 # D105 ①. 문서 하나의 최대 크기(바이트). 파일의 크기도 실리는 크기(`measured_chunks`)도 이것을 넘으면 `too-large` 다.
 MAX_DOCUMENT_BYTES = 4_000_000
@@ -286,14 +294,36 @@ def content_hash(text: str) -> str:
 # --- front matter 와 메타 ---------------------------------------------------
 
 
+def _front_matter(text: str) -> re.Match[str] | None:
+    """첫 블록이 front matter 인가 (D106). 구분선 `---` 둘 사이의 글을 메타로 읽으면 그 글은 색인에서 말없이 사라진다 —
+    키의 줄만 있을 때만 그렇게 본다. 아니라고 잘못 보면 메타가 본문에 남을 뿐이다."""
+    m = _FRONT_MATTER.match(text)
+    if m is None:
+        return None
+    seen = plain = empty = False  # 키가 나왔다 · 빈칸 없는 키가 나왔다 · 앞 키의 값이 비었거나 괄호로 열렸다
+    for raw in m.group(1).split("\n"):
+        line = raw.rstrip()
+        if line.startswith("#") or (seen and (not line or line[0] in " \t")):
+            continue  # 주석이거나, 앞 키의 이어진 값이다
+        key = _META_KEY.match(line)
+        spaced = None if key else _META_SPACED.match(line)
+        if key or (spaced and spaced.end() <= _SPACED_MAX):
+            seen, plain = True, plain or key is not None
+            value = _cut_comment(line[(key or spaced).end() :]).strip()
+            empty = not value or value[0] in "[{"
+        elif not (empty and _META_REST.match(line)):
+            return None
+    return m if plain else None
+
+
 def split_front_matter(text: str) -> tuple[dict[str, str], str]:
-    """게이트와 같은 파서다 (D30 §7). YAML 파서가 아니다.
+    """키를 읽는 법은 게이트와 같다 (D30 §7). 어느 블록이 front matter 인지는 여기가 더 좁다 (D106). YAML 파서가 아니다.
 
     첫 콜론 앞이 키, 뒤가 값이며 값은 주석 표시 이후를 떼고 앞뒤 공백을 벗긴다.
     따옴표를 벗기지 않는다.
     """
-    m = _FRONT_MATTER.match(text)
-    if not m:
+    m = _front_matter(text)
+    if m is None:
         return {}, text
     meta: dict[str, str] = {}
     for line in m.group(1).split("\n"):
@@ -617,7 +647,7 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
         if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1].strip()
         out[key] = value if value in allowed else printable(value)[:FOREIGN_META_MAX] or default
-    if _FRONT_MATTER.match(text) is None:
+    if _front_matter(text) is None:
         # front matter 가 **없을 때만** title 을 D29 의 첫 H1 규칙으로 유도한다 (D30 §7).
         # 있는데 title 이 비면 NULL 이다 — 예전에는 채웠고 front matter 안의 `# 주석` 줄까지 훑었다 (F020).
         # 이 저장소에서는 게이트가 먼저 막지만, D5 가 말하는 다른 project 에서는 없는 것이 정상이다.
