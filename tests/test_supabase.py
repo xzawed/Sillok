@@ -106,7 +106,7 @@ def test_runner_and_service_connections_carry_the_params(monkeypatch):
     assert {k: seen[k] for k in VERIFY} == VERIFY
 
     seen = _capture(monkeypatch, service._Counted, "connect")
-    with pytest.raises(psycopg.OperationalError):
+    with pytest.raises(service.Unavailable):
         service._open(dsn, False)
     assert {k: seen[k] for k in VERIFY} == VERIFY
 
@@ -194,9 +194,10 @@ def test_both_connection_paths_refuse_the_transaction_pooler(monkeypatch):
     with pytest.raises(migrations.ConnectionFailed, match=r"6543.*\(D93\)"):
         migrations._connect(dsn, "DATABASE_URL")
     monkeypatch.setattr(service._Counted, "connect", never)
-    with pytest.raises(psycopg.OperationalError, match=r"6543.*\(D93\)") as info:
+    with pytest.raises(service.Unavailable) as info:
         service._open(dsn, False)
-    assert "pw" not in str(info.value)
+    assert "6543" in info.value.reason and "(D93)" in info.value.reason  # 사유는 로그와 CLI 로 간다 (D100)
+    assert "pw" not in info.value.reason + str(info.value)
 
 
 def test_the_transaction_pooler_refusal_never_carries_the_host():

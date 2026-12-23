@@ -596,6 +596,7 @@ Any other path is an honest 404 — there are no stubs.
 | `CONFLICT` | 409 | The same project is already being indexed, or `save_doc`'s `base_hash` no longer matches |
 | `INTERNAL` | 500 | A server fault. The message is always the fixed string `internal error` |
 | `BUSY` | 503 | Every request DB slot is taken. The request is refused at once, without waiting. The message is the fixed string `server busy` |
+| `UNAVAILABLE` | 503 | The database could not be reached, or the connection was lost or ran out of time. The message says which: `database unreachable; nothing was written` or `database connection lost; a write may or may not have been saved` |
 
 An empty search result is not an error — it is `{ "results": [] }`, with no sentence for the
 model to fill in.

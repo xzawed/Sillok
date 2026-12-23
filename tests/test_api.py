@@ -366,6 +366,7 @@ def test_mapping_matches_d21():
         "CONFLICT": 409,
         "INTERNAL": 500,
         "BUSY": 503,  # D82
+        "UNAVAILABLE": 503,  # D100
     }
 
 
@@ -531,11 +532,11 @@ def test_step4_routes_exist(method, path):
 
 
 def test_step4_routes_stay_in_the_envelope_without_a_db():
-    """DB 가 없어도 봉투를 깨지 않는다 — INTERNAL 이지 스택 트레이스가 아니다."""
+    """DB 가 없어도 봉투를 깨지 않는다 — UNAVAILABLE(D100)이지 스택 트레이스가 아니다."""
     client = _client(database_url="postgresql://sillok:x@127.0.0.1:1/sillok")
     r = client.get("/v1/status?project=t_sillok")
-    assert r.status_code == 500
-    assert r.json() == {"ok": False, "error": {"code": "INTERNAL", "message": "internal error"}}
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "UNAVAILABLE"
 
 
 @pytest.mark.parametrize("site", ["service", "runner"])
@@ -1318,6 +1319,8 @@ def test_mcp_is_not_checked_by_the_v1_rule(content_type):
 NOT_CONTRACT_FAILURES = {
     # run 안에서만 돈다 — `_run` 이 잡아 `status: failed` 로 적는다(D32). 요청 밖으로 새면 INTERNAL 이 맞다.
     service.IngestFailed,
+    # 연결의 `wait` 가 올리고 같은 연결의 `__exit__` 가 `Unavailable` 로 바꾼다 (D100).
+    service._TimedOut,
 }
 
 

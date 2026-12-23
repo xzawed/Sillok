@@ -48,7 +48,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 { "ok": false, "error": { "code": "VALIDATION", "message": "query required" } }
 ```
 
-에러 코드: `VALIDATION` | `UNAUTHORIZED` | `NOT_FOUND` | `CONFLICT` | `INTERNAL` | `BUSY`
+에러 코드: `VALIDATION` | `UNAUTHORIZED` | `NOT_FOUND` | `CONFLICT` | `INTERNAL` | `BUSY` | `UNAVAILABLE`
 
 **성공이든 실패든 본문은 언제나 위 봉투다.** 상태 매핑의 정본은 [adr/0001](../adr/0001-v1-stack-decisions.md) §D21.
 
@@ -60,6 +60,7 @@ MCP는 stdio와 Streamable HTTP를 같은 앱에서 제공한다.
 | `CONFLICT` | 409 | 발신자가 **둘**이다. ① 같은 project 의 ingest 가 이미 돌고 있다 (D32) — `message`는 고정 문구 `ingest already running for this project`. ② `save_doc` 의 `base_hash` 가 현재 내용과 다르다 (D38). **①의 고정 문구를 ②에 쓰지 않는다** |
 | `INTERNAL` | 500 | 서버 결함. `message`는 고정 문자열 `internal error` |
 | `BUSY` | 503 | 요청의 DB 연결 자리가 다 찼다 — 기다리지 않고 바로 거절한다. `message`는 고정 문자열 `server busy`. 자리 수의 정본은 `src/sillok/service.py` 의 `DB_SLOTS` (D82) |
+| `UNAVAILABLE` | 503 | DB 에 닿지 못했다 (D100). `message`는 고정된 둘이다. `database unreachable; nothing was written` — 붙지 못했다, 다시 보내도 된다. `database connection lost; a write may or may not have been saved` — 붙은 연결이 끊겼거나 왕복 하나가 시한을 넘겼다. 쓰기였으면 `search_events` 로 확인한 뒤에 다시 보낸다 — `save_event` 는 멱등이 아니다 (D24) |
 
 `INTERNAL`에 예외 문구·트레이스백·경로를 싣지 않는다. DSN·`SILLOK_BEARER_TOKEN`이 새는 길이다.
 `에러 메시지를 그대로 돌려준다`는 규칙은 `VALIDATION`에만 해당한다.
@@ -417,7 +418,7 @@ UNC·장치 경로(`\\`·`//`·`\??\` 로 시작 — `.`·`..` 를 접은 글자
 `commit_sha` 는 이 run 이 읽은 커밋이다 (D88).
 `status`는 `ok` | `partial` | `failed` | `skipped` 중 하나다 (D32 · D98 · D89). **`failed`도 봉투는 `ok: true`다** —
 run 이 시작됐으면 결과가 무엇이든 처리된 것이다. `status`를 안 읽는 클라이언트는 그것을 놓친다.
-run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL` 하나다 (D32).
+run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `UNAVAILABLE` 하나다 (D32 · D100).
 실패 문구(`kb_ingest_runs.error`)는 이 응답에 싣지 않는다 — CLI 가 stderr 에 싣는다 (D32).
 
 **문서 하나의 실패는 그 문서만 빠뜨린다 (D98).** run 은 나머지를 싣고 삭제도 반영한 뒤 `partial` 로 끝나고, 빠진 문서는 `failed[]` 에 있다. `failed[]` 에는 문서만 있다 — run 이 멈춘 까닭은 `kb_status.last_run.failures` 와 CLI 의 stderr 가 말한다.
@@ -431,7 +432,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `INTERNAL`
 | `too-large` | 청크가 DB 의 한도를 넘었다 | 남긴다 |
 | `error` | 그 밖의 예외. 트레이스백은 서버 로그에 있다 | 남긴다 |
 
-락을 얻지 못하면 본문 대신 `CONFLICT` 409다. 요청 DB 자리가 없으면 run 을 시작하기 전에 `BUSY` 503이다 (D82).
+락을 얻지 못하면 본문 대신 `CONFLICT` 409다. 요청 DB 자리가 없으면 run 을 시작하기 전에 `BUSY` 503이고, DB 에 붙지 못하면 `UNAVAILABLE` 503이다 (D82 · D100).
 `files_changed`는 새로 넣었거나 본문이 바뀐 문서다. 유도 규칙의 판만 낡아 다시 만든 문서는 세지 않고
 그 청크는 `chunks_upserted`가 센다 (D71) — `files_changed: 0` 인데 `chunks_upserted` 가 크면 판이 오른 run 이다.
 `skipped[]`의 `reason`은 `not-md`·`symlink`·`submodule`(D88)·`not-regular` 넷이고 **응답에만 있다** — 컬럼으로 만들지 않는다.

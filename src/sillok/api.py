@@ -46,6 +46,7 @@ class ErrorCode:
     CONFLICT = "CONFLICT"
     INTERNAL = "INTERNAL"
     BUSY = "BUSY"
+    UNAVAILABLE = "UNAVAILABLE"
 
 
 STATUS_FOR_CODE = {
@@ -55,10 +56,12 @@ STATUS_FOR_CODE = {
     ErrorCode.CONFLICT: 409,
     ErrorCode.INTERNAL: 500,
     ErrorCode.BUSY: 503,
+    ErrorCode.UNAVAILABLE: 503,
 }
 
-# 역방향. 프레임워크가 상태코드만 들고 올 때 쓴다.
-_CODE_FOR_STATUS = {status: code for code, status in STATUS_FOR_CODE.items()}
+# 역방향. 프레임워크가 상태코드만 들고 올 때 쓴다. 503 은 둘이고 먼저 적힌 `BUSY` 다 — `UNAVAILABLE` 은 쓰기의 결과를
+# 말하는 코드라 프레임워크의 503 에 붙이지 않는다 (D100).
+_CODE_FOR_STATUS = {status: code for code, status in reversed(STATUS_FOR_CODE.items())}
 
 # INTERNAL 은 고정 문자열이다. 예외 문구를 실어 보내지 않는다 —
 # psycopg 예외는 DSN 을 품는 일이 잦고 토큰·키도 같은 길로 샌다 (D21).
@@ -72,6 +75,7 @@ NOT_FOUND_FALLBACK = "not found"
 NOT_FOUND_MESSAGES = frozenset(
     {service.NOT_FOUND_EVENT, service.NOT_FOUND_FILE, service.NOT_FOUND_DOC}
 )
+UNAVAILABLE_MESSAGES = frozenset({service.UNREACHABLE_MESSAGE, service.LOST_MESSAGE})  # D100
 
 
 def envelope_ok(data: object = None) -> dict[str, Any]:
@@ -137,6 +141,14 @@ def classify(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, service.Busy):
         # D82. 포괄 예외 핸들러에 걸리면 붐빔이 서버 결함(500)으로 보고된다.
         return ErrorCode.BUSY, service.BUSY_MESSAGE
+    if isinstance(exc, service.Unavailable):
+        # D100. 포괄 예외 핸들러에 걸리면 DB 가 닿지 않는 것이 서버 결함(500)으로 보고되고, 쓰기가 남았는지도 말하지 못한다.
+        # 사유에는 호스트 이름과 드라이버의 말이 있어 두 문구 밖이면 버린다 — 더 조심스러운 쪽(썼을 수도 있다)으로.
+        message = str(exc)
+        if message not in UNAVAILABLE_MESSAGES:
+            log.error("계약에 없는 UNAVAILABLE 문구를 버렸다: %r", message)
+            message = service.LOST_MESSAGE
+        return ErrorCode.UNAVAILABLE, message
     return ErrorCode.INTERNAL, INTERNAL_MESSAGE
 
 
@@ -612,7 +624,7 @@ def _mount_v1(app: FastAPI, cfg: Config) -> None:
         # 운영자 진입점은 CLI 다 (D20). 여기는 같은 Service 함수의 HTTP 얼굴이고
         # 인자까지 같다 — 변경 파일 목록을 받지 않는다 (D30).
         # run 행이 생긴 모든 경우에 ok: true 다. ok: false 는 그 전의 거절(VALIDATION·CONFLICT)과
-        # DB 연결이 끊긴 경우의 INTERNAL 뿐이다 (D32).
+        # DB 연결이 끊긴 경우의 UNAVAILABLE 뿐이다 (D32 · D100).
         # **같은 거절이 이 얼굴에도 걸린다** — CLI 에만 걸면 이 문으로 우회된다 (D37).
         # `workspce` 같은 오타는 설정된 나무로 조용히 떨어졌다 (D69).
         service.reject_unknown(body, service.INGEST_KEYS)

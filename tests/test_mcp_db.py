@@ -276,20 +276,22 @@ def test_the_indexed_hash_is_what_save_doc_compares(client, ws):
 #   같은 판정을 받는 `save_doc` (D36·D38). 집합 질의는 404 가 아니라 빈 결과다
 # - `CONFLICT` — `save_doc` 의 `base_hash` 뿐이다 (D38). ingest 의 `CONFLICT`(D32) 는 MCP 에 없다 (D64)
 # - `BUSY` — 여덟 다 낸다. DB 를 만지는 자리(`service.connect`)가 자리를 잡는다 (D82)
+# - `UNAVAILABLE` — 여덟 다 낸다. 같은 자리가 붙지 못하거나 붙은 연결이 끊긴다 (D100)
 EMITS = {
-    "search_docs": {"VALIDATION", "INTERNAL", "BUSY"},
-    "search_events": {"VALIDATION", "INTERNAL", "BUSY"},
-    "get_event": {"VALIDATION", "NOT_FOUND", "INTERNAL", "BUSY"},
-    "get_file": {"VALIDATION", "NOT_FOUND", "INTERNAL", "BUSY"},
-    "save_event": {"VALIDATION", "INTERNAL", "BUSY"},
-    "save_doc": {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL", "BUSY"},
-    "event_stats": {"VALIDATION", "INTERNAL", "BUSY"},
-    "kb_status": {"VALIDATION", "INTERNAL", "BUSY"},
+    "search_docs": {"VALIDATION", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "search_events": {"VALIDATION", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "get_event": {"VALIDATION", "NOT_FOUND", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "get_file": {"VALIDATION", "NOT_FOUND", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "save_event": {"VALIDATION", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "save_doc": {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "event_stats": {"VALIDATION", "INTERNAL", "BUSY", "UNAVAILABLE"},
+    "kb_status": {"VALIDATION", "INTERNAL", "BUSY", "UNAVAILABLE"},
 }
 
-# `INTERNAL` 은 죽은 DSN 으로 낸다. 두 얼굴이 **같은 Service 호출**에서 같은 고장을 만나야
+# `UNAVAILABLE` 은 죽은 DSN 으로, `INTERNAL` 은 읽을 수 없는 DSN 으로 낸다 (D100). 두 얼굴이 **같은 Service 호출**에서 같은 고장을 만나야
 # 대조가 된다 — 얼굴 하나에만 고장을 넣으면 같은 자리가 아니다. 포트 1 은 아무도 듣지 않는다.
 DEAD_DSN = "postgresql://sillok:x@127.0.0.1:1/sillok"
+BAD_DSN = "host=127.0.0.1 broken"
 STALE_HASH = "sha256:" + "0" * 64
 VALID_EVENT = {
     "project": PROJECT,
@@ -451,14 +453,15 @@ CASES = (
     ),
 )
 # --- BUSY --- (D82) INTERNAL 행과 같은 인자다 — 검증을 지나 DB 에 닿아야 자리를 청한다
-CASES += tuple(replace(c, code="BUSY") for c in CASES if c.code == "INTERNAL")
+# --- UNAVAILABLE --- (D100) 역시 같은 인자다 — DB 에 붙으러 가야 난다
+CASES += tuple(replace(c, code=code) for code in ("BUSY", "UNAVAILABLE") for c in CASES if c.code == "INTERNAL")
 
 
 @contextmanager
-def _dead_twin(era: str, ws):
+def _dead_twin(era: str, ws, dsn: str):
     """같은 세대의 클라이언트를 **죽은 DSN** 으로 하나 더 세운다. 작업 나무는 같다."""
     cfg = Config(
-        database_url=DEAD_DSN,
+        database_url=dsn,
         host="127.0.0.1",
         port=8080,
         workspace=str(ws),
@@ -481,9 +484,13 @@ def test_each_error_matches(case, client, event, ws, monkeypatch):
         body = compare(client, case.tool, case.arguments(ctx), case.fn, *case.args(DSN, ctx))
         assert body["error"] == {"code": "BUSY", "message": service.BUSY_MESSAGE}, body
     elif case.code == "INTERNAL":
-        with _dead_twin(client.mcp_era, ws) as dead:
-            body = compare(dead, case.tool, case.arguments(ctx), case.fn, *case.args(DEAD_DSN, ctx))
+        with _dead_twin(client.mcp_era, ws, BAD_DSN) as dead:
+            body = compare(dead, case.tool, case.arguments(ctx), case.fn, *case.args(BAD_DSN, ctx))
         assert body["error"] == {"code": "INTERNAL", "message": "internal error"}, body
+    elif case.code == "UNAVAILABLE":
+        with _dead_twin(client.mcp_era, ws, DEAD_DSN) as dead:
+            body = compare(dead, case.tool, case.arguments(ctx), case.fn, *case.args(DEAD_DSN, ctx))
+        assert body["error"] == {"code": "UNAVAILABLE", "message": service.UNREACHABLE_MESSAGE}, body
     else:
         body = compare(client, case.tool, case.arguments(ctx), case.fn, *case.args(DSN, ctx))
     assert body["ok"] is False and body["error"]["code"] == case.code, (case.tool, body)
@@ -652,8 +659,8 @@ def raisable_codes(tool: str) -> set[str]:
 def test_raisable_codes_reads_the_code():
     """유도기가 공허하지 않음을 먼저 본다 — 아무것도 못 읽으면 아래 대조가 `{} == {}` 가 될 수 있다."""
     assert set(_tool_functions()) == set(EMITS)
-    assert set(_modules()["service"].contract) >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked", "Busy"}
-    assert raisable_codes("save_doc") == {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL", "BUSY"}
+    assert set(_modules()["service"].contract) >= {"ValidationFailed", "NotFound", "BaseHashMismatch", "IngestLocked", "Busy", "Unavailable"}
+    assert raisable_codes("save_doc") == {"VALIDATION", "NOT_FOUND", "CONFLICT", "INTERNAL", "BUSY", "UNAVAILABLE"}
 
 
 def test_emits_is_what_the_tools_can_raise():

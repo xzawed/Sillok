@@ -13,7 +13,6 @@ import os
 import sys
 from pathlib import Path
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -238,7 +237,7 @@ def test_the_query_cap_counts_the_stripped_query():
     with pytest.raises(service.ValidationFailed) as exc:
         service.search_docs(DEAD_DSN, {"project": "t_bounds", "query": blank}, client="http")
     assert "longer" not in str(exc.value)
-    with pytest.raises(psycopg.OperationalError) as exc:  # 죽은 DSN 까지 내려간다 — 길이로 거절되지 않았다
+    with pytest.raises(service.Unavailable) as exc:  # 죽은 DSN 까지 내려간다 — 길이로 거절되지 않았다
         service.search_events(DEAD_DSN, {"project": "t_bounds", "query": blank}, client="http")
     assert not isinstance(exc.value, service.ValidationFailed)
 
@@ -255,14 +254,14 @@ def test_padding_does_not_count_toward_the_query_cap(tool):
         if tool == "search_docs"
         else (lambda: service.search_events(DEAD_DSN, body, client="http"))
     )
-    with pytest.raises(psycopg.OperationalError) as exc:  # 검증을 지나 죽은 DSN 에서 멈춘다
+    with pytest.raises(service.Unavailable) as exc:  # 검증을 지나 죽은 DSN 에서 멈춘다
         call()
     assert not isinstance(exc.value, service.ValidationFailed), exc.value
 
 
 def test_a_query_at_the_cap_is_accepted():
     body = {"project": "t_bounds", "query": "a" * service.QUERY_MAX}
-    with pytest.raises(psycopg.OperationalError) as exc:  # 검증을 지나 죽은 DSN 에서 멈춘다
+    with pytest.raises(service.Unavailable) as exc:  # 검증을 지나 죽은 DSN 에서 멈춘다
         service.search_events(DEAD_DSN, body, client="http")
     assert not isinstance(exc.value, service.ValidationFailed)
 

@@ -133,6 +133,9 @@ def _ingest(args: argparse.Namespace) -> int:
     except service.ValidationFailed as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except service.Unavailable as exc:  # D100 — 마지막 줄이 문구와 사유다
+        print(printable(f"{exc}: {exc.reason}"), file=sys.stderr)
+        return 1
 
     if run["status"] == "skipped":
         # 건너뜀은 실패가 아니다 — run 이 없으니 요약 줄도 사유 행도 없다. 사유 한 줄과 0 이다 (D89 ③).

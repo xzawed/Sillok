@@ -263,9 +263,10 @@ def test_the_service_connection_scrubs_password_pieces_from_the_driver_text(monk
     monkeypatch.setattr(psycopg, "connect", refuse)
     # Service 는 자리를 놓는 연결 클래스로 붙는다 (D82) — 그 생성자도 가짜로 바꿔야 실제 이름 풀이에 닿지 않는다
     monkeypatch.setattr(service._Counted, "connect", staticmethod(refuse))
-    with pytest.raises(psycopg.OperationalError) as caught:
+    with pytest.raises(service.Unavailable) as caught:
         service.connect(AT_DSN)
     assert "SeCrEt" not in "".join(traceback.format_exception(caught.value))
+    assert caught.value.reason and "SeCrEt" not in caught.value.reason  # CLI 가 싣는 사유다 (D100)
 
 
 def test_scrubbing_keeps_the_public_default_password():

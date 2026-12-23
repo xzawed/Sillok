@@ -72,7 +72,7 @@ def test_a_failed_connection_gives_its_slot_back(monkeypatch):
     """붙지 못하면 자리를 놓는다 — 놓지 않으면 DB 가 죽어 있던 동안의 실패가 자리를 하나씩 먹어 결국 다 BUSY 다."""
     slots = _slots(monkeypatch, 1)
     for _ in range(3):
-        with pytest.raises(psycopg.OperationalError):
+        with pytest.raises(service.Unavailable):
             service.connect(DEAD_DSN)
     assert _free(slots) == 1
 
@@ -80,7 +80,7 @@ def test_a_failed_connection_gives_its_slot_back(monkeypatch):
 def test_the_query_log_connection_does_not_count(monkeypatch):
     """D50 의 기록 연결은 자리를 청하지 않는다 — 자리가 없어도 Busy 가 아니라 실제로 붙으러 간다."""
     _slots(monkeypatch, 0)
-    with pytest.raises(psycopg.OperationalError):
+    with pytest.raises(service.Unavailable):
         service.connect(DEAD_DSN, counted=False)
 
 
@@ -150,7 +150,7 @@ def test_a_connection_the_server_dropped_still_gives_its_slot_back(monkeypatch):
     """
     slots = _slots(monkeypatch, 1)
     seen = {}
-    with pytest.raises(psycopg.OperationalError):
+    with pytest.raises(service.Unavailable):  # D100
         with service.connect(DSN) as conn:
             try:
                 conn.execute("SELECT pg_terminate_backend(pg_backend_pid())")
