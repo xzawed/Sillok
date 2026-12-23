@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -414,11 +415,15 @@ def test_serve_leaves_sillok_host_from_the_environment_alone(monkeypatch):
 def test_mcp_reports_a_dead_db_on_stderr_and_leaves_stdout_clean(capfd, monkeypatch):
     """**stdout 은 JSON-RPC 채널이다** (D45). 한 글자라도 새면 클라이언트가 파싱에 실패한다.
 
-    D17 과 같은 이유로 마이그레이션을 먼저 돌리므로 붙지 못하면 여기서 멈춘다.
-    그때 보고가 stdout 으로 가면 그 자체가 계약 위반이다 — 그 불변식이 안 잠겨 있었다.
+    닿지 못한 DB 는 세션을 끝내지 않는다 (D104) — 끝내면 망이 돌아와도 그 세션에는 도구가 없다.
     """
+    import anyio
+
+    opened = []
+    monkeypatch.setattr(anyio, "run", lambda *a, **kw: opened.append(a))
     monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
-    assert cli.main(["mcp"]) == 1
+    assert cli.main(["mcp"]) == 0
+    assert len(opened) == 1
     # `capfd` 다 — 파이썬의 print 뿐 아니라 임포트 중 fd 1 로 나가는 것까지 본다 (Grok 재검토).
     captured = capfd.readouterr()
     assert captured.out == ""  # 프로토콜 채널은 비어 있어야 한다
@@ -555,3 +560,160 @@ def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, 
     if "--force" in err and "git fetch" in err:
         # 받아 오지 않은 PC 의 force 는 되돌림이다 — fetch 가 먼저 나온다 (D89 대가).
         assert err.index("git fetch") < err.index("--force")
+
+
+# --- 늦게 붙는 DB (D104) ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dsn", ["postgresql+psycopg://sillok:secret@127.0.0.1:1/sillok", "postgresql://u.ref:secret@x.pooler.supabase.com:6543/postgres"])
+def test_a_dsn_that_can_never_connect_still_stops_mcp(dsn, capsys, monkeypatch):
+    """읽을 수 없는 DSN 과 트랜잭션 모드 포트는 기다려도 되지 않는다."""
+    import anyio
+
+    monkeypatch.setattr(anyio, "run", lambda *a, **kw: pytest.fail("열었다"))
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    assert cli.main(["mcp"]) == 1
+    assert "secret" not in capsys.readouterr().err
+
+
+def test_serve_still_stops_when_the_db_is_dead(monkeypatch):
+    """HTTP 는 감독자가 다시 띄운다 — 열어 두면 컨테이너가 건강해 보인다."""
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: pytest.fail("열었다"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://sillok:secret@127.0.0.1:1/sillok")
+    assert cli.main(["serve"]) == 1
+
+
+def _unreachable():
+    raise cli.migrations.Unreachable("DB 에 붙을 수 없다")
+
+
+def test_ready_asks_again_until_the_db_answers_and_then_never(capsys):
+    from sillok import service
+
+    answers = [_unreachable, _unreachable, lambda: None]
+    ready = cli._Ready(lambda: answers.pop(0)())
+    ready.start()
+    with pytest.raises(service.Unavailable, match="nothing was written"):
+        ready()
+    ready()
+    ready()  # 넷째 답은 없다 — 다시 물으면 여기서 IndexError 다
+    assert answers == [] and "D104" in capsys.readouterr().err
+
+
+def test_ready_ends_the_process_when_the_db_refuses_later(capsys, monkeypatch):
+    """닿고 나서 거절당하면 시작 때와 같다. `sys.exit` 는 도구가 도는 스레드만 끝내므로 쓰지 않는다."""
+
+    def stale():
+        raise cli.migrations.SchemaStale("도장이 낡았다")
+
+    answers = [_unreachable, stale]
+    ready = cli._Ready(lambda: answers.pop(0)())
+    ready.start()
+
+    class Ended(BaseException):
+        pass
+
+    codes = []
+
+    def end(code):
+        codes.append(code)
+        raise Ended
+
+    monkeypatch.setattr(cli.os, "_exit", end)
+    with pytest.raises(Ended):
+        ready()
+    assert codes == [1] and "도장이 낡았다" in capsys.readouterr().err
+
+
+def test_calls_that_waited_in_line_share_one_failed_attempt():
+    """붙는 시한은 열 초다. 줄 선 호출마다 다시 붙으면 넷째 도구의 답이 마흔 초 뒤에 온다."""
+    import threading
+    import time
+
+    from sillok import service
+
+    tries, entered = [], threading.Event()
+
+    def slow():
+        tries.append(1)
+        entered.set()
+        time.sleep(0.5)
+        _unreachable()
+
+    ready = cli._Ready(slow)
+    got = []
+
+    def call():
+        try:
+            ready()
+        except service.Unavailable:
+            got.append(1)
+
+    first = threading.Thread(target=call)
+    first.start()
+    entered.wait(10)
+    rest = [threading.Thread(target=call) for _ in range(3)]
+    for t in rest:
+        t.start()
+    for t in [first, *rest]:
+        t.join(20)
+    assert (len(tries), len(got)) == (1, 4)
+
+
+def test_a_slow_check_does_not_keep_the_tools_from_opening(capsys, monkeypatch):
+    """Claude Code 는 30초 안에 답하지 않는 서버를 그 세션에서 버린다. 부른 도구는 뒤에서 도는 확인의 결과를 쓴다."""
+    import threading
+
+    go, tries = threading.Event(), []
+    monkeypatch.setattr(cli, "START_LIMIT", 0.2)
+    ready = cli._Ready(lambda: tries.append(1) or go.wait(20))
+    ready.start()  # 돌아온다 — 확인은 아직 돈다
+    assert not go.is_set() and "D104" in capsys.readouterr().err
+    done = []
+    call = threading.Thread(target=lambda: done.append(ready()))
+    call.start()
+    call.join(0.3)
+    assert done == []  # 확인 전에는 어느 도구도 DB 를 보지 않는다
+    go.set()
+    call.join(20)
+    assert (done, tries) == ([None], [1])
+
+
+@pytest.mark.parametrize("why", [cli.migrations.SchemaStale("도장이 낡았다"), FileNotFoundError("파일이 없다")])
+def test_a_refusal_after_the_tools_opened_ends_the_process(why, capsys, monkeypatch):
+    import threading
+
+    go, codes, ended = threading.Event(), [], threading.Event()
+
+    def refuse():
+        go.wait(20)
+        raise why
+
+    monkeypatch.setattr(cli, "START_LIMIT", 0.1)
+    monkeypatch.setattr(cli.os, "_exit", lambda code: codes.append(code) or ended.set())
+    ready = cli._Ready(refuse)
+    ready.start()
+    assert codes == []
+    go.set()
+    assert ended.wait(20)
+    assert codes == [1] and str(why) in capsys.readouterr().err
+
+
+def test_a_refusal_before_the_tools_open_is_raised_where_it_was():
+    ready = cli._Ready(lambda: (_ for _ in ()).throw(cli.migrations.SchemaStale("도장이 낡았다")))
+    with pytest.raises(cli.migrations.SchemaStale):
+        ready.start()
+
+
+def test_version_says_what_differs_between_pcs(capsys):
+    from sillok import service
+
+    with pytest.raises(SystemExit) as done:
+        cli.main(["--version"])
+    assert done.value.code == 0
+    line = capsys.readouterr().out
+    own = service.software()
+    assert f"규칙 {own['rules_version']}" in line and f"스키마 {own['schema_version']}" in line
+    assert str(Path(cli.__file__).resolve().parent) in line

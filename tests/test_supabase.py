@@ -151,7 +151,7 @@ def test_pooler_owner_shaped_service_dsn_is_refused_as_the_owner(monkeypatch):
         def commit(self):
             pass
 
-    monkeypatch.setattr(migrations, "_connect", lambda dsn, name: Conn())
+    monkeypatch.setattr(migrations, "_connect", lambda dsn, name, timed=False: Conn())
     with pytest.raises(migrations.RoleRefused, match="마이그레이션의 역할과 같다"):
         migrations.grant_service(
             "postgresql://postgres.ref:pw@db.ref.supabase.co/postgres",
@@ -249,10 +249,10 @@ def test_a_service_dsn_that_lands_on_another_role_is_refused(monkeypatch):
     owner = "postgresql://postgres.ref:pw@aws-1-ap-northeast-2.pooler.supabase.com/postgres"
     svc = "postgresql://sillok_api.ref:pw@aws-1-ap-northeast-2.pooler.supabase.com/postgres"
     monkeypatch.setattr(migrations, "_service_role_problems", lambda conn, user: None)
-    monkeypatch.setattr(migrations, "_connect", lambda dsn, name: Conn("postgres" if dsn == owner else "sillok_api_x"))
+    monkeypatch.setattr(migrations, "_connect", lambda dsn, name, timed=False: Conn("postgres" if dsn == owner else "sillok_api_x"))
     with pytest.raises(migrations.RoleRefused, match=r"sillok_api_x.*\(D93\)"):
         migrations.grant_service(owner, svc)
-    monkeypatch.setattr(migrations, "_connect", lambda dsn, name: Conn("postgres" if dsn == owner else "sillok_api"))
+    monkeypatch.setattr(migrations, "_connect", lambda dsn, name, timed=False: Conn("postgres" if dsn == owner else "sillok_api"))
     assert migrations.grant_service(owner, svc) == "sillok_api"
 
 

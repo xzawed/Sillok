@@ -465,6 +465,7 @@ def test_status_keys_are_the_whole_contract(clean_project):
         "zero_hit_queries",
         "zero_hit_window_days",  # D83
         "index_origin",  # D102
+        "software",  # D104
         # `chunks_without_embedding` 은 D86 이 뺐다 — 채우는 길이 없는 수다.
     }
 

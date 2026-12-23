@@ -194,7 +194,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":4,"schema_version":10}}}
 ```
 
 Only `8080` is published.
@@ -462,6 +462,8 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
   `zero_hit_queries` counts the searches that returned no rows.
   Only the last `zero_hit_window_days` days are counted.
   Older rows stay in the ledger but are not counted, so the number can go down.
+  `software` is the version of the Sillok that answered.
+  If your PCs differ, update the one with the lower `rules_version` or `schema_version`.
 
 ## How it works
 
@@ -677,7 +679,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":4,"schema_version":10}}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.
@@ -709,7 +711,8 @@ Its recipe and backup are in [docs/operations.md](docs/operations.md#다른-저�
 | An ingest run ends `failed` with no files seen | The tree has none of `docs/**`, `adr/**`, a root `README*` | Index a tree that has them. See [docs/operations.md](docs/operations.md) |
 | Search returns `"results": []` | The label was never indexed, the last run left documents out, or no row matched enough of the query | Check the label and `last_run` with `kb_status`, then search again with the one word that matters most. If it is still empty, that is the correct answer |
 | `422` with `host not allowed` | The request reached the api under a non-loopback name in local mode | Use `127.0.0.1` or `localhost`, or set a token for exposed mode |
-| Claude Code shows `sillok` as failed to connect | `SILLOK_DATABASE_URL` is missing from the terminal that started it, the database cannot be reached, or an update needs a migration the owner has not applied | Open a new terminal after setting it, or [apply the migration](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). The reason is the `Server stderr` line in Claude Code's MCP log — on Windows under `%LOCALAPPDATA%\claude-cli-nodejs\Cache`, in `mcp-logs-plugin-sillok-sillok` |
+| Claude Code shows `sillok` as failed to connect | `SILLOK_DATABASE_URL` is missing from the terminal that started it, or an update needs a migration the owner has not applied | Open a new terminal after setting it, or [apply the migration](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). The reason is the `Server stderr` line in Claude Code's MCP log — on Windows under `%LOCALAPPDATA%\claude-cli-nodejs\Cache`, in `mcp-logs-plugin-sillok-sillok` |
+| Every `sillok` tool answers `UNAVAILABLE` | The database could not be reached when the session started: no network, the database is off, or the password is wrong | Bring the network or database back and call again; the session does not need a restart. If the password was wrong, fix the variable and open a new terminal |
 | A JSON body fails to parse from PowerShell | PowerShell rewrites the quoting on its way to `curl.exe` | Use the `Invoke-Sillok` helper above, Git Bash or WSL |
 
 <details>

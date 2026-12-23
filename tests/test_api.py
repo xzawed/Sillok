@@ -1319,8 +1319,6 @@ def test_mcp_is_not_checked_by_the_v1_rule(content_type):
 NOT_CONTRACT_FAILURES = {
     # run 안에서만 돈다 — `_run` 이 잡아 `status: failed` 로 적는다(D32). 요청 밖으로 새면 INTERNAL 이 맞다.
     service.IngestFailed,
-    # 연결의 `wait` 가 올리고 같은 연결의 `__exit__` 가 `Unavailable` 로 바꾼다 (D100).
-    service._TimedOut,
 }
 
 

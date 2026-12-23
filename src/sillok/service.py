@@ -16,6 +16,7 @@ Postgres 예외가 되고 D21이 그것을 `INTERNAL 500`으로 접기 때문이
 from __future__ import annotations
 
 import difflib
+import functools
 import json
 import logging
 import ntpath
@@ -33,9 +34,11 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from . import __version__
 from . import ingest as ingest_rules
 from . import search
 from . import migrations
+from .migrations import _is_lost, _TimedOut, _within
 from . import gitsource
 from . import workspace as workspace_rules
 
@@ -210,30 +213,6 @@ class Unavailable(ContractFailure):
     def __init__(self, message: str, reason: str = "") -> None:
         super().__init__(message)
         self.reason = reason
-
-
-class _TimedOut(psycopg.OperationalError):
-    """왕복 하나가 시한을 넘겼다. 이 예외가 나면 연결은 이미 닫혀 있다."""
-
-
-def _within(gen: Any, limit: float) -> Any:
-    """드라이버의 기다림을 시한 안에 둔다. psycopg 는 기다리는 동안 0.1초마다 이 제너레이터로 돌아온다(3.3.4 의 C · 파이썬 구현 실측)."""
-    deadline = time.monotonic() + limit
-    try:
-        ready = next(gen)
-        while True:
-            got = yield ready
-            if time.monotonic() > deadline:
-                raise _TimedOut(f"no answer from the database within {limit:g}s")
-            ready = gen.send(got)
-    except StopIteration as done:
-        return done.value
-
-
-def _is_lost(exc: psycopg.Error, closed: bool) -> bool:
-    """연결이 끊긴 오류인가. 서버가 끊을 때의 말(`57P0x` · `08xxx` · `25P03`)은 소켓이 닫히기 전에 온다 — 닫힘만 보면 놓친다."""
-    state = exc.sqlstate or ""
-    return closed or state.startswith(("08", "57P0")) or state == "25P03"
 
 
 class _Counted(psycopg.Connection):
@@ -717,6 +696,13 @@ def event_stats(
     }
 
 
+@functools.cache
+def software() -> dict[str, Any]:
+    """이 프로그램의 판 (D104 ④). 패키지의 판은 오르지 않으므로 PC 를 가르는 것은 뒤의 둘이다. 깔린 자리와 DSN 은 싣지 않는다.
+    한 번만 읽는다 — 플러그인을 올리면 도는 세션의 폴더가 사라질 수 있다."""
+    return {"version": __version__, "rules_version": ingest_rules.RULES_VERSION, "schema_version": migrations.latest_version()}
+
+
 def kb_status(dsn: str, project: str) -> dict[str, Any]:
     """D23 옆의 새 사실. 모르는 project 도 같은 0 을 돌려준다 — NOT_FOUND 가 아니다."""
     project = normalize_project(project)
@@ -763,6 +749,7 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
         "index_origin": source["origin"] if source is not None else None,
         "zero_hit_queries": row["zero_hit_queries"],
         "zero_hit_window_days": ZERO_HIT_WINDOW_DAYS,
+        "software": dict(software()),
     }
 
 
