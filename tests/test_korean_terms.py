@@ -58,6 +58,15 @@ def _texts(lexemes):
         ("뜻입니까", "뜻"),
         ("것인가요", "것"),            # 의문사 목록에 닿아 질의에서 빠진다
         ("원인인지", "원인"),
+        ("뭐라고", "뭐"),              # 의문사의 한 자 뒤에서는 뗀다
+        ("때로는", "때"),
+        ("것과는", "것"),
+        ("왜라는", "왜"),
+        ("몇이나", "몇"),
+        ("뭘로", "뭘로"),              # 한 자 꼬리의 규칙(D96)은 그대로다
+        ("저하는", "저하"),            # `저` · `이` · `수` 는 두 자 명사의 머리다
+        ("이하는", "이하"),
+        ("수과로", "수과"),
         ("차이란", "차이"),
         ("차이라면", "차이"),
         ("값이라면", "값"),
@@ -83,10 +92,10 @@ def test_a_two_syllable_noun_keeps_both_syllables_under_every_long_tail():
 @pytest.mark.parametrize("ending", """
     합니다 됩니다 하세요 할지 될지 할까 될까 해서 돼서 되어 하여 하며 되며 해도 돼도 하도록 되도록
     하려고 되려고 하거나 되거나 했던 하던 했을 됐을 했는지 됐는지 하였다 되었다 하지 되지 하는데 되는데 한다면 된다면
-    했습니다 됐습니다 했는데 됐는데 하면서 되면서 입니다 인데 란 라면 이라면
+    했습니다 됐습니다 했는데 됐는데 하면서 되면서 해요 돼요 했나요 됐나요 합니까 됩니까 입니다 인데 란 라면
 """.split())
 def test_every_added_ending_is_stripped(ending):
-    """D101 ① — 어미마다다. 하나가 빠지면 그 꼴로 물은 질의가 문서에 없는 낱말이 된다."""
+    """D101 ① — 어미마다다. 떼지 못하면 그 꼴로 물은 질의가 문서에 없는 낱말이 된다."""
     assert search.strip_tail("설정" + ending) == "설정"
 
 
@@ -99,6 +108,10 @@ def test_a_long_tail_starting_with_a_noun_ending_needs_two_syllables(first):
     """D101 ② — 글자마다다. 받침 없는 한 자(`무`) 뒤라 `이` 의 예외에 들지 않는다."""
     tails = [tail for tail in search.KO_TAILS if len(tail) > 1 and tail[0] == first]
     assert tails and all(len(search.strip_tail("무" + tail)) > 1 for tail in tails)
+
+
+def test_what_did_you_call_it_leaves_only_the_content_word():
+    assert _texts(["공백을", "뭐라고", "하나요"]) == ["공백"]
 
 
 def test_the_characters_that_need_two_syllables():
