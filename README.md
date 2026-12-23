@@ -115,7 +115,8 @@ One command brings the eight tools and the storage skill to every repository you
 Each PC needs [uv](https://docs.astral.sh/uv/) and Git; uv fetches Python itself.
 It runs on Windows x64, Apple Silicon Macs, and Linux (x64 and arm64, glibc).
 Intel Macs and Windows on ARM64 are not supported,
-because not every dependency has a prebuilt file for them (D107). Use the Docker stack there.
+because not every dependency has a prebuilt file for them (D107). Use the Docker stack there;
+its ledger stays on that PC and is not shared.
 The database is not part of the plugin —
 [docs/operations.md](docs/operations.md#공유-db-를-처음-세울-때) sets one up, once for all PCs.
 

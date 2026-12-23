@@ -186,47 +186,51 @@ UNSUPPORTED = {
 }
 
 
-def _without_wheel(platform: tuple[str, str, str, str]) -> set[str]:
+def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None) -> set[str]:
     """그 플랫폼에 깔리는 런타임 의존성(전이 포함) 가운데 CPython 3.12 의 휠이 없는 것."""
     from packaging.markers import Marker
     from packaging.utils import parse_wheel_filename
 
     sys_platform, os_name, machine, tag = platform
     env = {
-        "sys_platform": sys_platform, "os_name": os_name, "platform_machine": machine, "platform_system": "",
+        "sys_platform": sys_platform, "os_name": os_name, "platform_machine": machine,
+        "platform_system": {"win32": "Windows", "darwin": "Darwin", "linux": "Linux"}[sys_platform],
         "implementation_name": "cpython", "platform_python_implementation": "CPython",
         "python_version": "3.12", "python_full_version": "3.12.0", "extra": "",
     }
     packages: dict[str, list[dict]] = {}
-    for package in tomllib.loads(LOCK.read_text(encoding="utf-8"))["package"]:
+    for package in tomllib.loads(lock or LOCK.read_text(encoding="utf-8"))["package"]:
         packages.setdefault(package["name"], []).append(package)
 
     def fits(wheel: dict) -> bool:
         for t in parse_wheel_filename(wheel["url"].rsplit("/", 1)[1])[3]:
-            minor = re.fullmatch(r"cp3(\d+)", t.interpreter)
-            python = t.interpreter.startswith("py") or t.interpreter == "cp312" or (
-                t.abi == "abi3" and minor is not None and int(minor[1]) <= 12)
+            low = re.fullmatch(r"(cp|py)3(\d*)", t.interpreter)
+            # `py3` · `py39` 는 순수 파이썬(abi 없음), `cp39` 는 abi3 일 때만 더 새 파이썬에서 돈다.
+            python = t.interpreter == "cp312" or (
+                low is not None and int(low[2] or 0) <= 12 and t.abi == ("none" if low[1] == "py" else "abi3"))
             if python and t.abi in ("cp312", "abi3", "none") and (t.platform == "any" or re.fullmatch(tag, t.platform)):
                 return True
         return False
 
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str | None, str]] = set()
     missing: set[str] = set()
-    todo = [("sillok", "")]
+    todo: list[tuple[str, str | None, str]] = [("sillok", None, "")]
     while todo:
-        name, extra = todo.pop()
-        if (name, extra) in seen:
+        name, version, extra = todo.pop()
+        if (name, version, extra) in seen:
             continue
-        seen.add((name, extra))
+        seen.add((name, version, extra))
         for package in packages[name]:
+            if version not in (None, package.get("version")):
+                continue  # 플랫폼마다 판을 가른 잠금에서는 판마다 휠이 다르다
             if name != "sillok" and not any(fits(w) for w in package.get("wheels", [])):
                 missing.add(name)
             wanted = package.get("optional-dependencies", {}).get(extra, []) if extra else package.get("dependencies", [])
             for dep in wanted:
                 if "marker" in dep and not Marker(dep["marker"]).evaluate(env):
                     continue
-                todo += [(dep["name"], e) for e in ("", *dep.get("extra", []))]
-    assert ("psycopg-binary", "") in seen and ("cryptography", "") in seen, "걸음이 의존성에 닿지 않았다"
+                todo += [(dep["name"], dep.get("version"), e) for e in ("", *dep.get("extra", []))]
+    assert lock or {"psycopg-binary", "cryptography"} <= {name for name, *_ in seen}, "걸음이 의존성에 닿지 않았다"
     return missing
 
 
@@ -241,3 +245,47 @@ def test_the_unsupported_platforms_are_still_unsupported(name):
     """모든 의존성에 휠이 생기면 운다 — README 가 안 된다고 말하는 곳이 되기 시작했으니 D107 을 고친다. 위 검사의 대조군이기도 하다.
     어느 의존성인지는 보지 않는다 — 하나가 휠을 내기 시작해도 다른 하나가 남으면 여전히 안 된다."""
     assert _without_wheel(UNSUPPORTED[name]) != set()
+
+
+def _lock(*wheels: str, marker: str = "") -> str:
+    """의존성 하나짜리 잠금. `wheels` 는 `판/휠의 꼬리` 다. 판이 둘이면 uv 처럼 의존성 줄에 판과 표식을 적는다."""
+    versions = sorted({w.split("/")[0] for w in wheels})
+    deps = [
+        f'{{ name = "x", version = "{v}", marker = "{marker if i == 0 else marker.replace("==", "!=")}" }}' if len(versions) > 1
+        else f'{{ name = "x"{f", marker = {marker!r}" if marker else ""} }}'
+        for i, v in enumerate(versions)
+    ]
+    rows = [f'[[package]]\nname = "sillok"\nversion = "1"\ndependencies = [{", ".join(deps)}]\n']
+    for v in versions:
+        urls = ", ".join(f'{{ url = "https://e/x-{v}-{w.split("/")[1]}.whl" }}' for w in wheels if w.startswith(v + "/"))
+        rows.append(f'[[package]]\nname = "x"\nversion = "{v}"\nwheels = [{urls}]\n')
+    return "\n".join(rows)
+
+
+@pytest.mark.parametrize(
+    ("wheel", "ok"),
+    [
+        ("py3-none-any", True), ("py2.py3-none-any", True), ("py39-none-any", True), ("py312-none-any", True),
+        ("py2-none-any", False), ("py313-none-any", False),
+        ("cp312-cp312-win_amd64", True), ("cp39-abi3-win_amd64", True), ("py3-none-win_amd64", True),
+        ("cp313-cp313-win_amd64", False), ("cp313-abi3-win_amd64", False), ("cp311-cp311-win_amd64", False), ("cp39-none-win_amd64", False),
+        ("cp312-cp312-win_arm64", False), ("cp312-cp312-musllinux_1_2_x86_64", False),
+    ],
+)
+def test_the_walk_reads_wheel_tags(wheel, ok):
+    assert _without_wheel(PLATFORMS["Windows x64"], _lock(f"1/{wheel}")) == (set() if ok else {"x"})
+
+
+@pytest.mark.parametrize("marker", ["sys_platform == 'win32'", "platform_system == 'Windows'", "os_name == 'nt'"])
+def test_the_walk_follows_only_what_the_platform_installs(marker):
+    lock = _lock("1/cp312-cp312-win_arm64", marker=marker)
+    assert _without_wheel(PLATFORMS["Windows x64"], lock) == {"x"}
+    assert _without_wheel(PLATFORMS["Linux x64"], lock) == set()
+
+
+def test_the_walk_looks_at_the_version_that_platform_installs():
+    """한 플랫폼만 옛 판에 묶은 잠금이다 — 판을 안 가리면 넷이 모두 거짓으로 운다."""
+    lock = _lock("1/cp312-cp312-win_amd64", "2/cp312-cp312-manylinux_2_28_x86_64", marker="sys_platform == 'win32'")
+    assert _without_wheel(PLATFORMS["Windows x64"], lock) == set()
+    assert _without_wheel(PLATFORMS["Linux x64"], lock) == set()
+    assert _without_wheel(PLATFORMS["Linux arm64"], lock) == {"x"}
