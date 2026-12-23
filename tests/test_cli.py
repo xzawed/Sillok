@@ -377,13 +377,13 @@ def test_a_failed_migration_stops_every_entry_point_with_its_file_name(command, 
     calls = _runner_spies(monkeypatch)
 
     def fail(dsn, **kwargs):
-        raise cli.migrations.MigrationFailed("007_service_role.sql 을 적용하지 못했다: permission denied to create role\nFATAL: \x1b[2J (D17)")
+        raise cli.migrations.MigrationFailed("007_service_role.sql 을 적용하지 못했다: permission denied to create role\n\tIs the server running? \x1b[2J (D17)")
 
     monkeypatch.setattr(cli.migrations, "apply", fail)
     assert cli.main([command]) == 1
     assert ("bind",) not in calls and ("stdio",) not in calls
     err = capsys.readouterr().err
-    assert "007_service_role.sql" in err and "\x1b" not in err  # 서버의 말이 터미널을 움직이지 못한다
+    assert "007_service_role.sql" in err and "\x1b" not in err and "\n  Is the server" in err  # 서버의 말이 터미널을 움직이지 못한다
     assert len(err.splitlines()) == 2
 
 

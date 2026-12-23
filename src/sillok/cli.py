@@ -22,7 +22,7 @@ def _print_failure(exc: Exception) -> None:
     """러너의 실패를 stderr 에. 서버의 말이 섞이므로 줄마다 제어 문자를 이스케이프한다 — 터미널에 그대로 닿지 않게."""
     from .ingest import printable
 
-    print("\n".join(printable(line) for line in str(exc).splitlines()), file=sys.stderr)
+    print("\n".join(printable(line.expandtabs(2)) for line in str(exc).splitlines()), file=sys.stderr)
 
 
 def _port(raw: str) -> int:

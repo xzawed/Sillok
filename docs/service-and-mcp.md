@@ -445,7 +445,7 @@ run 이 시작된 뒤의 `ok: false`는 DB 연결이 끊긴 경우의 `UNAVAILAB
 
 **순서 가드 (D89).** 같은 project 의 `commit_sha` 가 있는 마지막 `ok`·`partial` run 의 커밋(S)에서 새 커밋(N)으로 가는 run 이 뒤로 가거나(`behind`),
 S 를 모르거나(`unknown-base`), 기록이 갈라졌거나(`diverged`), 이 프로그램이 낡았거나(`outdated-software`), 색인이 다른 저장소의 것이면(`other-origin`) 시작하지 않는다.
-S = N 이면 run 을 돈다 — 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
+S = N 이면 앞의 `outdated-software` · `other-origin` 이 아닌 한 run 을 돈다 — 그 밖에 건너뛰는 것은 `sillok mcp` 의 자동 색인이 이미 끝난 일을 되풀이하지 않을 때(`up-to-date`)뿐이다.
 DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것이다. 판정 순서의 정본은 D89 ② 다. 건너뛸 때 응답은 run 없이 이렇다.
 
 ```json
