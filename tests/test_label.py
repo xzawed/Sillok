@@ -53,6 +53,12 @@ def test_the_origin_name_is_folded(tmp_path, url, label):
         ("ext::ssh -i /home/me/key host/x", None),
         ("git+ssh://git@www.example.com/a/b", "example.com/a/b"),
         ("ssh://git@altssh.bitbucket.org:443/a/b.git", "bitbucket.org/a/b"),
+        ("https://user:12/ken@github.com/me/app", None),   # 토큰에 `/` 가 있으면 조각이 경로에 남는다
+        ("https://host.example/a:b/c", None),
+        ("https://host.example/a b/c", None),
+        ("https://host.example/a\x7f/c", None),
+        ("https://ssh.example.com/a/b", "ssh.example.com/a/b"),  # 아는 호스트만 접는다
+        ("ssh://git@altssh.gitlab.com:443/a/b.git", "gitlab.com/a/b"),
         ("https://github.com/", None),
         ("https://github.com/.git", None),
         ("https://github.com/" + "a" * 400, None),

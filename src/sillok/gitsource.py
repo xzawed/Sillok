@@ -530,6 +530,10 @@ _SCP_URL = re.compile(r"(?:[^/@]*@)?([^/:@]{2,}):(?!//)(.+)")
 _WEB_URL = re.compile(r"(?:https?|ssh|git)(?:\+ssh)?://(?:[^/]*@)?([^/:@]+|\[[^\]/]*\])(?::\d*)?/(.+)", re.IGNORECASE)
 
 
+# 443 포트로 ssh 를 받는 호스트는 이름이 다르다. 아는 셋만 접는다 — 남의 `ssh.회사.com` 은 다른 서버일 수 있다.
+_SSH_443_HOSTS = {"ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com", "altssh.bitbucket.org": "bitbucket.org"}
+
+
 def repo_origin(root: str) -> str | None:
     """`remote.origin.url` 이 가리키는 저장소 — `호스트/경로` 꼴이다 (D102 ①). 모르면 None.
 
@@ -548,9 +552,8 @@ def _normal_origin(url: str) -> str | None:
     found = _WEB_URL.fullmatch(url) or (None if "://" in url else _SCP_URL.fullmatch(url))
     if found is None:
         return None
-    host, path = found[1].lower(), found[2].partition("?")[0].partition("#")[0]
-    for front in ("ssh.", "altssh.", "www."):  # 443 으로 받는 ssh 의 호스트가 다르다 (`ssh.github.com`)
-        host = host.removeprefix(front)
+    host, path = found[1].lower().removeprefix("www."), found[2].partition("?")[0].partition("#")[0]
+    host = _SSH_443_HOSTS.get(host, host)
     parts = [part for part in path.lower().split("/") if part]
     if not parts or re.search(r"[\\@:\s]", path):  # 디스크 경로나 명령이 섞인 주소다 (`\\?\C:\…` · `ext::ssh -i …`)
         return None

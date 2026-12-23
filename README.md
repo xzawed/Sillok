@@ -220,7 +220,9 @@ An unknown last commit usually means another PC indexed a newer one —
 `git fetch` (`git fetch --unshallow` in a shallow clone) and run again.
 If it stays, either another repository took the same label or the history was rewritten.
 For a shared label, give one of them its own `SILLOK_PROJECT`.
-`--force` overrides the guard; use it only after fetching, for an intended history rewrite.
+A last run from another repository also stops it. If your repository moved,
+set the new `origin` address on every PC, then fetch and use `--force` once.
+`--force` overrides the guard; use it only after fetching, for a move or an intended history rewrite.
 `--project` is a **label on the ledger**, not a directory.
 The indexed paths are always the same three: `docs/**`, a root `README*`, and `adr/**`.
 
@@ -453,9 +455,10 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
 - **`kb_status`** — a snapshot of one label.
   A label Sillok has never seen shows zeros, not `NOT_FOUND`.
   `last_run` is the newest index run: its status, and the documents it could not index with a reason.
-  `index_origin` is the repository the last index run read, such as `github.com/you/app`.
-  It is `null` when that run knew no remote address.
-  If it is not yours, another repository uses the same label.
+  `index_origin` is the repository of the last index run that did not fail, such as `github.com/you/app`.
+  It is `null` when that run recorded no remote address.
+  If its owner and name are not yours, another repository uses the same label,
+  or yours has moved.
   `zero_hit_queries` counts the searches that returned no rows.
   Only the last `zero_hit_window_days` days are counted.
   Older rows stay in the ledger but are not counted, so the number can go down.

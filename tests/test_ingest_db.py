@@ -1343,6 +1343,20 @@ def test_a_fork_does_not_take_over_the_index(db, workspace, history):
     assert _ingest(workspace)["skip_reason"] == "other-origin"
 
 
+def test_the_first_run_after_the_upgrade_claims_the_index(db, workspace, history):
+    """주인을 모르는 색인에서는 `up-to-date` 로 끝내지 않는다 — 원본의 PC 가 주인을 적기 전에 앞서간 포크가 가져갔다 (리뷰 실측)."""
+    c1, c2 = history
+    _at(workspace, c1)
+    _clone_of(workspace, "https://github.com/up/x.git")
+    assert _ingest(workspace)["status"] == "ok"
+    db.execute("UPDATE kb_ingest_runs SET origin = NULL WHERE project = %s", (PROJECT,))
+    assert _ingest(workspace, auto=True)["status"] == "ok" and _index_origin() == "github.com/up/x"
+    assert _ingest(workspace, auto=True) == _skip("up-to-date", c1)
+    _at(workspace, c2)
+    _clone_of(workspace, "https://github.com/me/x.git")
+    assert _ingest(workspace, auto=True) == _skip("other-origin", c2)
+
+
 def test_the_owner_is_per_label_and_a_partial_run_counts(db, workspace, history):
     _clone_of(workspace, "https://github.com/up/x.git")
     db.execute("INSERT INTO kb_ingest_runs (project, status, commit_sha, origin) VALUES ('t_another', 'ok', %s, 'github.com/me/x')",

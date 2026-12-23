@@ -373,7 +373,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 `interrupted`(끝나지 못해 다음 run 이 회수했다 — 원장의 행에만 있고 가장 최근 run 의 사유로는 보이지 않는다) 중 하나다.
 `status` 가 `running` 이면 도는 중이거나 죽은 run 이다 — 다음 run 이 가른다 (D32). 문구는 싣지 않는다 — CLI 의 stderr 에 있다.
 순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).
-`index_origin` 은 마지막으로 성공한 색인 run 의 저장소다 (D102 ④) — `호스트/경로` 꼴이고 예는 `github.com/xzawed/sillok` 이다. 소유자와 이름이 지금 저장소의
+`index_origin` 은 마지막 `ok` · `partial` run 의 저장소다 (D102 ④) — `호스트/경로` 꼴이고 예는 `github.com/xzawed/sillok` 이다. 소유자와 이름이 지금 저장소의
 `origin` 과 다르면 문서 검색은 **남의 저장소의 것**을 돌려주고 있다. 호스트는 `~/.ssh/config` 의 별칭일 수 있다. 그 run 이 원격을 몰랐으면 `null` 이다.
 `zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
 창의 정본은 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 이고 응답이 그 값을 싣는다. 창 밖의 행은 지우지 않고 세지만 않는다 (D51).

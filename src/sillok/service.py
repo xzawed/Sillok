@@ -1123,7 +1123,10 @@ def _order_skip(
                 "SELECT EXISTS (SELECT 1 FROM kb_documents WHERE project = %s AND rules_version <> %s) AS stale",
                 (project, ingest_rules.RULES_VERSION),
             ).fetchone()["stale"]
-            return "up-to-date" if (last["status"], last["commit_sha"]) == ("ok", commit) and not stale else None
+            # 주인을 모르는 색인이면 한 번 돌아 주인을 적는다 — 이 빠른 끝만 되풀이하면 먼저 앞서간 포크가 주인이 된다 (D102 ②).
+            unclaimed = origin is not None and known is None
+            done = (last["status"], last["commit_sha"]) == ("ok", commit) and not stale and not unclaimed
+            return "up-to-date" if done else None
     base_commit = base["commit_sha"]
     if not gitsource.has_commit(root, base_commit):
         return "unknown-base"
