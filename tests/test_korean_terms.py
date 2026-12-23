@@ -52,8 +52,15 @@ def _texts(lexemes):
         ("결과는", "결과"),            # `결` 이 되면 `결정` 이 걸린다
         ("경로는", "경로"),
         ("변하는", "변하"),
-        ("원인지", "원인지"),          # 더 짧은 꼬리가 없으면 그대로다
-        ("정할지", "정할지"),
+        ("정할지", "정할지"),          # 더 짧은 꼬리가 없으면 그대로다
+        ("키인가요", "키"),            # `인` · `입` 으로 시작하는 꼬리는 한 자 뒤에서도 꼬리다 (리뷰가 찾은 퇴행)
+        ("값인지", "값"),
+        ("뜻입니까", "뜻"),
+        ("것인가요", "것"),            # 의문사 목록에 닿아 질의에서 빠진다
+        ("원인인지", "원인"),
+        ("차이란", "차이"),
+        ("차이라면", "차이"),
+        ("값이라면", "값"),
         ("차이나", "차이"),            # 받침 없는 `차` 뒤의 `이나` 는 `차이` + `나` 다
         ("값이나", "값"),              # 받침이 있으면 `이나` 가 꼬리다
         ("값이란", "값"),
@@ -70,7 +77,32 @@ def test_a_two_syllable_noun_keeps_both_syllables_under_every_long_tail():
     nouns = "결과 효과 통과 경로 회로 차이 사이 원인 확인 기한 권한 평가 증가 주의 정도 완료 필요 화면".split()
     cut = [(noun + tail, search.strip_tail(noun + tail)) for noun in nouns for tail in search.KO_TAILS
            if len(search.strip_tail(noun + tail)) < 2]
-    assert cut == []
+    assert cut == [("원인가", "원"), ("확인가", "확")]  # 받침 뒤에 `가` 는 오지 않는다 — 있을 수 없는 꼴이다
+
+
+@pytest.mark.parametrize("ending", """
+    합니다 됩니다 하세요 할지 될지 할까 될까 해서 돼서 되어 하여 하며 되며 해도 돼도 하도록 되도록
+    하려고 되려고 하거나 되거나 했던 하던 했을 됐을 했는지 됐는지 하였다 되었다 하지 되지 하는데 되는데 한다면 된다면
+    했습니다 됐습니다 했는데 됐는데 하면서 되면서 입니다 인데 란 라면 이라면
+""".split())
+def test_every_added_ending_is_stripped(ending):
+    """D101 ① — 어미마다다. 하나가 빠지면 그 꼴로 물은 질의가 문서에 없는 낱말이 된다."""
+    assert search.strip_tail("설정" + ending) == "설정"
+
+
+def test_a_polite_verb_loses_its_ending():
+    assert search.strip_tail("찾습니다") == "찾"
+
+
+@pytest.mark.parametrize("first", sorted(search.KO_NOT_AFTER_ONE_SYLLABLE))
+def test_a_long_tail_starting_with_a_noun_ending_needs_two_syllables(first):
+    """D101 ② — 글자마다다. 받침 없는 한 자(`무`) 뒤라 `이` 의 예외에 들지 않는다."""
+    tails = [tail for tail in search.KO_TAILS if len(tail) > 1 and tail[0] == first]
+    assert tails and all(len(search.strip_tail("무" + tail)) > 1 for tail in tails)
+
+
+def test_the_characters_that_need_two_syllables():
+    assert search.KO_NOT_AFTER_ONE_SYLLABLE == frozenset("과로이하한되됐됩된했해할될합라돼")
 
 
 def test_strip_tail_stops_after_three_rounds():
