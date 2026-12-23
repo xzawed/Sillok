@@ -13,9 +13,13 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import logging
+import os
 import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
 
-from . import config, migrations
+from . import __version__, config, migrations
 
 
 def _print_failure(exc: Exception) -> None:
@@ -64,6 +68,20 @@ def _given(flag: str):
     return check
 
 
+class _Version(argparse.Action):
+    """`sillok --version` (D104 ④). 패키지의 판은 오르지 않는다 — PC 마다 다른 것은 규칙의 판, 필요한 스키마, 깔린 자리다."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        from .service import software
+
+        own = software()
+        print(f"sillok {own['version']} · 규칙 {own['rules_version']} · 스키마 {own['schema_version']} · {Path(__file__).resolve().parent}")
+        parser.exit(0)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     # 약어(`--proj`·`--po`)를 받지 않는다 — 받으면 D19 블록 밖의 철자가 표면이 된다(리뷰 실측).
     # 하위 파서는 이 값을 물려받지 않으므로 add_parser 마다 준다.
@@ -72,6 +90,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Sillok — 저장 위치를 강제하는 지식 원장",
         allow_abbrev=False,
     )
+    parser.add_argument("--version", action=_Version, help="이 프로그램의 판을 찍고 끝낸다 (D104)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     # 명령과 플래그는 D19 의 블록이 전부다 (tests/test_documented_surface.py 가 대조한다).
@@ -207,6 +226,95 @@ _MIGRATE_FAILED = (
     migrations.MigrationFailed,
     migrations.SchemaStale,
 )
+# 늦은 확인에서 기다려도 풀리지 않는 것. 플러그인을 올리면 도는 세션의 폴더가 사라질 수 있다 — 마이그레이션 파일이 없으면 다시 재지 못한다.
+_REFUSED = (*_MIGRATE_FAILED, FileNotFoundError)
+
+
+# D104 ①. 뜰 때 확인을 기다리는 최대 시간(초). 넘으면 도구부터 연다 — 풀러의 이름은 주소가 여럿이라 붙는 시한이 주소마다 들고,
+# Claude Code 는 서버가 30초 안에 답하지 않으면 그 세션에서 버린다.
+START_LIMIT = 10.0
+
+
+class _Ready:
+    """`sillok mcp` 의 시작 확인 (D104). DB 에 닿지 못하면 끝내지 않고, 도구 호출마다 닿을 때까지 다시 한다.
+
+    `prepare` 는 러너와 자동 색인이다. 한 번 되면 다시 하지 않는다. 닿고 나서 거절당하면 시작 때와 같이 끝낸다 —
+    낡은 스키마나 지나친 권한으로 도구를 열어 두지 않는다. 도구는 스레드에서 돈다 — `sys.exit` 는 그 스레드만 끝낸다.
+    """
+
+    def __init__(self, prepare: Callable[[], None]) -> None:
+        self._prepare = prepare
+        self._lock = threading.Lock()
+        self._done = False
+        self._failures = 0  # 시각으로 가르지 않는다 — Windows 의 단조 시계는 16ms 눈금이라 이어 부른 호출이 같은 때로 보인다
+        self._gate = threading.Lock()  # 아래 둘을 한 번에 본다 — 도구를 여는 순간의 거절을 놓치지 않는다
+        self._opened = False
+        self._refused: Exception | None = None
+
+    def start(self) -> None:
+        """뜰 때의 한 번. `START_LIMIT` 까지 기다린다 — 그 안에 난 거절은 그대로 올리고, 끝나지 않았으면 뒤에서 이어 돈다."""
+        first = threading.Thread(target=self._first, name="sillok-ready", daemon=True)
+        first.start()
+        first.join(START_LIMIT)
+        with self._gate:
+            if self._refused is not None:
+                raise self._refused
+            self._opened = True
+        if not self._done:
+            print("DB 를 확인하지 못한 채 도구를 연다 — 도구 호출이 그 확인부터 한다 (D104)", file=sys.stderr, flush=True)
+
+    def _first(self) -> None:
+        with self._lock:
+            try:
+                self._attempt()
+            except migrations.Unreachable:
+                pass
+            except Exception as exc:  # noqa: BLE001 - 아직 열지 않았으면 `start` 가 올린다
+                with self._gate:
+                    if not self._opened:
+                        self._refused = exc
+                        return
+                self._failures += 1
+                if isinstance(exc, _REFUSED):
+                    _print_failure(exc)
+                    _quit()
+                else:
+                    logging.getLogger(__name__).error("시작 확인이 실패했다", exc_info=exc)
+
+    def _attempt(self) -> None:
+        """락을 쥔 채 한 번."""
+        try:
+            self._prepare()
+        except migrations.Unreachable as exc:
+            self._failures += 1
+            _print_failure(exc)
+            raise
+        self._done = True
+
+    def __call__(self) -> None:
+        if self._done:
+            return
+        from . import service
+
+        seen = self._failures
+        with self._lock:
+            if self._done:
+                return
+            # 줄 서 있는 동안 앞의 호출이 닿지 못했으면 그 답을 쓴다 — 부른 수만큼 붙는 시한이 쌓이지 않는다.
+            if self._failures != seen:
+                raise service.Unavailable(service.UNREACHABLE_MESSAGE)
+            try:
+                self._attempt()
+            except migrations.Unreachable:
+                raise service.Unavailable(service.UNREACHABLE_MESSAGE) from None
+            except _REFUSED as exc:
+                _print_failure(exc)
+                _quit()
+
+
+def _quit() -> None:
+    sys.stderr.flush()
+    os._exit(1)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -267,24 +375,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "mcp":
         import anyio
 
-        from . import mcp_server
+        from . import autoingest, mcp_server, service
 
         cfg = config.load()
 
-        # D17 과 같은 이유로 먼저 적용한다 — 스키마 없이 도구를 여는 것은 같은 상태다.
-        # **보고는 stderr 로만 간다.** stdout 은 JSON-RPC 채널이다 (D45).
+        def prepare() -> None:
+            # D17 과 같은 이유로 먼저 적용한다 — 스키마 없이 도구를 여는 것은 같은 상태다.
+            # **보고는 stderr 로만 간다.** stdout 은 JSON-RPC 채널이다 (D45).
+            print(f"마이그레이션 — {_migrate(cfg)}", file=sys.stderr, flush=True)
+            # D90 ①. 자동 색인은 뒤의 스레드다 — fetch 나 색인이 세션 시작을 막지 않는다.
+            autoingest.start(cfg, service.repo_root(cfg.workspace), service.instance_label(cfg.project, cfg.workspace))
+
+        ready = _Ready(prepare)
         try:
-            report = _migrate(cfg)
+            ready.start()
         except _MIGRATE_FAILED as exc:
             _print_failure(exc)
             return 1
-        print(f"마이그레이션 — {report}", file=sys.stderr)
-
-        # D90 ①. 서버를 먼저 짓고 자동 색인은 뒤의 스레드다 — fetch 나 색인이 세션 시작을 막지 않는다.
-        server = mcp_server.build(cfg)
-        from . import autoingest, service
-
-        autoingest.start(cfg, service.repo_root(cfg.workspace), service.instance_label(cfg.project, cfg.workspace))
+        server = mcp_server.build(cfg, ready)
         anyio.run(server.run_stdio_async)
         return 0
 

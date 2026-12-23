@@ -56,10 +56,11 @@ def documented_flags(block: str) -> dict[str, set[str]]:
     """
     flags: dict[str, set[str]] = {}
     for line in block.splitlines():
-        match = re.match(r"sillok ([a-z]+)\b(.*)$", line)
-        if match is None:
+        # 명령 없이 `sillok --플래그` 로 시작하는 줄은 최상위 파서의 몫(`""`)이다 (D104 ④).
+        match = re.match(r"sillok (?:([a-z]+)\b)?(.*)$", line)
+        if match is None or not (match[1] or match[2].startswith("--")):
             continue
-        command, rest = match.groups()
+        command, rest = match[1] or "", match[2]
         if command in flags:
             raise ValueError(f"D19 에 `sillok {command}` 줄이 둘이다")
         flags[command] = set(re.findall(r"--[a-z][a-z-]*", rest))
@@ -103,6 +104,8 @@ sillok ingest --project PROJECT [--workspace PATH]
     --migrations-dir    설명 줄의 플래그는 세지 않는다
 
 sillok mcp
+
+sillok --about
 ```
 
 ```text
@@ -120,6 +123,7 @@ def test_documented_flags_reads_only_command_lines_of_the_first_block():
         # 순서가 뒤인 것은 t_ 그물(D55) 때문이다 — --project 바로 뒤의 문자열은 argv 의 값으로 읽힌다.
         "ingest": {"--workspace", "--project"},
         "mcp": set(),
+        "": {"--about"},
     }
 
 
@@ -157,11 +161,11 @@ def test_implemented_flags_reads_the_parser():
 def test_each_command_takes_exactly_the_flags_d19_lists():
     """명령도 인자도 D19 의 블록이 정본이다. 편의 플래그를 발명하지 않는다 (cli.py 의 주석이 그렇게 말한다).
 
-    D19 는 위치 인자와 최상위 플래그를 하나도 적지 않는다 — 그래서 최상위 `""` 의 기대는 빈 집합이다.
+    최상위의 플래그는 블록의 `sillok --…` 줄이다 (D104 ④). 줄이 없으면 기대는 빈 집합이다.
     """
-    documented = documented_flags(d19_block(ADR.read_text(encoding="utf-8")))
+    documented = {"": set(), **documented_flags(d19_block(ADR.read_text(encoding="utf-8")))}
     parser = cli._build_parser()
-    assert implemented_flags(parser) == {**documented, "": set()}
+    assert implemented_flags(parser) == documented
     # 약어를 받으면 `--proj` 도 표면이다 — 하위 파서는 이 값을 물려받지 않으므로 하나하나 본다 (리뷰 실측).
     subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     assert {name: sub.allow_abbrev for name, sub in {"": parser, **subparsers.choices}.items()} == {
@@ -550,6 +554,7 @@ def test_status_examples_carry_the_window_the_code_returns(name):
     assert statuses, f"{name} 에 상태 응답 예시가 없다"
     for obj in statuses:
         assert obj.get("zero_hit_window_days") == service.ZERO_HIT_WINDOW_DAYS, f"{name}: 창이 틀리거나 빠진 예시 {obj}"
+        assert obj.get("software") == service.software(), f"{name}: 판이 틀리거나 빠진 예시 {obj} (D104)"
     # 위 펜스 밖(```JSON·~~~·인라인 코드)으로 옮긴 예시는 짝 맞추기를 비켜 간다 — 파일 전체의 수와 맞춰 그 길을 닫는다
     everywhere = len(re.findall(r'"zero_hit_queries"\s*:', text))
     assert len(statuses) == everywhere, f"{name}: 응답 예시 {everywhere} 곳 중 ```json 펜스 안에서 읽은 것 {len(statuses)}"

@@ -227,11 +227,11 @@ _LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
 
 
 class _Child:
-    def __init__(self, workspace: Path, env: dict[str, str]):
+    def __init__(self, workspace: Path, env: dict[str, str], code: str = _CHILD):
         full = {k: v for k, v in os.environ.items() if not k.startswith(("SILLOK_", "GIT_"))}
         full.update({"DATABASE_URL": DEAD_DSN, "SILLOK_WORKSPACE": str(workspace), "PYTHONIOENCODING": "utf-8"}, **env)
         self.proc = subprocess.Popen(
-            [sys.executable, "-c", _CHILD], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=full, cwd=str(workspace),
         )
         self.out: queue.Queue[bytes] = queue.Queue()
@@ -349,3 +349,28 @@ def test_the_closed_line_is_about_how_the_background_opens_it(tmp_path):
     subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "b")], check=True)
     assert gitsource.closed_reason(str(tmp_path / "b")) is None
     assert "bare" in service.closed_reason(str(tmp_path / "b"))
+
+
+_REFUSED_LATER = (
+    "import sys\n"
+    "from sillok import cli, migrations\n"
+    "answers = [migrations.Unreachable('아직 없다'), migrations.SchemaStale('도장이 낡았다')]\n"
+    "def service_only(*a, **k):\n"
+    "    raise answers.pop(0)\n"
+    "migrations.service_only = service_only\n"
+    "sys.exit(cli.main(['mcp']))\n"
+)
+
+
+def test_a_late_refusal_ends_the_real_process(tmp_path):
+    """도구는 스레드에서 돈다 — 거기서 `sys.exit` 를 부르면 프로세스가 남아 답 없는 도구를 계속 연다 (D104 ③)."""
+    gitrepo.commit_all(tmp_path)
+    child = _Child(tmp_path, {"SILLOK_PROJECT": "t_auto"}, code=_REFUSED_LATER)
+    try:
+        assert "kb_status" in _handshake(child, 120)
+        child.send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "kb_status", "arguments": {"project": "t_auto"}}})
+        assert child.proc.wait(timeout=60) == 1
+    finally:
+        child.close()
+    assert child.out.empty() and child.auto_lines() == []
+    assert any("도장이 낡았다" in line for line in child.err)

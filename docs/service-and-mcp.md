@@ -354,7 +354,8 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "last_run": null,
   "index_origin": null,
   "zero_hit_queries": 0,
-  "zero_hit_window_days": 30
+  "zero_hit_window_days": 30,
+  "software": { "version": "0.0.1", "rules_version": 4, "schema_version": 10 }
 }
 ```
 
@@ -376,6 +377,7 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 순서 가드가 건너뛴 것은 run 이 아니라 여기 보이지 않는다 (D89 ③).
 `index_origin` 은 마지막 `ok` · `partial` run 의 저장소다 (D102 ④) — `호스트/경로` 꼴이고 예는 `github.com/xzawed/sillok` 이다. 소유자와 이름이 지금 저장소의
 `origin` 과 다르면 문서 검색은 **남의 저장소의 것**을 돌려주고 있다. 호스트는 `~/.ssh/config` 의 별칭일 수 있다. 그 run 이 원격을 몰랐으면 `null` 이다.
+`software` 는 답한 프로그램의 판이다 (D104) — 색인 규칙의 판(`rules_version`)과 아는 스키마의 판(`schema_version`)이 PC 마다 다르면 옛 판을 올린다. 깔린 폴더는 `sillok --version` 만 찍는다.
 `zero_hit_queries`는 최근 `zero_hit_window_days` 일 안의 `kb_query_logs` `hit_count = 0` 건수다 (D83).
 창의 정본은 `src/sillok/service.py` 의 `ZERO_HIT_WINDOW_DAYS` 이고 응답이 그 값을 싣는다. 창 밖의 행은 지우지 않고 세지만 않는다 (D51).
 그래서 이 수는 줄 수 있다 — 0건 질의가 창 밖으로 나가거나 검색이 뜸해도 준다. 줄었다고 문서가 나아진 것은 아니다.
@@ -495,6 +497,7 @@ DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것�
 `/mcp` 아래의 본문은 JSON-RPC이고 **`{ok, data|error}` 봉투 계약 밖이다.** 봉투는 `/v1`의 본문 계약이다.
 `/mcp/아무거나`는 MCP가 아니라 **이 앱의 404 봉투**로 돌아온다 — 마운트가 아니라 두 경로만 이었기 때문이다.
 D7 게이트는 앱 미들웨어라 `/mcp`도 덮는다. stdio는 부모 프로세스의 파이프라 토큰이 없다.
+stdio 는 DB 에 닿지 못했거나 확인이 오래 걸려도 도구를 연다 (D104) — 닿을 때까지 모든 도구가 `UNAVAILABLE`(`database unreachable; nothing was written`)이고, 닿으면 다음 호출부터 된다. 닿은 DB 가 스키마나 역할로 거절하면 프로세스가 끝난다.
 토큰이 없으면 D67 의 `Host` 게이트가 같은 자리에서 `/mcp` 를 먼저 거절한다(봉투, 422).
 SDK 의 리바인딩 보호는 두 모드 모두 끈다 — 경계는 로컬 모드의 이 게이트와 노출 모드의 토큰이다 (D67).
 본문 상한도 앱이 먼저 본다 — SDK 에 같은 4 MiB 를 명시해 넘기고 비교도 같아 SDK 의 평문 413 에는 닿지 않는다 (D68).

@@ -195,7 +195,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":4,"schema_version":10}}}
 ```
 
 게시되는 포트는 `8080` 하나입니다.
@@ -464,6 +464,8 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
   `zero_hit_queries`는 0행을 돌려준 검색의 수입니다.
   최근 `zero_hit_window_days`일 동안만 셉니다.
   그보다 오래된 행은 원장에 남지만 세지 않으므로 이 수는 줄 수 있습니다.
+  `software`는 답한 Sillok의 판입니다.
+  PC마다 다르면 `rules_version`이나 `schema_version`이 낮은 쪽을 올립니다.
 
 ## 동작 방식
 
@@ -676,7 +678,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"index_origin":null,"zero_hit_queries":0,"zero_hit_window_days":30,"software":{"version":"0.0.1","rules_version":4,"schema_version":10}}}
 ```
 
 healthcheck가 토큰을 스스로 보내므로 `up --wait`은 그대로 통과합니다.
@@ -707,7 +709,8 @@ Claude Code에는 `claude mcp add`에 `--header "Authorization: Bearer <token>"`
 | ingest run이 본 파일 없이 `failed`로 끝난다 | 나무에 `docs/**`·`adr/**`·루트 `README*`가 하나도 없다 | 그것이 있는 나무를 색인한다. [docs/operations.md](docs/operations.md) 참조 |
 | 검색이 `"results": []`를 돌려준다 | 그 라벨을 색인한 적이 없거나, 마지막 run이 문서를 빠뜨렸거나, 질의를 충분히 맞힌 행이 없다 | `kb_status`로 라벨과 `last_run`을 확인하고 핵심 낱말 하나로 다시 찾는다. 그래도 비면 그것이 올바른 답이다 |
 | `host not allowed`와 함께 `422` | 로컬 모드에서 루프백이 아닌 이름으로 api에 닿았다 | `127.0.0.1`·`localhost`를 쓰거나, 노출 모드라면 토큰을 둔다 |
-| Claude Code에 `sillok`이 연결 실패로 나온다 | Claude Code를 띄운 터미널에 `SILLOK_DATABASE_URL`이 없거나, DB에 닿지 않거나, 올린 판의 마이그레이션을 주인이 아직 적용하지 않았다 | 변수를 넣은 뒤 터미널을 새로 열거나 [마이그레이션을 적용한다](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). 까닭은 Claude Code의 MCP 로그의 `Server stderr` 줄에 있다 — Windows에서는 `%LOCALAPPDATA%\claude-cli-nodejs\Cache` 아래의 `mcp-logs-plugin-sillok-sillok` |
+| Claude Code에 `sillok`이 연결 실패로 나온다 | Claude Code를 띄운 터미널에 `SILLOK_DATABASE_URL`이 없거나, 올린 판의 마이그레이션을 주인이 아직 적용하지 않았다 | 변수를 넣은 뒤 터미널을 새로 열거나 [마이그레이션을 적용한다](docs/operations.md#공유-db-를-올릴-때-service-전용-pc). 까닭은 Claude Code의 MCP 로그의 `Server stderr` 줄에 있다 — Windows에서는 `%LOCALAPPDATA%\claude-cli-nodejs\Cache` 아래의 `mcp-logs-plugin-sillok-sillok` |
+| `sillok` 도구가 전부 `UNAVAILABLE`로 답한다 | 세션을 시작할 때부터 DB에 닿지 못했다 — 망이 없거나, DB가 꺼졌거나, 암호가 틀렸다 | 망이나 DB를 되살리고 다시 부른다. 세션을 새로 열 필요는 없다. 암호가 틀렸으면 변수를 고치고 터미널을 새로 연다 |
 | PowerShell에서 JSON 본문이 파싱되지 않는다 | PowerShell이 `curl.exe`로 넘기는 인용을 바꾼다 | 위의 `Invoke-Sillok` 도우미, 또는 Git Bash·WSL을 쓴다 |
 
 <details>

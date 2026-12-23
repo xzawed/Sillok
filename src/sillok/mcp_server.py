@@ -86,13 +86,26 @@ class _Server(MCPServer):
         return await super().call_tool(name, arguments, context)
 
 
-def build(cfg: Config) -> MCPServer:
-    """도구 여덟을 단 서버. 이름은 docs/service-and-mcp.md 의 MCP 도구 절이 소유한다 — 여기서 바꾸지 않는다."""
+def build(cfg: Config, ready: Callable[[], None] | None = None) -> MCPServer:
+    """도구 여덟을 단 서버. 이름은 docs/service-and-mcp.md 의 MCP 도구 절이 소유한다 — 여기서 바꾸지 않는다.
+
+    `ready` 는 도구를 부를 때마다 먼저 도는 확인이다 (D104) — stdio 만 준다. HTTP 얼굴은 뜨기 전에 끝냈다.
+    """
+
+    def run(call: Callable[[], Any]) -> str:
+        def checked() -> Any:
+            if ready is not None:
+                ready()
+            return call()
+
+        return _text(checked)
+
     # version 을 넘기지 않으면 SDK 기본값이 빈 문자열이라 initialize 의
     # serverInfo.version 이 "" 로 나간다 — 에이전트가 보는 유일한 신원 표면이다 (실측).
     mcp = _Server(name=SERVER_NAME, version=__version__)
     # 인스턴스의 라벨 (D90). 이 라벨의 문서만 연다 (D89 ⑤). 기동 때 한 번 정한다.
     label = service.instance_label(cfg.project, cfg.workspace)
+    service.software()  # 뜰 때 읽어 둔다 (D104 ④)
     # 원문을 읽는 뿌리 (D88 ⑦). 기동 때 한 번 정한다.
     root = service.workspace_root(cfg.workspace)
 
@@ -117,7 +130,7 @@ def build(cfg: Config) -> MCPServer:
         }
         # D49. 얼굴을 원장에 남긴다. 인자가 아니라 호출자가 자기를 밝히는 값이라
         # 도구 스키마에도 body 에도 넣지 않는다 — 넣으면 HTTP 호출자가 mcp 를 위장한다.
-        return _text(lambda: service.search_docs(cfg.database_url, body, client="mcp"))
+        return run(lambda: service.search_docs(cfg.database_url, body, client="mcp"))
 
     @mcp.tool(
         name="search_events",
@@ -142,11 +155,11 @@ def build(cfg: Config) -> MCPServer:
             "until": until,
             "top_k": top_k,
         }
-        return _text(lambda: service.search_events(cfg.database_url, body, client="mcp"))
+        return run(lambda: service.search_events(cfg.database_url, body, client="mcp"))
 
     @mcp.tool(name="get_event", description="이벤트 원문 하나", structured_output=False)
     def get_event(event_id: int | None = None, project: str | None = None) -> str:
-        return _text(lambda: service.get_event(cfg.database_url, event_id, project))
+        return run(lambda: service.get_event(cfg.database_url, event_id, project))
 
     @mcp.tool(
         name="get_file", description="색인된 문서의 원문 창 (4000자)", structured_output=False
@@ -154,7 +167,7 @@ def build(cfg: Config) -> MCPServer:
     def get_file(
         project: str | None = None, path: str | None = None, offset: int | None = None
     ) -> str:
-        return _text(
+        return run(
             lambda: service.get_file(cfg.database_url, project, path, offset, root, label)
         )
 
@@ -198,7 +211,7 @@ def build(cfg: Config) -> MCPServer:
             "created_by": created_by,
         }
         # source 를 비우면 Service 가 기본값 agent 를 넣는다 (D25). 여기서 채우지 않는다.
-        return _text(lambda: service.save_event(cfg.database_url, _without_none(body)))
+        return run(lambda: service.save_event(cfg.database_url, _without_none(body)))
 
     @mcp.tool(
         name="save_doc", description="문서 패치 제안. Git 에 쓰지 않는다", structured_output=False
@@ -210,7 +223,7 @@ def build(cfg: Config) -> MCPServer:
         base_hash: str | None = None,
     ) -> str:
         request = {"project": project, "path": path, "body": body, "base_hash": base_hash}
-        return _text(lambda: service.save_doc(cfg.database_url, request, root, label))
+        return run(lambda: service.save_doc(cfg.database_url, request, root, label))
 
     @mcp.tool(
         name="event_stats", description="사건 집계. 벡터를 쓰지 않는다", structured_output=False
@@ -218,7 +231,7 @@ def build(cfg: Config) -> MCPServer:
     def event_stats(
         project: str | None = None, module: str | None = None, since: str | None = None
     ) -> str:
-        return _text(
+        return run(
             lambda: service.event_stats(
                 cfg.database_url, project, module, api.since_filter(since)
             )
@@ -226,7 +239,7 @@ def build(cfg: Config) -> MCPServer:
 
     @mcp.tool(name="kb_status", description="현황. 검색이 비면 last_run, 남의 글이면 index_origin", structured_output=False)
     def kb_status(project: str | None = None) -> str:
-        return _text(lambda: service.kb_status(cfg.database_url, project))
+        return run(lambda: service.kb_status(cfg.database_url, project))
 
     _serve_only(mcp, SERVED_METHODS)
     return mcp

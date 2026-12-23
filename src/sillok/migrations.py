@@ -28,9 +28,11 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 import psycopg
@@ -48,6 +50,8 @@ DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 # D17 이 마이그레이션을 serve 기동 시 bind 전에 돌리므로, 타임아웃이 없으면
 # DB 가 없을 때 서비스가 아무 메시지 없이 멈춘 것처럼 보인다 (실측으로 확인).
 CONNECT_TIMEOUT_SECONDS = 10
+# D104 ②. 시작 확인의 왕복 하나를 기다리는 최대 시간(초). 요청의 것(`service.REQUEST_LIMIT`)과 같은 까닭이다 (D100).
+CHECK_LIMIT = 30.0
 
 # D81. 마이그레이션 문장이 표 락을 기다리는 시한. 강한 락을 기다리는 DDL 뒤에는 그 표의 다른 질의가 전부 줄을 선다 —
 # 열린 읽기 트랜잭션 하나 뒤에서 재기동 러너가 무관한 `search_events` 를 19.9초 세웠다(2026-12-18 감사 실측).
@@ -209,6 +213,59 @@ class ConnectionFailed(RuntimeError):
     """
 
 
+class Unreachable(ConnectionFailed):
+    """서버가 답하지 않거나 붙기를 거절했거나, 붙은 연결이 끊겼다 — 나중에 될 수 있다. `sillok mcp` 는 이때만 도구를 열어 둔다 (D104).
+    형식을 읽을 수 없는 DSN 과 트랜잭션 모드 포트는 여기 들지 않는다 — 기다려도 되지 않는다. 형식은 맞는데 값이 틀린 것(포트 `abc` ·
+    모르는 `sslmode` · 암호)은 든다 — 드라이버가 붙다 난 실패와 가르는 값을 주지 않는다."""
+
+
+class _TimedOut(psycopg.OperationalError):
+    """왕복 하나가 시한을 넘겼다. 이 예외가 나면 연결은 이미 닫혀 있다."""
+
+
+def _within(gen: Any, limit: float) -> Any:
+    """드라이버의 기다림을 시한 안에 둔다. psycopg 는 기다리는 동안 0.1초마다 이 제너레이터로 돌아온다(3.3.4 의 C · 파이썬 구현 실측)."""
+    deadline = time.monotonic() + limit
+    try:
+        ready = next(gen)
+        while True:
+            got = yield ready
+            if time.monotonic() > deadline:
+                raise _TimedOut(f"no answer from the database within {limit:g}s")
+            ready = gen.send(got)
+    except StopIteration as done:
+        return done.value
+
+
+def _is_lost(exc: psycopg.Error, closed: bool) -> bool:
+    """연결이 끊긴 오류인가. 서버가 끊을 때의 말(`57P0x` · `08xxx` · `25P03`)은 소켓이 닫히기 전에 온다 — 닫힘만 보면 놓친다."""
+    state = exc.sqlstate or ""
+    return closed or state.startswith(("08", "57P0")) or state == "25P03"
+
+
+class _Timed(psycopg.Connection):
+    """왕복마다 시한이 있고 끊겼는지를 적어 두는 연결 (D104 ②). 도구 호출 안에서 도는 확인이 멈춘 망을 끝없이 기다리면
+    그 뒤의 모든 도구가 줄을 선다. 적용(`apply`)은 쓰지 않는다 — 락을 오래 기다리는 것이 정상이다."""
+
+    lost = False
+
+    def wait(self, gen: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().wait(_within(gen, CHECK_LIMIT), *args, **kwargs)
+        except _TimedOut:
+            self.lost = True
+            self.close()
+            raise
+        except psycopg.Error as exc:
+            self.lost = self.lost or _is_lost(exc, self.closed)
+            raise
+
+
+def _failed(text: str, conn: _Timed | None) -> ConnectionFailed:
+    """붙은 뒤의 실패. 연결이 끊긴 것만 `Unreachable` 이다."""
+    return (Unreachable if conn is not None and conn.lost else ConnectionFailed)(text)
+
+
 def redact_dsn(dsn: str) -> str:
     """오류 메시지에 암호를 흘리지 않는다. DSN 이 아니라 산문을 받아도 된다 — `service._clip` 이 그렇게 쓴다.
 
@@ -352,13 +409,13 @@ def discover(directory: Path | None = None) -> list[Migration]:
     return [found[v] for v in sorted(found)]
 
 
-def _connect(dsn: str, name: str) -> psycopg.Connection:
+def _connect(dsn: str, name: str, timed: bool = False) -> psycopg.Connection:
     """붙는다. 실패는 `ConnectionFailed` 이고 문구에 암호가 없다. `name` 은 그 DSN 을 준 환경변수다."""
     refused = transaction_pooler(dsn)
     if refused:
         raise ConnectionFailed(f"DB 에 붙지 않는다: {name} — {refused}")
     try:
-        return psycopg.connect(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls_params(dsn))
+        return (_Timed.connect if timed else psycopg.connect)(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls_params(dsn))
     except psycopg.ProgrammingError:
         # 형식이 틀린 DSN 의 구문 오류 문구는 DSN 조각(때로 URI 전체)을 따옴표로 되읊는다 — 싣지 않는다.
         # `from None` 으로 사슬도 끊는다 — 트레이스백을 찍는 로거가 원인을 다시 내보낸다 (2026-09-27 감사 F061).
@@ -366,7 +423,7 @@ def _connect(dsn: str, name: str) -> psycopg.Connection:
         # `postgresql+psycopg://`, 리뷰 실측). 고정 문구가 전부다.
         raise ConnectionFailed(f"DB 에 붙을 수 없다: {name} 형식을 읽을 수 없다") from None
     except psycopg.OperationalError as exc:
-        raise ConnectionFailed(
+        raise Unreachable(
             f"DB 에 붙을 수 없다 ({redact_dsn(dsn)}): {scrub_driver_text(str(exc).strip(), dsn)}"
         ) from None  # 원래 문구는 암호 조각을 되읊을 수 있다 — 사슬로도 남기지 않는다
 
@@ -563,8 +620,12 @@ def grant_service(owner_dsn: str, service_dsn: str) -> str:
     except psycopg.Error as exc:
         raise RoleRefused(f"Service 의 역할 {user!r} 을 넣지 못했다: {_scrub(exc, owner_dsn, service_dsn)} (D80)") from None
     log.info("Service 역할 %s", user)
-    with _connect(service_dsn, "DATABASE_URL") as conn:
-        whom, seen = conn.execute("SELECT current_user, current_database()").fetchone()
+    conn = None
+    try:
+        with _connect(service_dsn, "DATABASE_URL", timed=True) as conn:
+            whom, seen = conn.execute("SELECT current_user, current_database()").fetchone()
+    except psycopg.Error as exc:
+        raise _failed(f"DATABASE_URL 로 붙어 역할을 재지 못했다: {_scrub(exc, owner_dsn, service_dsn)} (D80)", conn) from None
     if whom != user:
         # D93. 떼는 규칙이 틀렸거나(다른 풀러의 다른 꼴) 풀러가 다른 역할로 붙였다 — 넣은 역할이 요청을 처리하지 않는다.
         raise RoleRefused(
@@ -747,12 +808,13 @@ def latest_version(directory: Path | None = None) -> int:
 
 def service_only(dsn: str, name: str = "DATABASE_URL") -> bool:
     """D92 ③. `SILLOK_MIGRATION_DATABASE_URL` 이 빈 실행에서 이 DSN 이 Service 전용인가. 호출자가 그 변수를 먼저 본다."""
+    conn = None
     try:
-        with _connect(dsn, name) as conn:
+        with _connect(dsn, name, timed=True) as conn:
             conn.execute(_PINNED_PATH)
             row = conn.execute(_SERVICE_ONLY).fetchone()
     except psycopg.Error as exc:
-        raise ConnectionFailed(f"DB 에 붙어 역할을 재지 못했다: {_scrub(exc, dsn)} (D92)") from None
+        raise _failed(f"DB 에 붙어 역할을 재지 못했다: {_scrub(exc, dsn)} (D92)", conn) from None
     return bool(row and row[0])
 
 
@@ -788,8 +850,9 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
     """
     mine = latest_version(directory)
     declared = declared_grants(directory)
+    conn = None
     try:
-        with _connect(dsn, "DATABASE_URL") as conn:
+        with _connect(dsn, "DATABASE_URL", timed=True) as conn:
             conn.execute(_PINNED_PATH)
             user, current = conn.execute("SELECT session_user, current_user").fetchone()
             if current != user:
@@ -868,7 +931,7 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                     "주인이 지우거나 옮긴다 (D80 · D92)"
                 )
     except psycopg.Error as exc:
-        raise ConnectionFailed(f"DB 에 붙어 스키마를 재지 못했다: {_scrub(exc, dsn)} (D92)") from None
+        raise _failed(f"DB 에 붙어 스키마를 재지 못했다: {_scrub(exc, dsn)} (D92)", conn) from None
     if stored[0] > mine:
         log.info("이 DB 의 스키마 도장 %s 가 이 판(%s)보다 높다 — 그대로 뜬다. 이 PC 를 업그레이드한다 (D92)", stored[0], mine)
     return stored[0]

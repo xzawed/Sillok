@@ -918,3 +918,22 @@ def test_stdio_answers_ping_before_initialize():
     )
     assert replies[1]["result"] == {}
     assert replies[2]["error"]["code"] == -32602
+
+
+def test_every_tool_asks_first_whether_the_db_is_ready():
+    """하나라도 건너뛰면 낡은 스키마에 그 도구가 닿는다 (D104 ②)."""
+    import asyncio
+
+    asked = []
+
+    def ready():
+        asked.append(1)
+        raise service.Unavailable(service.UNREACHABLE_MESSAGE)
+
+    server = mcp_server.build(_config(), ready)
+    names = [t.name for t in asyncio.run(server.list_tools())]
+    assert len(names) == 8
+    for name in names:
+        before = len(asked)
+        got = json.loads(asyncio.run(server.call_tool(name, {})).content[0].text)
+        assert (len(asked) - before, got["error"]["code"]) == (1, "UNAVAILABLE"), name

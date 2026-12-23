@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from sillok import api, autoingest, cli, service
+from sillok import api, autoingest, cli, migrations, service
 from sillok.config import Config
 
 import gitrepo
@@ -378,3 +378,71 @@ def test_an_index_run_that_lost_its_connection_says_the_first_reason(monkeypatch
         service.ingest(relay.dsn, PROJECT, str(tmp_path))
     assert str(caught.value) == service.LOST_MESSAGE
     assert caught.value.reason == "no answer from the database within 0.5s"
+
+
+# --- 시작 확인 (D104) -----------------------------------------------------------------------
+
+
+_CHECKS = [migrations.service_only, migrations.check_service_only]
+
+
+@needs_db
+@pytest.mark.parametrize("check", _CHECKS)
+def test_a_check_on_a_silent_network_ends_and_counts_as_unreachable(check, monkeypatch):
+    """도구 호출 안에서 돈다 — 끝나지 않으면 그 뒤의 모든 도구가 줄을 선다."""
+    relay = _Relay()
+    pinned = migrations._PINNED_PATH
+
+    real = psycopg.Connection.execute
+
+    def execute(self, query, *args, **kwargs):
+        if query is pinned:
+            relay.freeze()
+        return real(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", execute)
+    monkeypatch.setattr(migrations, "CHECK_LIMIT", 0.5)
+    started = time.monotonic()
+    try:
+        with pytest.raises(migrations.Unreachable):
+            check(relay.dsn)
+    finally:
+        relay.close()
+    assert time.monotonic() - started < 8
+
+
+@needs_db
+@pytest.mark.parametrize("check", _CHECKS)
+@pytest.mark.parametrize(("sql", "lost"), [("SELECT pg_terminate_backend(pg_backend_pid())", True), ("SELECT 1/0", False)])
+def test_only_a_lost_connection_is_unreachable(check, sql, lost, monkeypatch):
+    """확인하는 도중에 끊긴 것은 기다리면 된다. 연결은 살아 있는데 서버가 거절한 문장은 아니다."""
+    monkeypatch.setattr(migrations, "_PINNED_PATH", sql)
+    with pytest.raises(migrations.ConnectionFailed) as failed:
+        check(DSN)
+    assert isinstance(failed.value, migrations.Unreachable) is lost
+
+
+@needs_db
+@pytest.mark.parametrize("lost", [True, False])
+def test_the_last_look_through_the_service_dsn_has_a_limit_too(lost, monkeypatch):
+    """역할을 넣은 뒤 그 DSN 으로 붙어 보는 자리다. 날 드라이버 예외면 도구가 `INTERNAL` 을 답하고, 시한이 없으면 모든 도구가 줄을 선다."""
+    role = "t_d104_last"
+    real = migrations._connect
+
+    def connect(dsn, name, timed=False):
+        conn = real(dsn, name, timed)
+        if name == "DATABASE_URL":
+            assert timed
+            broken = "SELECT pg_terminate_backend(pg_backend_pid())" if lost else "SELECT 1/0"
+            run = conn.execute
+            monkeypatch.setattr(conn, "execute", lambda *a, **k: run(broken))
+        return conn
+
+    monkeypatch.setattr(migrations, "_connect", connect)
+    try:
+        with pytest.raises(migrations.ConnectionFailed) as failed:
+            migrations.grant_service(DSN, psycopg.conninfo.make_conninfo(DSN, user=role, password="pw-d104"))
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as conn:
+            conn.execute(f"DROP ROLE IF EXISTS {role}")
+    assert isinstance(failed.value, migrations.Unreachable) is lost
