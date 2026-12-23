@@ -1927,7 +1927,12 @@ def _indexed(dsn: str, project: str, path: str) -> str | None:
     """허용 목록은 `kb_documents` 다 (D36). 있으면 그 행의 커밋을 돌려준다 — 원문은 그 커밋에서 읽는다 (D88 ⑤).
 
     `repo = ''` 는 ingest 가 넣는 값이다 (D37). `repo` 를 두 번째 뿌리로 쓰면 Q20 이 되살아난다.
+
+    ingest 가 실을 수 없는 경로는 행이 있어도 없는 것이다 (D103 ③) — 공유 DSN 을 든 누구나 행을 넣을 수 있고,
+    `src/settings.py` 를 적은 행이 이 PC 의 그 파일을 열었다.
     """
+    if not ingest_rules.is_document(path):
+        return None
     with connect(dsn) as conn, conn.cursor() as cur:
         row = cur.execute(
             "SELECT commit_sha FROM kb_documents WHERE project = %s AND repo = '' AND path = %s",
@@ -2228,6 +2233,18 @@ def repo_root(path: str) -> str | None:
     if _unc_or_device(path):
         return None
     return gitsource.toplevel(path)
+
+
+def closed_reason(path: str) -> str:
+    """`repo_root` 가 None 인 까닭 (D103 ②). UNC·장치 경로는 여기서도 git 을 부르지 않는다 (D78)."""
+    if _unc_or_device(path):
+        return UNC_WORKSPACE_MESSAGE
+    try:
+        return gitsource.closed_reason(path, auto=True) or "작업 트리가 없는 저장소다"
+    except gitsource.GitFailed as exc:
+        return str(exc)
+    except OSError as exc:
+        return type(exc).__name__
 
 
 def _unc_or_device(path: str) -> bool:

@@ -13,7 +13,7 @@ git 은 **인자 배열로만** 부른다 — 셸을 거치지 않는다.
 - 경로 인자는 글자 그대로다 — `GIT_LITERAL_PATHSPECS=1` (`:(glob)` 같은 마법을 읽지 않는다)
 - 그 PC 에만 있는 `git replace` · grafts 를 따르지 않는다 — `GIT_NO_REPLACE_OBJECTS=1` · `GIT_GRAFT_FILE` 은 빈 파일,
   그 폐기 안내는 `-c advice.graftFileDeprecated=false` 로 끈다
-- git 은 PATH 의 절대 경로로 부르고, 원격을 쓰는 것은 `fetch` 하나다 — 그 앞에서 저장소 설정을 가린다 (D99)
+- git 은 PATH 의 절대 경로로 부르고, 원격에 닿는 것은 함수 `fetch` 하나다 — 그 앞에서 저장소 설정을 가린다 (D99)
 
 `safe.directory` 는 걸지 않는다 — 남의 소유인 저장소를 믿을지는 운영자의 판단이다.
 Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
@@ -28,10 +28,12 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import IO
 
 # 대상 커밋의 차례 (D88). 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다 —
 # 머지 안 된 브랜치가 앞선 커밋으로 순서 가드(D89)를 지나 공유 색인에 실리는 길이 된다.
@@ -186,12 +188,12 @@ def _git_exe() -> str:
     raise GitMissing(_MISSING)
 
 
-def _git(
+def _run(
     root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
-) -> bytes:
-    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
+) -> subprocess.CompletedProcess[bytes]:
+    """git 하나를 돌린다. 종료 코드는 부르는 쪽이 읽는다."""
     try:
-        done = subprocess.run(
+        return subprocess.run(
             [_git_exe(), *_GIT_FLAGS, *flags, "-C", root, *args],
             input=input if input is not None else b"",
             capture_output=True,
@@ -204,6 +206,13 @@ def _git(
         raise GitMissing(_MISSING) from None
     except subprocess.TimeoutExpired:
         raise GitFailed(f"git {args[0]} 이 시한 안에 끝나지 않았다") from None
+
+
+def _git(
+    root: str, *args: str, input: bytes | None = None, timeout: float | None = None, flags: tuple[str, ...] = ()
+) -> bytes:
+    """git 하나를 돌려 표준출력을 돌려준다. 0 이 아닌 종료는 `GitFailed` 다 — 사유는 stderr 의 첫 줄."""
+    done = _run(root, *args, input=input, timeout=timeout, flags=flags)
     if done.returncode != 0:
         raise GitFailed(_first_line(done.stderr) or f"git {args[0]} 이 {done.returncode} 로 끝났다")
     return done.stdout
@@ -211,19 +220,7 @@ def _git(
 
 def _ok(root: str, *args: str) -> bool:
     """종료 코드만 본다. git 이 없으면 `GitFailed` 다 — "아니다" 와 "모른다" 를 섞지 않는다."""
-    try:
-        done = subprocess.run(
-            [_git_exe(), *_GIT_FLAGS, "-C", root, *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=_env(),
-            creationflags=_CREATION_FLAGS,
-            check=False,
-        )
-    except FileNotFoundError:
-        raise GitMissing(_MISSING) from None
-    return done.returncode == 0
+    return _run(root, *args).returncode == 0
 
 
 def _first_line(raw: bytes) -> str:
@@ -242,6 +239,21 @@ def toplevel(path: str) -> str | None:
         return None
     top = out.decode("utf-8", "surrogateescape").strip()
     return top or None
+
+
+def closed_reason(path: str, *, auto: bool = False) -> str | None:
+    """git 이 `path` 를 저장소로 열지 못하는 까닭, 열리면 None (D103 ②). git 이 없으면 `GitMissing` 이다.
+
+    "저장소가 아니다" 로 뭉뚱그리지 않는다 — 주인이 다른 폴더(외장 드라이브 · 다른 계정)를 git 이 거절한 것과 설정 파일이
+    깨진 것은 고칠 길이 다르다. 주인 문제는 git 이 함께 찍는 명령(`safe.directory`)으로 가른다 — 문장은 로케일마다 번역되고,
+    첫 줄에는 디스크 경로가 있어 공유 DB 의 `error` 에 싣지 않는다. `auto` 는 자동으로 도는 자리의 앞머리다 (D99 ④).
+    """
+    done = _run(path, "rev-parse", "--git-dir", flags=_NO_BARE if auto else ())
+    if done.returncode == 0:
+        return None
+    if b"safe.directory" in done.stderr:
+        return "저장소의 주인이 다른 계정이라 git 이 열지 않는다 — 믿는 저장소면 git config --global --add safe.directory <뿌리> 뒤에 다시"
+    return _first_line(done.stderr) or f"git rev-parse 가 {done.returncode} 로 끝났다"
 
 
 def has_origin(root: str) -> bool:
@@ -269,8 +281,9 @@ def _rev(root: str, ref: str) -> str | None:
 
 def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
-    if not _ok(root, "rev-parse", "--git-dir"):
-        raise GitFailed("Git 저장소가 아니다 — 원천은 커밋 트리다 (D88)")
+    closed = closed_reason(root)
+    if closed is not None:
+        raise GitFailed(f"Git 저장소로 열 수 없다 — {closed} (D88)")
     if has_origin(root):
         for ref in _TARGETS:
             sha = _rev(root, ref)
@@ -386,9 +399,17 @@ def commit_time(root: str, commit: str) -> datetime:
     raise GitFailed(f"커밋 {commit} 에 committer 줄이 없다")
 
 
+# ingest 가 적는 커밋의 꼴 — SHA-1 이나 SHA-256 전체다.
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
 def has_commit(root: str, sha: str) -> bool:
-    """그 커밋이 이 저장소에 있는가 (D89 `unknown-base` · D88 ⑤)."""
-    if not sha:
+    """그 커밋이 이 저장소에 있는가 (D89 `unknown-base` · D88 ⑤).
+
+    값은 공유 DB 의 행에서 온다. SHA 전체가 아니면 git 에 넘기지 않는다 — `HEAD` 나 `refs/heads/…` 를 적은 행이
+    푸시하지 않은 브랜치의 파일을 열었다 (D103 ③).
+    """
+    if not _SHA.fullmatch(sha or ""):
         return False
     return _ok(root, "cat-file", "-e", f"{sha}^{{commit}}")
 
@@ -476,25 +497,63 @@ def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:
     **시한이 지나면 프로세스 묶음째 죽인다.** git 만 죽이면 `git-remote-http` 가 살아 원격 연결을 쥐고 남았다 —
     세션마다 하나씩 (PR #164 1라운드 리뷰 실측).
     """
-    deadline = time.monotonic() + timeout  # 앞의 검사까지 한 시한이다
+    deadline = time.monotonic() + timeout  # 앞의 검사와 뒤의 `origin/HEAD` 까지 한 시한이다
     try:
         _check_fetch(root, deadline)
-        proc = subprocess.Popen(
-            [
-                _git_exe(), *_GIT_FLAGS, *_NO_BARE, "-c", "gc.auto=0", "-c", "maintenance.auto=false",
-                "-C", root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=_env(os.environ.get("GIT_ALLOW_PROTOCOL", _FETCH_PROTOCOLS)),
-            creationflags=_CREATION_FLAGS,
-            start_new_session=sys.platform != "win32",
-        )
+        if not _talk(root, deadline, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin"):
+            return False
+        _follow_head(root, deadline)
     except FetchRefused:
         raise
     except (GitFailed, OSError):
         return False
+    return True
+
+
+def _follow_head(root: str, deadline: float) -> None:
+    """`origin/HEAD` 를 원격의 지금 기본값 브랜치로 옮긴다 (D103 ①).
+
+    fetch 는 이 이름을 옮기지 않는다 — 원격이 `main` 을 `trunk` 로 바꾸면 색인은 `main` 의 마지막 커밋에 말없이 멈췄다.
+    못 옮겨도 실패가 아니다 — 있는 이름으로 계속한다. 사용자가 `remote.origin.followRemoteHEAD` 를 두었으면 git 에 맡긴다.
+
+    `git remote set-head --auto` 를 쓰지 않는다 — git 2.47 의 그 명령은 `core.hooksPath` 를 비워도 저장소의
+    `reference-transaction` 훅을 돌렸다 (실측). 묻는 것(`ls-remote`)과 옮기는 것(`symbolic-ref`)은 돌리지 않는다.
+    """
+    try:
+        if _run(root, "config", "--get", "remote.origin.followRemoteHEAD", timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
+            return
+        # 파이프가 아니라 파일로 받는다 — 시한에 git 을 죽여도 자식이 파이프를 쥐면 그것을 기다린다 (`fetch` 와 같은 까닭).
+        with tempfile.TemporaryFile() as out:
+            if not _talk(root, deadline, "ls-remote", "--symref", "origin", "HEAD", stdout=out):
+                return
+            out.seek(0)
+            found = _SYMREF.match(out.read(_SYMREF_BYTES))
+        if found is None:  # 원격의 HEAD 가 브랜치가 아니거나, 이름을 말하지 않는 전송이다
+            return
+        ref = f"refs/remotes/origin/{found[1].decode('utf-8', 'surrogateescape')}"
+        # 이 클론이 받지 않는 브랜치면 옮기지 않는다. 이름은 원격의 말이라 글자 그대로 있는 ref 인지만 본다.
+        if _run(root, "show-ref", "--verify", "--quiet", ref, timeout=_left(deadline), flags=_NO_BARE).returncode == 0:
+            _git(root, "symbolic-ref", _TARGETS[0], ref, timeout=_left(deadline), flags=_NO_BARE)
+    except (GitFailed, OSError, ValueError):
+        pass  # 받아 온 것은 그대로다
+
+
+# `ls-remote --symref origin HEAD` 의 첫 줄.
+_SYMREF = re.compile(rb"ref: refs/heads/([^\t\n\0]+)\tHEAD\n")
+_SYMREF_BYTES = 8192
+
+
+def _talk(root: str, deadline: float, *args: str, stdout: int | IO[bytes] = subprocess.DEVNULL) -> bool:
+    """원격에 닿는 git 하나. 앞에서 `_check_fetch` 를 지난 자리에서만 부른다 (D99). 시한이 지나면 묶음째 죽이고 거짓이다."""
+    proc = subprocess.Popen(
+        [_git_exe(), *_GIT_FLAGS, *_NO_BARE, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-C", root, *args],
+        stdin=subprocess.DEVNULL,
+        stdout=stdout,
+        stderr=subprocess.DEVNULL,
+        env=_env(os.environ.get("GIT_ALLOW_PROTOCOL", _FETCH_PROTOCOLS)),
+        creationflags=_CREATION_FLAGS,
+        start_new_session=sys.platform != "win32",
+    )
     try:
         return proc.wait(timeout=_left(deadline)) == 0
     except subprocess.TimeoutExpired:

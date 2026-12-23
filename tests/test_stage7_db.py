@@ -231,6 +231,33 @@ def test_get_file_row_commit_missing_is_not_found(ws, db):
     ).fetchone() is not None
 
 
+@pytest.mark.parametrize("name", ["HEAD", "refs/heads/private"])
+def test_a_row_that_names_a_ref_opens_nothing(ws, db, name):
+    """공유 DSN 을 든 누구나 행을 고칠 수 있다. 커밋 자리의 브랜치 이름이 푸시하지 않은 글을 열었다 (D103 ③)."""
+    gitrepo.git(ws, "branch", "private")
+    db.execute("UPDATE kb_documents SET commit_sha = %s WHERE project = %s AND path = %s", (name, PROJECT, "docs/one.md"))
+    with pytest.raises(service.NotFound):
+        read_file(ws, "docs/one.md")
+    with pytest.raises(service.NotFound):
+        service.save_doc(DSN, {"project": PROJECT, "path": "docs/one.md", "body": "x"}, str(ws), PROJECT)
+
+
+@pytest.mark.parametrize("path", ["src/settings.py", "docs/key.pem", "notes.md", "docs/node_modules/a.md"])
+def test_a_row_ingest_could_not_write_opens_nothing(ws, db, path):
+    """색인이 곧 허용 목록이지만(D36) 행은 믿을 수 없다 — ingest 가 실을 수 없는 경로는 행이 있어도 없는 것이다 (D103 ③)."""
+    target = ws / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("비밀\n", encoding="utf-8")
+    sha = gitrepo.commit_all(ws, "secret")
+    db.execute(
+        "INSERT INTO kb_documents (project, repo, path, commit_sha, content_hash) VALUES (%s, '', %s, %s, 'x')", (PROJECT, path, sha)
+    )
+    with pytest.raises(service.NotFound):
+        read_file(ws, path)
+    with pytest.raises(service.NotFound):
+        service.save_doc(DSN, {"project": PROJECT, "path": path, "body": "x"}, str(ws), PROJECT)
+
+
 def test_get_file_reads_the_rows_commit_not_the_newest(ws):
     """행의 커밋이 원천이다 (D88 ⑤) — 기본값 브랜치가 앞서도 다음 색인까지는 색인한 내용을 돌려준다.
     검색이 돌려준 조각과 원문이 같은 blob 이다."""

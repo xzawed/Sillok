@@ -181,6 +181,7 @@ def test_fetch_never_reaches_the_terminal(monkeypatch):
             return 0
 
     monkeypatch.setattr(gitsource, "_check_fetch", lambda root, timeout: None)
+    monkeypatch.setattr(gitsource, "_follow_head", lambda root, timeout: None)
     monkeypatch.setattr(gitsource.subprocess, "Popen", Spy)
     assert gitsource.fetch("R") is True
     assert seen["stdin"] is subprocess.DEVNULL
@@ -295,6 +296,7 @@ def test_mcp_serves_tools_when_autoingest_fails(tmp_path):
     finally:
         child.close()
     assert "꺼짐" in line and "D90" in line
+    assert "PATH 에 git 이 있어야 한다" in line  # 저장소가 아니라는 말과 섞지 않는다 (D103 ②)
     assert len(child.auto_lines()) == 1
 
 
@@ -324,3 +326,10 @@ def test_mcp_startup_not_blocked_by_fetch(tmp_path):
         hang.close()
         child.close()
     assert "D90" in line and "secret-pw" not in "".join(child.err)
+
+
+@pytest.mark.parametrize("path", ["//server/share", "\\\\server\\share", "\\\\?\\C:\\x"])
+def test_the_reason_never_hands_a_network_path_to_git(monkeypatch, path):
+    """까닭을 묻는 자리도 공유 폴더를 git 에 넘기지 않는다 (D78 · D103 ②)."""
+    monkeypatch.setattr(gitsource, "closed_reason", lambda *a, **kw: pytest.fail("git 을 불렀다"))
+    assert service.closed_reason(path) == service.UNC_WORKSPACE_MESSAGE

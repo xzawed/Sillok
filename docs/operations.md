@@ -375,6 +375,7 @@ docker compose build test
 CLI 를 돌리지 않은 PC 에서는 `GET /v1/status` 나 도구 `kb_status` 의 `last_run` 이 같은 것을 말한다.
 원천은 원격 기본값 브랜치의 커밋이다 (D88) — 커밋하지 않았거나 푸시하지 않은 수정은 색인되지 않는다. git 이 없거나 저장소가 아니거나
 `origin` 을 받아 온 적이 없으면 그 사유로 `failed` 다 — 사유 줄이 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다.
+사유에 `safe.directory` 가 있으면 저장소의 주인이 다른 계정이라 git 이 거절한 것이다 (D103) — 외장 드라이브나 다른 계정이 만든 폴더에서 난다. 믿는 저장소면 그 줄의 명령을 저장소 뿌리의 경로로 돌린다.
 세 OS 의 호스트에서 그대로 돈다.
 사유를 보려고 `5432` 를 열지 않는다 (D16).
 

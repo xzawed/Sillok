@@ -683,6 +683,7 @@ def test_the_check_and_the_fetch_share_one_time_limit(behind, monkeypatch):
     monkeypatch.setattr(gitsource.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(gitsource, "_git", slow)
     monkeypatch.setattr(gitsource.subprocess, "Popen", lambda *a, **k: Proc())
+    monkeypatch.setattr(gitsource, "_follow_head", lambda *a: None)  # 그 시한은 아래의 D103 검사가 본다
     assert gitsource.fetch(str(clone), timeout=20) is True
     assert seen == [20, 12, 4]
 
@@ -705,6 +706,19 @@ def test_fetch_runs_no_repository_hook(behind):
     assert gitsource.fetch(str(clone)) is True
     assert not marker.exists()
     assert gitsource.resolve_target(str(clone)) == newer
+
+
+def test_following_a_renamed_default_branch_runs_no_repository_hook(renamed, tmp_path):
+    """git 2.47 의 `remote set-head --auto` 는 `core.hooksPath` 를 비워도 이 훅을 돌렸다 (D103 ①). 옮길 것이 있어야 재는 것이 있다."""
+    clone, on_trunk = renamed
+    marker = tmp_path / "ran"
+    hook = clone / ".git" / "hooks" / "reference-transaction"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\necho ran >> "{marker.as_posix()}"\n', encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    assert gitsource.fetch(str(clone)) is True
+    assert gitsource.resolve_target(str(clone)) == on_trunk
+    assert not marker.exists()
 
 
 def test_fetch_opens_only_the_named_transports(behind, monkeypatch):
@@ -753,6 +767,7 @@ def test_the_user_s_own_transport_list_wins(behind, monkeypatch, mine, want):
         monkeypatch.setenv("GIT_ALLOW_PROTOCOL", mine)
     seen = {}
     monkeypatch.setattr(gitsource, "_check_fetch", lambda *a: None)
+    monkeypatch.setattr(gitsource, "_follow_head", lambda *a: None)
 
     class Spy:
         def __init__(self, args, **kwargs):
@@ -831,3 +846,153 @@ def test_a_bare_clone_the_operator_names_is_still_read(tmp_path):
     subprocess.run(["git", "clone", "-q", "--bare", str(tmp_path / "src"), str(bare)], check=True)
     git(bare, "remote", "remove", "origin")
     assert gitsource.resolve_target(str(bare)) == git(tmp_path / "src", "rev-parse", "HEAD")
+
+
+# --- 원천 저장소를 잘못 짚거나 잘못 말하지 않는다 (D103) ------------------------------------------------
+
+
+@pytest.fixture
+def renamed(behind):
+    """원격이 기본값 브랜치를 `main` 에서 `trunk` 로 바꾼 뒤의 클론. (클론, trunk 의 커밋)"""
+    clone, _newer, _script, _marker = behind
+    origin = Path(git(clone, "config", "remote.origin.url"))
+    git(origin, "branch", "-m", "main", "trunk")
+    _write(origin, "docs/c.md")
+    return clone, commit_all(origin, "on trunk")
+
+
+def test_fetch_follows_a_renamed_default_branch(renamed):
+    """fetch 는 `origin/HEAD` 를 옮기지 않는다 — 색인이 `main` 의 마지막 커밋에 말없이 멈췄다 (D103 ①)."""
+    clone, on_trunk = renamed
+    assert gitsource.fetch(str(clone)) is True
+    assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/trunk"
+    assert gitsource.resolve_target(str(clone)) == on_trunk
+
+
+def test_a_repository_that_never_had_origin_head_gets_one(renamed, tmp_path):
+    """`git init` + `remote add` 로 만든 저장소는 `origin/HEAD` 가 없다. 기본값이 `main` · `master` 가 아니면 색인이 `failed` 였다."""
+    clone, on_trunk = renamed
+    made = tmp_path / "made"
+    set_origin(made, git(clone, "config", "remote.origin.url"))
+    assert gitsource.fetch(str(made)) is True
+    assert gitsource.resolve_target(str(made)) == on_trunk
+
+
+@pytest.mark.parametrize("value", ["never", "warn"])
+def test_the_user_s_own_word_on_origin_head_wins(renamed, value):
+    clone, _on_trunk = renamed
+    git(clone, "config", "remote.origin.followRemoteHEAD", value)
+    assert gitsource.fetch(str(clone)) is True
+    assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
+
+
+def test_a_default_branch_this_clone_does_not_fetch_is_not_a_failure(renamed):
+    """refspec 이 `main` 하나인 클론은 `trunk` 를 받지 않는다. 옮기지 못해도 fetch 는 성공이고 있는 이름으로 계속한다."""
+    clone, _on_trunk = renamed
+    origin = Path(git(clone, "config", "remote.origin.url"))
+    git(origin, "branch", "main", "trunk~1")
+    git(clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+    assert gitsource.fetch(str(clone)) is True
+    assert gitsource.resolve_target(str(clone)) == git(origin, "rev-parse", "main")
+
+
+def test_following_the_default_branch_shares_the_time_limit(behind, monkeypatch):
+    """기본값 브랜치를 묻는 것도 원격에 닿는다 — 제 시한을 따로 가지면 세션의 fetch 가 두 배로 길어진다."""
+    clone, _newer, _script, _marker = behind
+    seen = []
+    monkeypatch.setattr(gitsource, "_talk", lambda root, deadline, *args, **kw: seen.append((args[0], deadline)) or True)
+    assert gitsource.fetch(str(clone), timeout=7.0) is True
+    assert [name for name, _ in seen] == ["fetch", "ls-remote"]
+    assert seen[0][1] == seen[1][1]
+
+
+def test_a_failure_to_follow_does_not_undo_the_fetch(behind, monkeypatch):
+    """본문은 이미 받았다. 거짓을 돌려주면 "fetch 실패" 라고 적는다."""
+    clone, newer, _script, _marker = behind
+
+    def broken(*args, **kwargs):
+        raise gitsource.GitFailed("시한")
+
+    monkeypatch.setattr(gitsource, "_check_fetch", lambda *a: None)
+    monkeypatch.setattr(gitsource, "_run", broken)
+    assert gitsource.fetch(str(clone)) is True
+    monkeypatch.undo()
+    assert gitsource.has_commit(str(clone), newer)
+
+
+def test_a_failed_fetch_does_not_ask_the_remote_again(behind, monkeypatch):
+    clone, _newer, _script, _marker = behind
+    seen = []
+    monkeypatch.setattr(gitsource, "_talk", lambda root, deadline, *args: seen.append(args[0]) and False)
+    assert gitsource.fetch(str(clone)) is False
+    assert seen == ["fetch"]
+
+
+@pytest.fixture
+def foreign(tmp_path, monkeypatch):
+    """다른 계정이 주인인 저장소. git 이 자기 검사에 쓰는 변수로 만든다 — 진짜로 주인을 바꾸려면 관리자 권한이 든다."""
+    _isolate(monkeypatch)
+    repo = tmp_path / "repo"
+    commit_all(repo)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    if subprocess.run(["git", "-C", str(repo), "rev-parse"], capture_output=True).returncode == 0:
+        pytest.skip("이 git 은 주인을 묻지 않는다")
+    return repo
+
+
+def test_a_refused_owner_is_not_called_a_missing_repository(foreign):
+    """git 이 거절한 저장소를 "저장소가 아니다" 라고 하면 고칠 길을 알 수 없다. 사유는 공유 DB 에 실리므로 경로는 없다 (D103 ②)."""
+    with pytest.raises(gitsource.GitFailed) as failed:
+        gitsource.resolve_target(str(foreign))
+    assert "safe.directory" in str(failed.value)
+    assert foreign.name not in str(failed.value) and foreign.parent.name not in str(failed.value)
+
+
+def test_a_broken_config_is_told_from_a_missing_repository(tmp_path):
+    commit_all(tmp_path)
+    (tmp_path / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    assert "config" in gitsource.closed_reason(str(tmp_path))
+
+
+def test_an_openable_repository_has_no_reason(tmp_path):
+    commit_all(tmp_path)
+    assert gitsource.closed_reason(str(tmp_path)) is None
+
+
+def test_only_a_whole_sha_names_a_commit(tmp_path):
+    """행의 `commit_sha` 는 공유 DB 의 값이다. 이름이나 줄인 SHA 를 받으면 푸시하지 않은 브랜치가 열린다 (D103 ③)."""
+    _write(tmp_path, "docs/a.md")
+    sha = commit_all(tmp_path)
+    git(tmp_path, "branch", "private")
+    assert gitsource.has_commit(str(tmp_path), sha)
+    for name in ("HEAD", "private", "refs/heads/private", sha[:12], sha.upper(), f"{sha}~0", f"{sha}\n", ""):
+        assert not gitsource.has_commit(str(tmp_path), name), name
+        assert gitsource.read_blob_at(str(tmp_path), name, "docs/a.md") is None, name
+
+
+def test_a_sha256_repository_is_read(tmp_path):
+    subprocess.run(["git", "init", "-q", "-b", "main", "--object-format=sha256", str(tmp_path)], check=True)
+    _write(tmp_path, "docs/a.md")
+    sha = commit_all(tmp_path)
+    assert len(sha) == 64
+    assert gitsource.read_blob_at(str(tmp_path), sha, "docs/a.md") == b"# t\n"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [b"", b"0123\tHEAD\n", b"ref: refs/tags/trunk\tHEAD\n", b"ref: refs/heads/none\tHEAD\n", b"ref: refs/heads/main^{/x}\tHEAD\n",
+     b"ref: refs/heads/../../heads/main\tHEAD\n", b"ref: refs/heads/\xff\tHEAD\n"],
+)
+def test_the_remote_s_word_moves_nothing_it_should_not(behind, monkeypatch, answer):
+    """이름은 원격의 말이다 — 받아 온 브랜치를 글자 그대로 가리킬 때만 옮긴다."""
+    clone, _newer, _script, _marker = behind
+    git(clone, "update-ref", "refs/remotes/origin/trunk", "refs/remotes/origin/main")  # 이름만 맞으면 옮길 자리가 있다
+
+    def talk(root, deadline, *args, stdout=None):
+        if stdout is not None:
+            stdout.write(answer)
+        return True
+
+    monkeypatch.setattr(gitsource, "_talk", talk)
+    assert gitsource.fetch(str(clone)) is True
+    assert git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
