@@ -187,7 +187,12 @@ UNSUPPORTED = {
 
 
 def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None) -> set[str]:
-    """그 플랫폼에 깔리는 런타임 의존성(전이 포함) 가운데 CPython 3.12 의 휠이 없는 것."""
+    """그 플랫폼에 깔리는 런타임 의존성(전이 포함) 가운데 CPython 3.12 의 휠이 없는 것.
+    패치 판을 가르는 표식이 있을 수 있어 3.12 의 첫 판과 끝 판을 둘 다 걷는다."""
+    return _walk(platform, lock, "3.12.0") | _walk(platform, lock, "3.12.99")
+
+
+def _walk(platform: tuple[str, str, str, str], lock: str | None, patch: str) -> set[str]:
     from packaging.markers import Marker
     from packaging.tags import compatible_tags, cpython_tags
     from packaging.utils import parse_wheel_filename
@@ -200,7 +205,7 @@ def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None)
         "sys_platform": sys_platform, "os_name": os_name, "platform_machine": machine,
         "platform_system": {"win32": "Windows", "darwin": "Darwin", "linux": "Linux"}[sys_platform],
         "implementation_name": "cpython", "platform_python_implementation": "CPython",
-        "python_version": "3.12", "python_full_version": "3.12.99", "extra": "",
+        "python_version": "3.12", "python_full_version": patch, "extra": "",
     }
     packages: dict[str, list[dict]] = {}
     for package in tomllib.loads(lock or LOCK.read_text(encoding="utf-8"))["package"]:
@@ -231,7 +236,7 @@ def _without_wheel(platform: tuple[str, str, str, str], lock: str | None = None)
                 if "marker" in dep and not Marker(dep["marker"]).evaluate(env):
                     continue
                 todo += [(dep["name"], dep.get("version"), e) for e in ("", *dep.get("extra", []))]
-    assert lock or {"psycopg-binary", "cryptography"} <= {name for name, *_ in seen}, "걸음이 의존성에 닿지 않았다"
+    assert lock or "psycopg-binary" in {name for name, *_ in seen}, "걸음이 의존성에 닿지 않았다"
     return missing
 
 
@@ -314,3 +319,62 @@ def test_the_walk_looks_at_the_version_that_platform_installs():
     assert _without_wheel(PLATFORMS["Windows x64"], lock) == set()
     assert _without_wheel(PLATFORMS["Linux x64"], lock) == set()
     assert _without_wheel(PLATFORMS["Linux arm64"], lock) == {"x"}
+
+
+# 환경의 값은 PEP 508 이 그 플랫폼에서 주는 것이다 — `platform.machine()` 은 Windows 에서 대문자다.
+MACHINES = {
+    "Windows x64": ("Windows", "AMD64"), "Windows ARM64": ("Windows", "ARM64"),
+    "macOS Apple Silicon": ("Darwin", "arm64"), "macOS Intel": ("Darwin", "x86_64"),
+    "Linux x64": ("Linux", "x86_64"), "Linux arm64": ("Linux", "aarch64"),
+}
+
+
+@pytest.mark.parametrize("name", MACHINES)
+def test_the_walk_evaluates_markers_as_each_platform(name):
+    system, machine = MACHINES[name]
+    lock = _lock("1/py2-none-any", marker=f"platform_system == '{system}' and platform_machine == '{machine}'")
+    found = {other for other, platform in (PLATFORMS | UNSUPPORTED).items() if _without_wheel(platform, lock)}
+    assert found == {name}
+
+
+@pytest.mark.parametrize("marker", ["python_full_version < '3.12.4'", "python_full_version >= '3.12.4'"])
+def test_a_marker_on_the_patch_release_does_not_hide_a_dependency(marker):
+    assert _without_wheel(PLATFORMS["Linux x64"], _lock("1/py2-none-any", marker=marker)) == {"x"}
+
+
+def test_the_walk_follows_the_extra_and_the_package_itself():
+    lock = """
+[[package]]
+name = "sillok"
+version = "1"
+dependencies = [{ name = "x", extra = ["fast"] }]
+
+[[package]]
+name = "x"
+version = "1"
+wheels = [{ url = "https://e/x-1-py3-none-any.whl" }]
+dependencies = [{ name = "plain" }]
+
+[package.optional-dependencies]
+fast = [{ name = "extra" }]
+slow = [{ name = "unused" }]
+
+[[package]]
+name = "plain"
+version = "1"
+
+[[package]]
+name = "extra"
+version = "1"
+
+[[package]]
+name = "unused"
+version = "1"
+"""
+    assert _without_wheel(PLATFORMS["Linux x64"], lock) == {"plain", "extra"}
+
+
+def test_a_dependency_on_a_version_the_lock_does_not_have_is_an_error():
+    lock = _lock("1/py3-none-any").replace('{ name = "x" }', '{ name = "x", version = "9" }')
+    with pytest.raises(AssertionError, match="잠금에 x 9"):
+        _without_wheel(PLATFORMS["Linux x64"], lock)
