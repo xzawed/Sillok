@@ -24,10 +24,12 @@ Docker 이미지만 시스템 gitconfig 로 `/workspace` 를 건다 (D88).
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -108,7 +110,7 @@ _FETCH_KEYS = {
         gh-resolved glab-resolved puttykeyfile lfsurl lfspushurl lfsdefault lfspushdefault
     """.split()),
     "remotes": frozenset(),  # `git fetch origin` 의 origin 이 원격 묶음의 이름이 된다
-    "url": frozenset({"insteadof", "pushinsteadof"}),  # 바뀐 주소를 본다 (`_refused_url`)
+    "url": frozenset({"insteadof", "pushinsteadof"}),  # 바뀐 주소를 본다 (`_is_share`)
     "fetch": frozenset("""
         prune prunetags parallel output all showforcedupdates negotiationalgorithm unpacklimit writecommitgraph
         recursesubmodules fsckobjects
@@ -119,13 +121,14 @@ _FETCH_KEYS = {
     "protocol": frozenset({"version", "allow"}),  # 전송은 `GIT_ALLOW_PROTOCOL` 이 정한다 — git 은 그것을 앞세운다
     "ssh": frozenset({"variant"}),
 }
-# 이 fetch 가 명령을 찾지 않는 구역. **모르는 구역도 막는다** — git 이 더한 `hook` 구역은 `core.hooksPath` 를 비워도 돌았다
+# 이 fetch 가 명령을 찾지 않는 구역 — `alias` 만 다르다(`_refused_key`). **모르는 구역도 막는다** — git 이 더한 `hook` 구역은 `core.hooksPath` 를 비워도 돌았다
 # (2.55 실측, PR #172 리뷰). 거의 모든 저장소가 적는 `branch` · `user` 와 흔한 도구의 것을 적었다.
 _IDLE_SECTIONS = frozenset("""
-    advice alias am apply attr author blame branch browser bugtraq checkout clean color column commit committer diff
-    difftool extensions feature filter format gc gitflow gpg grep gui guitool help i18n include includeif index init
+    advice alias am apply attr author blame branch browser bugtraq checkout clean clone color column commit commitgraph
+    committer diff
+    difftool extensions feature filter format gc gitflow gitreview gpg grep gui guitool help i18n include includeif index init
     interactive lfs log mailinfo mailmap maintenance man merge mergetool notes pack pager pull push rebase receive rerere
-    revert sendemail sequencer showbranch splitindex stash status submodule svn svn-remote tag tgit trace2 trailer
+    reset revert sendemail sequence sequencer showbranch splitindex stash status submodule svn svn-remote tag tgit trace2 trailer
     uploadarchive uploadpack user versionsort web worktree
 """.split())
 
@@ -408,7 +411,8 @@ def _refused_key(raw: bytes) -> str | None:
         if scope not in ("local", "worktree"):
             continue
         section, _, rest = key.partition(".")
-        if section.lower() in _IDLE_SECTIONS:
+        # git 은 없는 `git remote-<이름>` 을 alias 에서 찾는다 — 전송의 도우미가 그 이름이다 (PR #172 2차 리뷰 실측).
+        if section.lower() in _IDLE_SECTIONS and not key.lower().startswith("alias.remote-"):
             continue
         name = rest.rpartition(".")[2]
         if name.lower() not in _FETCH_KEYS.get(section.lower(), ()):
@@ -416,13 +420,19 @@ def _refused_key(raw: bytes) -> str | None:
     return None
 
 
-def _refused_url(url: str) -> bool:
+def _names_helper(url: str) -> bool:
+    """`<이름>::<주소>` 꼴인가 (D99 ②). git 은 `git remote-<이름>` 을 부르고, `file` · `ssh` 처럼 그런 프로그램이 없는
+    이름이면 저장소의 alias 를 돌린다. 전송의 이름은 `file` 이라 `GIT_ALLOW_PROTOCOL` 도 지나간다."""
+    return re.match(r"[A-Za-z0-9+.-]*::", url) is not None
+
+
+def _is_share(url: str) -> bool:
     """네트워크 공유를 여는 주소인가 (D99 ②). Windows 는 `\\\\host\\share` 를 여는 것만으로 로그인 해시를 그 호스트에 보낸다."""
-    path = url.replace("\\", "/")
-    if path.lower().startswith("file://"):
-        path = path[len("file://"):]
+    if url.lower().startswith("file://"):
+        # git 은 `%2F` 를 푼 뒤에 연다 — 풀기 전의 글자를 보면 `file:///%2Fhost/share` 가 지나간다.
+        path = urllib.parse.unquote(url[len("file://"):]).replace("\\", "/")
         return not path.startswith("/") or path.startswith("//")
-    return path.startswith("//")
+    return url.replace("\\", "/").startswith("//")
 
 
 def _left(deadline: float) -> float:
@@ -439,10 +449,12 @@ def _check_fetch(root: str, deadline: float) -> None:
     key = _refused_key(listed)
     if key:
         raise FetchRefused(f"저장소 설정 {key} (D99)")
-    if sys.platform == "win32":
-        url = _git(root, "ls-remote", "--get-url", "origin", timeout=_left(deadline), flags=_NO_BARE)
-        if _refused_url(url.decode("utf-8", "replace").strip()):
-            raise FetchRefused("origin 이 네트워크 공유다 (D99)")
+    # `insteadOf` 를 거친 주소다. 적힌 주소만 보면 평범한 `https://` 다.
+    url = _git(root, "ls-remote", "--get-url", "origin", timeout=_left(deadline), flags=_NO_BARE).decode("utf-8", "replace").strip()
+    if _names_helper(url):
+        raise FetchRefused("origin 의 주소가 전송 도우미를 지목한다 (D99)")
+    if sys.platform == "win32" and _is_share(url):
+        raise FetchRefused("origin 이 네트워크 공유다 (D99)")
 
 
 def fetch(root: str, timeout: float = FETCH_TIMEOUT) -> bool:

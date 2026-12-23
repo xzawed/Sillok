@@ -569,6 +569,7 @@ def behind(tmp_path, monkeypatch):
         ("transfer.bundleURI", "transfer.bundleuri"),
         ("core.aKeyGitAddsLater", "core.akeygitaddslater"),
         ("hook.x.command", "hook.*.command"),  # git 2.55 는 이것을 `core.hooksPath` 와 무관하게 돌린다
+        ("alias.remote-file", "alias.remote-file"), ("alias.remote-file.command", "alias.*.command"),
         ("aSectionGitAddsLater.command", "asectiongitaddslater.command"),
     ],
 )
@@ -590,6 +591,33 @@ def test_the_upload_pack_the_guard_stops_does_run_without_it(behind, monkeypatch
     monkeypatch.setattr(gitsource, "_check_fetch", lambda *a: None)
     assert gitsource.fetch(str(clone)) is False
     assert marker.exists()
+
+
+@pytest.mark.parametrize("transport", ["file", "ssh"])
+def test_a_remote_helper_address_does_not_reach_an_alias(behind, monkeypatch, transport):
+    """`file::x` 는 `git remote-file` 이고, 없는 명령이라 git 은 저장소의 alias 를 돌린다. 적힌 주소는 `https://` 다."""
+    clone, _newer, script, marker = behind
+    git(clone, "remote", "set-url", "origin", "https://example.invalid/x.git")
+    git(clone, "config", f"url.{transport}::.insteadOf", "https://")
+    git(clone, "config", f"alias.remote-{transport}", f"!sh {script}")
+    monkeypatch.setattr(gitsource, "_refused_key", lambda raw: None)  # 주소의 검사만 남긴다
+    with pytest.raises(gitsource.FetchRefused, match="전송 도우미"):
+        gitsource.fetch(str(clone))
+    assert not marker.exists()
+    monkeypatch.setattr(gitsource, "_names_helper", lambda url: False)  # 대조 — 이 검사가 없으면 돈다
+    assert gitsource.fetch(str(clone)) is False
+    assert marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("url", "helper"),
+    [
+        ("file::x", True), ("ssh::x", True), ("ext::sh -c x", True), ("::x", True), ("a-b+c.d::x", True),
+        ("https://[::1]/x.git", False), ("git@host:a::b", False), ("ssh://host/a::b", False), ("/srv/a::b", False),
+    ],
+)
+def test_a_helper_address_is_told_from_an_ordinary_one(url, helper):
+    assert gitsource._names_helper(url) is helper
 
 
 @pytest.mark.parametrize("how", ["include.path", "worktree"])
@@ -617,6 +645,7 @@ def test_ordinary_repository_settings_do_not_stop_fetch(behind):
         "lfs.repositoryformatversion": "0", "filter.lfs.process": "git-lfs filter-process", "http.postBuffer": "1",
         "http.sslBackend": "schannel", "credential.validate": "false", "remote.origin.lfsurl": "https://example.invalid/l",
         "remote.lfsDefault": "origin", "remote.origin.puttykeyfile": "k.ppk", "gui.encoding": "utf-8", "gc.auto": "0",
+        "commitGraph.generationVersion": "1", "alias.remotes": "remote -v",
     }.items():
         git(clone, "config", key, value)
     assert gitsource.fetch(str(clone)) is True
@@ -654,7 +683,7 @@ def test_the_check_and_the_fetch_share_one_time_limit(behind, monkeypatch):
     monkeypatch.setattr(gitsource, "_git", slow)
     monkeypatch.setattr(gitsource.subprocess, "Popen", lambda *a, **k: Proc())
     assert gitsource.fetch(str(clone), timeout=20) is True
-    assert seen == ([20, 12, 4] if sys.platform == "win32" else [20, 12])
+    assert seen == [20, 12, 4]
 
 
 def test_the_user_s_own_settings_are_not_judged(behind, tmp_path, monkeypatch):
@@ -677,7 +706,8 @@ def test_fetch_runs_no_repository_hook(behind):
     assert gitsource.resolve_target(str(clone)) == newer
 
 
-def test_fetch_opens_only_the_named_transports(behind):
+def test_fetch_opens_only_the_named_transports(behind, monkeypatch):
+    monkeypatch.setattr(gitsource, "_names_helper", lambda url: False)  # 전송 목록만 남긴다
     clone, _newer, script, marker = behind
     git(clone, "config", "protocol.ext.allow", "always")
     git(clone, "remote", "set-url", "origin", f"ext::sh {script}")
@@ -708,6 +738,7 @@ def test_the_user_s_own_transport_list_wins(behind, monkeypatch, mine, want):
     monkeypatch.setattr(gitsource.subprocess, "Popen", Spy)
     assert gitsource.fetch(str(clone)) is True
     assert seen["env"]["GIT_ALLOW_PROTOCOL"] == want
+    assert "safe.bareRepository=explicit" in seen["args"]
     assert os.path.isabs(seen["args"][0])
 
 
@@ -716,12 +747,13 @@ def test_the_user_s_own_transport_list_wins(behind, monkeypatch, mine, want):
     [
         (r"\\host\share\x.git", True), ("//host/share/x.git", True), (r"\\?\UNC\host\share", True), (r"/\host\share", True),
         ("file://host/share/x.git", True), ("FILE:////host/share/x.git", True), (r"file://\\host\share", True),
+        ("file:///%2Fhost/share", True), ("file:///%5Chost/share", True), ("file:///C:/a%20b/x.git", False),
         ("https://github.com/x/y.git", False), ("git@github.com:x/y.git", False), ("ssh://git@host/x.git", False),
         ("file:///C:/src/x.git", False), (r"C:\src\x.git", False), ("../x.git", False), ("/srv/x.git", False),
     ],
 )
 def test_a_network_share_is_told_from_a_local_path(url, refused):
-    assert gitsource._refused_url(url) is refused
+    assert gitsource._is_share(url) is refused
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="공유를 여는 것만으로 로그인 해시를 보내는 것은 Windows 다")

@@ -65,7 +65,7 @@ U절의 Q48(D63 해시 범위)을 D85가 닫았다.
 - **D98** — 문서 하나의 실패는 그 문서만 빠뜨리고 run 은 `partial` 로 끝난다(삭제도 반영). 다음 문서에서도 같을 실패(디스크·권한·시한·git)와 읽은 문서 0건은 `failed` 이고, 연결이 끊기면 행이 `running` 으로 남아 다음 run 이 회수한다.
   순서 가드의 S 는 마지막 `ok`·`partial` run 이다. 사유는 닫힌 코드로 `kb_status` 의 `last_run` 에 실리고 문구(`error`)는 HTTP 에 싣지 않는다. taxonomy 밖의 `doc_type`·`status` 는 적힌 그대로 싣는다
 - **D99** — 자동 fetch 는 저장소 설정(`.git/config`)에 허용 목록 밖의 키가 있으면 돌지 않는다(색인은 계속). 새 git 호출은 `gitsource._git` 을 거친다 — 절대 경로 · 훅 끔 · 전송 닫힘.
-  허용 목록은 `gitsource._FETCH_KEYS` 이고, 해가 없다는 것을 확인한 키만 더한다
+  허용 목록은 `gitsource._FETCH_KEYS`(키) · `_IDLE_SECTIONS`(구역)이고, 해가 없다는 것을 두 판의 git 으로 확인한 것만 더한다
 
 ## 핵심 불변식
 
