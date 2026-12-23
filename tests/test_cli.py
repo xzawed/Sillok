@@ -820,6 +820,14 @@ def test_a_closed_stderr_does_not_lock_the_tools(monkeypatch, tmp_path):
     assert (asked, len(tries), started) == (["unavailable", "ok", "ok"], 3, [1])
 
 
+def test_a_missing_stderr_does_not_send_the_line_to_stdout(monkeypatch, capfd):
+    """fd 2 가 닫힌 채로 뜨면 `sys.stderr` 가 None 이고 `print(file=None)` 은 프로토콜 채널에 쓴다 (D45)."""
+    monkeypatch.setattr(cli.sys, "stderr", None)
+    cli.say("사유")
+    cli._print_failure(RuntimeError("까닭"))
+    assert capfd.readouterr().out == ""
+
+
 def test_autoingest_notices_do_not_fail_on_a_closed_stderr(monkeypatch, tmp_path):
     """켜지지 않은 까닭을 말하는 줄이 확인을 실패로 만들지 않는다."""
     from sillok import autoingest, config

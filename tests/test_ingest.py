@@ -488,7 +488,7 @@ _DERIVATION_DIGEST = {
     # 4: 유도 규칙은 그대로다. 원천은 커밋 트리다 — 그래서 행마다 `commit_sha` 를 채우려고 한 번 다시 쓴다 (D88 · D71).
     4: "f461fd731c9460d560765919c17233da882e13088718dc103b3235095f374ccc",
     # 5: 키가 있는 블록만 front matter 다 — 구분선 사이의 글을 메타로 떼지 않는다. 표본에 그런 글을 더했다 (D106).
-    5: "13f40cc960397c1d54f3dd99199388c682b5e445ccac94b43886ee1b5c957dda",
+    5: "2b4693ecd565c6204aa0b9bc84c4857fcf3cf481a6c324191efe402a51a5f485",
 }
 
 
@@ -505,6 +505,7 @@ def _derivation_digest() -> str:
     rows.append([[text, ingest.first_h1(text)] for text, _ in _H1_CASES])
     rows.append([[text, [c.heading_path for c in ingest.chunk(text)]] for text, _ in _HEADING_CASES])
     rows.append([[value, _title_of(value)] for value, _ in _COMMENT_CASES])
+    rows.append([ingest.split_front_matter(text) for text in _RULE_CASES + [f"---\n{b}\n---\n본문\n" for b in _META_BLOCKS]])
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -688,56 +689,67 @@ def test_empty_sections_do_not_pay_for_a_long_heading():
 # --- 구분선은 front matter 가 아니다 (D106) ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "---\n\n# 소개\n\n본문: 값\n\n---\n\n# 다음\n",  # 구분선으로 시작하는 문서
-        "---\n참고할 글이다\n---\n# 다음\n",
-        "---\nhttps://example.com/x\n---\n# 다음\n",
-        "---\n이 문서의 목적: 설명\n---\n# 다음\n",
-        "---\n- 하나\n- 둘\n---\n# 다음\n",
-        "---\n# 주석뿐\n---\n# 다음\n",
-        "---\n    code\n---\n# 다음\n",
-        "---\n---\n# 다음\n",
-        "---\ntitle: T\n---글\n본문\n",  # 닫는 줄이 아니다
-        "---\ntitle: T\n----\n본문\n",
-        "---\ntitle: T\n\n글 한 줄\n---\n# 다음\n",
-        "---\ntitle: T\n본문이 이어진다\n",
-        "---\nStatus: draft\n\n## Goals\n\n- fast\n- small\n\n---\n\n# Design\n",  # 값이 있는 키 뒤의 목록은 본문이다
-        "---\n- 하나\n주의: 둘\n---\n# 다음\n",  # 목록이 키보다 먼저다
-        "---\n    code\nx: 둘\n---\n# 다음\n",
-        "---\ntags:\n-하나\n---\n# 다음\n",
-        "---\n**주의**: 이 글은 낡았다\n---\n# 다음\n",
-        "---\n> 인용: 글\n---\n# 다음\n",
-        "---\nstd::vector: 컨테이너\n---\n# 다음\n",
-        "---\nx: 1\n" + "길게 이어지는 산문 " * 8 + ": 값\n---\n# 다음\n",
-    ],
-)
+_RULE_CASES = [
+    "---\n\n# 소개\n\n본문: 값\n\n---\n\n# 다음\n",  # 구분선으로 시작하는 문서
+    "---\n참고할 글이다\n---\n# 다음\n",
+    "---\nhttps://example.com/x\n---\n# 다음\n",
+    "---\n이 문서의 목적: 설명\n---\n# 다음\n",
+    "---\n- 하나\n- 둘\n---\n# 다음\n",
+    "---\n# 주석뿐\n---\n# 다음\n",
+    "---\n    code\n---\n# 다음\n",
+    "---\n---\n# 다음\n",
+    "---\ntitle: T\n---글\n본문\n",  # 닫는 줄이 아니다
+    "---\ntitle: T\n----\n본문\n",
+    "---\ntitle: T\n\n글 한 줄\n---\n# 다음\n",
+    "---\ntitle: T\n본문이 이어진다\n",
+    "---\nStatus: draft\n\n## Goals\n\n- fast\n- small\n\n---\n\n# Design\n",  # 값이 있는 키 뒤의 목록은 본문이다
+    "---\n- 하나\n주의: 둘\n---\n# 다음\n",  # 목록이 키보다 먼저다
+    "---\n    code\nx: 둘\n---\n# 다음\n",
+    "---\ntags:\n-하나\n---\n# 다음\n",
+    "---\n**주의**: 이 글은 낡았다\n---\n# 다음\n",
+    "---\n> 인용: 글\n---\n# 다음\n",
+    "---\nstd::vector: 컨테이너\n---\n# 다음\n",
+    "---\nx: 1\n" + "길게 이어지는 산문 " * 8 + ": 값\n---\n# 다음\n",
+    "---\nx: 1\n" + "가 " * 19 + "나다: 값\n---\n# 다음\n",  # 빈칸이 든 이름이 상한을 하나 넘는다
+    # 그 줄에서 닫힌 괄호는 연 것이 아니다 — 뒤의 절과 목록은 글이다 (#180 리뷰)
+    "---\nRelated: [ADR-3](3.md)\n\n## Context\n\n- we need X\n\n## Decision\n\n- do Z\n\n---\n\n# Appendix\n",
+    "---\n주의: [중요] 이 글은 낡았다\n\n- 첫째\n---\n# 다음\n",
+    "---\ntags: [\n- 하나\n]\n---\n# 다음\n",
+    "---\ntags:\n]\n---\n# 다음\n",
+    "---\ntags: [a]\n]\n---\n# 다음\n",
+    "---\ntags: [\n] 뒤의 글\n---\n# 다음\n",
+    "---\ntags: [\n]글\n---\n# 다음\n",
+    *(f"---\nx: 1\n{mark}주의: 글\n---\n# 다음\n" for mark in "*&!|>%@`<[]{},\"'+-"),
+]
+_META_BLOCKS = [
+    "title: T",
+    "# 주석\ntitle: T",
+    "title: T\ntags:\n- a\n- b",
+    "title: T\ntags:\n  - a\n\nsidebar_position: 2",
+    "title: T\ntags: [\n  a,\n]",
+    "title: T\ndesc: >\n  글이\n  이어진다\nmap: {\n}",
+    "title: T\n'x': 1\n\"@type\": 2\nog:title: x\n$schema: y\na.b-c: z\na/b: 1\n<<: *base",
+    "external help file: x.xml\ntitle: T\nonline version:\nlast updated: 2024",
+    "title:\tT",
+    "title: T\ntags: # 목록\n- a",
+    "title : T",
+    "제목: 가\ntitle: T",
+    "title: T\r\nstatus: draft\r",
+    "title: T  \nurl:",
+    "title: T\n" + "a " * 19 + "b: 1",  # 빈칸이 든 이름의 상한
+    "title: T\nmap: {a: [1],\n  b: 2\n}",
+    "title: T\na: [{\n  b: 1\n}]  # 끝\nc: 1",
+]
+
+
+@pytest.mark.parametrize("text", _RULE_CASES)
 def test_text_between_two_rules_stays_in_the_body(text):
     """메타로 읽은 글은 색인에서 말없이 사라진다."""
     assert ingest.split_front_matter(text) == ({}, text)
     assert ingest.derive_meta("docs/a.md", text)["title"] == ingest.first_h1(text)
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        "title: T",
-        "# 주석\ntitle: T",
-        "title: T\ntags:\n- a\n- b",
-        "title: T\ntags:\n  - a\n\nsidebar_position: 2",
-        "title: T\ntags: [\n  a,\n]",
-        "title: T\ndesc: >\n  글이\n  이어진다\nmap: {\n}",
-        "title: T\n'x': 1\n\"@type\": 2\nog:title: x\n$schema: y\na.b-c: z\na/b: 1\n<<: *base",
-        "external help file: x.xml\ntitle: T\nonline version:\nlast updated: 2024",
-        "title:\tT",
-        "title: T\ntags: # 목록\n- a",
-        "title : T",
-        "제목: 가\ntitle: T",
-        "title: T\r\nstatus: draft\r",
-        "title: T  \nurl:",
-    ],
-)
+@pytest.mark.parametrize("block", _META_BLOCKS)
 @pytest.mark.parametrize("fence", ["---", "---  ", "\ufeff---"])
 @pytest.mark.parametrize("close", ["---\n본문\n", "---  \n본문\n", "---"])
 def test_real_front_matter_is_still_read(block, fence, close):

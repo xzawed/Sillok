@@ -45,8 +45,9 @@ _META_KEY = re.compile(rf"""(?:"[^"]*"|'[^']*'|<<|{_NAME_START}[^\s:]*(?::[^\s:]
 # 이름에 빈칸이 든 키(`last updated:`). 산문 한 줄과 같은 꼴이라 빈칸 없는 키가 하나는 있어야 하고 길이에 끝이 있다.
 _META_SPACED = re.compile(rf"{_NAME_START}[^:]*(?::[^\s:][^:]*)*:(?=[ \t]|$)")
 _SPACED_MAX = 40
-# 값이 빈 키 뒤에 0열로 올 수 있는 나머지: 목록의 칸, 여러 줄 배열·객체의 닫음.
-_META_REST = re.compile(r"-(?:[ \t]|$)|[\]}]")
+# 0열로 올 수 있는 나머지: 값이 빈 키 뒤의 목록의 칸, 괄호가 열린 채인 키 뒤의 닫음.
+_META_ITEM = re.compile(r"-(?:[ \t]|$)")
+_META_CLOSE = re.compile(r"[\]}]+,?(?:[ \t]+#.*)?$")
 
 # taxonomy 정본은 docs/data-model.md 다. 검증은 서비스에 두고 DDL 에 CHECK 를 넣지 않는다 (D25).
 DOC_TYPES = frozenset({"adr", "api", "runbook", "readme", "schema", "other"})
@@ -300,7 +301,8 @@ def _front_matter(text: str) -> re.Match[str] | None:
     m = _FRONT_MATTER.match(text)
     if m is None:
         return None
-    seen = plain = empty = False  # 키가 나왔다 · 빈칸 없는 키가 나왔다 · 앞 키의 값이 비었거나 괄호로 열렸다
+    seen = plain = False  # 키가 나왔다 · 빈칸 없는 키가 나왔다
+    rest = None  # 앞 키의 뒤에 0열로 올 수 있는 것
     for raw in m.group(1).split("\n"):
         line = raw.rstrip()
         if line.startswith("#") or (seen and (not line or line[0] in " \t")):
@@ -310,8 +312,10 @@ def _front_matter(text: str) -> re.Match[str] | None:
         if key or (spaced and spaced.end() <= _SPACED_MAX):
             seen, plain = True, plain or key is not None
             value = _cut_comment(line[(key or spaced).end() :]).strip()
-            empty = not value or value[0] in "[{"
-        elif not (empty and _META_REST.match(line)):
+            # `Related: [ADR-3](3.md)` 처럼 그 줄에서 닫힌 괄호는 연 것이 아니다 — 뒤의 목록은 글이다.
+            opened = value[:1] in ("[", "{") and sum(map(value.count, "[{")) > sum(map(value.count, "]}"))
+            rest = _META_ITEM if not value else _META_CLOSE if opened else None
+        elif rest is None or not rest.match(line):
             return None
     return m if plain else None
 
