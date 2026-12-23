@@ -48,16 +48,22 @@ def _texts(lexemes):
         ("검증합니다", "검증"),
         ("설정했는지", "설정"),
         ("백업해서", "백업"),
-        # D101 ② — 긴 꼬리를 떼면 한 자가 남을 때, 첫 글자가 낱말의 것이면 더 짧은 꼬리를 뗀다
+        # D101 ② — 긴 꼬리를 떼면 한 자가 남을 때, 앞의 두 자가 아는 명사면 그 명사를 남긴다
         ("결과는", "결과"),            # `결` 이 되면 `결정` 이 걸린다
         ("경로는", "경로"),
-        ("변하는", "변하"),
+        ("변하는", "변"),              # 목록에 없으면 뗀다 — `변하` 는 문서에 없는 낱말이다
+        ("원하는", "원"),              # `원하는 문서만` 이 0건이 됐다 (4차 리뷰 실측)
+        ("해도", "해도"),
         ("경로부터", "경로"),
         ("부하는", "부하"),
         ("이해도", "이해"),
-        ("정할지", "정"),              # 명사의 끝소리로 읽을 수 없는 어미는 한 자 뒤에서도 뗀다
+        ("정할지", "정"),
         ("구하나요", "구"),
         ("키라는", "키"),
+        ("나라는", "나라"),
+        ("키이며", "키"),
+        ("차이며", "차이"),
+        ("길이라는", "길이"),
         ("저한테", "저"),              # 의문사 목록에 닿아 질의에서 빠진다
         ("이라면", "이"),
         ("안되나요", "안"),            # 흔한 고장 물음이다 — `안되` 는 문서에 없다
@@ -71,7 +77,7 @@ def _texts(lexemes):
         ("뜻입니까", "뜻"),
         ("것인가요", "것"),            # 의문사 목록에 닿아 질의에서 빠진다
         ("원인인지", "원인"),
-        ("뭐라고", "뭐"),              # 의문사의 한 자 뒤에서는 뗀다
+        ("뭐라고", "뭐"),
         ("때로는", "때"),
         ("것과는", "것"),
         ("왜하는", "왜"),
@@ -79,15 +85,18 @@ def _texts(lexemes):
         ("뭘하는", "뭘"),
         ("뭐하는", "뭐"),
         ("뭘로", "뭘로"),              # 한 자 꼬리의 규칙(D96)은 그대로다
-        ("저하는", "저하"),            # `저` · `이` · `수` 는 두 자 명사의 머리다
+        ("저하는", "저하"),            # `저` · `이` 가 되면 의문사 목록에 걸려 질의에서 사라진다
+        ("그로부터", "그"),
+        ("표로는", "표"),
+        ("값과는", "값"),
         ("이하는", "이하"),
         ("차이란", "차이"),
         ("차이라면", "차이"),
         ("값이라면", "값"),
-        ("차이나", "차이"),            # 받침 없는 `차` 뒤의 `이나` 는 `차이` + `나` 다
-        ("값이나", "값"),              # 받침이 있으면 `이나` 가 꼬리다
+        ("차이나", "차이"),
+        ("값이나", "값"),
         ("값이란", "값"),
-        ("값에서는", "값"),            # 첫 글자가 낱말의 끝소리로 쓰이지 않는 긴 꼬리는 한 자 뒤에서도 뗀다
+        ("값에서는", "값"),
         ("확인하는", "확인"),          # 두 자가 남으면 이 규칙이 아니다
     ],
 )
@@ -95,12 +104,26 @@ def test_strip_tail(lexeme, term):
     assert search.strip_tail(lexeme) == term
 
 
-def test_a_two_syllable_noun_keeps_both_syllables_under_every_long_tail():
+@pytest.mark.parametrize("noun", sorted(search.KO_SHORT_NOUNS))
+def test_a_known_noun_keeps_both_syllables_under_every_tail(noun):
     """D101 ② — 명사마다 꼬리 전부를 붙여 본다. 한 자로 줄면 머리가 같은 남의 낱말이 걸린다 (`결` → `결정`)."""
-    nouns = "결과 효과 통과 경로 회로 차이 사이 원인 확인 기한 권한 평가 증가 주의 정도 완료 필요 화면".split()
-    cut = [(noun + tail, search.strip_tail(noun + tail)) for noun in nouns for tail in search.KO_TAILS
-           if len(search.strip_tail(noun + tail)) < 2]
-    assert cut == [("원인가", "원"), ("확인가", "확")]  # 받침 뒤에 `가` 는 오지 않는다 — 있을 수 없는 꼴이다
+    assert len(noun) == 2
+    assert {search.strip_tail(noun + tail) for tail in search.KO_TAILS} <= {noun, *(noun + tail for tail in search.KO_TAILS)}
+    # 목록에 있을 까닭 — 끝소리로 시작하는 긴 꼬리가 있어, 빠지면 한 자가 된다.
+    assert any(len(tail) > 1 and tail[0] == noun[1] for tail in search.KO_TAILS)
+
+
+def test_every_short_noun_is_kept_by_the_tail_it_is_listed_for():
+    """목록에서 하나가 빠지면 그 꼴이 한 자가 된다."""
+    forms = """
+        결과는 효과는 성과는 통과는 초과는 경과는 부과는 사과는 학과는
+        경로는 회로는 도로는 진로는 통로는 선로는 항로는 미로는 세로는 가로는 서로는
+        부하는 이하는 저하는 지하는 상하는 인하는 낙하는
+        이해도 피해도 오해도 손해도 방해도 침해도 저해도 견해도
+        차이란 사이란 길이란 높이란 깊이란 넓이란 나이란 놀이란 나라는 정보다
+    """.split()
+    assert [search.strip_tail(form) for form in forms] == [form[:2] for form in forms]
+    assert {form[:2] for form in forms} == search.KO_SHORT_NOUNS
 
 
 @pytest.mark.parametrize("ending", """
@@ -115,13 +138,6 @@ def test_every_added_ending_is_stripped(ending):
 
 def test_a_polite_verb_loses_its_ending():
     assert search.strip_tail("찾습니다") == "찾"
-
-
-@pytest.mark.parametrize("tail", sorted(search.KO_NOUN_ENDING_TAILS))
-def test_a_tail_that_may_hold_a_noun_ending_needs_two_syllables(tail):
-    """D101 ② — 꼬리마다다. 목록의 것은 모두 꼬리이고, 건너뛰면 더 짧은 꼬리가 받는다."""
-    assert tail in search.KO_TAILS
-    assert search.strip_tail("무" + tail) == "무" + tail[0]
 
 
 def test_what_did_you_call_it_leaves_only_the_content_word():
@@ -164,6 +180,7 @@ def test_query_terms_fold_duplicates_after_stripping():
     [
         (["타임아웃", "을"], ["타임아웃"]),          # `타임아웃`을 — 파서가 둘로 낸다
         (["docs/plan.md", "에서만"], ["docs/plan.md"]),  # 떼고 나면 `에서` 다
+        (["sillok", "란"], ["sillok"]),            # `sillok`란 (D101)
         (["migrate", "하는", "하면"], ["migrate"]),  # 떼면 `하` 라 적힌 꼴로 본다
         (["토큰", "인가", "하나", "이란", "인지"], ["토큰", "인가", "하나", "이란", "인지"]),  # 명사이기도 하다
         (["을", "어디"], ["을", "어디"]),            # 다 빠지면 둔다

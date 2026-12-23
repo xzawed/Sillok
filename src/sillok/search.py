@@ -61,12 +61,18 @@ KO_LONE_TAILS = frozenset(KO_TAILS) - frozenset("인가 하나 이란 인지".sp
 # 떼면 한글 한 자가 남을 때 떼는 한 자 꼬리 (D96 ①). 나머지 한 자 꼬리는 낱말의 끝소리이기도 하다 —
 # `평가` · `추가` · `차이` · `회의` · `수요` 를 `평` · `추` · `차` 로 줄이면 머리가 같은 남의 낱말이 걸린다.
 KO_AFTER_ONE_SYLLABLE = frozenset("은 는 을 를 에 와 엔 랑".split())
-# 떼면 한글 한 자가 남을 때 떼지 않는 긴 꼬리 (D101 ②) — 첫 글자가 두 자 명사의 끝소리이고 나머지가 조사일 수 있는 것만이다.
-# `결과는` · `경로부터` · `부하는` 은 `과는` · `로부터` · `하는` 이 아니라 `는` · `부터` 를 떼어 `결과` · `경로` · `부하` 가 된다.
-# `하나요` · `합니까` · `한다` 는 그렇게 읽을 수 없어 넣지 않는다 — `구하나요` · `안됩니까` 가 없는 낱말로 남는다.
-KO_NOUN_ENDING_TAILS = frozenset("과는 로는 로도 로부터 하는 하나 해도".split())
-# 그 한 자가 이것이면 그래도 뗀다 — 의문사는 빠져야 하고(`때로는` · `것과는` · `뭐하는`), `안되는` 은 `안` 으로 찾는다.
-KO_ONE_SYLLABLE_WORDS = frozenset("뭐뭘것때왜몇안못잘")
+# 긴 꼬리를 떼면 한 자가 남는 자리에서 지키는 두 자 명사 (D101 ②) — 끝소리가 꼬리의 첫 글자와 같다.
+# `결과는` 은 `과는` 을 떼어 `결` 이 되지 않고 `결과` 다. 여기 없는 것은 그대로 뗀다 — `원하는` · `안되나요` · `키라는` 은 `원` · `안` · `키` 다.
+# 빠진 명사는 한 자로 줄어 범위만 넓어지지만, 잘못 지키면 문서에 없는 낱말이 되어 질의가 0건이 된다. 그래서 막을 것이 아니라 지킬 것을 적는다.
+KO_SHORT_NOUNS = frozenset(
+    """
+    결과 효과 성과 통과 초과 경과 부과 사과 학과
+    경로 회로 도로 진로 통로 선로 항로 미로 세로 가로 서로
+    부하 이하 저하 지하 상하 인하 낙하
+    이해 피해 오해 손해 방해 침해 저해 견해
+    차이 사이 길이 높이 깊이 넓이 나이 놀이 나라 정보
+    """.split()
+)
 
 # 묻는 말에만 있고 문서에는 거의 없는 낱말 (D96 ①). 떼는 중에 이 꼴이 되면 더 떼지 않는다 — `누가` 는 `누` 가 되지 않는다.
 KO_QUESTION_WORDS = frozenset("어디서 어떻게 왜 무엇 뭐 뭘 무슨 어디 어느 어떤 누가 누구 언제 몇 얼마 얼마나 그 이 저 것 수 때 뭐가 것이 것도 때가 때도".split())
@@ -81,7 +87,7 @@ def strip_tail(lexeme: str) -> str:
     한 번에는 가장 긴 꼬리 하나를 뗀다. 떼면 아무것도 남지 않는 꼬리는 건너뛰고 더 짧은 꼬리를 본다
     (`에서` 한 낱말은 그대로다). 떼고 남는 것이 `으` 로 끝나면 그 낱말은 더 떼지 않는다 —
     `으로` 한 낱말에서 `로` 만 떼어 `으` 를 만들지 않는다. 남는 것이 한글 한 자면 한 자 꼬리는
-    `KO_AFTER_ONE_SYLLABLE` 만 떼고, 더 긴 꼬리는 `_belongs_to_stem` 이면 건너뛴다. 의문사가 되면 거기서 멈춘다.
+    `KO_AFTER_ONE_SYLLABLE` 만 떼고, 더 긴 꼬리는 `KO_SHORT_NOUNS` 의 명사를 남긴다. 의문사가 되면 거기서 멈춘다.
     """
     for _ in range(STRIP_ROUNDS):
         if lexeme in KO_QUESTION_WORDS:
@@ -91,18 +97,6 @@ def strip_tail(lexeme: str) -> str:
             break
         lexeme = stripped
     return lexeme
-
-
-def _belongs_to_stem(stem: str, tail: str) -> bool:
-    """한 자 `stem` 뒤의 긴 `tail` 에서 첫 글자가 낱말의 것인가 (D101 ②).
-
-    `이` 로 시작하는 꼬리는 받침이 없는 글자 뒤에서 낱말의 것으로 본다 — `차이나` 는 `차이` + `나` 이고 `값이나` 는 `값` 이다.
-    """
-    if stem in KO_ONE_SYLLABLE_WORDS:
-        return False
-    if tail[0] == "이":
-        return (ord(stem) - ord("가")) % 28 == 0
-    return tail in KO_NOUN_ENDING_TAILS
 
 
 def _strip_once(lexeme: str) -> str:
@@ -116,8 +110,8 @@ def _strip_once(lexeme: str) -> str:
             if len(stem) == 1 and "가" <= stem <= "힣":
                 if len(tail) == 1 and tail not in KO_AFTER_ONE_SYLLABLE:
                     return lexeme
-                if len(tail) > 1 and _belongs_to_stem(stem, tail):
-                    continue
+                if len(tail) > 1 and lexeme[:2] in KO_SHORT_NOUNS:
+                    return lexeme[:2]
             return stem
     return lexeme
 
