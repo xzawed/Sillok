@@ -288,6 +288,16 @@ def _rev(root: str, ref: str) -> str | None:
     return sha or None
 
 
+def _check_tip(root: str, *refs: str) -> None:
+    """이름은 있는데 그 커밋을 읽지 못하면 그렇게 말한다 — 기준 클론을 잃은 `--shared` 클론에 fetch 를 권하거나
+    커밋이 없다고 하지 않는다 (D103 ②)."""
+    for ref in refs:
+        if _ok(root, "rev-parse", "--verify", "--quiet", ref):
+            done = _run(root, "cat-file", "-e", f"{ref}^{{commit}}")
+            if done.returncode:
+                raise GitFailed(f"git 이 {ref} 의 커밋을 읽지 못했다 — 그 폴더에서 git fsck 가 까닭을 말한다 (D88)", _first_line(done.stderr))
+
+
 def resolve_target(root: str) -> str:
     """색인할 커밋의 SHA (D88) — `origin/HEAD` → `origin/main` → `origin/master` → (원격 없음) `HEAD`."""
     closed = closed_reason(root)
@@ -298,9 +308,11 @@ def resolve_target(root: str) -> str:
             sha = _rev(root, ref)
             if sha:
                 return sha
+        _check_tip(root, *_TARGETS)
         raise GitFailed("origin 의 기본값 브랜치를 찾을 수 없다 — git fetch origin 을 돌리고, 그래도 같으면 git remote set-head origin -a 뒤에 다시 돌린다 (D88)")
     sha = _rev(root, "HEAD")
     if not sha:
+        _check_tip(root, "HEAD")
         raise GitFailed("커밋이 없는 저장소다 — 원천은 커밋 트리다 (D88)")
     return sha
 
@@ -350,7 +362,7 @@ def read_blobs(root: str, oids: list[str]) -> dict[str, bytes]:
         if len(header) == 2 and header[1] == "missing":
             continue
         if len(header) != 3 or header[1] != "blob":
-            raise GitFailed(f"blob 을 읽을 수 없다: {oid} ({' '.join(header[1:]) or '응답 없음'})")
+            raise GitFailed(f"blob 을 읽을 수 없다: {oid}", " ".join(header))
         size = int(header[2])
         blobs[oid] = out[pos : pos + size]
         pos += size + 1  # 내용 뒤 개행 하나

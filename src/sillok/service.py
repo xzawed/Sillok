@@ -1983,10 +1983,10 @@ def _blob(workspace: str, commit: str, path: str, what: str, missing: str) -> by
     try:
         raw = gitsource.read_blob_at(workspace, commit, path)
     except gitsource.BlobUnavailable:
-        log.warning("%s: 행의 커밋 %s 의 blob 을 이 저장소가 갖지 않았다: %s", what, commit[:12], ingest_rules.printable(path))
+        log.warning("%s: 행의 커밋 %s 의 blob 을 이 저장소가 갖지 않았다: %s", what, ingest_rules.printable(commit[:12]), ingest_rules.printable(path))
         raise NotFound(missing) from None
     if raw is None:
-        log.warning("%s: 행의 커밋 %s 에서 읽지 못했다: %s", what, commit[:12] or "(없음)", ingest_rules.printable(path))
+        log.warning("%s: 행의 커밋 %s 에서 읽지 못했다: %s", what, ingest_rules.printable(commit[:12]) or "(없음)", ingest_rules.printable(path))
     return raw
 
 
@@ -2105,7 +2105,7 @@ def save_doc(dsn: str, body: dict[str, Any], workspace: str, instance_project: s
     # 현재 내용은 행의 커밋의 blob 이다 — 커밋하지 않은 수정은 보지 않는다 (D88). 이 저장소에 그 커밋이 없으면
     # 행을 열 수 없다 (D88 ⑤). 커밋은 있는데 경로가 없으면 부재다 (D41).
     if not gitsource.has_commit(workspace, commit):
-        log.warning("save_doc: 행의 커밋 %s 가 이 저장소에 없다: %s", commit[:12] or "(없음)", ingest_rules.printable(path))
+        log.warning("save_doc: 행의 커밋 %s 가 이 저장소에 없다: %s", ingest_rules.printable(commit[:12]) or "(없음)", ingest_rules.printable(path))
         raise NotFound(NOT_FOUND_DOC)
     raw = _blob(workspace, commit, path, "save_doc", NOT_FOUND_DOC)
     # D30 의 정규화를 거친다 (D41). 해시와 diff 가 같은 텍스트를 봐야 응답이 자기모순이 되지 않는다.

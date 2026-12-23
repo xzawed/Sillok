@@ -990,6 +990,22 @@ def test_a_failure_after_opening_names_no_path_either(tmp_path, monkeypatch):
     assert tmp_path.name in failed.value.said
 
 
+@pytest.mark.parametrize("with_origin", [True, False])
+def test_a_tip_whose_commit_is_gone_is_not_called_an_empty_repository(tmp_path, monkeypatch, with_origin):
+    """이름은 있고 커밋이 없다. fetch 나 `set-head` 를 권해도 같은 까닭으로 실패한다 (D103 ②)."""
+    _isolate(monkeypatch)
+    _write(tmp_path / "base", "docs/a.md")
+    commit_all(tmp_path / "base")
+    copy = tmp_path / "copy"
+    subprocess.run(["git", "clone", "-q", "--shared", str(tmp_path / "base"), str(copy)], check=True)
+    if not with_origin:
+        git(copy, "remote", "remove", "origin")
+    (tmp_path / "base").rename(tmp_path / "elsewhere")
+    with pytest.raises(gitsource.GitFailed, match="git fsck") as failed:
+        gitsource.resolve_target(str(copy))
+    assert tmp_path.name not in str(failed.value) and tmp_path.name in failed.value.said
+
+
 def test_a_broken_config_is_told_from_a_missing_repository(tmp_path):
     commit_all(tmp_path)
     (tmp_path / ".git" / "config").write_text("[broken\n", encoding="utf-8")
