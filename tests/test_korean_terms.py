@@ -52,7 +52,20 @@ def _texts(lexemes):
         ("결과는", "결과"),            # `결` 이 되면 `결정` 이 걸린다
         ("경로는", "경로"),
         ("변하는", "변하"),
-        ("정할지", "정할지"),          # 더 짧은 꼬리가 없으면 그대로다
+        ("경로부터", "경로"),
+        ("부하는", "부하"),
+        ("이해도", "이해"),
+        ("정할지", "정"),              # 명사의 끝소리로 읽을 수 없는 어미는 한 자 뒤에서도 뗀다
+        ("구하나요", "구"),
+        ("키라는", "키"),
+        ("저한테", "저"),              # 의문사 목록에 닿아 질의에서 빠진다
+        ("이라면", "이"),
+        ("안되나요", "안"),            # 흔한 고장 물음이다 — `안되` 는 문서에 없다
+        ("안되는", "안"),
+        ("안하는", "안"),
+        ("못하는", "못"),
+        ("잘하는", "잘"),
+        ("부하나", "부하"),
         ("키인가요", "키"),            # `인` · `입` 으로 시작하는 꼬리는 한 자 뒤에서도 꼬리다 (리뷰가 찾은 퇴행)
         ("값인지", "값"),
         ("뜻입니까", "뜻"),
@@ -61,12 +74,13 @@ def _texts(lexemes):
         ("뭐라고", "뭐"),              # 의문사의 한 자 뒤에서는 뗀다
         ("때로는", "때"),
         ("것과는", "것"),
-        ("왜라는", "왜"),
-        ("몇이나", "몇"),
+        ("왜하는", "왜"),
+        ("몇과는", "몇"),
+        ("뭘하는", "뭘"),
+        ("뭐하는", "뭐"),
         ("뭘로", "뭘로"),              # 한 자 꼬리의 규칙(D96)은 그대로다
         ("저하는", "저하"),            # `저` · `이` · `수` 는 두 자 명사의 머리다
         ("이하는", "이하"),
-        ("수과로", "수과"),
         ("차이란", "차이"),
         ("차이라면", "차이"),
         ("값이라면", "값"),
@@ -103,19 +117,19 @@ def test_a_polite_verb_loses_its_ending():
     assert search.strip_tail("찾습니다") == "찾"
 
 
-@pytest.mark.parametrize("first", sorted(search.KO_NOT_AFTER_ONE_SYLLABLE))
-def test_a_long_tail_starting_with_a_noun_ending_needs_two_syllables(first):
-    """D101 ② — 글자마다다. 받침 없는 한 자(`무`) 뒤라 `이` 의 예외에 들지 않는다."""
-    tails = [tail for tail in search.KO_TAILS if len(tail) > 1 and tail[0] == first]
-    assert tails and all(len(search.strip_tail("무" + tail)) > 1 for tail in tails)
+@pytest.mark.parametrize("tail", sorted(search.KO_NOUN_ENDING_TAILS))
+def test_a_tail_that_may_hold_a_noun_ending_needs_two_syllables(tail):
+    """D101 ② — 꼬리마다다. 목록의 것은 모두 꼬리이고, 건너뛰면 더 짧은 꼬리가 받는다."""
+    assert tail in search.KO_TAILS
+    assert search.strip_tail("무" + tail) == "무" + tail[0]
 
 
 def test_what_did_you_call_it_leaves_only_the_content_word():
     assert _texts(["공백을", "뭐라고", "하나요"]) == ["공백"]
 
 
-def test_the_characters_that_need_two_syllables():
-    assert search.KO_NOT_AFTER_ONE_SYLLABLE == frozenset("과로이하한되됐됩된했해할될합라돼")
+def test_why_does_it_not_work_leaves_words_the_documents_have():
+    assert _texts(["로그인이", "왜", "안되나요"]) == ["로그인", "안"]
 
 
 def test_strip_tail_stops_after_three_rounds():
