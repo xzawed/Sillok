@@ -43,6 +43,8 @@ STATUSES = frozenset({"current", "draft", "superseded", "stale"})
 
 # front matter 에서 읽는 키는 넷뿐이다 (D30 §7). 나머지는 무시한다.
 _META_KEYS = ("title", "doc_type", "status", "module")
+# taxonomy 밖의 `doc_type`·`status` 는 그 저장소의 말이다 — 거절하지 않고 이 길이까지 싣는다 (D98 ⑤).
+FOREIGN_META_MAX = 64
 
 # 코드 펜스는 게이트(scripts/check-layout.mjs)의 fenceStep 과 같은 규칙으로 판정한다 (CommonMark 4.5).
 # 백틱으로 여는 줄의 정보 문자열에는 백틱이 없다 — "```x``` 는 인라인 코드" 같은 줄은 펜스가 아니다.
@@ -89,12 +91,19 @@ _HTML_BLOCK_TAGS = frozenset(
 _HTML_BLOCK_START = re.compile(r" {0,3}</?([A-Za-z][A-Za-z0-9]*)(?:[ \t\v\f\r>]|/>|$)")
 
 
-class DecodeFailed(Exception):
-    """UTF-8 로 못 읽는 파일, 또는 이름을 담을 수 없는 문서. 그 파일만 건너뛰지 않고 run 을 실패로 끝낸다
-    (D30 §2 · D70 ②).
+class FileFailed(Exception):
+    """문서 하나를 싣지 못했다 (D98). run 은 나머지를 계속하고 `partial` 로 끝난다 — 조용히 빠지지 않는다.
 
-    조용히 빠진 문서는 검색 0건과 구분되지 않는다.
+    `reason` 은 닫힌 코드라 응답과 `kb_status` 에 실린다. 문구는 표시형 경로를 품고 `error` 컬럼과 로그에만 간다 (D32).
     """
+
+    def __init__(self, message: str, reason: str = "error") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class DecodeFailed(FileFailed):
+    """UTF-8 로 못 읽는 파일(`not-utf8`), NUL 이 든 파일(`nul`), 이름을 담을 수 없는 문서(`name`) (D30 §2 · D70 ②)."""
 
 
 @dataclass(frozen=True)
@@ -103,8 +112,7 @@ class Scanned:
     # 그 커밋의 blob. 읽기는 `gitsource.read_blobs` 이고 작업 트리를 열지 않는다 (D88).
     oid: str
     # 이름이 유니코드로 담기지 않는 문서다 (D70 ②). 스캔에서 터뜨리지 않고 **정렬 순서의 제자리에서**
-    # service 가 실패시킨다 — 스캔에서 터지면 앞 순서의 NUL·디코드 실패보다 먼저 나오고 앞 파일도 색인되지 않았다
-    # (2026-09-26 리뷰 실측). 첫 실패는 순서대로다 (D30 §2).
+    # service 가 그 문서의 실패로 적는다 — 실패의 순서가 곧 `failed[]` 의 순서다 (D98).
     storable: bool = True
 
 
@@ -188,7 +196,7 @@ def _judge(rel: str, kind: str, oid: str) -> Scanned | Skipped | None:
 
 def unstorable(item: Scanned) -> DecodeFailed:
     """이름을 담을 수 없는 문서의 실패. 열기 전에 낸다 — 열 이유가 없다 (D70 ②)."""
-    return DecodeFailed(f"경로를 UTF-8 로 담을 수 없다: {printable(item.path)}")
+    return DecodeFailed(f"경로를 UTF-8 로 담을 수 없다: {printable(item.path)}", "name")
 
 
 def _storable(rel: str) -> bool:
@@ -241,11 +249,11 @@ def normalize(raw: bytes, path: str = "") -> str:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise DecodeFailed(f"UTF-8 로 읽을 수 없다: {shown}") from exc
+        raise DecodeFailed(f"UTF-8 로 읽을 수 없다: {shown}", "not-utf8") from exc
     # NUL 은 UTF-8 로는 멀쩡하지만 `text` 컬럼이 담지 못한다 — 못 읽는 파일과 같은 부류다 (D30 §2).
     # 넘기면 청크 INSERT 가 DataError 로 터져 경로 없는 실패가 됐다. 벗기지 않는다 — 해시가 바뀐다.
     if "\x00" in text:
-        raise DecodeFailed(f"NUL 을 담을 수 없다: {shown}")
+        raise DecodeFailed(f"NUL 을 담을 수 없다: {shown}", "nul")
     if text.startswith("﻿"):
         text = text[1:]
     return text.replace("\r\n", "\n").replace("\r", "\n")
@@ -589,6 +597,11 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
         out["doc_type"] = "other"
     if out["status"] is None:
         out["status"] = "current"
+    for key, allowed in (("doc_type", DOC_TYPES), ("status", STATUSES)):
+        # 이 저장소에서는 게이트가 막는 값이다. 다른 저장소의 `accepted` 를 `current` 로 옮기면 `deprecated` 도 그렇게 된다 —
+        # 적힌 말을 그대로 싣는다 (D98 ⑤). 모델이 읽는 응답에 실리므로 표시형이고 길이를 자른다.
+        if out[key] not in allowed:
+            out[key] = printable(out[key])[:FOREIGN_META_MAX]
     if _FRONT_MATTER.match(text) is None:
         # front matter 가 **없을 때만** title 을 D29 의 첫 H1 규칙으로 유도한다 (D30 §7).
         # 있는데 title 이 비면 NULL 이다 — 예전에는 채웠고 front matter 안의 `# 주석` 줄까지 훑었다 (F020).

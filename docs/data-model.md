@@ -136,9 +136,11 @@ CREATE TABLE kb_ingest_runs (
   files_seen       int,
   files_changed    int,
   files_deleted    int,        -- D30. 삭제는 files_changed 에 접지 않는다
+  files_failed     int,        -- D98. 싣지 못한 문서 수. 009 가 더한다
   chunks_upserted  int,
   status           text NOT NULL DEFAULT 'running',
   -- running | ok | partial | failed  (D32. CHECK 를 걸지 않는다 — D25)
+  failures         jsonb,      -- D98. [{"path", "reason"}] 의 앞 몇 개. run 의 실패는 path 가 null
   error            text
 );
 
@@ -159,6 +161,8 @@ CREATE TABLE kb_query_logs (
 
 `kb_ingest_runs.commit_sha` 는 그 run 이 읽은 커밋이다 (D88). 순서 가드가 건너뛴 ingest 는 행을 남기지 않는다 —
 `skipped` 는 응답에만 있는 상태다 (D89).
+`partial` 은 싣지 못한 문서가 있는 채 끝까지 간 run 이다 (D98). 이 저장소의 taxonomy 밖의 `doc_type`·`status` 는 실패가 아니다 —
+다른 저장소가 적은 값이 `kb_documents` 에 그대로(표시형으로 64자까지) 들어간다.
 
 ## 인덱스
 

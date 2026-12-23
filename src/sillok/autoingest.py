@@ -57,7 +57,7 @@ def run_once(cfg: Config, root: str | None, project: str | None) -> str:
             return (f"{_TAG}: 건너뜀 ({reason}) — 커밋 {run['commit_sha'][:12]} 은 색인하지 않았다"
                     f"{skip_hint(reason, root)}{fetched}")
         line = (f"{_TAG}: run {run['run_id']} {run['status']} · 본 {run['files_seen']} · 바뀐 {run['files_changed']}"
-                f" · 지운 {run['files_deleted']}")
+                f" · 지운 {run['files_deleted']} · 못 실은 {run['files_failed']}")
         if run["status"] != "ok":
             try:
                 reason = service.ingest_run_error(cfg.database_url, run["run_id"])

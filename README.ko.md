@@ -195,7 +195,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 게시되는 포트는 `8080` 하나입니다.
@@ -207,7 +207,10 @@ Postgres는 Compose 내부 네트워크에 남으므로 그 바깥에서는 DB�
 docker compose exec api sillok ingest --project sillok
 ```
 
-요약 한 줄을 찍습니다 — run id, 상태(`ok`·`failed`), 본·바뀐·지운 파일 수입니다.
+요약 한 줄을 찍습니다 — run id, 상태(`ok`·`partial`·`failed`),
+본·바뀐·지운·싣지 못한 파일 수입니다.
+`partial`은 읽지 못한 문서만 빠지고 나머지는 색인됐다는 뜻입니다.
+빠진 문서는 사유와 함께 한 줄씩 찍습니다.
 run이 `ok`이면 종료 코드 `0`, 아니면 `1`로 끝납니다.
 커밋이 마지막으로 색인한 커밋의 조상(더 옛 커밋)이거나, 그 마지막 커밋을 이 저장소가 모르거나,
 기록이 갈라졌거나, 색인 규칙의 판(`RULES_VERSION`)이 더 높은 Sillok이 이미 색인을 썼으면
@@ -340,6 +343,7 @@ flowchart TD
 
 ```text
 근거가 빈 배열이면 “Sillok에 없음”이라고 하고 추측하지 말 것.
+다만 문서 검색이 비었으면 kb_status 의 last_run 을 먼저 본다 — ok 가 아니면 색인이 온전하지 않다고 말한다.
 행이 있으면 발췌가(이벤트는 get_event 로 본문이) 질의에 맞는지 본다 — 질의의 일부만 맞힌 행일 수 있다.
 status: current 문서만 현재 규칙으로 쓴다.
 통계 숫자는 event_stats만 믿는다.
@@ -659,7 +663,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 healthcheck가 토큰을 스스로 보내므로 `up --wait`은 그대로 통과합니다.

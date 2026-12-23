@@ -32,7 +32,7 @@ def _cfg(**env: str) -> config.Config:
 
 def _run(**over):
     base = {"run_id": 7, "project": "t_auto", "status": "ok", "commit_sha": "c" * 40,
-            "files_seen": 3, "files_changed": 1, "files_deleted": 0, "chunks_upserted": 2, "skipped": []}
+            "files_seen": 3, "files_changed": 1, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 2, "skipped": [], "failed": []}
     return {**base, **over}
 
 

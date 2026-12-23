@@ -657,6 +657,11 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
             {"p": project, "counted": sorted(INGEST_COUNTED_STATUSES), "window": ZERO_HIT_WINDOW_DAYS},
         )
         row = cur.fetchone()
+        run = cur.execute(
+            "SELECT status, started_at, finished_at, commit_sha, files_failed, failures"
+            " FROM kb_ingest_runs WHERE project = %s ORDER BY id DESC LIMIT 1",
+            (project,),
+        ).fetchone()
 
     last = row["last_ingest_at"]
     return {
@@ -664,26 +669,50 @@ def kb_status(dsn: str, project: str) -> dict[str, Any]:
         "chunks": row["chunks"],
         "events": row["events"],
         "last_ingest_at": last.isoformat() if last is not None else None,
+        "last_run": _last_run(run),
         "zero_hit_queries": row["zero_hit_queries"],
         "zero_hit_window_days": ZERO_HIT_WINDOW_DAYS,
     }
 
 
+def _last_run(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """가장 최근 run (상태 불문, D98 ⑥). 색인이 비었거나 낡은 까닭을 모델이 읽는 자리다 — `last_ingest_at` 의 `null` 은
+    "돈 적이 없다" 와 "매번 실패한다" 를 가르지 못했다. 사유는 닫힌 코드이고 문구(`error`)는 싣지 않는다 (D32)."""
+    if row is None:
+        return None
+    finished = row["finished_at"]
+    return {
+        "status": row["status"],
+        "started_at": row["started_at"].isoformat(),
+        "finished_at": finished.isoformat() if finished is not None else None,
+        "commit_sha": row["commit_sha"] or "",
+        "files_failed": row["files_failed"] or 0,
+        "failures": row["failures"] or [],
+    }
+
+
 # --- 5단계 ingest (D30 · D32 · D86) -----------------------------------------
 
-# 컬럼의 값 집합이다. `partial` 은 백필 실패만 냈다 — D86 이 백필을 걷어내 새 run 은 그 값을 쓰지 않지만,
-# 옛 행이 그 값을 들고 있으므로 집합에서 빼지 않는다 (DDL 주석과 같은 집합이다 — test_schema_contract).
+# 컬럼의 값 집합이다. `partial` 은 싣지 못한 문서가 있는 채 끝까지 간 run 이다 (D98). D86 이전 행의 `partial` 은
+# 백필 실패였다 — 어느 쪽이든 텍스트 색인은 끝까지 갔다 (DDL 주석과 같은 집합이다 — test_schema_contract).
 INGEST_STATUSES = frozenset({"running", "ok", "partial", "failed"})
 # kb_status 의 last_ingest_at 이 세는 것 (D32). 실패한 run 을 세면 실패가
 # 마지막 색인으로 보고된다. 아무도 읽지 않는 값 집합은 틀려도 드러나지 않으므로
 # 이 둘이 kb_status 의 SQL 과 _finish 의 가드에서 실제로 쓰인다.
-# `partial` 은 D86 이전 run 의 행이다 — 텍스트 색인은 끝까지 갔으므로 그대로 센다 (D86).
+# `partial` 은 읽을 수 있는 문서를 다 실은 run 이라 센다 — 무엇이 빠졌는지는 `last_run` 이 말한다 (D98 ⑥).
 INGEST_COUNTED_STATUSES = frozenset({"ok", "partial"})
 LOCK_NAMESPACE = "sillok:ingest"
 # 고정 문구다. project 값을 넣지 않는다 — 고정이어야 검사가 잠글 수 있다 (D32).
 LOCKED_MESSAGE = "ingest already running for this project"
 INTERRUPTED = "interrupted"
 ERROR_MAX = 500
+# D98 ③. 문서 하나의 실패(`path` 가 있다)와 run 자체의 실패(`path` 가 null)의 닫힌 코드다. HTTP · MCP 에는 이 코드만 나간다.
+FILE_FAILURES = frozenset({"not-utf8", "nul", "name", "blob-missing", "too-large", "error"})
+RUN_FAILURES = frozenset({"git", "no-docs", INTERRUPTED, "error"})
+# 그 커밋의 내용이 읽히지 않는다 — 어느 PC 에서나 같다. 옛 청크를 두면 지금은 없는 글이 검색에 남는다 (D98 ②).
+UNREADABLE = frozenset({"not-utf8", "nul"})
+# 행과 `kb_status` 가 싣는 실패의 수. 전체 수는 `files_failed` 가 센다 — 질의당 토큰은 고정이다 (D58).
+FAILURES_KEPT = 12
 # 청크의 검색 글. tsv 생성식과 **같은 식**이어야 발췌(`ts_headline`)가 키워드가 본 것을 본다.
 # 파이썬에서 이어 붙이지 않는다 — 그러면 같은 규칙의 세 번째 사본이 생겨 검사가 물지 않는다.
 CHUNK_TEXT_SQL = "coalesce(heading_path, '') || ' ' || content"
@@ -698,7 +727,11 @@ class IngestLocked(ContractFailure):
 
 
 class IngestFailed(Exception):
-    """run 을 끝까지 가지 못하게 하는 것. 이 예외가 status='failed' 를 만든다."""
+    """run 을 끝까지 가지 못하게 하는 것. 이 예외가 status='failed' 를 만든다. 문서 하나의 실패는 `ingest.FileFailed` 다 (D98)."""
+
+    def __init__(self, message: str, reason: str = "error") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 # 게이트의 키 모양을 그대로 쓴다 (D56, `scripts/check-layout.mjs` 의 SECRETS 첫 줄).
@@ -837,18 +870,31 @@ def ingest(dsn: str, project: object, workspace: str, *, force: bool = False, au
                 )
 
 
-def _validate_meta(path: str, meta: dict[str, Any]) -> None:
-    """taxonomy 밖이면 서비스가 거절한다. DDL 에 CHECK 를 더하지 않는다 (D25). 경로는 표시형이다 (D32)."""
-    # 값도 표시형이다 — front matter 의 ESC 가 행에 그대로 들어갔고 U+2028 이 사유를 잘랐다 (2026-09-26 리뷰).
-    shown = ingest_rules.printable(path)
-    for field, allowed in (("doc_type", ingest_rules.DOC_TYPES), ("status", ingest_rules.STATUSES)):
-        if meta[field] not in allowed:
-            value = ingest_rules.printable(str(meta[field]))
-            raise IngestFailed(f'{shown}: {field} "{value}" is outside the taxonomy')
+def _file_failure(shown: str, exc: Exception) -> ingest_rules.FileFailed | None:
+    """문서 하나에서 난 예외가 그 문서의 것인가 (D98 ①). 아니면 None 이고 run 이 멈춘다.
+
+    DB 의 거절은 값(SQLSTATE 22) · 제약(23) · 한도(54)만 문서의 것이다. 연결·디스크·권한의 문제면 다음 문서에서도 같다 —
+    이어 가면 남은 문서를 전부 `error` 로 적고 삭제까지 반영한다. DB 밖의 예외는 그 문서의 내용을 다루다 난 것이다.
+    """
+    if isinstance(exc, ingest_rules.FileFailed):
+        return exc
+    message = f"{shown}: {_run_error(exc)}"
+    if not isinstance(exc, psycopg.Error):
+        return ingest_rules.FileFailed(message)
+    if (exc.sqlstate or "").startswith("54"):  # 청크가 tsvector 의 한도를 넘었다
+        return ingest_rules.FileFailed(message, "too-large")
+    if isinstance(exc, (psycopg.DataError, psycopg.IntegrityError)):
+        return ingest_rules.FileFailed(message)
+    return None
 
 
 def _finish(
-    conn: psycopg.Connection, run_id: int, status: str, error: str | None, counters: dict[str, int]
+    conn: psycopg.Connection,
+    run_id: int,
+    status: str,
+    error: str | None,
+    counters: dict[str, int],
+    failures: list[dict[str, str | None]],
 ) -> None:
     """카운터는 종료 UPDATE 에서 상태와 같은 트랜잭션에 쓴다. 진행 중에는 NULL 이다 (D32).
 
@@ -857,13 +903,23 @@ def _finish(
     """
     if status not in INGEST_STATUSES:
         raise IngestFailed(f"unknown ingest status: {status!r}")
+    for item in failures:
+        if item["reason"] not in (RUN_FAILURES if item["path"] is None else FILE_FAILURES):
+            raise IngestFailed(f"unknown failure reason: {item['reason']!r}")
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(
             "UPDATE kb_ingest_runs SET status = %(status)s, error = %(error)s, finished_at = now(),"
             " files_seen = %(files_seen)s, files_changed = %(files_changed)s,"
-            " files_deleted = %(files_deleted)s, chunks_upserted = %(chunks_upserted)s"
+            " files_deleted = %(files_deleted)s, files_failed = %(files_failed)s,"
+            " chunks_upserted = %(chunks_upserted)s, failures = %(failures)s"
             " WHERE id = %(id)s",
-            {"id": run_id, "status": status, "error": error, **counters},
+            {
+                "id": run_id,
+                "status": status,
+                "error": error,
+                "failures": psycopg.types.json.Jsonb(failures[:FAILURES_KEPT]),
+                **counters,
+            },
         )
 
 
@@ -893,7 +949,6 @@ def _index_file(
             _restamp(conn, project, item.path, commit, committed_at)
         return
     meta = ingest_rules.derive_meta(item.path, text)
-    _validate_meta(item.path, meta)
     _, body = ingest_rules.split_front_matter(text)
     pieces = ingest_rules.chunk(body)
     _write_document(
@@ -931,7 +986,8 @@ def _order_skip(conn: psycopg.Connection, project: str, root: str, commit: str, 
     """순서 가드 (D89 ②). 건너뛸 사유, 진행이면 None. D32 의 advisory 락 **안에서** 부른다 — 밖에서 보면
     판정과 run 사이에 다른 run 이 S 를 옮긴다. `force` 는 부르는 쪽이 먼저 본다 (위에서 첫째 줄).
 
-    S 는 같은 project 의 `commit_sha` 가 있는 마지막 `ok` run 의 커밋, N 은 `commit` 이다.
+    S 는 같은 project 의 `commit_sha` 가 있는 마지막 `ok`·`partial` run 의 커밋, N 은 `commit` 이다. `partial` 도 색인을 그 커밋으로
+    옮겼다 (D98 ④) — 세지 않으면 못 읽는 문서 하나가 있는 저장소의 색인을 옛 커밋이 되돌린다.
     """
     with conn.cursor() as cur:
         newest = cur.execute(
@@ -942,9 +998,9 @@ def _order_skip(conn: psycopg.Connection, project: str, root: str, commit: str, 
             return "outdated-software"
         # D88 전의 run 은 커밋이 없다 — S 가 아니다.
         base = cur.execute(
-            "SELECT commit_sha FROM kb_ingest_runs WHERE project = %s AND status = 'ok'"
+            "SELECT commit_sha FROM kb_ingest_runs WHERE project = %s AND status = ANY(%s)"
             " AND commit_sha IS NOT NULL AND commit_sha <> '' ORDER BY id DESC LIMIT 1",
-            (project,),
+            (project, sorted(INGEST_COUNTED_STATUSES)),
         ).fetchone()
         if base is None:
             return None
@@ -983,8 +1039,10 @@ def _skipped(project: str, commit: str, reason: str) -> dict[str, Any]:
         "files_seen": 0,
         "files_changed": 0,
         "files_deleted": 0,
+        "files_failed": 0,
         "chunks_upserted": 0,
         "skipped": [],
+        "failed": [],
     }
 
 
@@ -1008,19 +1066,21 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         # 락이 그 행들이 죽었다는 증거다 — 살아 있는 run 이 있었다면 락을 못 얻었다.
         # finished_at 은 NULL 로 둔다. 언제 죽었는지 모르는데 지금 시각을 넣으면 새 거짓말이다.
         cur.execute(
-            "UPDATE kb_ingest_runs SET status = 'failed', error = %s"
+            "UPDATE kb_ingest_runs SET status = 'failed', error = %s, failures = %s"
             " WHERE project = %s AND status = 'running'",
-            (INTERRUPTED, project),
+            (INTERRUPTED, psycopg.types.json.Jsonb([{"path": None, "reason": INTERRUPTED}]), project),
         )
         run_id = cur.execute(
             "INSERT INTO kb_ingest_runs (project, status, commit_sha) VALUES (%s, 'running', %s) RETURNING id",
             (project, commit),
         ).fetchone()["id"]
 
-    counters = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "chunks_upserted": 0}
+    counters = {"files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0, "chunks_upserted": 0}
     status = "ok"
     error: str | None = None
     skipped: list[dict[str, str]] = []
+    failed: list[dict[str, str]] = []
+    run_failure: list[dict[str, str | None]] = []
 
     try:
         if unresolved is not None:
@@ -1031,7 +1091,7 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         counters["files_seen"] = len(files)
         # 잘못된 workspace 한 번이 인덱스를 통째로 지우는 것이 이 결정의 유일한 파국이다.
         if not files:
-            raise IngestFailed("scan found no .md under the D9 paths")
+            raise IngestFailed("scan found no .md under the D9 paths", "no-docs")
 
         with conn.cursor() as cur:
             known = {
@@ -1048,31 +1108,47 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         stored = {k[2] for k in known.values() if k[2]}
         fresh = stored & gitsource.ancestors(root, commit) if stored else set()
 
-        # blob 은 한 프로세스로 한 번에 읽는다 (D88). 없는 blob 은 run 의 실패다 — 받으러 가지 않는다.
-        # 실패는 그 경로의 차례에서 경로와 함께 낸다 — 앞 파일의 실패가 먼저 보이고 앞 파일들은 색인된다 (D30 §2).
+        # blob 은 한 프로세스로 한 번에 읽는다 (D88). 없는 blob 은 그 문서의 실패다 — 받으러 가지 않는다.
+        # 문서의 실패는 그 경로의 차례에서 적고 다음 문서로 간다 (D98 ①).
         blobs = gitsource.read_blobs(root, [f.oid for f in files if f.storable])
         source = (commit, gitsource.commit_time(root, commit))
         for item in files:
             # 사유·서버 로그에 싣는 경로는 표시형이다 (D32).
             shown = ingest_rules.printable(item.path)
-            if item.storable and item.oid not in blobs:
-                raise IngestFailed(f"{shown}: 이 저장소가 그 blob 을 갖지 않았다 — 부분 클론에서는 받으러 가지 않는다 (D88)")
             try:
+                if item.storable and item.oid not in blobs:
+                    raise ingest_rules.FileFailed(
+                        f"{shown}: 이 저장소가 그 blob 을 갖지 않았다 — 부분 클론에서는 받으러 가지 않는다 (D88)", "blob-missing"
+                    )
                 _index_file(conn, project, item, blobs[item.oid] if item.storable else b"", source, known, fresh, counters)
-            except (IngestFailed, ingest_rules.DecodeFailed):
-                raise
             except Exception as exc:
-                # 예상 밖 실패에도 **경로를 붙인다** (2026-09-26 리뷰) — 청크가 tsvector 한도를 넘거나
-                # 파일 읽기가 실패하면 사유에 어느 파일인지가 없어 운영자가 고칠 곳을 몰랐다.
-                # 트레이스백은 서버 로그에 남는다 (D21). 사유 줄은 세정한다 (D31).
-                log.error("ingest run %s failed on %s", run_id, shown, exc_info=exc)
-                raise IngestFailed(f"{shown}: {_run_error(exc)}") from exc
+                if not isinstance(exc, ingest_rules.FileFailed):
+                    # 예상 밖 실패에도 **경로를 붙인다** (2026-09-26 리뷰) — 사유에 어느 파일인지가 없으면 고칠 곳을 모른다.
+                    # 트레이스백은 서버 로그에 남는다 (D21). 사유 줄은 세정한다 (D31).
+                    log.error("ingest run %s failed on %s", run_id, shown, exc_info=exc)
+                failure = _file_failure(shown, exc)
+                if failure is None:
+                    raise IngestFailed(f"{shown}: {_run_error(exc)}") from exc
+                # 담을 수 없는 이름은 표시형이다 — JSON 과 jsonb 가 원문을 담지 못한다 (D70 ②).
+                failed.append({"path": item.path if item.storable else shown, "reason": failure.reason})
+                counters["files_failed"] += 1
+                if error is None:
+                    error = _run_error(failure)
 
+        if len(failed) == len(files):
+            # 하나도 읽지 못했으면 0건 스캔과 같다 — 삭제를 반영하지 않는다 (D30 §4 · D98 ①).
+            raise IngestFailed(error or "no document could be indexed")
+        if failed:
+            status = "partial"
         # 제외(skip)는 삭제 후보가 아니다 (D30 §1). 빼면 파일 하나를 심볼릭 링크로
         # 바꾸는 것만으로 그 문서가 인덱스에서 지워진다. **링크 아래**도 같다 — 디렉터리를 링크로
         # 바꾸면 그 아래가 지워졌다. 접두는 `링크 + '/'` 다 — 없으면 `docs/a` 가 `docs/ab.md` 를 살린다.
         # 표시형(`exact=False`)은 키가 아니다 — 글자 그대로 같은 진짜 이름의 행을 살린다 (D70 ②).
-        keep = [f.path for f in files] + [s.path for s in skips if s.exact]
+        # 싣지 못한 문서의 옛 행도 지우지 않는다 — 지금 내용이 읽히지 않는 것(`UNREADABLE`)만 예외다 (D98 ②).
+        unreadable = {f["path"] for f in failed if f["reason"] in UNREADABLE}
+        # 담을 수 없는 이름은 행이 없고 드라이버도 넘기지 못한다.
+        keep = [f.path for f in files if f.storable and f.path not in unreadable]
+        keep += [s.path for s in skips if s.exact]
         # 서브모듈도 링크와 같다 — 그 경로와 그 아래를 지우지 않는다 (D88 ②).
         links = [s.path for s in skips if s.exact and s.reason in ("symlink", "submodule")]
         with conn.transaction(), conn.cursor() as cur:
@@ -1092,14 +1168,17 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         # 예상한 실패가 아니면 서버 로그에 트레이스백을 남긴다 (D21). 메시지 줄은 세정한다 (D31) —
         # 트레이스백 본문은 D21 이 서버 로그에 두기로 한 원문이다.
         # git 의 거절(저장소가 아니다 · 커밋이 없다 · blob 이 없다, D88 ⑥)도 예상한 실패다 — 사유가 전부다.
-        if not isinstance(exc, (IngestFailed, ingest_rules.DecodeFailed, gitsource.GitFailed)):
+        if not isinstance(exc, (IngestFailed, gitsource.GitFailed)):
             log.error("ingest run %s failed: %s", run_id, _run_error(exc), exc_info=exc)
         status, error = "failed", _run_error(exc)
+        if not failed or len(failed) != counters["files_seen"]:
+            reason = "git" if isinstance(exc, gitsource.GitFailed) else getattr(exc, "reason", "error")
+            run_failure = [{"path": None, "reason": reason}]
 
     # **연결이 끊기면** 여기부터 예외가 그대로 올라간다 — 종료 UPDATE 와 `ingest()` 의 락 해제 모두 (D32).
     # 종료 UPDATE 전이면 행은 running 으로 남고 다음 run 이 회수한다.
     # 응답을 만들 수 없는 경우이고, run 행이 생긴 뒤의 INTERNAL 은 이것뿐이다.
-    _finish(conn, run_id, status, error, counters)
+    _finish(conn, run_id, status, error, counters, run_failure + failed)
 
     return {
         "run_id": run_id,
@@ -1109,6 +1188,8 @@ def _run(conn: psycopg.Connection, project: str, root: str, *, force: bool, auto
         "commit_sha": commit or "",
         **counters,
         "skipped": skipped,
+        # 사유는 닫힌 코드다 (D98 ③). 문구는 지금처럼 `error` 에만 있다 (D32).
+        "failed": failed,
     }
 
 

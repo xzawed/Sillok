@@ -104,8 +104,8 @@ def test_a_subdirectory_of_the_same_repository_is_the_same_tree(tmp_path):
 def _ingest_spy(monkeypatch):
     """색인에 닿은 project 를 적는다 — DB 에 붙지 않는다."""
     seen: list[str] = []
-    run = {"run_id": 1, "status": "ok", "files_seen": 0, "files_changed": 0, "files_deleted": 0,
-           "chunks_upserted": 0, "skipped": []}
+    run = {"run_id": 1, "status": "ok", "files_seen": 0, "files_changed": 0, "files_deleted": 0, "files_failed": 0,
+           "chunks_upserted": 0, "skipped": [], "failed": []}
     monkeypatch.setattr(service, "ingest", lambda dsn, project, workspace, **kw: seen.append(project) or run)
     return seen
 

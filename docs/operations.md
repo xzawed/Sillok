@@ -336,13 +336,15 @@ docker compose build test
 손으로 고친 잠금 파일이 그 과정에서 다시 풀려 되돌아온다(실측).
 컨테이너는 `--no-sync`로 돌기 때문에 그 자리가 진짜다.
 
-## ingest 가 `failed` 로 끝날 때
+## ingest 가 `partial` 이나 `failed` 로 끝날 때
 
 `docker compose exec api sillok ingest --project <name>` 은 `ok` 가 아니면 종료 코드 `1` 이고(순서 가드의 건너뜀은 `0`, D89),
-**stderr 마지막 줄이 사유다** (D32) — 디코드 실패·NUL·taxonomy 밖 값이면 그 파일의 경로가 들어 있다.
-파일 단계의 예상 밖 실패(읽기 오류, 청크가 DB 한도를 넘음)도 사유 앞에 경로가 붙고, 트레이스백이 그 위에 먼저 찍힌다.
-그 파일을 고치고 다시 돌리면 된다. 파일 단계에서 실패한 run 은 삭제를 반영하지 않으므로 색인에서 문서가 사라지지 않는다.
-이름을 UTF-8 로 담을 수 없는 `.md` 도 경로가 붙는다 (D70).
+**stderr 마지막 줄이 첫 실패의 사유다** (D32).
+`partial` 은 문서 몇이 빠졌다는 뜻이고 나머지는 색인됐다 (D98). 빠진 문서는 `못 실음 <경로> (<사유>)` 줄에 하나씩 있다 —
+사유 코드의 뜻은 [service-and-mcp.md](service-and-mcp.md) 의 색인 절이 갖는다. UTF-8 이 아니거나 NUL 이 든 문서는 고칠 때까지 검색에서 빠진다.
+예상 밖 실패(`error`·`too-large`)는 트레이스백이 그 위에 먼저 찍힌다. 그 문서를 고쳐 커밋하고 다시 돌리면 된다.
+`failed` 는 run 자체가 멈췄거나 읽은 문서가 하나도 없는 것이고 삭제를 반영하지 않는다 — 색인에서 문서가 사라지지 않는다.
+CLI 를 돌리지 않은 PC 에서는 `GET /v1/status` 나 도구 `kb_status` 의 `last_run` 이 같은 것을 말한다.
 원천은 원격 기본값 브랜치의 커밋이다 (D88) — 커밋하지 않았거나 푸시하지 않은 수정은 색인되지 않는다. git 이 없거나 저장소가 아니거나
 `origin` 을 받아 온 적이 없으면 그 사유로 `failed` 다 — 사유 줄이 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다.
 세 OS 의 호스트에서 그대로 돈다.

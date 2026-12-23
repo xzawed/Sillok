@@ -461,6 +461,7 @@ def test_status_keys_are_the_whole_contract(clean_project):
         "chunks",
         "events",
         "last_ingest_at",
+        "last_run",  # D98
         "zero_hit_queries",
         "zero_hit_window_days",  # D83
         # `chunks_without_embedding` 은 D86 이 뺐다 — 채우는 길이 없는 수다.
@@ -481,7 +482,7 @@ def test_status_ignores_failed_ingest_runs(db, clean_project):
     """D32. 실패한 run 을 세면 실패가 마지막 색인으로 보고된다."""
     _add_run(db, clean_project, "failed")
     assert service.kb_status(DSN, clean_project)["last_ingest_at"] is None
-    # partial 은 D86 이전 run 의 행이다 — 텍스트 색인이 끝까지 갔다. 세지 않으면 그것도 거짓말이 된다.
+    # partial 은 읽을 수 있는 문서를 다 실은 run 이다 (D98). 세지 않으면 그것도 거짓말이 된다.
     _add_run(db, clean_project, "partial")
     assert service.kb_status(DSN, clean_project)["last_ingest_at"] is not None
 

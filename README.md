@@ -194,7 +194,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=demo"
 ```
 
 ```json
-{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":0,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 Only `8080` is published.
@@ -206,8 +206,10 @@ Postgres stays on the internal Compose network, so nothing outside it reaches th
 docker compose exec api sillok ingest --project sillok
 ```
 
-It prints one summary line — the run id, the status (`ok` or `failed`)
-and how many files it saw, changed and deleted — and exits `0` when the run is `ok`, `1` otherwise.
+It prints one summary line — the run id, the status (`ok`, `partial` or `failed`)
+and how many files it saw, changed, deleted and could not index — and exits `0` when the run is `ok`, `1` otherwise.
+`partial` means only the unreadable documents were left out;
+each one gets its own line with the reason.
 It starts no run when the commit is an ancestor of the last indexed one,
 when that last commit is unknown to this repository, when the history diverged,
 or when a Sillok with newer indexing rules (`RULES_VERSION`) already wrote the index.
@@ -339,6 +341,8 @@ Lines worth putting in the agent's instructions, from the contract:
 
 ```text
 If the evidence array is empty, say "not in Sillok" and do not guess.
+If a document search is empty, check last_run in kb_status first —
+anything but ok means the index is incomplete, so say that instead.
 If there are rows, check that the excerpt (for events, the body from get_event) answers the query —
 a row may match only part of it.
 Use only documents with status: current as current rules.
@@ -662,7 +666,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8080/v1/status?proje
 
 ```json
 {"ok":false,"error":{"code":"UNAUTHORIZED","message":"bearer required"}}
-{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
+{"ok":true,"data":{"documents":0,"chunks":0,"events":1,"last_ingest_at":null,"last_run":null,"zero_hit_queries":0,"zero_hit_window_days":30}}
 ```
 
 The healthcheck sends the token itself, so `up --wait` still passes.
