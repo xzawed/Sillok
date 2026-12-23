@@ -220,12 +220,18 @@ def test_front_matter_null_becomes_none():
 
 @pytest.mark.parametrize(
     ("raw", "want"),
-    [('"current"', "current"), ("'draft'", "draft"), ('"Accepted"', "Accepted"), ('"', '"'), ('""', '""'), ("'x\"", "'x\"")],
+    [('"current"', "current"), ("'draft'", "draft"), ('"Accepted"', "Accepted"), ('" current "', "current"), ('"', '"'), ("'x\"", "'x\"")],
 )
 def test_the_quotes_around_a_foreign_status_are_yaml(raw, want):
     """`status: "current"` 가 따옴표째 실리면 `status=current` 필터에서 표시 없이 빠진다 (D98 ⑤, #171 1차 리뷰)."""
     meta = ingest.derive_meta("docs/a.md", f"---\ntitle: T\ndoc_type: {raw}\nstatus: {raw}\nmodule: null\n---\n\nx\n")
     assert (meta["doc_type"], meta["status"]) == (want, want)
+
+
+@pytest.mark.parametrize("raw", ["", "null", '""', "''", '" "'])
+def test_an_empty_taxonomy_value_falls_back_however_it_is_quoted(raw):
+    meta = ingest.derive_meta("docs/a.md", f"---\ntitle: T\ndoc_type: {raw}\nstatus: {raw}\nmodule: null\n---\n\nx\n")
+    assert (meta["doc_type"], meta["status"]) == ("other", "current")
 
 
 def test_front_matter_value_comment_is_stripped():

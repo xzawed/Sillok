@@ -748,7 +748,7 @@ _PAYLOAD_START = re.compile(r"\{\s*[\"']")
 
 
 def _clip(text: object) -> str:
-    """error 는 첫 실패(run 이 멈췄으면 멈춘 까닭)의 첫 줄이고 상한에서 자른다. run 하나가 로그가 되면 안 된다 (D32).
+    """error 는 첫 문서 실패(run 이 따로 멈췄으면 그 까닭)의 첫 줄이고 상한에서 자른다. run 하나가 로그가 되면 안 된다 (D32).
 
     **D31 이 요구하는 것이 하나 더 있다 — `키·DSN·응답 본문을 싣지 않는다`.**
     D32 의 첫 줄 자르기는 그것을 못 한다: 제공자 예외는 본문을 *같은 줄에* 붙여 온다.
@@ -1237,7 +1237,7 @@ def _filter_text(body: dict[str, Any], field: str) -> str | None:
 
 
 # D69. 닫힌 집합인 필터는 값도 본다 — 오타가 200 빈 결과로 `zero_hit_queries` 를 부풀리지 않게.
-# 쓰기(ingest)가 이미 거절하는 집합과 같다. `module` 은 열린 값이라 여기 없다 (D25 레지스트리 금지).
+# 저장된 값의 집합은 아니다 — ingest 는 taxonomy 밖의 값도 적힌 그대로 싣는다 (D98 ⑤). `module` 은 열린 값이라 여기 없다 (D25 레지스트리 금지).
 _DOC_FILTER_ENUMS = {"doc_type": ingest_rules.DOC_TYPES, "status": ingest_rules.STATUSES}
 
 

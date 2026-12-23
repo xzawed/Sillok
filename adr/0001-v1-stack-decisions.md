@@ -1051,6 +1051,7 @@ D9 경로 아래 비-.md 파일 0 · 최장 코드 펜스 999자 · 최장 표 1
 - `docs/**`·`adr/**` 는 front matter 를 읽는다(D29). 파서는 게이트와 같은 것으로 못 박는다 —
   세 줄표로 여닫는 블록을 잡고, 그 안에서 **첫 콜론 앞이 키, 뒤가 값**이며 값은 주석 표시 이후를 떼고
   앞뒤 공백을 벗긴 문자열이다. 따옴표를 벗기지 않는다(실측: 0건).
+  → **2026-12-23 D98 ⑤**: `doc_type` · `status` 만 감싼 한 쌍을 벗긴다
 - 읽는 키는 `title`·`doc_type`·`status`·`module` 넷뿐이다. 나머지 키는 무시한다.
   **빈 값과 `null` 은 NULL 로 넣는다** — 색인 대상 문서가 전부 `module: null` 이라 이 한 줄이 없으면
   문자열 `"null"` 이 들어간다.
@@ -1504,7 +1505,7 @@ SELECT pg_try_advisory_lock(hashtext('sillok:ingest'), hashtext(%(project)s));
   `{"` 가 든 경로는 D31 의 직렬화 경계에서 잘린다 — 받아들인다. 세정을 경로마다 끄는 손잡이가 더 위험하다
 - **`error` 는 첫 실패의 첫 줄이고 500자에서 자른다.** 전체 목록도 트레이스백도 담지 않는다 —
   담으면 run 하나가 로그가 된다. D30 은 첫 실패에서 멈추므로 실패 파일은 늘 하나다 — 수를 싣지 않는다.
-  → **2026-12-23 D98 ③**: 멈추지 않는다. `error` 는 `partial` 이면 첫 실패, `failed` 이면 run 을 멈춘 것의 첫 줄이고, 수는 `files_failed`, 앞의 몇은 `failures` 가 싣는다
+  → **2026-12-23 D98 ③**: 멈추지 않는다. `error` 는 첫 문서 실패의 첫 줄이고(run 이 따로 멈췄으면 그 까닭의 첫 줄), 수는 `files_failed`, 앞의 몇은 `failures` 가 싣는다
 - `error` 는 DSN 을 가리는 기존 함수를 통과시킨다. 그리고 **HTTP 응답에 싣지 않는다** —
   D21 의 `INTERNAL` 본문은 고정 문자열이다. CLI 는 그 행을 Service 함수로 읽어 stderr 에 싣는다 (D19 —
   CLI 는 SQL 을 갖지 않는다). 예전에는 어디에도 나오지 않아 5432 를 열어야 읽혔다 (2026-09-26 감사)
@@ -2158,7 +2159,7 @@ CREATE INDEX IF NOT EXISTS kb_events_tsv ON kb_events USING gin (tsv);
   `002` 는 주석 외에 고치지 않는다 — 이미 테이블이 있는 DB 에서는 조용히 무시된다.
   `003` 이 같은 이유로 남긴 주석과 짝을 맞춰 `004` 에도 ~~**정본 DDL 과 실제 컬럼 순서가 갈라진다**~~는 사실을 적는다.
   → **2026-12-09** (감사 F065): `kb_events` 는 **갈라지지 않는다** — 정본 DDL 도 `tsv` 가 마지막 컬럼이라
-  `ALTER` 가 끝에 붙인 순서와 같다(파서 실측). 갈라지는 것은 `003` 의 `kb_ingest_runs.files_deleted` 다.
+  `ALTER` 가 끝에 붙인 순서와 같다(파서 실측). 갈라지는 것은 `003` 의 `kb_ingest_runs.files_deleted` 다(D98 의 `009` 두 컬럼도 갈라진다).
   어느 표가 갈라지는지는 `tests/test_schema_contract.py` 가 잰다.
 - **백필 코드가 없다.** 생성 컬럼이라 `ALTER` 가 기존 행을 전부 채운다(실측).
   Q7의 함정이 이 경로에는 생기지 않는데, 값의 출처가 **행 자신**이고 외부 API 가 아니기 때문이다.
@@ -3761,6 +3762,7 @@ MCP 에서는 배열 `kind` 를 SDK 가 먼저 거절한다 (D42 1항).
   MCP 는 SDK 가 선언 밖 인자를 Service 전에 떨어뜨렸고, GET 은 FastAPI 가 선언 밖 질의 인자를 함수에 넣지 않았다
 - **`kind="error"` 가 200 빈 결과로 끝나 `zero_hit_queries` 에 0건으로 쌓였다** — D33·D65 가 지정한 신호를 오타가 부풀린다.
   쓰기(ingest)는 같은 집합을 이미 거절한다
+  → **2026-12-23 D98 ⑤**: ingest 는 더 거절하지 않는다. 필터의 집합은 그대로다
 - **같은 `module` 이 검색에서는 벗겨지고 `event_stats` 에서는 원문 비교였다**(`''` → 0행).
   네 곳이 트리밍 규칙을 D33 §1 에서 인용했지만 그 절에는 그 문장이 없었다
 - **`-없는낱말` 이 필터 집합 전체(원장 52건 중 52건)를 순위처럼 돌려줬다** — D33 이 문서에서 websearch 를 버린 그 고장이다
@@ -5202,7 +5204,7 @@ D30 §2 의 `run 을 실패로 끝낸다` · D30 §7 의 taxonomy 거절 · D32 
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D98 | A | ① 문서 하나에서 난 실패는 그 문서만 빠뜨리고 run 은 나머지를 계속한다. 그 문서의 실패는 UTF-8 이 아님 · NUL · 담을 수 없는 이름 · 이 저장소가 갖지 않은 blob · DB 가 값 · 제약 · 한도로 거절한 것 · 그 문서를 다루다 난 DB 밖의 예외다. 연결 · 디스크 · 권한처럼 다음 문서에서도 같은 DB 오류와 git 의 거절 · 문서 0건은 run 의 실패(`failed`)이고 삭제를 반영하지 않는다. 싣지 못한 문서가 있으면 `partial`, 스캔한 문서를 하나도 읽지 못했으면 `failed` 다. ② `partial` 도 삭제를 반영한다. 읽지 못한 문서의 옛 행은 사유가 `not-utf8` · `nul` 이면 지우고, 그 밖이면 남긴다. ③ 사유는 닫힌 코드다 — 문서는 `not-utf8` · `nul` · `name` · `blob-missing` · `too-large` · `error`, run 은 `git` · `no-docs` · `interrupted` · `error`. `POST /v1/ingest` 의 응답이 `files_failed` 와 `failed: [{path, reason}]` 전부를 싣고, `kb_ingest_runs` 의 새 컬럼 `files_failed` · `failures` 가 수와 앞의 열둘을 남긴다. run 의 실패는 `path` 가 `null` 이고 맨 앞이다. 사람이 읽는 문구는 `error` 에만 있고 HTTP 에 싣지 않는다(D32). ④ 순서 가드의 S 는 마지막 `ok` 또는 `partial` run 의 커밋이다. 빠른 끝은 `ok` 만 본다. ⑤ taxonomy 밖의 `doc_type` · `status` 는 적힌 값을 표시형으로 예순넷 글자까지 싣는다. 이 두 값만 감싼 따옴표 한 쌍을 벗긴다(D30 §7 은 벗기지 않는다). 검색 필터는 지금처럼 taxonomy 값만 받는다. 이 저장소의 문서는 게이트가 막는다. ⑥ `kb_status` 가 `last_run` 을 싣는다 — 상태를 가리지 않은 가장 최근 run 의 `status` · `started_at` · `finished_at` · `commit_sha` · `files_failed` · `failures`, 없으면 `null`. MCP 도구 `kb_status` 의 설명이 빈 검색 뒤에 이것을 보라고 적는다. ⑦ CLI 는 못 실은 문서와 사유를 stderr 에 한 줄씩 쓰고 `partial` 에도 1 로 끝난다(D32) | D30 §2 · §7 · D32 · D70 ② · D89 ② |
+| D98 | A | ① 문서 하나에서 난 실패는 그 문서만 빠뜨리고 run 은 나머지를 계속한다. 그 문서의 실패는 UTF-8 이 아님 · NUL · 담을 수 없는 이름 · 이 저장소가 갖지 않은 blob · DB 가 값 · 제약 · 한도로 거절한 것 · 그 문서를 다루다 난 DB 밖의 예외다. 연결 · 디스크 · 권한처럼 다음 문서에서도 같은 DB 오류와 git 의 거절 · 문서 0건은 run 의 실패(`failed`)이고 삭제를 반영하지 않는다. 싣지 못한 문서가 있으면 `partial`, 스캔한 문서를 하나도 읽지 못했으면 `failed` 다. ② `partial` 도 삭제를 반영한다. 읽지 못한 문서의 옛 행은 사유가 `not-utf8` · `nul` 이면 지우고, 그 밖이면 남긴다. ③ 사유는 닫힌 코드다 — 문서는 `not-utf8` · `nul` · `name` · `blob-missing` · `too-large` · `error`, run 은 `git` · `no-docs` · `interrupted` · `error`. `POST /v1/ingest` 의 응답이 `files_failed` 와 `failed: [{path, reason}]` 전부를 싣고, `kb_ingest_runs` 의 새 컬럼 `files_failed` · `failures` 가 수와 앞의 열둘을 남긴다. run 의 실패는 `failures` 에만 `path` 가 `null` 인 항목으로 맨 앞에 있고, 응답의 `failed` 에는 문서만 있다. 문서를 하나도 읽지 못한 run 은 문서의 사유가 전부라 그 항목이 없다. 사람이 읽는 문구는 `error` 에만 있고 HTTP 에 싣지 않는다(D32). ④ 순서 가드의 S 는 마지막 `ok` 또는 `partial` run 의 커밋이다. 빠른 끝은 `ok` 만 본다. ⑤ taxonomy 밖의 `doc_type` · `status` 는 적힌 값을 표시형으로 예순넷 글자까지 싣는다. 이 두 값만 감싼 따옴표 한 쌍과 그 안의 공백을 벗기고, 남는 것이 없으면 빈 값과 같다(D30 §7 은 벗기지 않는다). 검색 필터는 지금처럼 taxonomy 값만 받는다. 이 저장소의 문서는 게이트가 막는다. ⑥ `kb_status` 가 `last_run` 을 싣는다 — 상태를 가리지 않은 가장 최근 run 의 `status` · `started_at` · `finished_at` · `commit_sha` · `files_failed` · `failures`, 없으면 `null`. MCP 도구 `kb_status` 의 설명이 빈 검색 뒤에 이것을 보라고 적는다. ⑦ CLI 는 못 실은 문서와 사유를 stderr 에 한 줄씩 쓰고 `partial` 에도 1 로 끝난다(D32) | D30 §2 · §7 · D32 · D70 ② · D89 ② |
 
 ### 왜
 

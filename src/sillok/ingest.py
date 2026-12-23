@@ -593,18 +593,14 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
         # 빈 값과 null 은 NULL 이다. 이 한 줄이 없으면 문자열 "null" 이 들어간다.
         # `~` 는 NULL 이 아니다 — D30 §7 에 없고 게이트도 접지 않는다 (2026-09-26 감사 F020).
         out[key] = None if raw in ("", "null") else raw
-    if out["doc_type"] is None:
-        out["doc_type"] = "other"
-    if out["status"] is None:
-        out["status"] = "current"
-    for key, allowed in (("doc_type", DOC_TYPES), ("status", STATUSES)):
+    for key, allowed, default in (("doc_type", DOC_TYPES, "other"), ("status", STATUSES, "current")):
         # 이 저장소에서는 게이트가 막는 값이다. 다른 저장소의 `accepted` 를 `current` 로 옮기면 `deprecated` 도 그렇게 된다 —
         # 적힌 말을 그대로 싣는다 (D98 ⑤). 모델이 읽는 응답에 실리므로 표시형이고 길이를 자른다.
         # 감싼 따옴표는 YAML 의 것이지 값이 아니다 — `status: "current"` 가 `status=current` 필터에서 빠진다.
-        if len(out[key]) > 2 and out[key][0] == out[key][-1] and out[key][0] in "\"'":
-            out[key] = out[key][1:-1]
-        if out[key] not in allowed:
-            out[key] = printable(out[key])[:FOREIGN_META_MAX]
+        value = out[key] or ""
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1].strip()
+        out[key] = value if value in allowed else printable(value)[:FOREIGN_META_MAX] or default
     if _FRONT_MATTER.match(text) is None:
         # front matter 가 **없을 때만** title 을 D29 의 첫 H1 규칙으로 유도한다 (D30 §7).
         # 있는데 title 이 비면 NULL 이다 — 예전에는 채웠고 front matter 안의 `# 주석` 줄까지 훑었다 (F020).
