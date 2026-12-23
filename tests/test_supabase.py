@@ -270,6 +270,8 @@ def test_a_non_ascii_root_path_on_windows_is_refused_with_the_fix(tmp_path, monk
     """D95 ④ — Windows 의 libpq 는 ASCII 밖 경로의 루트를 열지 못한다(2026-12-22 실측). 붙지 않고 할 일을 알린다.
     공유 폴더에 사본을 두지 않는다 — 다른 로컬 사용자가 차지하거나 바꿔치울 수 있다(PR #167 2차 리뷰)."""
     korean = tmp_path / "한글" / "supabase-root-2021.crt"
+    korean.parent.mkdir()
+    korean.write_bytes(migrations.SUPABASE_ROOT_CA.read_bytes())
     monkeypatch.setattr(migrations, "SUPABASE_ROOT_CA", korean)
     monkeypatch.setattr(migrations, "_short_path", lambda path: path)  # 한글 이름은 짧은 이름이 따로 없다(OEM 949)
     with pytest.raises(psycopg.OperationalError, match="PGSSLROOTCERT.*verify-full.*D95") as info:

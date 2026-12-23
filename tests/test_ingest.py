@@ -324,9 +324,10 @@ def test_strip_inline_keeps_code_spans_and_strips_only_real_markup(raw, want):
         "".join("`" * k + "x" for k in range(1, 500)),  # 못 닫는 백틱 줄기마다 줄 끝까지 다시 훑었다
         "[" * 100_000,  # 실패한 링크 시도를 되풀이했다 (옛 정규식도 제곱이었다)
         "*" * 100_000 + "a" + "_" * 100_000,
+        "!*a" * 20_000 + "_**" * 20_000,  # 바닥으로 적어 둔 구분자가 목록에서 빠져 매번 처음까지 걸었다 (#179 리뷰)
     ],
     # 입력 자체를 id 로 쓰면 pytest 가 그것을 환경 변수에 넣어 Windows 의 32767자 한도에 걸린다.
-    ids=["unmatched-closers", "unclosed-backtick-runs", "brackets", "long-runs"],
+    ids=["unmatched-closers", "unclosed-backtick-runs", "brackets", "long-runs", "removed-bottom"],
 )
 def test_strip_inline_is_near_linear(heading):
     """ingest 는 모든 헤딩을 이 함수에 넣고 run 내내 락을 쥔다 (D32). 처음 구현은 3만 자에 1.4초, 12만 자에 20초였다
@@ -650,3 +651,32 @@ def test_a_path_with_dot_segments_is_not_a_document(path):
     """git 이 만들지 않는 꼴이다. 스캔도 `is_document` 도 받지 않는다 — 받으면 `save_doc` 이 그 이름의 새 문서를 제안한다 (D103 ③)."""
     assert not ingest.is_document(path) and not ingest.in_index_paths(path)
     assert ingest.scan_tree([gitsource.Entry(path, "100644", "0" * 40)])[0] == []
+
+
+def test_measuring_stops_where_the_limit_is_passed(monkeypatch):
+    """끝까지 만들면 제목이 긴 문서 하나가 메모리를 수 GB 쓴다 (D105 ①)."""
+    made = []
+    real = ingest.Chunk
+    monkeypatch.setattr(ingest, "Chunk", lambda *a: made.append(a) or real(*a))
+    body = "# " + "t" * 1000 + "\n" + "## a\nb\n" * 5000
+    pieces, size = ingest.measured_chunks("", body, 20_000)
+    assert size > 20_000 and len(made) < 30 and len(pieces) == len(made) - 1
+
+
+def test_a_document_that_fits_is_chunked_the_same_way():
+    body = "서두\n\n# 가\n\n본문\n\n## 나\n\n글\n"
+    pieces, size = ingest.measured_chunks("", body, 10_000)
+    assert pieces == ingest.chunk(body)
+    assert [c.chunk_idx for c in pieces] == list(range(len(pieces)))
+    assert size == ingest.ROW_BYTES * (1 + len(pieces)) + sum(len((c.heading_path or "").encode()) + len(c.content.encode()) for c in pieces)
+
+
+def test_empty_sections_do_not_pay_for_a_long_heading():
+    """본문 없는 절은 청크를 내지 않아 상한이 멈추지 못한다 — 절마다 제목 경로를 이으면 이 입력이 분 단위다 (D105)."""
+    import time
+
+    body = "# " + "t" * 1_000_000 + "\n" + "## a\n" * 100_000
+    start = time.perf_counter()
+    pieces, size = ingest.measured_chunks("docs/a.md", body, ingest.MAX_DOCUMENT_BYTES)
+    assert (pieces, size) == ([], ingest.ROW_BYTES + len("docs/a.md"))
+    assert time.perf_counter() - start < 5

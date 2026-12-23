@@ -15,6 +15,7 @@ import bisect
 import hashlib
 import re
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from . import gitsource
@@ -78,6 +79,11 @@ def _fence_step(fence: _Fence, line: str) -> tuple[_Fence, bool]:
 # 유도 규칙(청크·`heading_path`·메타)의 판 (D71). 규칙이 바뀌면 올린다 — 본문이 같은 문서도 한 번 다시 만든다.
 # 올리지 않고 바꾸면 tests/test_ingest.py 의 digest 검사가 운다.
 RULES_VERSION = 4
+
+# D105 ①. 문서 하나의 최대 크기(바이트). 파일의 크기도 실리는 크기(`measured_chunks`)도 이것을 넘으면 `too-large` 다.
+MAX_DOCUMENT_BYTES = 4_000_000
+# 실리는 크기를 셀 때 행 하나(문서 · 청크)에 더하는 값 — 행 머리와 인덱스의 몫이다 (D105 ①).
+ROW_BYTES = 200
 
 # CommonMark 6형 HTML 블록을 여는 태그 (D29 — 빈 줄에서 끝난다). 제목 찾기만 쓴다; 청크는 보지 않는다 (D30 §5).
 # 목록은 GitHub(cmark-gfm)을 따른다 — 게이트의 HTML_BLOCK_TAGS 와 같고, CommonMark 최신판과 달리 `search` 가 없다
@@ -354,6 +360,7 @@ class _Delim:
     can_open: bool
     can_close: bool
     length: int = 0  # 원래 길이 — 3의 배수 규칙이 본다
+    pos: int = 0  # 줄 안의 차례. 목록에서 빠진 뒤에도 남는다
     prev: _Delim | None = None
     next: _Delim | None = None
 
@@ -510,19 +517,19 @@ def _emphasis(tokens: list[str | _Delim]) -> list[str]:
     """
     delims = [t for t in tokens if isinstance(t, _Delim)]
     for a, b in zip(delims, delims[1:]):
-        a.next, b.prev = b, a
-    bottoms: dict[tuple[str, bool, int], _Delim | None] = {}
+        a.next, b.prev, b.pos = b, a, a.pos + 1
+    bottoms: dict[tuple[str, bool, int], int] = {}  # 구분자 자체를 두면 그것이 목록에서 빠진 뒤로 매번 처음까지 걷는다
     closer = delims[0] if delims else None
     while closer is not None:
         if not closer.can_close:
             closer = closer.next
             continue
         key = (closer.char, closer.can_open, closer.length % 3)
-        opener = _find_opener(closer, bottoms.get(key))
+        opener = _find_opener(closer, bottoms.get(key, -1))
         if opener is not None:
             closer = _pair(opener, closer)
             continue
-        bottoms[key] = closer.prev
+        bottoms[key] = -1 if closer.prev is None else closer.prev.pos
         following = closer.next
         if not closer.can_open:
             _unlink(closer)
@@ -530,11 +537,11 @@ def _emphasis(tokens: list[str | _Delim]) -> list[str]:
     return [tok if isinstance(tok, str) else tok.char * tok.count for tok in tokens]
 
 
-def _find_opener(closer: _Delim, bottom: _Delim | None) -> _Delim | None:
+def _find_opener(closer: _Delim, bottom: int) -> _Delim | None:
     opener = closer.prev
-    while opener is not None and opener is not bottom and not _can_pair(opener, closer):
+    while opener is not None and opener.pos > bottom and not _can_pair(opener, closer):
         opener = opener.prev
-    return None if opener is bottom else opener
+    return opener if opener is not None and opener.pos > bottom else None
 
 
 def _pair(opener: _Delim, closer: _Delim) -> _Delim | None:
@@ -622,22 +629,45 @@ def derive_meta(rel_path: str, text: str) -> dict[str, str | None]:
 
 
 def chunk(body: str) -> list[Chunk]:
+    return list(iter_chunks(body))
+
+
+def measured_chunks(path: str, body: str, limit: int) -> tuple[list[Chunk], int]:
+    """청크와, 이 경로로 실을 때의 실리는 크기 (D105 ①). 크기가 `limit` 을 넘는 자리에서 멈춘다 — 그때의 목록은 모자란다.
+
+    파일의 크기로는 모른다. 청크마다 제목 경로를 다시 실으므로 긴 제목 아래 짧은 절을 늘어놓으면 수백 배가 되고, 다 만들면 메모리도 그만큼 쓴다.
+    """
+    pieces: list[Chunk] = []
+    size = ROW_BYTES + len(path.encode("utf-8"))
+    for piece in iter_chunks(body):
+        size += ROW_BYTES + len(piece.content.encode("utf-8")) + len((piece.heading_path or "").encode("utf-8"))
+        if size > limit:
+            break
+        pieces.append(piece)
+    return pieces, size
+
+
+def iter_chunks(body: str) -> Iterator[Chunk]:
     """헤딩이 자르고 블록이 지킨다 (D30 §5).
 
     1차는 ATX 헤딩, 2차는 블록 채우기다. **블록은 쪼개지 않는다** —
     다만 하드 상한에서만 줄 경계로 나눈다. 문자 단위로 자르는 경로는 없다.
     setext 제목은 제목으로 보지 않는다.
     """
-    chunks: list[Chunk] = []
+    count = 0
     stack: list[tuple[int, str]] = []
     section: list[str] = []
-    heading_path: str | None = None
 
-    def flush() -> None:
-        nonlocal section
-        for text in _fill(section):
-            chunks.append(Chunk(len(chunks), heading_path, text))
+    def flush() -> Iterator[Chunk]:
+        nonlocal section, count
+        texts = _fill(section)
         section = []
+        if not texts:
+            return  # 본문 없는 절의 제목 경로는 잇지 않는다 — 긴 제목 아래 빈 절을 늘어놓으면 그것만으로 분 단위가 된다
+        heading_path = HEADING_SEPARATOR.join(t for _, t in stack) if stack else None
+        for text in texts:
+            yield Chunk(count, heading_path, text)
+            count += 1
 
     fence: _Fence = None
     for line in body.split("\n"):
@@ -650,16 +680,14 @@ def chunk(body: str) -> list[Chunk]:
             section.append(line)
             continue
 
-        flush()
+        yield from flush()
         level, title = head
         # 레벨을 건너뛰면 빈 칸을 채우지 않고 스택에 그대로 쌓는다 — 없는 제목을 만들지 않는다.
         while stack and stack[-1][0] >= level:
             stack.pop()
         stack.append((level, strip_inline(title)))
-        heading_path = HEADING_SEPARATOR.join(t for _, t in stack)
 
-    flush()
-    return chunks
+    yield from flush()
 
 
 def _blocks(lines: list[str]) -> list[str]:

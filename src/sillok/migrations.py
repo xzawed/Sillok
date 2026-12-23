@@ -143,6 +143,12 @@ def root_ca_path(*, windows: bool | None = None) -> str:
     처음 복사가 동시 호출에 깨졌다(PR #167 2차 리뷰). 안내도 남이 쓸 수 있는 곳(`C:\\` 바로 아래는 모든 로그인 사용자에게
     수정이 상속된다)을 예로 들지 않는다(3차 리뷰)."""
     own = str(SUPABASE_ROOT_CA)
+    try:
+        SUPABASE_ROOT_CA.open("rb").close()
+    except OSError as exc:  # libpq 에 맡기면 같은 고장이 닿지 못한 DB 로 보인다 (D104 ①)
+        raise psycopg.OperationalError(
+            f"동봉한 Supabase 루트 인증서를 열 수 없다({type(exc).__name__}) — 플러그인을 다시 깐다: {own} (D95)"
+        ) from None
     if own.isascii() or not (_IS_WINDOWS if windows is None else windows):
         return own
     short = _short_path(own)
@@ -414,8 +420,10 @@ def _connect(dsn: str, name: str, timed: bool = False) -> psycopg.Connection:
     refused = transaction_pooler(dsn)
     if refused:
         raise ConnectionFailed(f"DB 에 붙지 않는다: {name} — {refused}")
+    tls: dict[str, str] | None = None
     try:
-        return (_Timed.connect if timed else psycopg.connect)(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls_params(dsn))
+        tls = tls_params(dsn)
+        return (_Timed.connect if timed else psycopg.connect)(dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS, **tls)
     except psycopg.ProgrammingError:
         # 형식이 틀린 DSN 의 구문 오류 문구는 DSN 조각(때로 URI 전체)을 따옴표로 되읊는다 — 싣지 않는다.
         # `from None` 으로 사슬도 끊는다 — 트레이스백을 찍는 로거가 원인을 다시 내보낸다 (2026-09-27 감사 F061).
@@ -423,7 +431,8 @@ def _connect(dsn: str, name: str, timed: bool = False) -> psycopg.Connection:
         # `postgresql+psycopg://`, 리뷰 실측). 고정 문구가 전부다.
         raise ConnectionFailed(f"DB 에 붙을 수 없다: {name} 형식을 읽을 수 없다") from None
     except psycopg.OperationalError as exc:
-        raise Unreachable(
+        # 소켓을 열기 전에 우리가 거절한 것(인증서의 경로를 libpq 가 열지 못한다, D95)은 기다려도 풀리지 않는다 (D104 ①).
+        raise (ConnectionFailed if tls is None else Unreachable)(
             f"DB 에 붙을 수 없다 ({redact_dsn(dsn)}): {scrub_driver_text(str(exc).strip(), dsn)}"
         ) from None  # 원래 문구는 암호 조각을 되읊을 수 있다 — 사슬로도 남기지 않는다
 

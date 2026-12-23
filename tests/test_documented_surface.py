@@ -575,3 +575,13 @@ def test_the_documented_failure_reasons_are_the_code_sets():
     run_reasons = text.split("run 자체의 실패는 `path` 가 `null` 이고 사유가", 1)[1].split(") 중 하나다", 1)[0]
     assert set(re.findall(r"`([a-z0-9-]+)`", run_reasons)) == service.RUN_FAILURES
     assert "`failures` 는 앞의 열둘까지" in text and service.FAILURES_KEPT == 12
+
+
+@needs_repo_docs
+def test_the_label_purge_in_the_guide_is_the_one_the_db_test_runs():
+    """D105 ④. 지우는 SQL 이 문서에서만 바뀌면 이웃 라벨이나 사건을 지우는 문장을 아무도 돌려 보지 않는다."""
+    from dbcheck import LABEL_PURGE, LABEL_SIZES
+
+    text = (REPO / "docs/operations.md").read_text(encoding="utf-8")
+    section = text.split("## 라벨 하나의 색인을 지울 때", 1)[1].split("\n## ", 1)[0]
+    assert re.findall(r"```sql\n(.*?)```", section, re.S) == [LABEL_SIZES, LABEL_PURGE]

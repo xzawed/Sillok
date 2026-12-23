@@ -707,6 +707,106 @@ def test_a_refusal_before_the_tools_open_is_raised_where_it_was():
         ready.start()
 
 
+def test_an_unexpected_failure_before_the_tools_open_is_raised_too():
+    """거절만 올리고 나머지를 삼키면 깨진 설치가 도구를 연 채 모든 호출에 `INTERNAL` 을 답한다."""
+
+    def broken():
+        raise ValueError("규약 밖 파일 이름")
+
+    with pytest.raises(ValueError):
+        cli._Ready(broken).start()
+
+
+def test_an_unexpected_failure_after_the_tools_opened_is_logged_and_shared(monkeypatch, caplog):
+    import threading
+
+    from sillok import service
+
+    go, tries = threading.Event(), []
+
+    def broken():
+        tries.append(1)
+        go.wait(20)
+        raise ValueError("뜻밖의 것")
+
+    monkeypatch.setattr(cli, "START_LIMIT", 0.1)
+    monkeypatch.setattr(cli.os, "_exit", lambda code: pytest.fail("끝냈다"))
+    ready = cli._Ready(broken)
+    ready.start()
+    got = []
+
+    def call():
+        try:
+            ready()
+        except service.Unavailable:
+            got.append(1)
+
+    waiting = threading.Thread(target=call)
+    waiting.start()
+    waiting.join(0.3)
+    go.set()
+    waiting.join(20)
+    assert (got, tries) == ([1], [1]) and "뜻밖의 것" in caplog.text
+
+
+def test_the_tools_open_before_claude_code_gives_up():
+    """30초에 서버를 버린다. uv 가 뜨는 시간이 그 안에 같이 든다 (D104 ①)."""
+    assert cli.START_LIMIT <= 15
+
+
+def test_a_closed_stderr_does_not_keep_a_refused_process_alive(monkeypatch):
+    codes = []
+
+    class Ended(BaseException):
+        pass
+
+    def end(code):
+        codes.append(code)
+        raise Ended
+
+    def closed(exc):
+        raise OSError("stderr 가 닫혔다")
+
+    monkeypatch.setattr(cli.os, "_exit", end)
+    monkeypatch.setattr(cli, "_print_failure", closed)
+    with pytest.raises(Ended):
+        cli._stop(cli.migrations.SchemaStale("도장"))
+    assert codes == [1]
+
+
+def test_a_certificate_path_libpq_cannot_open_stops_mcp(monkeypatch, capsys):
+    """소켓을 열기 전의 거절이다 — 도구를 열면 사용자는 망을 기다린다 (D95 ④)."""
+    import anyio
+    import psycopg
+
+    def refuse():
+        raise psycopg.OperationalError("동봉한 인증서의 경로에 ASCII 밖 글자가 있다")
+
+    for name in ("PGSSLMODE", "PGSSLROOTCERT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli.migrations, "root_ca_path", refuse)
+    monkeypatch.setattr(anyio, "run", lambda *a, **kw: pytest.fail("열었다"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u.ref:secret@x.pooler.supabase.com:5432/postgres")
+    assert cli.main(["mcp"]) == 1
+    err = capsys.readouterr().err
+    assert "인증서" in err and "secret" not in err
+
+
+def test_a_missing_bundled_certificate_stops_mcp(monkeypatch, capsys, tmp_path):
+    """설치 폴더가 망가진 것이다 — libpq 까지 가면 DB 에 닿지 못한 것으로 보인다 (D104 ①)."""
+    import anyio
+
+    for name in ("PGSSLMODE", "PGSSLROOTCERT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli.migrations, "SUPABASE_ROOT_CA", tmp_path / "gone.crt")
+    monkeypatch.setattr(cli.migrations.psycopg, "connect", lambda *a, **kw: pytest.fail("붙으려 했다"))
+    monkeypatch.setattr(anyio, "run", lambda *a, **kw: pytest.fail("열었다"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u.ref:secret@x.pooler.supabase.com:5432/postgres")
+    assert cli.main(["mcp"]) == 1
+    err = capsys.readouterr().err
+    assert "gone.crt" in err and "secret" not in err
+
+
 def test_version_says_what_differs_between_pcs(capsys):
     from sillok import service
 
