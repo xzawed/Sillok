@@ -49,8 +49,11 @@ def run_once(cfg: Config, root: str | None, project: str | None) -> str:
     try:
         fetched = ""
         if gitsource.has_origin(root):
-            if not gitsource.fetch(root):
-                fetched = " · fetch 실패 — 있는 커밋으로 했다"
+            try:
+                if not gitsource.fetch(root):
+                    fetched = " · fetch 실패 — 있는 커밋으로 했다"
+            except gitsource.FetchRefused as exc:
+                fetched = f" · fetch 하지 않았다: {_one_line(str(exc))} — 있는 커밋으로 했다. 손으로 git fetch 를 돌리면 받아 온다"
         run = service.ingest(cfg.database_url, project, root, auto=True)
         if run["status"] == "skipped":
             reason = run["skip_reason"]

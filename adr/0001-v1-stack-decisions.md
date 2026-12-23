@@ -45,7 +45,8 @@ module: null
 · D92–D95 **2026-12-22 확정** (Q55 — PC 는 Service 의 DSN 하나만 들고 스키마는 도장으로 확인하며, 풀러의 역할 이름을 떼고, 원장 표의 남의 권한을 걷고, Supabase 호스트는 인증서를 검증한다. D17 의 bind 전 적용과 D80 의 세 진입점 적용을 Service 전용에서, D80 의 역할 이름을 Supabase 풀러에서 개정하고, D80 의 역할 확인에 묶음을 남에게 줄 권리를 더한다. 적용 이력은 여전히 두지 않는다)
 · D96 **2026-12-22 확정** (Q56 — 키워드 질의는 조사·어미를 떼고 낱말 머리로 맞추며, 질의 무게(IDF)의 45% 를 덮는 행만 낸다. D33 의 `search_docs` 파서 · 순위와 D34 의 연산자 없는 이벤트 질의를 개정하고, D65 의 `AND 재현율은 계측하지 않는다` 를 닫는다. 스키마는 그대로다)
 · D97 **2026-12-23 확정** (Q57 — 저장소 뿌리가 Claude Code 플러그인이다. 한 줄로 깔면 MCP 서버와 저장 규칙 SKILL 이 모든 저장소에 들어온다. 비목표 `Plugin` 을 뒤집고, D91 ① 의 스모크와 경로 목록을 넓힌다. 러너는 받지 않은 `DATABASE_URL` 을 Service 의 역할로 만들지 않는다(D80 개정). 프로그램의 환경변수 이름은 그대로다)
-· D98 **2026-12-23 확정** (Q58 — 문서 하나를 못 읽어도 run 은 나머지를 싣고 `partial` 로 끝나며, 빠진 문서와 마지막 run 을 `kb_status` 가 말한다. D30 §2 · §7 과 D32 의 `partial` · 첫 실패에서 멈춤, D89 ② 의 S 를 개정한다)
+· D98 **2026-12-23 확정** (Q58 — 문서 하나를 못 읽어도 run 은 나머지를 싣고 `partial` 로 끝나며, 빠진 문서와 마지막 run 을 `kb_status` 가 말한다. D30 §2 · §7 과 D32 의 `partial` · 첫 실패에서 멈춤, D88 의 없는 blob, D89 ② 의 S 를 개정한다)
+· D99 **2026-12-23 확정** (Q59 — 자동 fetch 는 저장소 설정에 모르는 키가 있으면 돌지 않고, git 은 절대 경로로 부른다)
 
 이 파일은 **모든 확정값의 정본**이다. 확정값이 다른 문서와 어긋나면 이 파일이 이긴다.
 
@@ -4728,7 +4729,7 @@ Q48 의 실측 그대로였다 — `description` 을 뜻이 반대인 문장으�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D88 | B | ① 색인 · `get_file` · `save_doc` 의 원천은 **커밋 트리의 blob** 이다. 대상 커밋은 `refs/remotes/origin/HEAD` → `origin/main` → `origin/master` → (원격 `origin` 이 없으면) `HEAD` 가운데 처음 있는 것이고, 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다. `origin` 은 있는데 셋 다 없으면(받아 온 적이 없거나 기본값 브랜치가 다른 이름이다) `HEAD` 로 물러서지 않고 run 이 `failed` 다 — 사유는 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다. ② 나열은 `git ls-tree -z` 로 `docs`·`adr` 아래와 뿌리 한 층을 읽고, 경로 · `.md` · D47 목록은 지금 규칙으로 판정한다. 모드 `100644`·`100755` 는 문서, `120000` 은 `symlink`, `160000` 은 새 사유 `submodule` 이다. 서브모듈도 링크처럼 그 경로와 그 아래의 행을 지우지 않는다(D30 §1). 자기 색인 대조(`scripts/check-index-parity.mjs`)는 대상 커밋 대신 체크아웃한 `HEAD` 를 스캔 함수에 직접 넘긴다 — 검증 도구의 일이고, CLI · HTTP 에는 손잡이가 없다. ③ blob 바이트는 `git cat-file --batch` 로 읽고, 그 바이트가 정규화 입력 · `get_file` 창의 원본 · `save_doc` 의 현재 본문이다. ④ `kb_ingest_runs.commit_sha` 는 그 run 의 커밋이고, `kb_documents.commit_sha` 는 그 행을 마지막으로 쓴 run 의 커밋이다. `source_mtime` 은 그 커밋의 committer 시각이다 — 둘은 언제나 짝으로 바뀐다. D71 의 판만 낡은 재작성도 행을 쓰는 것이라 둘을 그 run 의 것으로 바꾸고, `content_hash` · `indexed_at` 은 그대로 둔다. 판이 낡지 않았고(`rules_version >= RULES_VERSION`) 본문이 같은데 행의 커밋이 N(그 run 의 커밋)의 조상이 아니면(빈 값 · 버려진 기록 · `force` 로 되돌린 기록 · 이 저장소에 없는 커밋 — 없는 커밋은 조상이 아닌 것으로 보고 run 을 실패시키지 않는다) 둘만 N 의 것으로 바꾸고 `content_hash` · `indexed_at` · 청크는 그대로 둔다 — 버려진 커밋은 새 클론에 없고 gc 가 지워, 그대로 두면 그 행을 열 수 없다. 이것도 `files_changed` 에 세지 않는다. 판이 낡은 행은 커밋과 무관하게 D71 재작성이 먼저다 — 청크도 다시 만든다. `RULES_VERSION` 을 4 로 올려 첫 run 이 스캔이 받아들인 모든 행의 커밋을 채운다(D71). ⑤ `get_file` · `save_doc` 은 행의 `commit_sha` 에서 그 경로의 blob 을 읽는다 — 이 PC 에 그 커밋이 없거나 행의 `commit_sha` 가 비었으면(D88 전의 행) `NOT_FOUND` 다. 커밋은 있는데 그 경로가 없으면 `get_file` 은 `NOT_FOUND`, `save_doc` 은 D41 의 부재다(행의 커밋은 그 경로를 읽은 run 의 것이라 정상 경로에서는 생기지 않는다). 경로가 있는지는 그 커밋의 **트리**(`ls-tree`)로 가른다 — 부재는 `ls-tree` 가 성공하고 그 경로가 없을 때뿐이다 — 트리를 읽지 못했거나(트리 필터 부분 클론) 트리에는 있는데 blob 을 이 PC 가 갖지 않았으면(부분 클론) 둘 다 `NOT_FOUND` 다. `cat-file` 은 blob 이 없는 것과 경로가 없는 것을 같은 실패로 답한다(실측). ⑥ git 은 인자 배열로만 부르고 자격 증명 프롬프트와 지연 fetch 를 끈다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never` · `GIT_NO_LAZY_FETCH=1` · 빈 `GIT_ASKPASS` · `SSH_ASKPASS_REQUIRE=never`(askpass 창도 띄우지 않는다, PR #164 리뷰), fetch 는 표준 입력을 닫고 제어 터미널을 떼고 시한(D90 ①)이 지나면 프로세스 묶음째 끊는다. 저장된 자격 증명 helper 는 그대로 쓴다(비공개 원격을 받으려면 필요하다). git 이 없거나 저장소가 아니거나 커밋이 없거나 그 커밋의 트리를 읽지 못하면(트리 필터 부분 클론) run 은 그 사유로 `failed` 다. ⑦ 뿌리는 workspace(`SILLOK_WORKSPACE` · `--workspace` · 요청의 `workspace`)를 git 최상위로 올린 것이다 — `serve` · `ingest` · `mcp` 가 같다. 경로는 그 뿌리 기준이고(D30 §1), D37 의 같은 나무 판정도 올린 뒤에 한다. Git 저장소가 아니면 올리지 않고 ingest 는 ⑥ 으로 `failed` 다 | D30 §2 의 `source_mtime` 과 해시가 같으면 쓰지 않는 규칙 · D30 §3 의 빈 `commit_sha` · D36 의 `openat` 걸음 · D41 의 현재 본문 · D70 ③ · D71 ② 의 `source_mtime` 과 쓰지 않는 규칙 |
+| D88 | B | ① 색인 · `get_file` · `save_doc` 의 원천은 **커밋 트리의 blob** 이다. 대상 커밋은 `refs/remotes/origin/HEAD` → `origin/main` → `origin/master` → (원격 `origin` 이 없으면) `HEAD` 가운데 처음 있는 것이고, 이름이 아니라 SHA 를 기록한다. 다른 ref 를 고르는 손잡이는 두지 않는다. `origin` 은 있는데 셋 다 없으면(받아 온 적이 없거나 기본값 브랜치가 다른 이름이다) `HEAD` 로 물러서지 않고 run 이 `failed` 다 — 사유는 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다. ② 나열은 `git ls-tree -z` 로 `docs`·`adr` 아래와 뿌리 한 층을 읽고, 경로 · `.md` · D47 목록은 지금 규칙으로 판정한다. 모드 `100644`·`100755` 는 문서, `120000` 은 `symlink`, `160000` 은 새 사유 `submodule` 이다. 서브모듈도 링크처럼 그 경로와 그 아래의 행을 지우지 않는다(D30 §1). 자기 색인 대조(`scripts/check-index-parity.mjs`)는 대상 커밋 대신 체크아웃한 `HEAD` 를 스캔 함수에 직접 넘긴다 — 검증 도구의 일이고, CLI · HTTP 에는 손잡이가 없다. ③ blob 바이트는 `git cat-file --batch` 로 읽고, 그 바이트가 정규화 입력 · `get_file` 창의 원본 · `save_doc` 의 현재 본문이다. ④ `kb_ingest_runs.commit_sha` 는 그 run 의 커밋이고, `kb_documents.commit_sha` 는 그 행을 마지막으로 쓴 run 의 커밋이다. `source_mtime` 은 그 커밋의 committer 시각이다 — 둘은 언제나 짝으로 바뀐다. D71 의 판만 낡은 재작성도 행을 쓰는 것이라 둘을 그 run 의 것으로 바꾸고, `content_hash` · `indexed_at` 은 그대로 둔다. 판이 낡지 않았고(`rules_version >= RULES_VERSION`) 본문이 같은데 행의 커밋이 N(그 run 의 커밋)의 조상이 아니면(빈 값 · 버려진 기록 · `force` 로 되돌린 기록 · 이 저장소에 없는 커밋 — 없는 커밋은 조상이 아닌 것으로 보고 run 을 실패시키지 않는다) 둘만 N 의 것으로 바꾸고 `content_hash` · `indexed_at` · 청크는 그대로 둔다 — 버려진 커밋은 새 클론에 없고 gc 가 지워, 그대로 두면 그 행을 열 수 없다. 이것도 `files_changed` 에 세지 않는다. 판이 낡은 행은 커밋과 무관하게 D71 재작성이 먼저다 — 청크도 다시 만든다. `RULES_VERSION` 을 4 로 올려 첫 run 이 스캔이 받아들인 모든 행의 커밋을 채운다(D71). ⑤ `get_file` · `save_doc` 은 행의 `commit_sha` 에서 그 경로의 blob 을 읽는다 — 이 PC 에 그 커밋이 없거나 행의 `commit_sha` 가 비었으면(D88 전의 행) `NOT_FOUND` 다. 커밋은 있는데 그 경로가 없으면 `get_file` 은 `NOT_FOUND`, `save_doc` 은 D41 의 부재다(행의 커밋은 그 경로를 읽은 run 의 것이라 정상 경로에서는 생기지 않는다). 경로가 있는지는 그 커밋의 **트리**(`ls-tree`)로 가른다 — 부재는 `ls-tree` 가 성공하고 그 경로가 없을 때뿐이다 — 트리를 읽지 못했거나(트리 필터 부분 클론) 트리에는 있는데 blob 을 이 PC 가 갖지 않았으면(부분 클론) 둘 다 `NOT_FOUND` 다. `cat-file` 은 blob 이 없는 것과 경로가 없는 것을 같은 실패로 답한다(실측). ⑥ git 은 인자 배열로만 부르고 자격 증명 프롬프트와 지연 fetch 를 끈다 — `GIT_TERMINAL_PROMPT=0` · `GCM_INTERACTIVE=never` · `GIT_NO_LAZY_FETCH=1` · 빈 `GIT_ASKPASS` · `SSH_ASKPASS_REQUIRE=never`(askpass 창도 띄우지 않는다, PR #164 리뷰), fetch 는 표준 입력을 닫고 제어 터미널을 떼고 시한(D90 ①)이 지나면 프로세스 묶음째 끊는다. 저장된 자격 증명 helper 는 그대로 쓴다(비공개 원격을 받으려면 필요하다. → 2026-12-23 D99 ① — 저장소 설정에 적힌 helper 는 아니다). git 이 없거나 저장소가 아니거나 커밋이 없거나 그 커밋의 트리를 읽지 못하면(트리 필터 부분 클론) run 은 그 사유로 `failed` 다. ⑦ 뿌리는 workspace(`SILLOK_WORKSPACE` · `--workspace` · 요청의 `workspace`)를 git 최상위로 올린 것이다 — `serve` · `ingest` · `mcp` 가 같다. 경로는 그 뿌리 기준이고(D30 §1), D37 의 같은 나무 판정도 올린 뒤에 한다. Git 저장소가 아니면 올리지 않고 ingest 는 ⑥ 으로 `failed` 다 | D30 §2 의 `source_mtime` 과 해시가 같으면 쓰지 않는 규칙 · D30 §3 의 빈 `commit_sha` · D36 의 `openat` 걸음 · D41 의 현재 본문 · D70 ③ · D71 ② 의 `source_mtime` 과 쓰지 않는 규칙 |
 
 ### 왜
 
@@ -4759,7 +4760,7 @@ D30 §3 이 `commit_sha` 를 비운 까닭은 "해시하는 것은 디스크의 
 - **원문은 다음 색인까지 행의 커밋에 머문다** — `save_doc` 의 `base_hash` 는 행의 커밋 내용의 해시다. 기본값 브랜치가 앞서 나가도, 거기서 문서가 지워져도 다시 색인하기 전까지는 색인한 내용이 기준이고 `exists: true` 다. 검색이 돌려준 조각과 원문이 같은 정규화 텍스트를 보는 값이다 — 커밋만 새로 찍은 행(④)은 원본 바이트(CRLF · BOM)까지 같다고 말하지 않는다
 - **`get_file` 은 그 PC 에 행의 커밋과 그 blob 이 있어야 한다** — 세션 시작의 fetch(D90)가 대개 채운다. 얕은 클론에서 옛 커밋을 가리키는 행, 부분 클론에서 받지 않은 blob 은 `NOT_FOUND` 이고 이유는 서버 로그에만 남긴다. 얕은 클론의 그런 행(D30 §1 로 건너뛴 행은 빼고 — 아래)은 run 이 돌면 고쳐진다 — 이 저장소에 없는 커밋은 조상이 아닌 것으로 보아 N 으로 다시 찍는다(④). 자동 색인의 빠른 끝(D89)은 run 을 하지 않으므로 고치지 않는다. 손으로 부른 ingest 도 D89 ② 의 가드를 지나야 한다 — S 도 이 PC 에 없으면 `unknown-base` 로 건너뛴다 — `git fetch --unshallow origin` 뒤에 다시 돌리면 진행한다. S 가 이 PC 에 있어도 얕게 가져온 기록(`fetch --depth`)이 S 와 N 을 잇지 못하면 앞으로 간 커밋도 `diverged` 로 건너뛴다 — `git fetch --unshallow origin` 뒤에 다시 돌리면 진행한다(PR #163 리뷰 실측)
 - **git 이 PATH 에 있어야 한다** — Docker 이미지에 `git` 을 넣고 시스템 gitconfig 로 `/workspace` 를 `safe.directory` 로 건다. 코드는 `safe.directory` 를 걸지 않는다
-- ingest 는 부분 클론에서 읽을 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다(→ 2026-12-23 D98 ① — 그 문서만 `blob-missing` 으로 빠지고 run 은 `partial` 이다) — `get_file` · `save_doc` 은 같은 경우에 `NOT_FOUND` 다(⑤). 막는 것은 git 판에 기댄다 — 이 변수를 모르는 git 은 그 blob 을 `origin` 에서 받아 온다
+- ingest 는 부분 클론에서 읽을 blob 이 없으면 네트워크로 가지 않고(`GIT_NO_LAZY_FETCH=1`) 그 경로와 함께 `failed` 다(→ 2026-12-23 D98 ① — 그 문서만 `blob-missing` 으로 빠진다) — `get_file` · `save_doc` 은 같은 경우에 `NOT_FOUND` 다(⑤). 막는 것은 git 판에 기댄다 — 이 변수를 모르는 git 은 그 blob 을 `origin` 에서 받아 온다
 - 링크 · 서브모듈로 건너뛰어 남긴 행(D30 §1)은 다시 쓰지도 커밋을 새로 찍지도 않는다 — 그 커밋이 버려진 기록이거나 이 PC 에 없거나 D88 전의 빈 값이면 그 경로가 다시 문서가 되어 색인될 때까지 그 행은 `NOT_FOUND` 다. 그 행의 판이 낡았으면(`rules_version < RULES_VERSION`) 낡은 채 남으므로 그런 행이 있는 project 는 D89 의 빠른 끝이 서지 않고 세션마다 run 이 돈다(바뀌는 것은 없다)
 - `git worktree` 로 만든 작업 디렉터리를 컨테이너에 마운트하면 `.git` 파일이 가리키는 호스트 경로를 컨테이너가 풀지 못한다 — 저장소가 아니라는 사유로 `failed` 다. 마운트는 주 클론이어야 한다
 
@@ -4811,7 +4812,7 @@ Grok 과 닫힌 물음으로 판정했다 — 이 순서는 `force` 없이 색�
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
-| D90 | A | ① `sillok mcp` 는 마이그레이션 뒤 stdio 를 바로 섬기고, 백그라운드에서 `git fetch --quiet --no-tags origin`(시한 20초, 실패해도 계속) → 대상 커밋(D88) → 가드(D89) → ingest 를 한 번 돈다. 결과는 stderr 한 줄이고, 락에 걸리면 건너뛴다. 도구는 그 결과와 무관하게 응답한다. ② workspace 를 git 최상위로 올리는 규칙은 D88 ⑦ 이다 — 기본 `.` 이면 현재 디렉터리의 저장소 뿌리다. Git 저장소가 아니면 자동 색인이 꺼진다. ③ 인스턴스의 라벨은 `SILLOK_PROJECT`, 없으면 `remote.origin.url` 의 마지막 성분(끝의 `/` 를 떼고 `/` · `\` · `:` 로 자른 마지막 조각)에서 `.git` 을 떼고 **소문자로 접은 것**, `origin` 이 없으면 최상위 디렉터리(저장소가 아니면 workspace 디렉터리) 이름을 소문자로 접은 것이다 — 저장소가 아니어도 라벨은 있고 ingest 는 D88 ⑥ 의 `failed` 다. D25 · D75 검증을 통과하지 못하면 **라벨이 없는 인스턴스**다 — 자동 색인이 꺼지고 D89 ⑤ 가 그 인스턴스의 `get_file` · `save_doc` · ingest 를 막는다. `SILLOK_PROJECT` 로 푼다. ④ 새 환경변수 둘 — `SILLOK_PROJECT`(빈 값) · `SILLOK_AUTO_INGEST`(빈 값, `0` 이면 끔). ⑤ `sillok ingest` 의 `--project` 는 선택이고 기본값은 라벨이다. `POST /v1/ingest` 의 `project` 는 지금처럼 필수다 — 기본값은 사람이 치는 얼굴의 편의이고, 값은 두 얼굴 모두 라벨과 같아야 한다(D89 ⑤) | D5 · D16 의 변수 목록 · D19 의 CLI 계약(`ingest --project` 필수) |
+| D90 | A | ① `sillok mcp` 는 마이그레이션 뒤 stdio 를 바로 섬기고, 백그라운드에서 `git fetch --quiet --no-tags origin`(시한 20초, 실패해도 계속. → 2026-12-23 D99 — 저장소 설정에 모르는 키가 있으면 하지 않는다) → 대상 커밋(D88) → 가드(D89) → ingest 를 한 번 돈다. 결과는 stderr 한 줄이고, 락에 걸리면 건너뛴다. 도구는 그 결과와 무관하게 응답한다. ② workspace 를 git 최상위로 올리는 규칙은 D88 ⑦ 이다 — 기본 `.` 이면 현재 디렉터리의 저장소 뿌리다. Git 저장소가 아니면 자동 색인이 꺼진다. ③ 인스턴스의 라벨은 `SILLOK_PROJECT`, 없으면 `remote.origin.url` 의 마지막 성분(끝의 `/` 를 떼고 `/` · `\` · `:` 로 자른 마지막 조각)에서 `.git` 을 떼고 **소문자로 접은 것**, `origin` 이 없으면 최상위 디렉터리(저장소가 아니면 workspace 디렉터리) 이름을 소문자로 접은 것이다 — 저장소가 아니어도 라벨은 있고 ingest 는 D88 ⑥ 의 `failed` 다. D25 · D75 검증을 통과하지 못하면 **라벨이 없는 인스턴스**다 — 자동 색인이 꺼지고 D89 ⑤ 가 그 인스턴스의 `get_file` · `save_doc` · ingest 를 막는다. `SILLOK_PROJECT` 로 푼다. ④ 새 환경변수 둘 — `SILLOK_PROJECT`(빈 값) · `SILLOK_AUTO_INGEST`(빈 값, `0` 이면 끔). ⑤ `sillok ingest` 의 `--project` 는 선택이고 기본값은 라벨이다. `POST /v1/ingest` 의 `project` 는 지금처럼 필수다 — 기본값은 사람이 치는 얼굴의 편의이고, 값은 두 얼굴 모두 라벨과 같아야 한다(D89 ⑤) | D5 · D16 의 변수 목록 · D19 의 CLI 계약(`ingest --project` 필수) |
 
 ### 왜
 
@@ -5200,7 +5201,7 @@ Service 의 DSN 이 되어, 러너가 그 로그인 역할을 공유 DB 에 만�
 ## D98 — Q58 의 답: 문서 하나의 실패는 그 문서의 것이고, 색인이 온전하지 않으면 `kb_status` 가 말한다 (2026-12-23 확정)
 
 [open-questions.md](../docs/open-questions.md) W절 Q58 을 닫는다. **단계를 막지 않는다.**
-D30 §2 의 `run 을 실패로 끝낸다` · D30 §7 의 taxonomy 거절 · D32 의 `partial` 과 첫 실패에서 멈춤 · D70 ② · D89 ② 의 S 를 개정한다. 문서 하나가 트랜잭션 하나인 것(D32)과 정렬 순서는 그대로다.
+D30 §2 의 `run 을 실패로 끝낸다` · D30 §7 의 taxonomy 거절 · D32 의 `partial` 과 첫 실패에서 멈춤 · D70 ② · D88 의 없는 blob · D89 ② 의 S 를 개정한다. 문서 하나가 트랜잭션 하나인 것(D32)과 정렬 순서는 그대로다.
 
 | ID | 선택 | 결정 내용 | 개정 대상 |
 |---|---|---|---|
@@ -5250,6 +5251,61 @@ D30 이 그렇게 정한 까닭은 "조용히 빠진 문서는 검색 0건과 �
 - 죽은 run 은 다음 run 이 올 때까지 `last_run` 에 `running` 으로 보인다. `interrupted` 는 회수된 행에 적히고, 그때는 새 run 이 가장 최근이다
 - **순서 가드의 건너뜀은 `kb_status` 에 남지 않는다.** 행을 만들지 않는 것은 D89 ③ 그대로다. 라벨이 겹친 저장소의 `unknown-base` 를 모델이 알 길은 아직 없다
 
+## D99 — Q59 의 답: 자동 fetch 는 저장소 설정이 시키는 명령을 돌리지 않는다 (2026-12-23 확정)
+
+[open-questions.md](../docs/open-questions.md) W절 Q59 를 닫는다. **단계를 막지 않는다.**
+D88 ⑥ 의 git 을 부르는 방식과 D90 ① 의 fetch 를 좁힌다. 자동으로 돈다는 것, 시한, 실패해도 있는 커밋으로 계속한다는 것은 그대로다.
+
+| ID | 선택 | 결정 내용 | 개정 대상 |
+|---|---|---|---|
+| D99 | A | ① 자동 fetch 앞에서 **저장소의 설정**(`local` · `worktree` 범위, `include` 로 끌어온 것까지)의 키 이름을 본다. 이 fetch 가 명령을 찾지 않는 구역(`_IDLE_SECTIONS` — `branch` · `user` 같은 것)은 지나가고, 나머지 구역에 해가 없다고 적어 둔 키(`_FETCH_KEYS`) 말고 다른 키가 있으면 — 모르는 구역이면 무슨 키든 — fetch 하지 않고, stderr 한 줄에 그 키의 구역과 이름을 적는다 — 가운데 이름과 값은 싣지 않는다(주소에 토큰이 있을 수 있다). 색인은 있는 커밋으로 계속한다. 전역 · 시스템 · 환경변수의 설정은 사용자의 것이라 보지 않는다. ② fetch 의 전송은 `https` · `ssh` · `file` 셋이다(`GIT_ALLOW_PROTOCOL`). 사용자가 그 변수를 두었으면 그것을 따른다. 다른 모든 git 호출에는 전송의 이름이 될 수 없는 값을 주어 어떤 전송도 열지 않는다. `origin` 의 주소(`insteadOf` 를 거친 것)가 전송 도우미를 지목하는 `이름::주소` 꼴이거나, Windows 에서 네트워크 공유(`file://` 의 `%2F` 를 푼 뒤에 보고, `\??\` 꼴도 센다)면 fetch 하지 않는다. ③ git 은 PATH 의 절대 경로 항목에서 찾은 파일로 부르고 `taskkill` 은 시스템 디렉터리의 것을 부른다. ④ 모든 호출에 `core.hooksPath=/dev/null` 을 주고, 최상위를 찾는 자리와 fetch 에는 `safe.bareRepository=explicit` 을 준다. 사람이 bare 클론을 지목하는 `sillok ingest` 는 막지 않는다 | D88 ⑥ 의 호출 방식 · D90 ① 의 fetch |
+
+### 왜
+
+사람이 치는 `git fetch` 와 달리 자동 fetch 는 그 폴더에서 AI 세션을 여는 것만으로 돈다. 플러그인(D97)을 사용자 범위로 깔면 여는 저장소마다 그렇다.
+2026-12-23 의 전체 감사가 쟀다 — `.git/config` 에 `remote.origin.uploadpack` · `core.sshCommand` · `credential.helper` 가 적힌 폴더에서 세션을 열면 그 명령이 사용자의 권한으로 돌았다.
+`git clone` 은 원격의 설정을 옮기지 않는다. 그러나 압축 파일이나 공유 폴더로 통째로 받은 저장소의 `.git/config` 는 남이 쓴 것이다.
+fetch 는 ref 를 옮길 때 `reference-transaction` 훅도 돌린다(실측).
+
+**막을 키가 아니라 둘 키를 적는다**(①). 명령을 돌리는 키, 다른 곳으로 보내는 키(`http.proxy` · `fetch.bundleURI`), 검증을 끄는 키(`http.sslVerify`)를 하나씩 적는 목록은 git 이 키를 더할 때마다 샌다.
+구역도 같다 — 처음 판은 적지 않은 구역을 "fetch 가 읽지 않는다" 며 지나갔는데, git 이 뒤에 더한 `hook` 구역의 명령은 `core.hooksPath` 를 비워도 fetch 때 돌았다(git 2.55 실측, PR #172 의 리뷰).
+틀렸을 때의 값도 다르다 — 해가 없는 키를 빠뜨리면 fetch 를 한 번 손으로 치면 되고, 해로운 키를 빠뜨리면 남의 명령이 돈다.
+
+③ — Windows 의 `CreateProcess` 는 이름만 받으면 PATH 보다 현재 디렉터리를 먼저 본다. 색인할 저장소의 뿌리에 커밋된 `git.exe` 가 돈다. 이것은 **평범한 클론으로도 온다.**
+
+④ — 커밋된 디렉터리는 `.git` 을 품지 못하지만 bare 저장소의 꼴(`HEAD` · `objects` · `refs` · `config`)은 품는다. 그 안에서 세션을 열면 git 은 그 `config` 를 읽는다. 이것도 평범한 클론으로 온다.
+
+② — `file::x` 는 git 에게 `git remote-file` 을 부르게 하고, 그런 명령이 없으면 git 은 저장소의 `alias.remote-file` 을 돌린다. 전송의 이름이 `file` 이라 `GIT_ALLOW_PROTOCOL` 은 막지 않는다(git 2.45 · 2.55 실측, PR #172 의 리뷰). 자격 증명의 도우미도 같다 — 사용자의 `credential.helper` 가 설치돼 있지 않으면 저장소의 `alias.credential-<이름>` 이 돈다. 그래서 저장소의 `alias` 구역을 통째로 막고, 주소의 꼴도 따로 본다.
+빈 `GIT_ALLOW_PROTOCOL` 은 "없음" 이 아니라 이름이 빈 전송을 허락한다 — `::x` 가 `alias.remote-` 를 돌렸다(같은 실측).
+평문 `http` 와 `git://` 은 가운데에서 바꿀 수 있고, 바뀐 문서는 공유 색인에 실려 모든 PC 에 간다. Windows 는 `\\host\share` 를 여는 것만으로 로그인 해시를 그 호스트에 보낸다.
+
+### D99 선택지
+
+| A | B | C | 버린 이유 |
+|---|---|---|---|
+| **저장소 설정에 둘 키를 적고, 밖이면 fetch 만 하지 않는다** | 해로운 키를 `-c` 로 하나씩 덮는다 | 자동 fetch 를 기본으로 끈다 | B 는 목록이 샌다 — 빈 값이 "끔" 이 아닌 키도 있다. C 는 D90 이 없애려던 것(사람이 잊으면 AI 가 낡은 문서를 본다)으로 돌아간다 |
+
+| 구현에서 버린 것 | 까닭 |
+|---|---|
+| 저장소 설정을 통째로 무시하고 fetch 한다 | git 에 그런 손잡이가 없다. `origin` 의 주소부터 저장소 설정이다 |
+| 막힌 키를 허락하는 환경변수를 둔다 | 같은 일을 하는 자리가 이미 있다 — 그 설정을 전역 설정의 `includeIf "gitdir:…"` 로 옮기면 사용자의 것이 된다 |
+| 막히면 색인도 하지 않는다 | 커밋을 읽는 것은 그 명령을 부르지 않는다 |
+
+### D99 가 받아들이는 대가
+
+- 도구가 저장소 설정에 새 구역을 적으면 그것을 목록에 더할 때까지 자동 fetch 가 멈춘다. git 의 `hook.*` 로 커밋 훅을 단 저장소도 그렇다. 2026-12-23 에 이 PC 의 저장소 스물을 셌더니 구역은 `branch` · `core` · `remote` · `user` · `http` 뿐이었다
+- 저장소에만 둔 `alias` 가 있으면 자동 fetch 가 멈춘다. alias 는 전역 설정에 둔다
+- `codecommit::…` 처럼 전송 도우미를 쓰는 원격은 손으로 fetch 한다 — 그런 프로그램이 설치돼 있어도 주소의 꼴로 거절한다
+- 저장소마다 `core.sshCommand` 로 키를 가르거나 `http.extraHeader` 로 토큰을 싣는 PC 는 그 저장소에서 자동 fetch 가 멈춘다. 손으로 fetch 하거나 그 설정을 전역의 `includeIf` 로 옮긴다
+- 사내 `http://` 원격과 Windows 의 공유 폴더 원격도 자동 fetch 가 멈춘다. `http` 는 사용자가 `GIT_ALLOW_PROTOCOL=http:https:ssh` 처럼 두면 연다
+- 세션이 뜰 때 git 을 한두 번 더 부른다
+
+### D99 가 닫지 않는 것
+
+- **git 이 설정을 읽는 것 자체는 막지 못한다.** `include.path` · `core.worktree` · `objects/info/alternates` 가 Windows 의 네트워크 공유를 가리키면 `git rev-parse` 하나로 그 공유를 연다. 그런 저장소는 `git status` 만 쳐도 같다.
+  답하지 않는 파이프를 가리키면 그 git 이 끝나지 않는다 — 자동 색인만 멈추고 도구는 답한다
+- `file` 전송은 가리킨 저장소에서 `git-upload-pack` 을 돌린다. git 은 남이 쓴 저장소에서도 안전하도록 만든 명령이라고 말한다
+
 ## 나중에 바꿔도 되는 것 (v1 비범위)
 
 - 임베딩을 다시 들이기(D86 이 걷어냈다) → **새 결정 + 스키마 확인 + 전체 재색인**이 따라온다
@@ -5260,5 +5316,5 @@ D30 이 그렇게 정한 까닭은 "조용히 빠진 문서는 검색 0건과 �
 
 ## 미기록
 
-D99 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
+D100 이후로 기록해야 할 미해결 결정은 [docs/open-questions.md](../docs/open-questions.md)에 전부 모여 있다.
 어느 Q 가 열려 있고 어느 Q 가 어느 D 로 닫혔는지는 그 파일이 소유한다 — 여기에 사본을 두지 않는다 (감사 F040).

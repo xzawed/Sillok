@@ -480,11 +480,13 @@ def test_only_config_reads_the_environment_in_src():
         for path in sorted(SRC.glob("*.py"))
     }
     assert uses.get("config.py"), "config.py 가 환경을 읽는 자리도 못 찾았다 — 이 검사가 공허하다"
-    # git 자식에게 환경을 **통째로 넘기는** 한 줄만 예외다 (D88 ⑥) — 이름을 읽지 않고 프롬프트를 끄는 넷을 덧씌운다.
+    # git 자식에게 환경을 **통째로 넘기는** 줄과 git · Windows 의 이름 둘을 읽는 줄만 예외다 (D88 ⑥ · D99 ②③) — Sillok 의 손잡이가 아니다.
     # 줄의 글자까지 못 박는다 — 같은 파일에 `os.environ.get("SILLOK_…")` 를 더하면 여기서 붉다.
     git_lines = (SRC / "gitsource.py").read_text(encoding="utf-8").splitlines()
     assert [git_lines[n - 1].strip() for n in uses.get("gitsource.py", [])] == [
-        "return {**{k: v for k, v in os.environ.items() if k not in _REPO_ENV}, **_ENV}"
+        "kept = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}",
+        'env=_env(os.environ.get("GIT_ALLOW_PROTOCOL", _FETCH_PROTOCOLS)),',
+        r'[os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"), "/T", "/F", "/PID", str(proc.pid)],',
     ]
     others = {name: lines for name, lines in uses.items() if lines and name not in ("config.py", "gitsource.py")}
     assert others == {}

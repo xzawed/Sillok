@@ -106,6 +106,16 @@ def test_run_once_goes_on_after_a_failed_fetch(no_git, monkeypatch):
     assert "run 7 ok" in line and "fetch" in line
 
 
+def test_run_once_names_the_setting_that_stopped_the_fetch(no_git, monkeypatch):
+    def refuse(root):
+        raise gitsource.FetchRefused("저장소 설정 core.sshcommand (D99)")
+
+    monkeypatch.setattr(gitsource, "fetch", refuse)
+    monkeypatch.setattr(service, "ingest", lambda *a, **k: _run())
+    line = autoingest.run_once(_cfg(), "R", "t_auto")
+    assert "run 7 ok" in line and "core.sshcommand" in line and "git fetch" in line and "\n" not in line
+
+
 def test_run_once_swallows_ingest_locked(no_git, monkeypatch):
     def locked(*a, **k):
         raise service.IngestLocked(service.LOCKED_MESSAGE)
@@ -170,6 +180,7 @@ def test_fetch_never_reaches_the_terminal(monkeypatch):
         def wait(self, timeout=None):
             return 0
 
+    monkeypatch.setattr(gitsource, "_check_fetch", lambda root, timeout: None)
     monkeypatch.setattr(gitsource.subprocess, "Popen", Spy)
     assert gitsource.fetch("R") is True
     assert seen["stdin"] is subprocess.DEVNULL
@@ -298,12 +309,15 @@ def test_mcp_startup_not_blocked_by_fetch(tmp_path):
     hang.listen(8)  # 연결은 받되 아무 말도 하지 않는다 — git 의 HTTP 요청이 매달린다
     gitrepo.commit_all(tmp_path)
     gitrepo.set_origin(tmp_path, f"http://127.0.0.1:{hang.getsockname()[1]}/x.git")
-    child = _Child(tmp_path, {"SILLOK_PROJECT": "t_auto"})
+    # 평문 http 는 D99 ② 가 닫았다 — 열어 두지 않으면 fetch 가 바로 끝나 아무것도 매달리지 않는다
+    child = _Child(tmp_path, {"SILLOK_PROJECT": "t_auto", "GIT_ALLOW_PROTOCOL": "http"})
     try:
         started = time.monotonic()
         assert "search_docs" in _handshake(child, 120)
         assert child.auto_lines() == [], child.err
         assert time.monotonic() - started < gitsource.FETCH_TIMEOUT
+        hang.settimeout(gitsource.FETCH_TIMEOUT)
+        hang.accept()[0].close()  # 전제 — fetch 가 정말 이 원격까지 왔다
         hang.close()  # 원격을 끊는다 — fetch 가 끝나고 색인이 (DB 가 없어) 실패한다
         line = child.wait_auto_line(gitsource.FETCH_TIMEOUT + 30)
     finally:
