@@ -256,7 +256,7 @@ class _Counted(psycopg.Connection):
             try:
                 self.cancel_safe(timeout=CANCEL_LIMIT)
             except Exception as exc:  # noqa: BLE001 - 닿지 않는 서버면 취소도 닿지 않는다
-                log.debug("질의 취소 실패: %s", _clip(exc))
+                log.debug("질의 취소 실패: %s", ingest_rules.printable(_clip(exc)))
             self.close()
             raise
         except psycopg.Error as exc:
@@ -1513,7 +1513,9 @@ def _log_query(
                 row,
             )
     except Exception as exc:  # noqa: BLE001 - 원장이 질의를 죽이면 안 된다 (D50)
-        log.warning("질의 로그를 남기지 못했다 (tool=%s): %s", tool, _clip(getattr(exc, "reason", None) or exc))
+        log.warning(
+            "질의 로그를 남기지 못했다 (tool=%s): %s", tool, ingest_rules.printable(_clip(getattr(exc, "reason", None) or exc))
+        )
 
 
 def _bounded_query(query: str) -> str:

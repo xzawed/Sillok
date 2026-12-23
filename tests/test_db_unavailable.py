@@ -102,6 +102,19 @@ def test_a_query_log_that_cannot_connect_says_why(caplog):
     assert line.partition("): ")[2] and "SeCrEt" not in line and service.UNREACHABLE_MESSAGE not in line  # 문구는 OS 마다 다르다
 
 
+def test_a_query_log_reason_cannot_draw_on_the_terminal(monkeypatch, caplog):
+    def lost(*_a, **_k):
+        raise service.Unavailable(service.LOST_MESSAGE, "gone\x1b[2J")
+
+    monkeypatch.setattr(service, "connect", lost)
+    caplog.set_level(logging.WARNING, logger="sillok")
+    service._log_query(
+        DEAD_DSN, client="http", tool="search_docs", project=PROJECT, query="q", params={}, results=[], with_paths=True,
+        started=time.perf_counter(),
+    )
+    assert "gone" in caplog.text and "\x1b" not in caplog.text
+
+
 # --- 시한 ----------------------------------------------------------------------------
 
 

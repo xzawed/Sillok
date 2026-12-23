@@ -5307,6 +5307,7 @@ fetch 는 ref 를 옮길 때 `reference-transaction` 훅도 돌린다(실측).
 
 - **git 이 설정을 읽는 것 자체는 막지 못한다.** `include.path` · `core.worktree` · `objects/info/alternates` 가 Windows 의 네트워크 공유를 가리키면 `git rev-parse` 하나로 그 공유를 연다. 그런 저장소는 `git status` 만 쳐도 같다.
   답하지 않는 파이프를 가리키면 그 git 이 끝나지 않는다 — 자동 색인만 멈추고 도구는 답한다
+- `https` 원격이 NTLM 인증을 요구하면 옛 git(2.45 실측)은 Windows 의 로그인으로 답하려 한다. 저장소 설정에는 `origin` 의 주소 하나만 있으면 된다. 새 git(2.55 실측)은 답하지 않는다 — git 을 올리는 것이 길이다
 - `file` 전송은 가리킨 저장소에서 `git-upload-pack` 을 돌린다. git 은 남이 쓴 저장소에서도 안전하도록 만든 명령이라고 말한다
 
 ## D100 — Q60 의 답: DB 왕복에는 시한이 있고, DB 에 닿지 못한 것은 `UNAVAILABLE` 503 이다 (2026-12-23 확정)

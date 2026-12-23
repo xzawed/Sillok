@@ -385,6 +385,7 @@ D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INT
 
   ```sql
   SELECT pid FROM pg_locks WHERE locktype = 'advisory'
+    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
     AND classid = hashtext('sillok:ingest')::oid AND objid = hashtext('sillok')::oid;  -- 뒤의 'sillok' 이 라벨이다
   SELECT pg_terminate_backend(12345);  -- 위에서 나온 pid
   ```
