@@ -151,7 +151,7 @@ The first start installs the dependencies, so it takes longer than the rest.
 > ```
 >
 > **It may not cover the subfolders.** On Windows it covers only sessions started in that same folder,
-> not in a subfolder or in another worktree.
+> not in a subfolder, and not in every worktree.
 > On Linux it usually covers the whole repository, but not always.
 > So run `claude plugin list` in every folder a session runs in — where you start Claude Code,
 > where you go with `/cd`, and every worktree that `git worktree list` shows,
