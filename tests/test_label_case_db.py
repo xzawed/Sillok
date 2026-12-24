@@ -97,7 +97,9 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
     assert {(t, p) for t in TABLES[:3] for p in (SPELLED, SHOUTED)} <= seen
     assert not any(project == LABEL for _, project in seen)
     owners = clean.execute(LABEL_CASE_OWNERS.replace("'myapp'", f"'{LABEL}'")).fetchall()
-    assert {(r["project"], r["origin"]) for r in owners} == {(p, f"h/{p}") for p in (SPELLED, SHOUTED, LABEL)}
+    # 소문자 라벨과 이벤트만 있는 라벨도 보여야 한다 — 보이지 않으면 다른 저장소의 것인 줄 모르고 합친다.
+    assert {(r["source"], r["project"], r["clue"]) for r in owners} == {
+        row for p in (SPELLED, SHOUTED, LABEL) for row in (("kb_ingest_runs", p, f"h/{p}"), ("kb_events", p, "t"))}
 
     move = LABEL_CASE_MOVE.replace("'MyApp'", f"'{SPELLED}'").replace("'myapp'", f"'{LABEL}'")
     # 커밋까지 하는 SQL 이다 — 상수의 예시 이름이 바뀌어 치환이 빗나가면 진짜 행을 옮긴다. 돌리기 전에 멈춘다.
