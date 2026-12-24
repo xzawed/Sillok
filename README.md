@@ -149,6 +149,11 @@ The first start installs the dependencies, so it takes longer than the rest.
 > ```bash
 > claude plugin disable sillok@sillok --scope local
 > ```
+>
+> The server also tells the agent to **save an event without being asked** when it fixes an incident,
+> makes or reverses a decision, or finds out why an attempt failed (D109).
+> Events go to the same database and no tool deletes them.
+> To keep the search but not the events, say in that repository's `CLAUDE.md` not to call `save_event`.
 
 Claude Code does not update a third-party plugin by itself.
 Turn on auto-update for `sillok` in the Marketplaces tab of `/plugin`,

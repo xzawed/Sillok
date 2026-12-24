@@ -31,6 +31,19 @@ log = logging.getLogger(__name__)
 MCP_PATH = "/mcp"
 SERVER_NAME = "sillok"
 
+# D109. 도구를 뒤늦게 싣는 클라이언트(Claude Code)는 세션을 열 때 도구 이름과 이 글만 모델에 보인다 —
+# 언제 남기는지를 도구 설명에 적으면 아무도 읽지 않는다. 전문의 정본이 여기다. 고치면 D109 의 상황으로 다시 잰다.
+INSTRUCTIONS = """\
+프로젝트의 사건 원장이다. 일을 마치기 전에 아래 가운데 하나가 있었으면 시키지 않아도 save_event 로 남긴다. 일 하나에 한 건이다.
+- 장애의 원인을 찾아 고쳤다
+- 앞으로의 방식을 바꾸는 결정을 했거나 뒤집었다
+- 시도가 실패했고 까닭을 안다
+평범한 커밋·머지·오타·테스트·기능 추가는 남기지 않는다. 모르는 필드는 지어내지 않고 뺀다.
+지우는 도구가 없다. 비밀(암호·토큰·접속 문자열)과 개인정보는 적지 않는다.
+필수: project(SILLOK_PROJECT 가 없으면 origin 의 저장소 이름), kind(success|failure|incident|decision), title, summary(2000자까지), \
+occurred_at(오프셋까지, 예 2026-01-02T09:00:00+09:00), result(success|failure|partial|unknown).
+원인과 조치는 root_cause, resolution 에 적고 source 는 agent 로 적는다."""
+
 # D73 ③. 서버가 섬기는 요청 메서드는 이 넷뿐이다 — 도구 둘과 프로토콜 자체의 둘
 # (`ping` 은 핸드셰이크 세대의 생존 확인, `server/discover` 는 2026-07-28 의 `initialize` 자리).
 # `initialize` 는 SDK 의 러너가 따로 쥐고 있어 처리기 사전에 없다.
@@ -102,7 +115,7 @@ def build(cfg: Config, ready: Callable[[], None] | None = None) -> MCPServer:
 
     # version 을 넘기지 않으면 SDK 기본값이 빈 문자열이라 initialize 의
     # serverInfo.version 이 "" 로 나간다 — 에이전트가 보는 유일한 신원 표면이다 (실측).
-    mcp = _Server(name=SERVER_NAME, version=__version__)
+    mcp = _Server(name=SERVER_NAME, version=__version__, instructions=INSTRUCTIONS)
     # 인스턴스의 라벨 (D90). 이 라벨의 문서만 연다 (D89 ⑤). 기동 때 한 번 정한다.
     label = service.instance_label(cfg.project, cfg.workspace)
     service.software()  # 뜰 때 읽어 둔다 (D104 ④)
