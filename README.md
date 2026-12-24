@@ -150,11 +150,25 @@ The first start installs the dependencies, so it takes longer than the rest.
 > claude plugin disable sillok@sillok --scope local
 > ```
 >
+> **It may not cover the subfolders.** On Windows it covers only sessions started in that same folder,
+> not in a subfolder, and not in every worktree.
+> On Linux it usually covers the whole repository, but not always.
+> So run `claude plugin list` in every folder a session runs in — where you start Claude Code,
+> where you go with `/cd`, and every worktree that `git worktree list` shows,
+> those of `claude --worktree` included. If `sillok@sillok` says `enabled`, run the command there too.
+> The setting is not committed — repeat it on every PC and in every clone.
+>
+> If you have more repositories to keep out than to index, run it with `--scope user` instead,
+> once on each PC, then `claude plugin enable sillok@sillok --scope local` in the ones that use Sillok.
+> Check those folders with `claude plugin list` too.
+> A repository that enables the plugin in its own committed `.claude/settings.json` stays on;
+> the `--scope local` command above turns it off there.
+>
 > The server also tells the agent to **save an event without being asked** when it fixes an incident,
 > makes or reverses a decision, or finds out why an attempt failed (D109).
 > Events go to the same database and no tool deletes them.
 > To keep the search but not the events, deny that one tool in the repository's `.claude/settings.json`.
-> It holds for sessions started in that folder, not in a subfolder of it;
+> That rule holds only for sessions started in that folder, not in a subfolder of it;
 > in `~/.claude/settings.json` it holds for every repository on that PC:
 >
 > ```json
