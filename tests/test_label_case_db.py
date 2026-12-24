@@ -13,7 +13,7 @@ import pytest
 from sillok import service
 
 import gitrepo
-from dbcheck import DSN, LABEL_CASE_FIND, LABEL_CASE_MOVE, LABEL_CASE_OWNERS, needs_db
+from dbcheck import DSN, LABEL_CASE_FIND, LABEL_CASE_MOVE, LABEL_CASE_OWNERS, LABEL_CASE_WIDE, needs_db
 
 LABEL = "t_label_case"
 SPELLED = "T_Label_Case"
@@ -114,3 +114,18 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
     # 다른 연결로 센다 — `COMMIT` 이 빠지면 옮긴 것이 psql 을 닫을 때 말없이 사라진다. run 은 그대로여야 한다 (D108).
     with psycopg.connect(DSN, row_factory=psycopg.rows.dict_row) as other:
         assert counts(other) == expected
+
+
+def test_the_runbook_lists_labels_the_database_cannot_fold(clean):
+    """`lower()` 는 DB 의 로캘을 따른다 — `C` 로캘은 `İ` 를 바꾸지 않아 첫 SQL 이 그 라벨을 빠뜨린다 (2026-12-24 실측).
+    글자 수와 바이트 수의 비교는 로캘을 타지 않는다."""
+    wide = ("t_\u0130stanbul", "t_\u212aapp")
+    try:
+        for project in (*wide, SPELLED):
+            clean.execute(
+                "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
+                " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
+        seen = {r["project"] for r in clean.execute(LABEL_CASE_WIDE).fetchall()}
+        assert set(wide) <= seen and SPELLED not in seen
+    finally:
+        clean.execute("DELETE FROM kb_events WHERE project = ANY(%s)", (list(wide),))

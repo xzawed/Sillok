@@ -184,28 +184,55 @@ _GUARD = "grep -q '^[0-9]' "
 _WHOLE = "grep -q '^-- PostgreSQL database dump complete' "  # 잘린 덤프에는 이 줄이 없다 (2026-12-23 리뷰 실측)
 
 
-# 원장을 비우고 붓는 문장은 이 둘뿐이다 (D54). **판정이 문장을 통째로 들고 있다** — 빠지면 안 되는 조각을 하나씩 적던 검사는
-# 적지 않은 조각(`ON_ERROR_STOP` · `-f -` · `< "$DUMP"`)이 빠져도 초록이었다 (2026-12-24 실측). 되돌릴 수 없는 명령이라
-# 문서를 고치면 여기도 손으로 고친다. 조각마다의 까닭은 운영 문서의 복원 절이 갖는다.
-_RESTORES = (
-    f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP"'
-    ' && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;"'
-    ' && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 < "$DUMP"'
-    ' && docker compose exec -T db psql -U sillok -d sillok -c "SELECT count(*) FROM kb_events;"',
-    f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP"'
-    " && docker run --rm -i -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine sh -c 'echo \"$CA\" > ca.crt"
-    ' && psql "$OWNER" -v ON_ERROR_STOP=1 --single-transaction -c "TRUNCATE public.kb_events" -f - -c "SELECT count(*) FROM public.kb_events"\''
-    ' < "$DUMP"',
+# 원장을 뜨고 붓는 블록 넷(백업 · 복원, 저마다 Compose · 공유 DB)의 문장 전부다 (D54). **판정이 문장을 통째로 들고 있다** —
+# 빠지면 안 되는 조각을 하나씩 적던 검사는 적지 않은 조각(`ON_ERROR_STOP` · `-f -` · `< "$DUMP"` · `stop api` · `verify-full`)이
+# 빠져도 초록이었다 (2026-12-24 실측). 되돌릴 수 없는 명령이라 문서를 고치면 여기도 손으로 고친다. 까닭은 운영 문서의 그 절들이 갖는다.
+_PLACE = 'DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"'
+_MAKE_PLACE = 'mkdir -p "$(dirname "$DUMP")"'
+_KEEP = (
+    f' > "$DUMP.new" && {_GUARD}"$DUMP.new" && {_WHOLE}"$DUMP.new"'
+    ' && { test ! -e "$DUMP" || mv "$DUMP" "$DUMP.$(date +%Y%m%d-%H%M%S)"; } && mv "$DUMP.new" "$DUMP"'
+    " && grep -cH '^[0-9]' \"$DUMP\"*"
 )
+_OWNER_DSN = (
+    'export CA="$(cat src/sillok/certs/supabase-root-2021.crt)" PGSSLMODE=verify-full PGSSLROOTCERT=ca.crt OWNER',
+    "printf '주인의 DSN: '; read -rs OWNER; echo",
+)
+_IN_DB = "docker compose exec -T db "
+_IN_17 = "-e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine sh -c 'echo \"$CA\" > ca.crt && "
+_LEDGER_BLOCKS = [
+    [_PLACE, _MAKE_PLACE, f"{_IN_DB}pg_dump -U sillok -d sillok --data-only --table=kb_events{_KEEP}"],
+    [
+        "(", "COMPOSE_PROJECT_NAME=shared", _PLACE, _MAKE_PLACE, *_OWNER_DSN,
+        f"docker run --rm {_IN_17}pg_dump \"$OWNER\" --data-only --table=public.kb_events'{_KEEP}",
+        ")",
+    ],
+    [
+        "PROJECT=sillok", _PLACE, "docker compose up -d --wait", "docker compose stop api",
+        f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP"'
+        f' && {_IN_DB}psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;"'
+        f' && {_IN_DB}psql -U sillok -d sillok -v ON_ERROR_STOP=1 < "$DUMP"'
+        f' && {_IN_DB}psql -U sillok -d sillok -c "SELECT count(*) FROM kb_events;"',
+        "docker compose start api", 'docker compose exec -T api sillok ingest --project "$PROJECT"',
+    ],
+    [
+        "(", "COMPOSE_PROJECT_NAME=shared", _PLACE, *_OWNER_DSN,
+        f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP" && docker run --rm -i {_IN_17}'
+        'psql "$OWNER" -v ON_ERROR_STOP=1 --single-transaction -c "TRUNCATE public.kb_events" -f - -c "SELECT count(*) FROM public.kb_events"\''
+        ' < "$DUMP"',
+        ")",
+    ],
+]
 
 
-def _restore_problems(markdown: str) -> list[str]:
-    """원장을 비우거나 덤프를 붓는 문장이 정한 둘(Compose · 공유 DB)과 글자까지 같은가. 줄 이음과 들여쓰기는 보지 않는다."""
-    statements = [" ".join(code.split()) for block in _bash_blocks(markdown) for code in _statements(block)]
-    found = [code for code in statements if "TRUNCATE" in code or ("psql" in code and "DUMP" in code)]
-    if found == list(_RESTORES):
+def _ledger_problems(markdown: str) -> list[str]:
+    """덤프를 뜨거나 붓거나 원장을 비우는 블록이 정한 넷과 글자까지 같은가. 줄 이음 · 주석 · 빈칸의 수는 보지 않는다."""
+    blocks = [[" ".join(code.split()) for code in _statements(block)] for block in _bash_blocks(markdown)]
+    found = [b for b in blocks if any(re.search(r"\bTRUNCATE\b|\bpg_dump\b|\bpsql\b.*\bDUMP\b", code, re.I) for code in b)]
+    if found == _LEDGER_BLOCKS:
         return []
-    return [f"정한 복원 문장이 아니다: {code}" for code in found if code not in _RESTORES] or [f"복원 문장의 수나 순서가 다르다: {found}"]
+    pinned = {code for block in _LEDGER_BLOCKS for code in block}
+    return [f"정한 문장이 아니다: {code}" for b in found for code in b if code not in pinned] or [f"정한 블록 넷이 아니다: {found}"]
 
 
 @needs_repo_docs
@@ -223,20 +250,31 @@ def _restore_problems(markdown: str) -> list[str]:
         ('> ca.crt \\\n    && psql', '> ca.crt \\\n    ; psql'),
         (" --single-transaction", ""),
         ("docker run --rm -i -e", "docker run --rm -e"),
+        ('  && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;" \\\n', ""),
         # 아래는 2026-12-24 까지 초록이었다.
         (' -v ON_ERROR_STOP=1 < "$DUMP"', ' < "$DUMP"'),  # 붓다 난 오류를 지나쳐 0 으로 끝난다
         (' -v ON_ERROR_STOP=1 -c "TRUNCATE', ' -c "TRUNCATE'),
         (" -f - -c", " -c"),  # 비우기만 커밋한다
         ("' < \"$DUMP\"", "'"),  # 같다 — 부을 것이 오지 않는다
-        ("public.kb_events\" -f", "public.kb_query_logs\" -f"),
-        ('  && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;" \\\n', ""),
+        ('public.kb_events" -f', 'public.kb_query_logs" -f'),
+        # `\\` 뒤에 빈칸이나 주석이 있으면 셸은 거기서 문장을 끝낸다 — 비우기만 돌고 붓기는 구문 오류다 (PR #183 리뷰 실측).
+        ('kb_events;" \\\n', 'kb_events;" \\ \n'),
+        ('kb_events;" \\\n', 'kb_events;" \\   # 비운다\n'),
+        ('kb_events;" \\\n', 'kb_events;" \\\n  # 비운다\n'),
+        ("--table=kb_events \\\n", "--table=kb_events \\  # 원장만\n"),
+        ("--table=kb_events \\\n", "--table=kb_query_logs \\\n"),  # 원장이 아닌 것을 뜬다
+        ("--table=public.kb_events'", "--table=public.kb_query_logs'"),
+        ("docker compose stop api ", "docker compose start api "),
+        ("docker compose stop api ", "docker compose down -v "),
+        ("PGSSLMODE=verify-full", "PGSSLMODE=disable"),
+        ("read -rs OWNER", "read -r OWNER"),
     ],
 )
 def test_the_restore_check_bites(old, new):
     text = OPERATIONS.read_text(encoding="utf-8")
     assert old in text, f"대조군의 앵커가 사라졌다: {old!r}"
-    assert _restore_problems(text) == []
-    assert _restore_problems(text.replace(old, new, 1))
+    assert _ledger_problems(text) == []
+    assert _ledger_problems(text.replace(old, new, 1))
 
 
 @needs_repo_docs
@@ -251,7 +289,7 @@ def test_restore_runbook_chains_its_guard_to_the_truncate():
     이벤트 셋이 0 이 됐다. **가드가 `1` 을 냈는데 아무도 그것을 보지 않았다** — 뒤의 둘
     (`TRUNCATE`·붓기)이 `0` 으로 끝나 전체가 성공처럼 보였다. 산문으로만 두면 다음 사람이 되돌린다.
     """
-    assert _restore_problems(OPERATIONS.read_text(encoding="utf-8")) == []
+    assert _ledger_problems(OPERATIONS.read_text(encoding="utf-8")) == []
 
 
 # `DUMP=` 을 여는 모든 모양 — `export`·`readonly`·한 줄의 둘째 문장까지. 값은 `_word` 가 읽는다.
@@ -272,12 +310,6 @@ _SWAP_STEPS = (
     "&& grep -cH '^[0-9]' \"$DUMP\"*",
 )
 _DUMP_SWAP = re.compile(r"\s+".join(r"\s+".join(map(re.escape, step.split())) for step in _SWAP_STEPS) + r"(?=\s*$)")
-# 뜨는 명령도 이 둘뿐이다 — 표 이름이 바뀌어 원장이 아닌 것을 떠도 검사는 초록이었다 (2026-12-24 실측).
-_DUMPERS = (
-    "docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events",
-    "docker run --rm -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine"
-    " sh -c 'echo \"$CA\" > ca.crt && pg_dump \"$OWNER\" --data-only --table=public.kb_events'",
-)
 DUMP_PLACE = '"$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"'
 
 
@@ -318,17 +350,24 @@ def _outside_quotes(code: str) -> str:
 
 
 def _statements(block: str) -> list[str]:
-    """주석을 버리고 줄 이음(`\\`)을 합친 문장들 — 리다이렉트를 다음 줄로 넘겨도 한 문장으로 본다."""
+    """주석을 버리고 줄 이음(`\\`)을 합친 문장들 — 리다이렉트를 다음 줄로 넘겨도 한 문장으로 본다.
+    `\\` 가 줄의 맨 끝일 때만 이음이다. 뒤에 빈칸이나 주석이 있으면 셸처럼 거기서 문장을 끝낸다."""
     statements, buffer = [], ""
     for line in block.splitlines():
-        code = re.sub(r"(^|\s)#.*$", "", line).rstrip()
-        if code.endswith("\\"):
+        code = re.sub(r"(^|\s)#.*$", "", line)
+        if code == line and line.endswith("\\"):
             buffer += code[:-1] + " "
             continue
         if (buffer + code).strip():
             statements.append((buffer + code).strip())
         buffer = ""
     return statements
+
+
+def _broken_chain(code: str) -> bool:
+    """앞의 실패를 삼키는 이음(`||` · `;` · 홑 `&` · 홑 `|`)이 바깥이나 `sh -c '…'` 안에 있는가 — 그 뒤의 것이 실패해도 돈다."""
+    inner = re.findall(r"\bsh\s+-c\s+'([^']*)'", code)
+    return any(re.search(r"\||;|(?<![&>])&(?![&>])", _outside_quotes(part)) for part in (code, *inner))
 
 
 def dump_problems(blocks: list[str]) -> list[str]:
@@ -344,8 +383,8 @@ def dump_problems(blocks: list[str]) -> list[str]:
         for code in _statements(block):
             found, rest = _assignments(code)
             if re.search(r"\bpg_dump\b", rest):
-                if not _DUMP_SWAP.search(rest) or " ".join(_DUMP_SWAP.split(rest)[0].split()) not in _DUMPERS:
-                    problems.append(f"정한 명령으로 새 파일에 뜨고 성공했을 때만 옮기는 꼴이 아니다: {code}")
+                if not _DUMP_SWAP.search(rest) or _broken_chain(_DUMP_SWAP.split(rest)[0]):
+                    problems.append(f"덤프를 새 파일에 뜨고 성공했을 때만 옮기는 꼴이 아니다: {code}")
             rest = _DUMP_SWAP.sub('> "$DUMP"', rest)
             values += found
             if _DUMP_FILE.search(rest):
@@ -435,8 +474,6 @@ _SWAP = " \\\n  ".join(_SWAP_STEPS)  # Compose 절의 글자 그대로다
         (_SWAP, "& " + _SWAP, 1),
         ("--table=public.kb_events'", "--table=public.kb_events || true'", 1),  # 안쪽 셸이 실패를 삼킨다
         ("--table=public.kb_events'", "--table=public.kb_events; true'", 1),
-        ("--table=kb_events \\", "--table=kb_query_logs \\", 1),  # 원장이 아닌 것을 뜬다
-        ("--table=public.kb_events'", "--table=public.kb_query_logs'", 1),
         ("  COMPOSE_PROJECT_NAME=shared\n", "", 1),  # Compose 스택의 덤프를 덮는다
         ("  COMPOSE_PROJECT_NAME=shared\n", "  # COMPOSE_PROJECT_NAME=shared\n", 1),
         ("  COMPOSE_PROJECT_NAME=shared\n  " + _DUMP_LINE, "  " + _DUMP_LINE + "\n  COMPOSE_PROJECT_NAME=shared", 1),

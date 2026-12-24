@@ -590,11 +590,12 @@ def test_the_label_purge_in_the_guide_is_the_one_the_db_test_runs():
 @needs_repo_docs
 def test_the_label_case_move_in_the_guide_is_the_one_the_db_test_runs():
     """D108. 첫 판의 SQL 은 대문자 라벨을 한꺼번에 옮겼다 — 문서만 고쳐도 여기서 멈춘다 (PR #182 리뷰)."""
-    from dbcheck import LABEL_CASE_FIND, LABEL_CASE_MOVE, LABEL_CASE_OWNERS
+    from dbcheck import LABEL_CASE_FIND, LABEL_CASE_MOVE, LABEL_CASE_OWNERS, LABEL_CASE_WIDE
 
     text = (REPO / "docs/operations.md").read_text(encoding="utf-8")
     section = text.split("## 대문자 라벨의 행을 옮길 때\n", 1)[1].split("\n## ", 1)[0]
-    assert re.findall(r"```sql\n(.*?)```", section, re.S) == [LABEL_CASE_FIND, LABEL_CASE_OWNERS, LABEL_CASE_MOVE]
+    assert re.findall(r"```sql\n(.*?)```", section, re.S) == [
+        LABEL_CASE_FIND, LABEL_CASE_OWNERS, LABEL_CASE_MOVE, LABEL_CASE_WIDE]
 
 
 @needs_repo_docs

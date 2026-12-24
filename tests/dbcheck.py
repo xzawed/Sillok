@@ -55,7 +55,7 @@ LABEL_PURGE = """\
 DELETE FROM kb_documents WHERE project = 'some-label';
 """
 
-# 운영 문서의 "대문자 라벨의 행을 옮길 때" 의 세 문장 (D108). 위와 같은 까닭으로 여기 있다.
+# 운영 문서의 "대문자 라벨의 행을 옮길 때" 의 SQL (D108). 위와 같은 까닭으로 여기 있다.
 LABEL_CASE_FIND = """\
 SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE project <> lower(project) GROUP BY project
 UNION ALL
@@ -75,4 +75,7 @@ UPDATE kb_events SET project = 'myapp' WHERE project = 'MyApp';
 UPDATE kb_query_logs SET project = 'myapp' WHERE project = 'MyApp';
 DELETE FROM kb_documents WHERE project = 'MyApp';
 COMMIT;
+"""
+LABEL_CASE_WIDE = """\
+SELECT DISTINCT project FROM kb_events WHERE octet_length(project) <> length(project);
 """

@@ -836,7 +836,7 @@ def upgrade_needed(dsn: str) -> str | None:
         with _connect(dsn, "DATABASE_URL", timed=True) as conn:
             conn.execute(_PINNED_PATH)
             problem = _stamp_problem(conn, latest_version())[1]
-    except (psycopg.Error, ConnectionFailed):
+    except Exception:  # noqa: BLE001 - 덧붙이는 말이다. 부르는 쪽이 처음 난 오류를 그대로 올린다
         return None
     return f"{problem} {UPGRADE_HINT}" if problem else None
 

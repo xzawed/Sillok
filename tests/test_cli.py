@@ -587,9 +587,16 @@ def test_ingest_on_an_old_schema_says_what_to_do(capsys, monkeypatch, tmp_path, 
         cli.main(["ingest"])
 
 
-def test_a_dead_db_leaves_the_first_error_alone():
-    """도장을 읽지 못하면 할 말이 없다 — 처음 난 오류를 접속 오류로 바꾸지 않는다."""
-    assert cli.migrations.upgrade_needed("postgresql://sillok:secret@127.0.0.1:1/sillok") is None
+def test_an_unreadable_stamp_leaves_the_first_error_alone(monkeypatch):
+    """도장이나 이 판의 번호를 읽지 못하면 할 말이 없다 — 처음 난 오류를 다른 오류로 바꾸지 않는다."""
+    dead = "postgresql://sillok:secret@127.0.0.1:1/sillok"
+    assert cli.migrations.upgrade_needed(dead) is None
+
+    def missing(*a, **k):
+        raise FileNotFoundError("migrations/ 가 없다")
+
+    monkeypatch.setattr(cli.migrations, "_connect", missing)
+    assert cli.migrations.upgrade_needed(dead) is None
 
 
 # --- 늦게 붙는 DB (D104) ------------------------------------------------------------------------------------
