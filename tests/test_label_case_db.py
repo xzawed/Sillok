@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from sillok import service
@@ -17,6 +20,8 @@ SPELLED = "T_Label_Case"
 SHOUTED = "T_LABEL_CASE"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 BODY = FM + "# 하나\n\nlabelcaseword 본문\n"
+
+OPERATIONS = Path(__file__).resolve().parents[1] / "docs" / "operations.md"
 
 pytestmark = [needs_db]
 
@@ -68,3 +73,41 @@ def test_documents_answer_to_any_spelling(clean, tmp_path):
     assert clean.execute(
         "SELECT DISTINCT project FROM kb_query_logs WHERE lower(project) = %s", (LABEL,)
     ).fetchall() == [{"project": LABEL}]
+
+
+def _runbook_sql() -> tuple[str, str]:
+    section = OPERATIONS.read_text(encoding="utf-8").split("## 대문자 라벨의 행을 옮길 때\n")[1].split("\n## ")[0]
+    look, move = re.findall(r"```sql\n(.*?)```", section, re.S)
+    return look, move
+
+
+@pytest.mark.skipif(not OPERATIONS.exists(), reason="test 이미지에는 docs/ 가 없다 (D22). 호스트에서 돈다.")
+def test_the_runbook_moves_one_label_and_touches_no_other(clean):
+    """운영 문서의 SQL 을 글 그대로 돌린다. 첫 판은 대문자 라벨을 한꺼번에 옮겼고, 안내대로 새 이름을 적으면
+    모든 project 의 이벤트가 한 라벨이 되고 문서가 다 지워졌다 (PR #182 리뷰 실측)."""
+    look, move = _runbook_sql()
+    # 하나는 옮길 라벨, 하나는 대소문자만 다른 다른 철자, 하나는 소문자의 진짜 행이다.
+    for project in (SPELLED, SHOUTED, LABEL):
+        clean.execute(
+            "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
+            " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
+        clean.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/a.md', 'x')", (project,))
+        clean.execute("INSERT INTO kb_query_logs (project, tool, client) VALUES (%s, 'search_docs', 'http')", (project,))
+
+    def counts(table):
+        rows = clean.execute(f"SELECT project, count(*) AS n FROM {table} GROUP BY project").fetchall()
+        return {r["project"]: r["n"] for r in rows}
+
+    before = {t: counts(t) for t in ("kb_events", "kb_query_logs", "kb_documents")}
+    seen = {(r["source"], r["project"]) for r in clean.execute(look).fetchall()}
+    assert {(t, p) for t in before for p in (SPELLED, SHOUTED)} <= seen
+    assert not any(project == LABEL for _, project in seen)
+
+    clean.execute(move.replace("'MyApp'", f"'{SPELLED}'").replace("'myapp'", f"'{LABEL}'"))
+    for table in ("kb_events", "kb_query_logs"):
+        expected = dict(before[table])
+        expected[LABEL] += expected.pop(SPELLED)
+        assert counts(table) == expected
+    expected = dict(before["kb_documents"])
+    expected.pop(SPELLED)
+    assert counts("kb_documents") == expected

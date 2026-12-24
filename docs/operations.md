@@ -402,7 +402,7 @@ SHA 가 다르거나 견주지 않은 PC 에서는 `--force` 를 쓰지 않는�
 올라 본문이 같은 문서를 다시 만든 run 이다 (D71). 할 일은 없다 — 판마다 한 번이고 다음 run 은 아무것도 쓰지 않는다.
 
 **이미지를 D71 앞의 판으로 되돌렸다가 다시 올렸다면** 판이 거짓일 수 있다 — 옛 코드가 옛 규칙으로 쓴 행에
-새 판의 번호가 남는다 (D71). 다시 올린 뒤 한 번 판을 내리고 ingest 한다. 색인은 Git 에서 다시 만들 수 있는 데이터다.
+새 판의 번호가 남는다 (D71). 다시 올린 뒤 한 번 판을 내리고 ingest 한다. `<name>` 은 소문자 라벨이다 (D108). 색인은 Git 에서 다시 만들 수 있는 데이터다.
 
 ```bash
 docker compose exec -T db psql -U sillok -d sillok -c "UPDATE kb_documents SET rules_version = 0 WHERE project = '<name>'"
@@ -422,7 +422,7 @@ FROM kb_documents d LEFT JOIN kb_chunks c ON c.document_id = d.id
 GROUP BY d.project ORDER BY count(c.id) DESC;
 ```
 
-그 라벨만 지운다. 청크는 같이 지워진다. 라벨은 한 글자도 틀리지 않게 적는다 — 되돌리는 길은 그 저장소에서 `sillok ingest` 를 손으로 돌리는 것이다. 자동 색인은 새 커밋이 올 때까지 `up-to-date` 로 건너뛸 수 있다:
+그 라벨만 지운다. 청크는 같이 지워진다. 라벨은 위에서 나온 글자 그대로 적는다 — SQL 은 도구와 달리 대소문자를 가린다(D108). 되돌리는 길은 그 저장소에서 `sillok ingest` 를 손으로 돌리는 것이다. 자동 색인은 새 커밋이 올 때까지 `up-to-date` 로 건너뛸 수 있다:
 
 ```sql
 DELETE FROM kb_documents WHERE project = 'some-label';
@@ -435,27 +435,38 @@ Supabase 가 읽기 전용으로 바꾼 뒤면 같은 창에서 `SET SESSION CHA
 ## 대문자 라벨의 행을 옮길 때
 
 라벨은 소문자로 접힌다 (D108). 그 전의 판이 대문자가 든 라벨로 쌓은 행은 지워지지 않지만 아무 도구도 찾지 못한다.
-같은 DB 를 쓰는 PC 를 **모두 올린 뒤** 주인의 DSN 으로 한 번 옮긴다 — 옛 판이 남아 있으면 그 PC 가 다시 만든다.
-이벤트는 원본이 여기뿐이니 먼저 [이벤트 백업](#이벤트-백업)을 뜬다. 옮길 것이 있는지 본다. 행이 없으면 할 일이 없다:
+옮길 것이 있는지 주인의 DSN 으로 본다. 행이 없으면 할 일이 없다:
 
 ```sql
 SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE project <> lower(project) GROUP BY project
 UNION ALL
+SELECT 'kb_query_logs', project, count(*) FROM kb_query_logs WHERE project <> lower(project) GROUP BY project
+UNION ALL
 SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lower(project) GROUP BY project;
 ```
 
-같은 저장소의 철자인지 눈으로 확인한 뒤 옮긴다. 대소문자만 다른 **다른** 저장소였다면 합쳐진 것은 되돌릴 수 없다 —
-그때는 `lower(project)` 대신 새 이름을 적는다:
+1. 나온 라벨마다 새 이름을 정한다. 보통은 소문자로 접은 것이다.
+   대소문자만 다른 **다른** 저장소가 그 소문자 이름을 이미 쓰면 겹치지 않는 이름을 정하고, 그 저장소를 여는 PC 마다 `SILLOK_PROJECT` 에 둔다 —
+   올리면서 함께 한다. 그러지 않으면 올린 뒤의 이벤트가 두 저장소의 것이 한 라벨에 섞이고, 섞인 것은 가를 수 없다
+2. 같은 DB 를 쓰는 PC 를 **모두 올린다.** 옛 판이 남아 있으면 그 PC 가 대문자 라벨을 다시 만든다
+3. [이벤트 백업](#이벤트-백업)을 뜬다. 이벤트는 원본이 여기뿐이다
+4. 라벨 **하나씩** 옮긴다. 옛 라벨은 위에서 나온 글자 그대로, 새 이름은 1 에서 정한 것을 적는다:
 
 ```sql
 BEGIN;
-UPDATE kb_events SET project = lower(project) WHERE project <> lower(project);
-UPDATE kb_query_logs SET project = lower(project) WHERE project <> lower(project);
-DELETE FROM kb_documents WHERE project <> lower(project);
+UPDATE kb_events SET project = 'myapp' WHERE project = 'MyApp';
+UPDATE kb_query_logs SET project = 'myapp' WHERE project = 'MyApp';
+DELETE FROM kb_documents WHERE project = 'MyApp';
 COMMIT;
 ```
 
-문서의 색인은 옮기지 않고 지운다 — 그 저장소를 다시 열거나 `sillok ingest` 를 돌리면 소문자 라벨로 다시 만들어진다.
+5. 문서의 색인은 옮기지 않고 지웠다. 색인의 주인인 저장소(포크가 아니라 원본)에서 `sillok ingest` 를 손으로 한 번 돌린다.
+   세션이 뜰 때의 자동 색인에 맡기지 않는다 — 그 라벨의 옛 run 이 있으면 `up-to-date` 로 건너뛴다.
+   새 라벨에는 주인의 기록이 없어 먼저 색인한 저장소가 주인이 된다(D102). 포크가 먼저였으면 원본에서 `git fetch` 한 뒤 `--force` 로 한 번 돌린다
+6. 백업을 다시 뜬다. 3 의 덤프에는 옛 라벨이 들어 있다 — 그것을 부은 뒤에는 4 를 다시 돌린다
+
+영어 밖의 대문자(`İ` · 그리스 글자 따위)가 든 라벨은 DB 의 `lower()` 와 프로그램의 접기가 다를 수 있다.
+그때 새 이름은 `python -c "print('옛 라벨'.lower())"` 가 찍는 것이다.
 
 ## `search_docs` 가 `INTERNAL` 일 때
 
@@ -475,7 +486,7 @@ D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INT
   ```sql
   SELECT pid FROM pg_locks WHERE locktype = 'advisory'
     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-    AND classid = hashtext('sillok:ingest')::oid AND objid = hashtext('sillok')::oid;  -- 뒤의 'sillok' 이 라벨이다
+    AND classid = hashtext('sillok:ingest')::oid AND objid = hashtext('sillok')::oid;  -- 뒤의 'sillok' 이 라벨이다. 소문자로 적는다 (D108)
   SELECT pg_terminate_backend(12345);  -- 위에서 나온 pid
   ```
 
