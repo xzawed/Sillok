@@ -150,14 +150,17 @@ The first start installs the dependencies, so it takes longer than the rest.
 > claude plugin disable sillok@sillok --scope local
 > ```
 >
-> On macOS and Linux this covers the whole repository.
 > **On Windows it covers only sessions started in that same folder** — a session started in a subfolder
 > or in a worktree made with `git worktree add` still has the plugin on.
 > Run it in every folder you start Claude Code from.
+> On macOS and Linux it covers the whole repository, unless the repository's root is your home folder
+> or belongs to another user; then it works as on Windows.
+> To be sure, run `claude plugin list` in the folder you start from: `sillok@sillok` must say `disabled`.
 > The setting is not committed — repeat it on every PC and in every clone.
 >
-> If most of your repositories must stay out, run it once with `--scope user` instead,
-> then `claude plugin enable sillok@sillok --scope local` in the ones that use Sillok.
+> If most of your repositories must stay out, run it with `--scope user` instead, once on each PC,
+> then `claude plugin enable sillok@sillok --scope local` in the ones that use Sillok —
+> it covers the same folders as the command above.
 > A repository that enables the plugin in its own committed `.claude/settings.json` stays on;
 > the `--scope local` command above turns it off there.
 >
