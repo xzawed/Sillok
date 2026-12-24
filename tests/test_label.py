@@ -11,10 +11,11 @@ from sillok import gitsource, service
 import gitrepo
 
 
-def test_sillok_project_wins_and_is_not_folded(tmp_path):
+def test_sillok_project_wins_and_is_folded(tmp_path):
+    """D108 — 직접 준 라벨도 유도한 라벨처럼 접는다."""
     gitrepo.init(tmp_path)
     gitrepo.set_origin(tmp_path, "https://example.invalid/Owner/Other.git")
-    assert service.instance_label("MyProj", str(tmp_path)) == "MyProj"
+    assert service.instance_label("MyProj", str(tmp_path)) == "myproj"
 
 
 @pytest.mark.parametrize(
@@ -140,6 +141,7 @@ def test_require_label_order_and_messages():
         service.require_label("sillok", None)
     assert str(caught.value) == service.NO_LABEL_MESSAGE
     assert service.require_label("sillok", "sillok") == "sillok"
+    assert service.require_label("Sillok", "sillok") == "sillok"  # D108 — CLI 의 `--project` 와 HTTP 가 같이 지난다
 
 
 CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "service-and-mcp.md"

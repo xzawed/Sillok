@@ -432,6 +432,31 @@ DELETE FROM kb_documents WHERE project = 'some-label';
 Supabase 가 읽기 전용으로 바꾼 뒤면 같은 창에서 `SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;` 를 먼저 친다.
 그 저장소를 다시 열면 또 색인된다 — 마지막 run 이 `ok` 였으면 새 커밋이 왔을 때, 아니면 바로다. 원하지 않으면 지우기 전에 그 저장소에서는 `SILLOK_AUTO_INGEST=0` 으로 띄운다.
 
+## 대문자 라벨의 행을 옮길 때
+
+라벨은 소문자로 접힌다 (D108). 그 전의 판이 대문자가 든 라벨로 쌓은 행은 지워지지 않지만 아무 도구도 찾지 못한다.
+같은 DB 를 쓰는 PC 를 **모두 올린 뒤** 주인의 DSN 으로 한 번 옮긴다 — 옛 판이 남아 있으면 그 PC 가 다시 만든다.
+이벤트는 원본이 여기뿐이니 먼저 [이벤트 백업](#이벤트-백업)을 뜬다. 옮길 것이 있는지 본다. 행이 없으면 할 일이 없다:
+
+```sql
+SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE project <> lower(project) GROUP BY project
+UNION ALL
+SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lower(project) GROUP BY project;
+```
+
+같은 저장소의 철자인지 눈으로 확인한 뒤 옮긴다. 대소문자만 다른 **다른** 저장소였다면 합쳐진 것은 되돌릴 수 없다 —
+그때는 `lower(project)` 대신 새 이름을 적는다:
+
+```sql
+BEGIN;
+UPDATE kb_events SET project = lower(project) WHERE project <> lower(project);
+UPDATE kb_query_logs SET project = lower(project) WHERE project <> lower(project);
+DELETE FROM kb_documents WHERE project <> lower(project);
+COMMIT;
+```
+
+문서의 색인은 옮기지 않고 지운다 — 그 저장소를 다시 열거나 `sillok ingest` 를 돌리면 소문자 라벨로 다시 만들어진다.
+
 ## `search_docs` 가 `INTERNAL` 일 때
 
 D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INTERNAL` 은 DB 가 문장을 거절했거나 예상 밖 예외다 (D21).

@@ -189,5 +189,5 @@ def test_auto_ingest_is_off_only_for_zero(raw, on):
 
 
 def test_sillok_project_is_taken_as_given():
-    """D90 ③ — 직접 준 라벨은 접지 않는다. 검증은 라벨을 쓰는 자리(`service.instance_label`)가 한다."""
+    """설정은 받은 값을 그대로 든다. 검증과 소문자로 접기는 라벨을 쓰는 자리(`service.instance_label`)가 한다 (D90 ③ · D108)."""
     assert config.load({"SILLOK_PROJECT": "MyProj"}).project == "MyProj"

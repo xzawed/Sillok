@@ -269,7 +269,8 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 - `root_cause`·`resolution`은 2000자, `module`·`created_by`·`related_doc_path`는 200자까지다.
   넘으면 `VALIDATION` `<field> longer than N` (D68 — `get_event`가 행을 통째로 돌려주므로 D58과 같은 이유다)
 - `project`는 앞뒤 공백을 제거한 뒤 비어 있거나 64자 초과이거나 공백·슬래시·**역슬래시**·NUL을
-  포함하면 `VALIDATION`. 공백은 `str.isspace()` 전부다(전각 공백 포함, D68). 대소문자는 구분한다.
+  포함하면 `VALIDATION`. 공백은 `str.isspace()` 전부다(전각 공백 포함, D68).
+  대소문자는 가리지 않는다 — 소문자로 접은 값이 라벨이고, 검사와 저장과 응답이 다 그 값이다 (D108).
   그 밖의 제어문자(유니코드 `Cc`)도 `VALIDATION` `project must not contain control characters` 다 (D75)
 - `source`를 생략하면 `agent`다
 - **멱등이 아니다 (D24).** 같은 요청을 두 번 보내면 행이 둘 생긴다. 재시도는 통계를 부풀린다

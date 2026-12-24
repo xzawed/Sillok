@@ -88,9 +88,19 @@ def test_bad_project_is_rejected(project):
         service.normalize_project(project)
 
 
-def test_project_is_stripped_but_not_casefolded():
-    """D25: 슬러그 알파벳을 발명하지 않는다. Sillok 과 sillok 은 다른 프로젝트다."""
-    assert service.normalize_project("  Sillok  ") == "Sillok"
+@pytest.mark.parametrize(("raw", "label"), [("  Sillok  ", "sillok"), ("SCAManager", "scamanager"), ("한글-API", "한글-api")])
+def test_project_is_stripped_and_folded(raw, label):
+    """D108: 라벨은 소문자다. 저장소 이름을 적힌 대로 준 호출이 다른 project 가 되지 않는다 — 접은 라벨은 다시 접어도 같다."""
+    assert service.normalize_project(raw) == label
+    assert service.normalize_project(label) == label
+
+
+def test_the_project_ceiling_is_measured_on_the_folded_label():
+    """D108: 64자는 저장되는 라벨의 길이다. `İ`(U+0130)는 접으면 두 글자다 — 접기 전에 재면 128자가 저장된다."""
+    assert service.normalize_project("A" * 64) == "a" * 64
+    assert len(service.normalize_project("\u0130" * 32)) == 64
+    with pytest.raises(service.ValidationFailed, match="project longer than 64"):
+        service.normalize_project("\u0130" * 33)
 
 
 def test_title_and_summary_caps():
