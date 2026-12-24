@@ -151,10 +151,11 @@ The first start installs the dependencies, so it takes longer than the rest.
 > ```
 >
 > **It may not cover the subfolders.** On Windows it covers only sessions started in that same folder,
-> not in a subfolder or in a worktree made with `git worktree add`.
+> not in a subfolder or in another worktree.
 > On Linux it usually covers the whole repository, but not always.
-> So run `claude plugin list` in every folder you start Claude Code from or move to with `/cd`:
-> if `sillok@sillok` says `enabled`, run the command there too.
+> So run `claude plugin list` in every folder a session runs in — where you start Claude Code,
+> where you go with `/cd`, and every worktree that `git worktree list` shows,
+> those of `claude --worktree` included. If `sillok@sillok` says `enabled`, run the command there too.
 > The setting is not committed — repeat it on every PC and in every clone.
 >
 > If you have more repositories to keep out than to index, run it with `--scope user` instead,

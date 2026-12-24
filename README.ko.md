@@ -151,9 +151,11 @@ claude plugin install sillok --marketplace xzawed/Sillok
 > ```
 >
 > **하위 폴더에는 듣지 않을 수 있습니다.** Windows에서는 바로 그 폴더에서 연 세션에만 듣고,
-> 하위 폴더나 `git worktree add`로 만든 폴더에서 연 세션에는 듣지 않습니다.
+> 하위 폴더나 다른 worktree에서 연 세션에는 듣지 않습니다.
 > Linux에서는 대개 저장소 전체에 듣지만 늘 그렇지는 않습니다.
-> 그러니 Claude Code를 여는 폴더와 `/cd`로 옮겨 갈 폴더마다 `claude plugin list`를 돌리십시오.
+> 그러니 세션이 도는 폴더마다 `claude plugin list`를 돌리십시오. Claude Code를 여는 폴더,
+> `/cd`로 옮겨 갈 폴더, `git worktree list`가 보여 주는 worktree 전부입니다
+> (`claude --worktree`가 만든 것도 듭니다).
 > `sillok@sillok`이 `enabled`이면 거기서도 위의 명령을 돌립니다.
 > 이 설정은 커밋되지 않습니다. PC마다, 클론마다 다시 돌립니다.
 >
