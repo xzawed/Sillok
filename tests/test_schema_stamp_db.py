@@ -117,7 +117,7 @@ def old_db():
 
 
 @pytest.mark.parametrize("force", [[], ["--force"]])
-@pytest.mark.parametrize("upto", [0, 7, LATEST - 1])  # 빈 DB · 도장 전의 판 · 바로 앞의 판
+@pytest.mark.parametrize("upto", [0, 7, 9])  # 빈 DB · 도장 전의 판 · ingest 가 읽는 컬럼을 더한 010 의 앞
 def test_ingest_on_an_old_schema_names_the_upgrade(old_db, tmp_path, monkeypatch, capsys, upto, force):
     """`sillok ingest` 는 뜰 때 도장을 보지 않는다 — 없는 표·컬럼에 걸리면 할 일을 말한다 (2026-12-24)."""
     files = tmp_path / "migrations"

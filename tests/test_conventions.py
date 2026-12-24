@@ -227,7 +227,7 @@ _LEDGER_BLOCKS = [
 
 def _ledger_problems(markdown: str) -> list[str]:
     """덤프를 뜨거나 붓거나 원장을 비우는 블록이 정한 넷과 글자까지 같은가. 줄 이음 · 주석 · 빈칸의 수는 보지 않는다."""
-    blocks = [[" ".join(code.split()) for code in _statements(block)] for block in _bash_blocks(markdown)]
+    blocks = [[re.sub(r"[ \t]+", " ", code) for code in _statements(block)] for block in _bash_blocks(markdown)]
     found = [b for b in blocks if any(re.search(r"\bTRUNCATE\b|\bpg_dump\b|\bpsql\b.*\bDUMP\b", code, re.I) for code in b)]
     if found == _LEDGER_BLOCKS:
         return []
@@ -266,6 +266,9 @@ def _ledger_problems(markdown: str) -> list[str]:
         ("--table=public.kb_events'", "--table=public.kb_query_logs'"),
         ("docker compose stop api ", "docker compose start api "),
         ("docker compose stop api ", "docker compose down -v "),
+        ("docker compose stop api ", "docker compose stop\u00a0api "),  # 셸은 낱말로 가르지 않는다
+        ('1 < "$DUMP"', '1 <\u3000"$DUMP"'),
+        ("docker compose stop api                       #", "docker compose stop api\\\n#"),  # 다음 줄의 `#` 이 `api` 에 붙는다
         ("PGSSLMODE=verify-full", "PGSSLMODE=disable"),
         ("read -rs OWNER", "read -r OWNER"),
     ],
@@ -351,15 +354,16 @@ def _outside_quotes(code: str) -> str:
 
 def _statements(block: str) -> list[str]:
     """주석을 버리고 줄 이음(`\\`)을 합친 문장들 — 리다이렉트를 다음 줄로 넘겨도 한 문장으로 본다.
-    `\\` 가 줄의 맨 끝일 때만 이음이다. 뒤에 빈칸이나 주석이 있으면 셸처럼 거기서 문장을 끝낸다."""
+    셸처럼 읽는다 — `\\` 가 줄의 맨 끝일 때만 이음이고, 이은 줄은 빈칸 없이 붙으며, 낱말을 가르는 것은 스페이스와 탭뿐이다."""
     statements, buffer = [], ""
-    for line in block.splitlines():
-        code = re.sub(r"(^|\s)#.*$", "", line)
-        if code == line and line.endswith("\\"):
-            buffer += code[:-1] + " "
+    for line in block.split("\n"):
+        whole = buffer + line
+        code = re.sub(r"(^|[ \t])#.*$", "", whole)
+        if code == whole and line.endswith("\\"):
+            buffer = whole[:-1]
             continue
-        if (buffer + code).strip():
-            statements.append((buffer + code).strip())
+        if code.strip(" \t"):
+            statements.append(code.strip(" \t"))
         buffer = ""
     return statements
 
