@@ -149,6 +149,17 @@ The first start installs the dependencies, so it takes longer than the rest.
 > ```bash
 > claude plugin disable sillok@sillok --scope local
 > ```
+>
+> The server also tells the agent to **save an event without being asked** when it fixes an incident,
+> makes or reverses a decision, or finds out why an attempt failed (D109).
+> Events go to the same database and no tool deletes them.
+> To keep the search but not the events, deny that one tool in the repository's `.claude/settings.json`.
+> It holds for sessions started in that folder, not in a subfolder of it;
+> in `~/.claude/settings.json` it holds for every repository on that PC:
+>
+> ```json
+> { "permissions": { "deny": ["mcp__plugin_sillok_sillok__save_event"] } }
+> ```
 
 Claude Code does not update a third-party plugin by itself.
 Turn on auto-update for `sillok` in the Marketplaces tab of `/plugin`,
@@ -223,7 +234,8 @@ It then prints the reason on one stderr line and exits `0`.
 An unknown last commit usually means another PC indexed a newer one —
 `git fetch` (`git fetch --unshallow` in a shallow clone) and run again.
 If it stays, either another repository took the same label or the history was rewritten.
-For a shared label, give one of them its own `SILLOK_PROJECT`.
+For a shared label, give one of them its own `SILLOK_PROJECT`,
+and write that label in its `CLAUDE.md` too — the agent passes `project` itself when it saves an event (D109).
 A last run from another repository also stops it. If your repository moved,
 set the new `origin` address on every PC, then fetch and use `--force` once.
 `--force` overrides the guard; use it only after fetching, for a move or an intended history rewrite.
@@ -291,6 +303,8 @@ until then do not treat the index as complete.
 Either entrance speaks both MCP generations — the `initialize` handshake and
 2026-07-28's per-request form, found through `server/discover` — and advertises the tools only.
 Every tool takes the `project` label.
+Either one also tells the agent to save certain events without being asked —
+the note under [Claude Code plugin](#claude-code-plugin) says which (D109).
 A tool call over HTTP needs no session. It returns the same envelope as the HTTP face,
 carried as text — [docs/service-and-mcp.md](docs/service-and-mcp.md) describes the result.
 A call by hand sends two headers —

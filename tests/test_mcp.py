@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from importlib.metadata import version as metadata_version
 
 import anyio
@@ -111,6 +113,30 @@ def test_initialize_reports_a_real_version(client):
 
     assert result["serverInfo"]["version"] == installed
     assert result["serverInfo"]["version"] != ""
+
+
+def test_the_instructions_agree_with_the_service(client):
+    """D109. 안내문이 적은 도구 · 필드 · 값은 있는 것 그대로다 — 갈라지면 모델이 적힌 대로 불러도 거절당한다.
+    언제 남기는지의 문장은 여기서 재지 않는다. 고치면 D109 의 상황으로 손으로 다시 잰다."""
+    text = mcp_server.INSTRUCTIONS
+    names = set(re.findall(r"(?<![A-Za-z_])[a-z][a-z0-9_]*(?![A-Za-z0-9_])", text))  # 글에 적힌 영어 소문자 낱말 전부
+    assert {"save_event", "search_events", "root_cause", "resolution"} <= names
+    known = service.SAVE_EVENT_KEYS | set(tools(client)) | service.KINDS | service.RESULTS | service.SOURCES
+    assert names <= known | {"origin"}, names - known
+    assert re.findall(r"[A-Z][A-Z0-9_]{3,}", text) == ["SILLOK_PROJECT"]
+    required = re.search(r"^필수: (.*)$", text, re.M)[1]
+    assert tuple(re.findall(r"([a-z_]+)(?:\([^)]*\))?(?:, |\.$)", required)) == service.REQUIRED_FIELDS
+    for field, allowed in (("kind", service.KINDS), ("result", service.RESULTS)):
+        assert set(re.search(rf"\b{field}\(([a-z|]+)\)", text)[1].split("|")) == allowed, field
+    assert f"summary({service.SUMMARY_MAX}자까지)" in text
+    assert re.search(r"source 는 (\w+)", text)[1] in service.SOURCES
+    example = re.search(r"예 (\S+)\)", text)[1]
+    assert datetime.fromisoformat(example).utcoffset() is not None
+
+
+def test_the_instructions_stay_short():
+    """D109 ②. 세션마다 모델의 컨텍스트에 실린다. Claude Code 는 4,096자 뒤를 자른다."""
+    assert 0 < len(mcp_server.INSTRUCTIONS) <= 1000
 
 
 # --- 목록과 스키마 (D42) -----------------------------------------------------
@@ -560,6 +586,7 @@ def test_initialize_advertises_tools_only(client, version):
     result = mcpwire.result(response, HANDSHAKE)
     assert result["protocolVersion"] == version  # 그 세대로 협상됐다는 증거
     assert result["capabilities"] == TOOLS_ONLY
+    assert result["instructions"] == mcp_server.INSTRUCTIONS  # D109
 
 
 @pytest.mark.parametrize("version", MODERN_VERSIONS)
@@ -569,6 +596,7 @@ def test_discover_advertises_tools_only(client, version):
     result = mcpwire.result(mcpwire.post(client, "server/discover", {}, version), version)
     assert result["supportedVersions"] == list(MODERN_VERSIONS)
     assert result["capabilities"] == TOOLS_ONLY
+    assert result["instructions"] == mcp_server.INSTRUCTIONS  # D109
 
 
 @pytest.mark.parametrize("method", sorted(NOT_SERVED))
@@ -868,6 +896,7 @@ def test_stdio_handshake_era_advertises_tools_only():
         {"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}},
     )
     assert replies[1]["result"]["capabilities"] == TOOLS_ONLY
+    assert replies[1]["result"]["instructions"] == mcp_server.INSTRUCTIONS  # D109
     assert sorted(t["name"] for t in replies[2]["result"]["tools"]) == sorted(TOOL_NAMES)
     assert replies[3]["error"]["code"] == METHOD_NOT_FOUND
 
@@ -885,6 +914,7 @@ def test_stdio_modern_era_advertises_tools_only():
     discovered = replies[1]["result"]
     mcpwire.assert_era(discovered, MODERN)
     assert discovered["capabilities"] == TOOLS_ONLY
+    assert discovered["instructions"] == mcp_server.INSTRUCTIONS  # D109
     assert sorted(t["name"] for t in replies[2]["result"]["tools"]) == sorted(TOOL_NAMES)
     assert replies[3]["error"]["code"] == METHOD_NOT_FOUND
     assert replies[4]["error"]["code"] == METHOD_NOT_FOUND
