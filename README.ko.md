@@ -634,7 +634,7 @@ DDL 전문은 [docs/data-model.md](docs/data-model.md)에 있습니다.
 | `SILLOK_HOST` | `127.0.0.1` | bind 호스트. Compose의 api는 `0.0.0.0`으로 덮는다 |
 | `SILLOK_PORT` | `8080` | bind 포트 |
 | `SILLOK_WORKSPACE` | `.` | workspace 루트. 한 인스턴스는 한 workspace를 섬긴다. git 최상위로 올려 쓰고, 문서는 작업 트리가 아니라 기본값 브랜치의 커밋에서 읽는다 (D88) |
-| `SILLOK_PROJECT` | 빈 값 | 이 인스턴스의 라벨. 빈 값이면 `origin` 이름을 소문자로 접은 것이다. `get_file`·`save_doc`·ingest는 이 라벨만 연다 (D89 · D90) |
+| `SILLOK_PROJECT` | 빈 값 | 이 인스턴스의 라벨. 빈 값이면 `origin` 이름이다. 어느 쪽이든 소문자로 접는다. `get_file`·`save_doc`·ingest는 이 라벨만 연다 (D89 · D90 · D108) |
 | `SILLOK_AUTO_INGEST` | 빈 값 | `0`이면 `sillok mcp`가 뜰 때 뒤에서 하는 일을 끈다 — `origin`을 가져오고 기본값 브랜치의 커밋을 색인한다. 도구는 곧바로 답하고 결과는 stderr 한 줄이다 (D90). 저장소 설정에 Sillok이 모르는 키가 있으면 가져오지 않는다 (D99). 원격의 기본값 브랜치가 바뀌었으면 이 클론의 `origin/HEAD`도 그리로 옮긴다 (D103) |
 | `SILLOK_BEARER_TOKEN` | 빈 값 | 빈 값이면 로컬 무인증 모드. 값을 두면 `Authorization: Bearer`를 요구한다 |
 

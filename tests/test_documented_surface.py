@@ -588,6 +588,16 @@ def test_the_label_purge_in_the_guide_is_the_one_the_db_test_runs():
 
 
 @needs_repo_docs
+def test_the_label_case_move_in_the_guide_is_the_one_the_db_test_runs():
+    """D108. 첫 판의 SQL 은 대문자 라벨을 한꺼번에 옮겼다 — 문서만 고쳐도 여기서 멈춘다 (PR #182 리뷰)."""
+    from dbcheck import LABEL_CASE_FIND, LABEL_CASE_MOVE, LABEL_CASE_OWNERS
+
+    text = (REPO / "docs/operations.md").read_text(encoding="utf-8")
+    section = text.split("## 대문자 라벨의 행을 옮길 때\n", 1)[1].split("\n## ", 1)[0]
+    assert re.findall(r"```sql\n(.*?)```", section, re.S) == [LABEL_CASE_FIND, LABEL_CASE_OWNERS, LABEL_CASE_MOVE]
+
+
+@needs_repo_docs
 def test_every_document_of_this_repository_still_has_front_matter():
     """D106 ③. 게이트의 판정은 더 넓다 — 게이트가 통과시킨 문서를 ingest 가 본문으로 읽으면 메타가 말없이 기본값이 된다."""
     from sillok import ingest

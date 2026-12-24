@@ -402,7 +402,7 @@ SHA 가 다르거나 견주지 않은 PC 에서는 `--force` 를 쓰지 않는�
 올라 본문이 같은 문서를 다시 만든 run 이다 (D71). 할 일은 없다 — 판마다 한 번이고 다음 run 은 아무것도 쓰지 않는다.
 
 **이미지를 D71 앞의 판으로 되돌렸다가 다시 올렸다면** 판이 거짓일 수 있다 — 옛 코드가 옛 규칙으로 쓴 행에
-새 판의 번호가 남는다 (D71). 다시 올린 뒤 한 번 판을 내리고 ingest 한다. 색인은 Git 에서 다시 만들 수 있는 데이터다.
+새 판의 번호가 남는다 (D71). 다시 올린 뒤 한 번 판을 내리고 ingest 한다. `<name>` 은 소문자 라벨이다 (D108). 색인은 Git 에서 다시 만들 수 있는 데이터다.
 
 ```bash
 docker compose exec -T db psql -U sillok -d sillok -c "UPDATE kb_documents SET rules_version = 0 WHERE project = '<name>'"
@@ -422,7 +422,7 @@ FROM kb_documents d LEFT JOIN kb_chunks c ON c.document_id = d.id
 GROUP BY d.project ORDER BY count(c.id) DESC;
 ```
 
-그 라벨만 지운다. 청크는 같이 지워진다. 라벨은 한 글자도 틀리지 않게 적는다 — 되돌리는 길은 그 저장소에서 `sillok ingest` 를 손으로 돌리는 것이다. 자동 색인은 새 커밋이 올 때까지 `up-to-date` 로 건너뛸 수 있다:
+그 라벨만 지운다. 청크는 같이 지워진다. 라벨은 위에서 나온 글자 그대로 적는다 — SQL 은 도구와 달리 대소문자를 가린다(D108). 되돌리는 길은 그 저장소에서 `sillok ingest` 를 손으로 돌리는 것이다. 자동 색인은 새 커밋이 올 때까지 `up-to-date` 로 건너뛸 수 있다:
 
 ```sql
 DELETE FROM kb_documents WHERE project = 'some-label';
@@ -431,6 +431,60 @@ DELETE FROM kb_documents WHERE project = 'some-label';
 지운 자리는 새 행이 다시 쓴다. 크기의 수치까지 줄이려면 아무도 쓰지 않을 때 `VACUUM FULL kb_documents;` 와 `VACUUM FULL kb_chunks;` 를 돌린다 — 도는 동안 검색이 기다린다.
 Supabase 가 읽기 전용으로 바꾼 뒤면 같은 창에서 `SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;` 를 먼저 친다.
 그 저장소를 다시 열면 또 색인된다 — 마지막 run 이 `ok` 였으면 새 커밋이 왔을 때, 아니면 바로다. 원하지 않으면 지우기 전에 그 저장소에서는 `SILLOK_AUTO_INGEST=0` 으로 띄운다.
+
+## 대문자 라벨의 행을 옮길 때
+
+라벨은 소문자로 접힌다 (D108). 그 전의 판이 대문자가 든 라벨로 쌓은 행은 지워지지 않지만 아무 도구도 찾지 못한다.
+옮길 것이 있는지 주인의 DSN 으로 본다. 행이 없으면 할 일이 없다:
+
+```sql
+SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE project <> lower(project) GROUP BY project
+UNION ALL
+SELECT 'kb_query_logs', project, count(*) FROM kb_query_logs WHERE project <> lower(project) GROUP BY project
+UNION ALL
+SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lower(project) GROUP BY project;
+```
+
+위의 SQL 은 소문자 라벨을 보이지 않는다. 나온 라벨마다 접은 이름으로 아래를 돌려, 그 이름을 쓰는 것이 **모두 한 저장소인지** 가린다.
+`clue` 는 색인한 저장소, 그리고 이벤트의 수와 제목 둘이다. 저장소가 비었거나 제목으로 모자라면 그 라벨의 이벤트를 읽는다:
+
+```sql
+SELECT DISTINCT 'kb_ingest_runs' AS source, project, origin AS clue FROM kb_ingest_runs WHERE lower(project) = 'myapp'
+UNION ALL
+SELECT 'kb_events', project, count(*) || ': ' || min(title) || ' / ' || max(title) FROM kb_events
+WHERE lower(project) = 'myapp' GROUP BY project;
+```
+
+1. 나온 라벨마다 새 이름을 정한다. **소문자로만** 적는다
+   - **모두 한 저장소면** 접은 이름이다. 질의 원장에만 있는 라벨도 그렇다
+   - **다른 저장소가 하나라도 있거나 가리지 못하면** 접은 이름으로 옮기지 않는다 — 한 라벨에 섞인 이벤트는 가를 수 없다.
+     대문자 라벨을 쓰던 저장소마다 아무도 쓰지 않는 이름을 하나씩 정하고, 위의 SQL 을 그 이름으로 돌려 행이 없는지 본다. 소문자 라벨은 그대로 둔다.
+     다만 소문자 라벨을 쓰는 것이 한 저장소뿐임이 분명하면, 그 저장소의 이름은 새로 정하지 않고 그 소문자 라벨이다.
+     한 저장소의 대문자 라벨이 여럿이면 그 한 이름으로 모은다. 한 대문자 라벨을 두 저장소가 함께 썼거나 가리지 못하면 이미 섞인 것으로 본다 —
+     그 라벨은 어느 저장소의 이름으로도 옮기지 않고, 아무도 쓰지 않는 이름을 그 라벨에만 따로 정해 통째로 옮긴다. 저장소들의 이름은 앞으로의 것에 쓰고, 옛 이벤트는 그 따로 정한 이름으로 찾는다.
+     새 이름을 받은 저장소는 저마다 그 이름을 두 곳에 둔다. 하나는 그 저장소를 여는 세션의 `SILLOK_PROJECT` 다(모든 PC 에서. PC 전체의 환경변수로 두면 다른 저장소까지 그 라벨이 된다).
+     다른 하나는 그 저장소를 가리켜 `project` 를 적는 모든 곳이다(`CLAUDE.md` · 스크립트 · HTTP 를 부르는 쪽) — `save_event` 는 `SILLOK_PROJECT` 를 보지 않고 부르는 쪽이 준 이름에 저장한다
+2. 같은 DB 를 쓰는 PC 를 **모두 올리고, 열려 있던 세션을 닫았다 다시 연다.** 옛 판으로 도는 세션이 하나라도 있으면 대문자 라벨을 다시 만든다
+3. [이벤트 백업](#이벤트-백업)을 뜬다. 이벤트는 원본이 여기뿐이다
+4. 라벨 **하나씩** 옮긴다. 옛 라벨은 위에서 나온 글자 그대로, 새 이름은 1 에서 정한 것을 적는다:
+
+```sql
+BEGIN;
+UPDATE kb_events SET project = 'myapp' WHERE project = 'MyApp';
+UPDATE kb_query_logs SET project = 'myapp' WHERE project = 'MyApp';
+DELETE FROM kb_documents WHERE project = 'MyApp';
+COMMIT;
+```
+
+5. 문서의 색인은 옮기지 않고 지웠다. 위에서 가린 저장소 가운데 문서를 색인할 것마다(소문자 라벨에 남은 저장소도) `sillok ingest --project <그 저장소의 라벨>` 을 손으로 한 번 돌린다.
+   세션이 뜰 때의 자동 색인에 맡기지 않는다 — 그 라벨의 옛 run 이 있으면 `up-to-date` 로 건너뛸 수 있다.
+   `project is not this instance's label` 로 거절되면 그 셸의 `SILLOK_PROJECT` 가 그 라벨이 아닌 것이다.
+   `other-origin` 으로 건너뛰면 그 라벨의 색인이 다른 저장소나 포크의 것이다(D102). 이 저장소가 그 라벨을 가질 것이 맞으면 `git fetch` 한 뒤 `--force` 로 한 번 돌린다
+6. 맨 위의 SQL 을 다시 돌려 남은 대문자 라벨이 없는지 본다. 있으면 4 에서 빠뜨렸거나 잘못 적은 라벨이거나, 옛 판의 세션이 새로 쓴 것이다 — 앞의 것은 1 부터, 뒤의 것은 2 부터 그 라벨만 다시 한다
+7. 백업을 다시 뜬다. 3 의 덤프에는 옛 라벨이 들어 있다 — 그것을 부은 뒤에는 4 를 다시 돌린다
+
+영어 밖의 대문자(`İ` · 그리스 글자 따위)가 든 라벨은 DB 의 `lower()` 와 프로그램의 접기가 다를 수 있다.
+그러면 가리는 SQL 이 다른 저장소를 보이지 않을 수 있다. 그런 라벨은 가린 결과와 상관없이, 아무도 쓰지 않는 영어 소문자 이름을 그 라벨에만 따로 정해 통째로 옮긴다.
 
 ## `search_docs` 가 `INTERNAL` 일 때
 
@@ -450,7 +504,7 @@ D86 이후로 `search_docs` 는 외부 제공자를 부르지 않는다 — `INT
   ```sql
   SELECT pid FROM pg_locks WHERE locktype = 'advisory'
     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-    AND classid = hashtext('sillok:ingest')::oid AND objid = hashtext('sillok')::oid;  -- 뒤의 'sillok' 이 라벨이다
+    AND classid = hashtext('sillok:ingest')::oid AND objid = hashtext('sillok')::oid;  -- 뒤의 'sillok' 이 라벨이다. 소문자로 적는다 (D108)
   SELECT pg_terminate_backend(12345);  -- 위에서 나온 pid
   ```
 

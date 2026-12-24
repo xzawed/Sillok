@@ -27,7 +27,7 @@ class Config:
     # 그 갈래는 `cli._migrate` 한 곳에 있다.
     migration_database_url: str = ""
     # D90. 인스턴스의 라벨. 비면 `origin` 이름을 소문자로 접은 것, 원격이 없으면 최상위 디렉터리 이름을 접은 것이다.
-    # 유도는 `service.instance_label` 한 곳에 있다 — 여기는 받은 값을 그대로 든다.
+    # 유도는 `service.instance_label` 한 곳에 있다 — 여기는 받은 값을 그대로 들고, 접는 것도 거기다 (D108).
     project: str = ""
     # D90. `SILLOK_AUTO_INGEST=0` 이면 `sillok mcp` 의 자동 색인을 끈다. 그 밖의 값(빈 값 포함)은 켠다.
     auto_ingest: bool = True

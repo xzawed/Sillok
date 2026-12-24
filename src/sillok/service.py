@@ -51,7 +51,7 @@ RESULTS = frozenset({"success", "failure", "partial", "unknown"})
 SEVERITIES = frozenset({"low", "medium", "high", "critical"})
 SOURCES = frozenset({"manual", "github_issue", "markdown", "agent"})
 
-# D25. project 는 앞뒤 공백을 제거한 뒤 검사한다.
+# D25 · D108. project 는 앞뒤 공백을 제거하고 소문자로 접은 뒤 검사한다.
 PROJECT_MAX = 64
 TITLE_MAX = 200
 SUMMARY_MAX = 2000
@@ -338,9 +338,14 @@ def _unreachable(reason: str) -> Unavailable:
 
 
 def normalize_project(raw: object) -> str:
+    """받은 `project` 를 라벨로 바꾼다. 라벨을 받는 표면은 모두 여기를 지난다 — 저장·검색·통계·색인이 같은 라벨을 본다.
+
+    소문자로 접는다 (D108). `origin` 에서 유도한 라벨(D90 ③)과 같은 `str.lower()` 다. 천장보다 먼저 접는다 —
+    `İ` 는 접으면 두 글자가 되고, 재는 것은 저장되는 길이다.
+    """
     if not isinstance(raw, str):
         raise ValidationFailed("project must be a string")
-    project = raw.strip()
+    project = raw.strip().lower()
     if not project:
         raise ValidationFailed("project required")
     if len(project) > PROJECT_MAX:
@@ -354,7 +359,6 @@ def normalize_project(raw: object) -> str:
     # NUL 은 위에서 D25 의 문구로 이미 걸렸다. 여기는 서로게이트를 받으러 온다 —
     # `_PROJECT_FORBIDDEN` 만 있던 동안 `project` 는 그 길로 500 을 냈다.
     require_text(project, "project")
-    # 대소문자를 접지 않는다. 슬러그 알파벳을 여기서 발명하지 않는다 (D25).
     return project
 
 
@@ -2175,7 +2179,7 @@ def instance_label(configured: str, root: str) -> str | None:
     """인스턴스의 라벨 (D90 ③). `SILLOK_PROJECT`, 없으면 `origin` 이름을 소문자로 접은 것,
     `origin` 이 없으면 최상위 디렉터리 이름을 접은 것. D25·D75 를 지나지 못하면 None — 라벨이 없는 인스턴스다.
 
-    직접 준 값은 접지 않는다 (D25 는 대소문자를 구분한다). 유도한 값만 접는다.
+    직접 준 값도 `normalize_project` 가 접는다 (D108).
     """
     raw = configured or gitsource.origin_label(root) or Path(gitsource.toplevel(root) or root).resolve().name.lower()
     try:
