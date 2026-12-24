@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import re
+
 import psycopg
 import pytest
 
@@ -97,7 +99,10 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
     owners = clean.execute(LABEL_CASE_OWNERS.replace("'myapp'", f"'{LABEL}'")).fetchall()
     assert {(r["project"], r["origin"]) for r in owners} == {(p, f"h/{p}") for p in (SPELLED, SHOUTED, LABEL)}
 
-    clean.execute(LABEL_CASE_MOVE.replace("'MyApp'", f"'{SPELLED}'").replace("'myapp'", f"'{LABEL}'"))
+    move = LABEL_CASE_MOVE.replace("'MyApp'", f"'{SPELLED}'").replace("'myapp'", f"'{LABEL}'")
+    # 커밋까지 하는 SQL 이다 — 상수의 예시 이름이 바뀌어 치환이 빗나가면 진짜 행을 옮긴다. 돌리기 전에 멈춘다.
+    assert set(re.findall(r"'([^']*)'", move)) == {SPELLED, LABEL}
+    clean.execute(move)
     expected = {t: dict(rows) for t, rows in before.items()}
     for table in ("kb_events", "kb_query_logs"):
         expected[table][LABEL] += expected[table].pop(SPELLED)
