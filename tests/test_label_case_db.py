@@ -86,7 +86,7 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
             " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
         clean.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/a.md', 'x')", (project,))
         clean.execute("INSERT INTO kb_query_logs (project, tool, client) VALUES (%s, 'search_docs', 'http')", (project,))
-    for project in (SPELLED, LABEL):  # SHOUTED 는 색인한 적 없이 이벤트만 있다
+    for project in (SPELLED, LABEL):  # SHOUTED 는 run 이 없다 — 그래도 보여야 한다
         clean.execute("INSERT INTO kb_ingest_runs (project, status, origin) VALUES (%s, 'ok', %s)", (project, f"h/{project}"))
 
     def counts(conn):
