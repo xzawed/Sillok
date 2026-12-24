@@ -86,6 +86,7 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
             " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
         clean.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/a.md', 'x')", (project,))
         clean.execute("INSERT INTO kb_query_logs (project, tool, client) VALUES (%s, 'search_docs', 'http')", (project,))
+    for project in (SPELLED, LABEL):  # SHOUTED 는 색인한 적 없이 이벤트만 있다
         clean.execute("INSERT INTO kb_ingest_runs (project, status, origin) VALUES (%s, 'ok', %s)", (project, f"h/{project}"))
 
     def counts(conn):
@@ -99,7 +100,8 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
     owners = clean.execute(LABEL_CASE_OWNERS.replace("'myapp'", f"'{LABEL}'")).fetchall()
     # 소문자 라벨과 이벤트만 있는 라벨도 보여야 한다 — 보이지 않으면 다른 저장소의 것인 줄 모르고 합친다.
     assert {(r["source"], r["project"], r["clue"]) for r in owners} == {
-        row for p in (SPELLED, SHOUTED, LABEL) for row in (("kb_ingest_runs", p, f"h/{p}"), ("kb_events", p, "t"))}
+        *(("kb_ingest_runs", p, f"h/{p}") for p in (SPELLED, LABEL)),
+        *(("kb_events", p, "1: t / t") for p in (SPELLED, SHOUTED, LABEL))}
 
     move = LABEL_CASE_MOVE.replace("'MyApp'", f"'{SPELLED}'").replace("'myapp'", f"'{LABEL}'")
     # 커밋까지 하는 SQL 이다 — 상수의 예시 이름이 바뀌어 치환이 빗나가면 진짜 행을 옮긴다. 돌리기 전에 멈춘다.

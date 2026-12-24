@@ -64,10 +64,10 @@ UNION ALL
 SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lower(project) GROUP BY project;
 """
 LABEL_CASE_OWNERS = """\
-SELECT 'kb_ingest_runs' AS source, project, origin AS clue FROM kb_ingest_runs WHERE lower(project) = 'myapp'
-UNION
-SELECT 'kb_events', project, title FROM kb_events WHERE lower(project) = 'myapp'
-ORDER BY project, source;
+SELECT DISTINCT 'kb_ingest_runs' AS source, project, origin AS clue FROM kb_ingest_runs WHERE lower(project) = 'myapp'
+UNION ALL
+SELECT 'kb_events', project, count(*) || ': ' || min(title) || ' / ' || max(title) FROM kb_events
+WHERE lower(project) = 'myapp' GROUP BY project;
 """
 LABEL_CASE_MOVE = """\
 BEGIN;

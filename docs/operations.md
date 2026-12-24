@@ -445,23 +445,22 @@ UNION ALL
 SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lower(project) GROUP BY project;
 ```
 
-위의 SQL 은 소문자 라벨을 보이지 않는다. 나온 라벨마다 접은 이름으로 아래를 돌려, 그 이름을 쓰는 라벨이 **한 저장소의 것인지** 가린다.
-`clue` 는 색인한 저장소와 이벤트의 제목이다. 저장소는 빌 수 있고(옛 판의 run · 원격이 없는 저장소) 색인하지 않은 저장소는 이벤트만 보인다:
+위의 SQL 은 소문자 라벨을 보이지 않는다. 나온 라벨마다 접은 이름으로 아래를 돌려, 그 이름을 쓰는 것이 **모두 한 저장소인지** 가린다.
+`clue` 는 색인한 저장소, 그리고 이벤트의 수와 제목 둘이다. 저장소가 비었거나 제목으로 모자라면 그 라벨의 이벤트를 읽는다:
 
 ```sql
-SELECT 'kb_ingest_runs' AS source, project, origin AS clue FROM kb_ingest_runs WHERE lower(project) = 'myapp'
-UNION
-SELECT 'kb_events', project, title FROM kb_events WHERE lower(project) = 'myapp'
-ORDER BY project, source;
+SELECT DISTINCT 'kb_ingest_runs' AS source, project, origin AS clue FROM kb_ingest_runs WHERE lower(project) = 'myapp'
+UNION ALL
+SELECT 'kb_events', project, count(*) || ': ' || min(title) || ' / ' || max(title) FROM kb_events
+WHERE lower(project) = 'myapp' GROUP BY project;
 ```
 
-1. 맨 위의 SQL 에 나온 라벨마다 새 이름을 정한다. **소문자로만** 적는다. 보통은 그 라벨을 소문자로 접은 것이다.
-   접으면 같아지는 라벨이 **서로 다른 저장소**의 것이면 접은 이름은 한 저장소만 갖는다 — 한 라벨에 섞인 이벤트는 가를 수 없다.
-   소문자 라벨을 이미 쓰는 저장소가 있으면 그 저장소가 그대로 갖고, 없으면 하나를 고른다. **나머지 저장소의 대문자 라벨**에 아무도 쓰지 않는 다른 이름을 정한다 — 그 이름으로 위의 SQL 을 돌려 행이 없는지 본다.
-   두 저장소가 **같은 대문자 라벨**을 함께 썼으면 이미 섞인 것이다. 그 라벨은 통째로 한 이름으로만 옮기고, 다른 저장소의 새 이름은 앞으로의 것에만 쓴다.
-   접은 것과 다른 이름을 정했으면 그 이름을 두 곳에 둔다
-   - 그 저장소를 여는 모든 PC 에서, 그 저장소를 여는 세션의 `SILLOK_PROJECT`. PC 전체의 환경변수로 두지 않는다 — 다른 저장소까지 그 라벨이 된다. 이 값이 정하는 것은 색인 · `get_file` · `save_doc` 뿐이다
-   - 그 저장소를 가리켜 `project` 를 적는 모든 곳(그 저장소의 `CLAUDE.md` · 스크립트 · HTTP 를 부르는 쪽). `save_event` 는 부르는 쪽이 준 이름에 저장한다 — 옛 이름을 주면 다른 저장소의 원장에 들어간다
+1. 나온 라벨마다 새 이름을 정한다. **소문자로만** 적는다
+   - **모두 한 저장소면** 접은 이름이다. 질의 원장에만 있는 라벨도 그렇다
+   - **다른 저장소가 하나라도 있거나 가리지 못하면** 접은 이름으로 옮기지 않는다 — 한 라벨에 섞인 이벤트는 가를 수 없다.
+     대문자 라벨마다 아무도 쓰지 않는 이름을 따로 정하고, 위의 SQL 을 그 이름으로 돌려 행이 없는지 본다. 소문자 라벨은 그대로 둔다.
+     대문자 라벨을 쓰던 저장소는 그 새 이름을 두 곳에 둔다. 하나는 그 저장소를 여는 세션의 `SILLOK_PROJECT` 다(모든 PC 에서. PC 전체의 환경변수로 두면 다른 저장소까지 그 라벨이 된다).
+     다른 하나는 그 저장소를 가리켜 `project` 를 적는 모든 곳이다(`CLAUDE.md` · 스크립트 · HTTP 를 부르는 쪽) — `save_event` 는 `SILLOK_PROJECT` 를 보지 않고 부르는 쪽이 준 이름에 저장한다
 2. 같은 DB 를 쓰는 PC 를 **모두 올리고, 열려 있던 세션을 닫았다 다시 연다.** 옛 판으로 도는 세션이 하나라도 있으면 대문자 라벨을 다시 만든다
 3. [이벤트 백업](#이벤트-백업)을 뜬다. 이벤트는 원본이 여기뿐이다
 4. 라벨 **하나씩** 옮긴다. 옛 라벨은 위에서 나온 글자 그대로, 새 이름은 1 에서 정한 것을 적는다:
@@ -474,9 +473,10 @@ DELETE FROM kb_documents WHERE project = 'MyApp';
 COMMIT;
 ```
 
-5. 4 에서 `kb_documents` 의 행을 지운 라벨만 다시 색인한다. 색인의 주인인 저장소(포크가 아니라 원본)에서 `sillok ingest --project <새 이름>` 을 손으로 한 번 돌린다.
-   `project is not this instance's label` 로 거절되면 그 셸에 그 저장소의 `SILLOK_PROJECT` 가 없는 것이다 — 새 이름으로 두고 다시 돌린다. 세션이 뜰 때의 자동 색인에 맡기지 않는다 — 그 라벨의 옛 run 이 있으면 `up-to-date` 로 건너뛸 수 있다.
-   새 라벨에 run 이 없었으면 먼저 색인한 저장소가 주인이 된다(D102). 포크가 먼저였으면 원본에서 `git fetch` 한 뒤 `--force` 로 한 번 돌린다
+5. 문서의 색인은 옮기지 않고 지웠다. 색인해 쓰던 저장소마다 `sillok ingest --project <그 저장소의 라벨>` 을 손으로 한 번 돌린다.
+   세션이 뜰 때의 자동 색인에 맡기지 않는다 — 그 라벨의 옛 run 이 있으면 `up-to-date` 로 건너뛸 수 있다.
+   `project is not this instance's label` 로 거절되면 그 셸의 `SILLOK_PROJECT` 가 그 라벨이 아닌 것이다.
+   `other-origin` 으로 건너뛰면 그 라벨의 색인이 다른 저장소나 포크의 것이다(D102). 이 저장소가 그 라벨을 가질 것이 맞으면 `git fetch` 한 뒤 `--force` 로 한 번 돌린다
 6. 맨 위의 SQL 을 다시 돌려 남은 대문자 라벨이 없는지 본다. 있으면 4 에서 빠뜨렸거나 잘못 적은 라벨이거나, 옛 판의 세션이 새로 쓴 것이다 — 앞의 것은 1 부터, 뒤의 것은 2 부터 그 라벨만 다시 한다
 7. 백업을 다시 뜬다. 3 의 덤프에는 옛 라벨이 들어 있다 — 그것을 부은 뒤에는 4 를 다시 돌린다
 
