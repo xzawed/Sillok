@@ -450,7 +450,11 @@ SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lowe
 영어 밖의 대문자(`İ` · 그리스 글자 따위)는 DB 의 로캘에 따라 위의 SQL 이 빠뜨린다. 아래는 영어 밖의 글자가 든 라벨을 모두 보인다:
 
 ```sql
-SELECT DISTINCT project FROM kb_events WHERE octet_length(project) <> length(project);
+SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE octet_length(project) <> length(project) GROUP BY project
+UNION ALL
+SELECT 'kb_query_logs', project, count(*) FROM kb_query_logs WHERE octet_length(project) <> length(project) GROUP BY project
+UNION ALL
+SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE octet_length(project) <> length(project) GROUP BY project;
 ```
 
 영어 밖의 대문자가 든 라벨이 있으면 이 절의 맨 끝을 먼저 읽는다. 그런 라벨이 없고 첫 SQL 에도 행이 없으면 할 일이 없다.

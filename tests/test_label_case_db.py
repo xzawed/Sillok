@@ -125,7 +125,11 @@ def test_the_runbook_lists_labels_the_database_cannot_fold(clean):
             clean.execute(
                 "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
                 " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
-        seen = {r["project"] for r in clean.execute(LABEL_CASE_WIDE).fetchall()}
-        assert set(wide) <= seen and SPELLED not in seen
+            clean.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/a.md', 'x')", (project,))
+            clean.execute("INSERT INTO kb_query_logs (project, tool, client) VALUES (%s, 'search_docs', 'http')", (project,))
+        seen = {(r["source"], r["project"]) for r in clean.execute(LABEL_CASE_WIDE).fetchall()}
+        assert {(t, p) for t in TABLES[:3] for p in wide} <= seen
+        assert not any(project == SPELLED for _, project in seen)
     finally:
-        clean.execute("DELETE FROM kb_events WHERE project = ANY(%s)", (list(wide),))
+        for table in TABLES[:3]:
+            clean.execute(f"DELETE FROM {table} WHERE project = ANY(%s)", (list(wide),))

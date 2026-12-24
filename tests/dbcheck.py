@@ -77,5 +77,9 @@ DELETE FROM kb_documents WHERE project = 'MyApp';
 COMMIT;
 """
 LABEL_CASE_WIDE = """\
-SELECT DISTINCT project FROM kb_events WHERE octet_length(project) <> length(project);
+SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE octet_length(project) <> length(project) GROUP BY project
+UNION ALL
+SELECT 'kb_query_logs', project, count(*) FROM kb_query_logs WHERE octet_length(project) <> length(project) GROUP BY project
+UNION ALL
+SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE octet_length(project) <> length(project) GROUP BY project;
 """
