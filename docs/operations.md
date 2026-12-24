@@ -46,7 +46,7 @@ D66 의 복제 스택은 **둘을 함께** 내보내고 같은 블록을 돌린�
 비어 있으면 이 저장소를 그 스택에 색인한다(실측).
 
 ```bash
-DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 저장소 밖, 스택마다. 아래 두 절도 이 줄을 쓴다
+DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 저장소 밖, 스택마다. 덤프를 읽고 쓰는 아래 절마다 같은 줄을 둔다
 mkdir -p "$(dirname "$DUMP")"
 docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events \
   > "$DUMP.new" \
@@ -374,6 +374,8 @@ docker compose build test
 예상 밖 실패(`error`)와 DB 의 한도를 넘은 `too-large` 는 트레이스백이 그 위에 먼저 찍힌다. 문서의 상한을 넘은 `too-large` 는 트레이스백 없이 한 줄씩 크기를 말한다 (D105) — 문서를 나눈다. 그 문서를 고쳐 커밋하고 다시 돌리면 된다.
 `failed` 는 run 자체가 멈췄거나 읽은 문서가 하나도 없는 것이고 삭제를 반영하지 않는다 — 색인에서 문서가 사라지지 않는다.
 CLI 를 돌리지 않은 PC 에서는 `GET /v1/status` 나 도구 `kb_status` 의 `last_run` 이 같은 것을 말한다.
+마지막 줄이 스키마 도장이 낮거나 없다고 하면 색인은 시작되지 않았고 `last_run` 에도 남지 않는다 — DB 의 스키마가 이 판보다 옛것이다. 그 줄이 말하는 `sillok migrate` 를 돌리고 다시 색인한다.
+공유 DB 면 [공유 DB 를 올릴 때](#공유-db-를-올릴-때-service-전용-pc) 의 명령이다.
 원천은 원격 기본값 브랜치의 커밋이다 (D88) — 커밋하지 않았거나 푸시하지 않은 수정은 색인되지 않는다. git 이 없거나 저장소가 아니거나
 `origin` 을 받아 온 적이 없으면 그 사유로 `failed` 다 — 사유 줄이 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다.
 사유에 `safe.directory` 가 있으면 저장소의 주인이 이 계정인지 git 이 확인하지 못한 것이다 (D103) — 다른 계정이 만든 폴더나, 주인을 기록하지 않는 외장 드라이브(exFAT)에서 난다. 믿는 저장소면 그 줄의 명령을 저장소 뿌리의 경로로 돌린다.
@@ -435,7 +437,7 @@ Supabase 가 읽기 전용으로 바꾼 뒤면 같은 창에서 `SET SESSION CHA
 ## 대문자 라벨의 행을 옮길 때
 
 라벨은 소문자로 접힌다 (D108). 그 전의 판이 대문자가 든 라벨로 쌓은 행은 지워지지 않지만 아무 도구도 찾지 못한다.
-옮길 것이 있는지 주인의 DSN 으로 본다. 행이 없으면 할 일이 없다:
+옮길 것이 있는지 주인의 DSN 으로 본다:
 
 ```sql
 SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE project <> lower(project) GROUP BY project
@@ -445,7 +447,19 @@ UNION ALL
 SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE project <> lower(project) GROUP BY project;
 ```
 
-위의 SQL 은 소문자 라벨을 보이지 않는다. 나온 라벨마다 접은 이름으로 아래를 돌려, 그 이름을 쓰는 것이 **모두 한 저장소인지** 가린다.
+영어 밖의 대문자(`İ` · 그리스 글자 따위)는 DB 의 로캘에 따라 위의 SQL 이 빠뜨린다. 아래는 영어 밖의 글자가 든 라벨을 모두 보인다:
+
+```sql
+SELECT 'kb_events' AS source, project, count(*) FROM kb_events WHERE octet_length(project) <> length(project) GROUP BY project
+UNION ALL
+SELECT 'kb_query_logs', project, count(*) FROM kb_query_logs WHERE octet_length(project) <> length(project) GROUP BY project
+UNION ALL
+SELECT 'kb_documents', project, count(*) FROM kb_documents WHERE octet_length(project) <> length(project) GROUP BY project;
+```
+
+영어 밖의 대문자가 든 라벨이 있으면 이 절의 맨 끝을 먼저 읽는다. 그런 라벨이 없고 첫 SQL 에도 행이 없으면 할 일이 없다.
+
+첫 SQL 은 소문자 라벨을 보이지 않는다. 나온 라벨마다 접은 이름으로 아래를 돌려, 그 이름을 쓰는 것이 **모두 한 저장소인지** 가린다.
 `clue` 는 색인한 저장소, 그리고 이벤트의 수와 제목 둘이다. 저장소가 비었거나 제목으로 모자라면 그 라벨의 이벤트를 읽는다:
 
 ```sql
@@ -480,11 +494,14 @@ COMMIT;
    세션이 뜰 때의 자동 색인에 맡기지 않는다 — 그 라벨의 옛 run 이 있으면 `up-to-date` 로 건너뛸 수 있다.
    `project is not this instance's label` 로 거절되면 그 셸의 `SILLOK_PROJECT` 가 그 라벨이 아닌 것이다.
    `other-origin` 으로 건너뛰면 그 라벨의 색인이 다른 저장소나 포크의 것이다(D102). 이 저장소가 그 라벨을 가질 것이 맞으면 `git fetch` 한 뒤 `--force` 로 한 번 돌린다
-6. 맨 위의 SQL 을 다시 돌려 남은 대문자 라벨이 없는지 본다. 있으면 4 에서 빠뜨렸거나 잘못 적은 라벨이거나, 옛 판의 세션이 새로 쓴 것이다 — 앞의 것은 1 부터, 뒤의 것은 2 부터 그 라벨만 다시 한다
+6. 맨 위의 두 SQL 을 다시 돌려 남은 대문자 라벨이 없는지 본다. 있으면 4 에서 빠뜨렸거나 잘못 적은 라벨이거나, 옛 판의 세션이 새로 쓴 것이다 — 앞의 것은 1 부터, 뒤의 것은 2 부터 그 라벨만 다시 한다
 7. 백업을 다시 뜬다. 3 의 덤프에는 옛 라벨이 들어 있다 — 그것을 부은 뒤에는 4 를 다시 돌린다
 
-영어 밖의 대문자(`İ` · 그리스 글자 따위)가 든 라벨은 DB 의 `lower()` 와 프로그램의 접기가 다를 수 있다.
-그러면 가리는 SQL 이 다른 저장소를 보이지 않을 수 있다. 그런 라벨은 가린 결과와 상관없이, 아무도 쓰지 않는 영어 소문자 이름을 그 라벨에만 따로 정해 통째로 옮긴다.
+영어 밖의 대문자가 든 라벨은 DB 의 `lower()` 와 프로그램의 접기가 다를 수 있어, 가리는 SQL 이 이름이 겹치는 다른 저장소를 빠뜨릴 수 있다. 그런 라벨이 있으면:
+
+- 그 라벨은 가린 결과와 상관없이, 아무도 쓰지 않는 영어 소문자 이름을 그 라벨에만 따로 정해 통째로 옮긴다
+- 그 라벨을 쓰던 저장소마다 앞으로 쓸 이름은 1 의 규칙으로 고르지 않는다. 아무도 쓰지 않는 영어 소문자 이름을 하나씩 새로 정해 1 의 두 곳에 두고, 5 의 색인도 그 이름으로 돌린다
+- 그 전에 새 판으로 저장한 이벤트는 그 라벨을 프로그램이 접은 이름에 있다. 옮기지 않고 그 이름으로 찾는다
 
 ## `search_docs` 가 `INTERNAL` 일 때
 

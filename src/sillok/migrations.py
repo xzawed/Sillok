@@ -762,6 +762,9 @@ MIGRATE_HINT = (
     "주인의 DSN 을 SILLOK_MIGRATION_DATABASE_URL 에, Service 의 DSN 을 DATABASE_URL 에 두고 `sillok migrate` 를 한 번 돌린다 — "
     "이 PC 의 DATABASE_URL 은 Service 의 역할이라 스키마를 고치지 않는다 (D92)"
 )
+UPGRADE_HINT = (
+    "`sillok migrate` 를 한 번 돌린다 — 공유 DB 면 주인의 DSN 을 SILLOK_MIGRATION_DATABASE_URL 에, Service 의 DSN 을 DATABASE_URL 에 둔다 (D92)"
+)
 NO_SERVICE_DSN = (
     "SILLOK_MIGRATION_DATABASE_URL 이 있는데 DATABASE_URL 이 없다 — Service 의 DSN 을 DATABASE_URL 에 둔다. "
     "기본값의 역할을 이 DB 에 만들지 않는다 (D97)"
@@ -813,6 +816,29 @@ def declared_grants(directory: Path | None = None) -> dict[str, frozenset[str]]:
 
 def latest_version(directory: Path | None = None) -> int:
     return max(m.version for m in discover(directory))
+
+
+def _stamp_problem(conn: psycopg.Connection, mine: int) -> tuple[int | None, str | None]:
+    """찍힌 도장과, 그것이 이 판보다 낮거나 없을 때의 문구. 할 일은 부르는 쪽이 붙인다."""
+    present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
+    row = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
+    if row is None:
+        return None, f"이 DB 에 스키마 도장이 없다 — 이 판은 {mine} 까지 필요하다."
+    if row[0] < mine:
+        return row[0], f"이 DB 의 스키마 도장은 {row[0]} 이고 이 판은 {mine} 까지 필요하다."
+    return row[0], None
+
+
+def upgrade_needed(dsn: str) -> str | None:
+    """`sillok ingest` 가 없는 표나 컬럼에 걸린 **뒤에** 부른다 — 도장이 이 판보다 낮거나 없으면 할 일을 말하는 한 줄, 아니면 None.
+    도장을 읽지 못해도 None 이다 — 처음 난 오류를 덮지 않는다."""
+    try:
+        with _connect(dsn, "DATABASE_URL", timed=True) as conn:
+            conn.execute(_PINNED_PATH)
+            problem = _stamp_problem(conn, latest_version())[1]
+    except Exception:  # noqa: BLE001 - 덧붙이는 말이다. 부르는 쪽이 처음 난 오류를 그대로 올린다
+        return None
+    return f"{problem} {UPGRADE_HINT}" if problem else None
 
 
 def service_only(dsn: str, name: str = "DATABASE_URL") -> bool:
@@ -872,17 +898,14 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
             problem = _service_role_problems(conn, user)
             if problem:
                 raise RoleRefused(f"DATABASE_URL 의 역할 {user!r} {problem}")
-            present = conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL").fetchone()[0]
-            stored = conn.execute("SELECT version FROM public.kb_schema WHERE id").fetchone() if present else None
+            stored, behind = _stamp_problem(conn, mine)
             # 도장이 없거나 낮으면 선언 대조 전에 멈춘다 — 새 판의 선언과 옛 도장의 권한이 다른 것은 업그레이드로 풀린다.
             # 권한 문구로 먼저 멈추면 운영자는 할 일(`sillok migrate`)을 모른다 (6차 리뷰).
-            if stored is None:
-                raise SchemaStale(f"이 DB 에 스키마 도장이 없다 — 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
-            if stored[0] < mine:
-                raise SchemaStale(f"이 DB 의 스키마 도장은 {stored[0]} 이고 이 판은 {mine} 까지 필요하다. {MIGRATE_HINT}")
+            if behind:
+                raise SchemaStale(f"{behind} {MIGRATE_HINT}")
             # 원장 둘 · 그 시퀀스 · 도장 표는 늘, 나머지는 도장이 이 판과 같을 때만 선언과 대조한다. 더 크면 새 판이
             # 새 표에 준 권한을 이 판은 모른다 — 늘 대조하면 한 PC 의 업그레이드가 나머지를 모두 세운다(3차 리뷰).
-            same = stored is not None and stored[0] == mine
+            same = stored == mine
             table_privs = _TABLE_PRIVS
             if int(conn.execute("SHOW server_version_num").fetchone()[0]) >= _MAINTAIN_FROM:
                 table_privs += ("MAINTAIN",)
@@ -941,6 +964,6 @@ def check_service_only(dsn: str, directory: Path | None = None) -> int:
                 )
     except psycopg.Error as exc:
         raise _failed(f"DB 에 붙어 스키마를 재지 못했다: {_scrub(exc, dsn)} (D92)", conn) from None
-    if stored[0] > mine:
-        log.info("이 DB 의 스키마 도장 %s 가 이 판(%s)보다 높다 — 그대로 뜬다. 이 PC 를 업그레이드한다 (D92)", stored[0], mine)
-    return stored[0]
+    if stored > mine:
+        log.info("이 DB 의 스키마 도장 %s 가 이 판(%s)보다 높다 — 그대로 뜬다. 이 PC 를 업그레이드한다 (D92)", stored, mine)
+    return stored

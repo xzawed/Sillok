@@ -9,14 +9,16 @@ from __future__ import annotations
 import logging
 import re
 import secrets
+import shutil
 
 import psycopg
 import psycopg.conninfo
 import pytest
 from psycopg import sql
 
-from sillok import migrations
+from sillok import cli, migrations
 
+import gitrepo
 from dbcheck import DSN, needs_db
 
 pytestmark = needs_db
@@ -103,6 +105,46 @@ def test_a_higher_stamp_starts_and_a_lower_or_missing_one_stops(svc):
     set_stamp(None)
     with pytest.raises(migrations.SchemaStale, match="도장이 없다"):
         migrations.check_service_only(svc)
+
+
+@pytest.fixture
+def old_db():
+    """방금 만든 빈 DB 의 DSN. 검사마다 필요한 데까지만 적용한다."""
+    name = f"sillok_test_old_{secrets.token_hex(4)}"
+    owner(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    yield psycopg.conninfo.make_conninfo(DSN, dbname=name)
+    owner(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
+@pytest.mark.parametrize("force", [[], ["--force"]])
+@pytest.mark.parametrize("upto", [0, 7, 9])  # 빈 DB · 도장 전의 판 · ingest 가 읽는 컬럼을 더한 010 의 앞
+def test_ingest_on_an_old_schema_names_the_upgrade(old_db, tmp_path, monkeypatch, capsys, upto, force):
+    """`sillok ingest` 는 뜰 때 도장을 보지 않는다 — 없는 표·컬럼에 걸리면 할 일을 말한다 (2026-12-24)."""
+    files = tmp_path / "migrations"
+    files.mkdir()
+    for m in migrations.discover():
+        if m.version <= upto:
+            shutil.copy(m.path, files)
+    if upto:
+        migrations.apply(old_db, files)
+    if upto >= 8:
+        migrations.stamp(old_db, upto)
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "a.md").write_text("# 가\n\n본문\n", encoding="utf-8")
+    gitrepo.init(repo)
+    gitrepo.commit_all(repo)
+    monkeypatch.setenv("DATABASE_URL", old_db)
+    monkeypatch.setenv("SILLOK_WORKSPACE", str(repo))
+    monkeypatch.setenv("SILLOK_PROJECT", "t_old")
+    assert cli.main(["ingest", *force]) == 1
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and f"이 판은 {LATEST} 까지" in err and "sillok migrate" in err
+
+    migrations.apply(old_db)  # 문구가 시킨 일을 하면 돈다
+    migrations.stamp(old_db, LATEST)
+    assert migrations.upgrade_needed(old_db) is None
+    assert cli.main(["ingest", *force]) == 0
 
 
 def test_the_service_role_cannot_write_the_stamp(svc):
