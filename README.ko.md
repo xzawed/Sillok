@@ -153,8 +153,11 @@ claude plugin install sillok --marketplace xzawed/Sillok
 > 서버는 에이전트에게 **시키지 않아도 사건을 남기라고** 안내합니다. 장애를 고쳤을 때,
 > 결정을 하거나 뒤집었을 때, 시도가 실패한 까닭을 알았을 때입니다 (D109).
 > 사건은 같은 DB로 가고, 지우는 도구는 없습니다.
-> 검색만 쓰고 사건은 남기지 않으려면 그 저장소의 `CLAUDE.md`에 `save_event`를 부르지 말라고 적으십시오.
-> 이것은 모델에게 하는 부탁입니다. 확실히 막는 길은 플러그인을 끄는 것입니다.
+> 검색만 쓰고 사건은 남기지 않으려면 그 저장소의 `.claude/settings.json`에서 도구 하나를 막으십시오:
+>
+> ```json
+> { "permissions": { "deny": ["mcp__plugin_sillok_sillok__save_event"] } }
+> ```
 
 Claude Code는 제3자 플러그인을 스스로 올리지 않습니다.
 `/plugin`의 Marketplaces 탭에서 `sillok`의 자동 업데이트를 켜거나, PC마다 아래를 돌리십시오 —

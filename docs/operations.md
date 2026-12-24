@@ -214,7 +214,7 @@ curl -s "http://127.0.0.1:8080/v1/status?project=sillok"
 
 두 번째 저장소나 PC 는 같은 DSN 을 같이 써도 된다 (D89) — 저장소마다 자기 라벨(D90)로 색인하고,
 순서 가드가 뒤로 가는 run 과 라벨이 같은 다른 저장소의 run(`other-origin`, D102)을 건너뛴다.
-`other-origin` 이 나오면 그 저장소의 라벨을 `SILLOK_PROJECT` 로 가른다. 같은 저장소의 주소가 바뀐 것이면 모든 PC 의 `origin` 을 고치고, 한 PC 에서 `git fetch` 한 뒤 `sillok ingest --force` 를 한 번 돌린다.
+`other-origin` 이 나오면 그 저장소의 라벨을 `SILLOK_PROJECT` 로 가르고, 그 라벨을 그 저장소의 `CLAUDE.md` 에도 적는다 — 사건의 `project` 는 모델이 적고, 이름이 같은 저장소의 사건은 이 가드가 막지 않는다 (D109). 같은 저장소의 주소가 바뀐 것이면 모든 PC 의 `origin` 을 고치고, 한 PC 에서 `git fetch` 한 뒤 `sillok ingest --force` 를 한 번 돌린다.
 **같이 쓰기 전에 모든 PC 를 그 가드가 있는 같은 판으로 올린다** — 가드가 없는 옛 판은
 fetch 하지 못한 옛 커밋으로 공유 색인을 되돌린다(D89 의 운영 규칙). 아래는 그 대신 저장소를 **완전히 떼어 두는** 길이다 — 스택 전체를 복제한다(자체 DB·나무·포트).
 

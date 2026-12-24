@@ -36,13 +36,13 @@ SERVER_NAME = "sillok"
 INSTRUCTIONS = """\
 프로젝트의 사건 원장이다. 일을 마치기 전에 아래 가운데 하나가 있었으면 시키지 않아도 save_event 로 남긴다. 일 하나에 한 건이다.
 - 장애의 원인을 찾아 고쳤다
-- 앞으로의 방식을 바꾸는 결정을 했거나 뒤집었다. 새 규칙 자체는 Git 문서에 적고, 사건에는 언제 왜 정했는지를 적는다
+- 앞으로의 방식을 바꾸는 결정을 했거나 뒤집었다. 사건에는 언제 왜 정했는지를 적고, 새 규칙은 그것을 다루는 Git 문서를 고쳐 적는다. 그런 문서가 없으면 만들지 말고 제안만 한다
 - 시도가 실패했고 까닭을 안다
 평범한 커밋·머지·오타·테스트·기능 추가는 남기지 않는다. 이어받은 일이면 이미 남겼는지 search_events 로 먼저 본다.
 지우는 도구가 없다. 비밀(암호·토큰·접속 문자열)과 개인정보는 적지 않는다.
 필수: project, kind(success|failure|incident|decision), title, summary(2000자까지), \
 occurred_at(오프셋까지, 예 2026-01-02T09:00:00+09:00), result(success|failure|partial|unknown).
-project 는 저장소의 지침이 정한 라벨이다. 없으면 환경변수 SILLOK_PROJECT, 그것도 없으면 origin 의 저장소 이름, origin 이 없으면 최상위 폴더 이름이다.
+project 는 저장소의 지침이 정한 라벨이다. 없으면 환경변수 SILLOK_PROJECT, 그것도 없으면 origin 의 저장소 이름, origin 이 없으면 최상위 폴더 이름이다. Git 저장소가 아니거나 그 이름이 거절되면 남기지 않는다.
 일어난 시각을 모르면 알아낸 시각을 적고 summary 에 그렇다고 적는다.
 원인과 조치는 root_cause, resolution 에 적고 source 는 agent 로 적는다. 모르는 선택 필드는 지어내지 않고 뺀다."""
 

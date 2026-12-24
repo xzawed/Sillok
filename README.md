@@ -153,8 +153,11 @@ The first start installs the dependencies, so it takes longer than the rest.
 > The server also tells the agent to **save an event without being asked** when it fixes an incident,
 > makes or reverses a decision, or finds out why an attempt failed (D109).
 > Events go to the same database and no tool deletes them.
-> To keep the search but not the events, tell the agent in that repository's `CLAUDE.md` not to call `save_event`.
-> That is a request to the model — turning the plugin off is what guarantees it.
+> To keep the search but not the events, deny that one tool in the repository's `.claude/settings.json`:
+>
+> ```json
+> { "permissions": { "deny": ["mcp__plugin_sillok_sillok__save_event"] } }
+> ```
 
 Claude Code does not update a third-party plugin by itself.
 Turn on auto-update for `sillok` in the Marketplaces tab of `/plugin`,
