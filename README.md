@@ -153,7 +153,9 @@ The first start installs the dependencies, so it takes longer than the rest.
 > The server also tells the agent to **save an event without being asked** when it fixes an incident,
 > makes or reverses a decision, or finds out why an attempt failed (D109).
 > Events go to the same database and no tool deletes them.
-> To keep the search but not the events, deny that one tool in the repository's `.claude/settings.json`:
+> To keep the search but not the events, deny that one tool in the repository's `.claude/settings.json`.
+> It holds for sessions started in that folder, not in a subfolder of it;
+> in `~/.claude/settings.json` it holds for every repository on that PC:
 >
 > ```json
 > { "permissions": { "deny": ["mcp__plugin_sillok_sillok__save_event"] } }

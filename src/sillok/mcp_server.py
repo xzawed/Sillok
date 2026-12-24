@@ -42,7 +42,7 @@ INSTRUCTIONS = """\
 지우는 도구가 없다. 비밀(암호·토큰·접속 문자열)과 개인정보는 적지 않는다.
 필수: project, kind(success|failure|incident|decision), title, summary(2000자까지), \
 occurred_at(오프셋까지, 예 2026-01-02T09:00:00+09:00), result(success|failure|partial|unknown).
-project 는 저장소의 지침이 정한 라벨이다. 없으면 환경변수 SILLOK_PROJECT, 그것도 없으면 origin 의 저장소 이름, origin 이 없으면 최상위 폴더 이름이다. Git 저장소가 아니거나 그 이름이 거절되면 남기지 않는다.
+project 는 저장소의 지침이 정한 라벨이다. 없으면 환경변수 SILLOK_PROJECT, 그것도 없으면 origin 의 저장소 이름, origin 이 없으면 Git 최상위 폴더 이름이다. 그것도 없거나 그 이름이 거절되면 남기지 않는다.
 일어난 시각을 모르면 알아낸 시각을 적고 summary 에 그렇다고 적는다.
 원인과 조치는 root_cause, resolution 에 적고 source 는 agent 로 적는다. 모르는 선택 필드는 지어내지 않고 뺀다."""
 
