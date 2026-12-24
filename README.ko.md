@@ -154,6 +154,7 @@ claude plugin install sillok --marketplace xzawed/Sillok
 > 결정을 하거나 뒤집었을 때, 시도가 실패한 까닭을 알았을 때입니다 (D109).
 > 사건은 같은 DB로 가고, 지우는 도구는 없습니다.
 > 검색만 쓰고 사건은 남기지 않으려면 그 저장소의 `CLAUDE.md`에 `save_event`를 부르지 말라고 적으십시오.
+> 이것은 모델에게 하는 부탁입니다. 확실히 막는 길은 플러그인을 끄는 것입니다.
 
 Claude Code는 제3자 플러그인을 스스로 올리지 않습니다.
 `/plugin`의 Marketplaces 탭에서 `sillok`의 자동 업데이트를 켜거나, PC마다 아래를 돌리십시오 —
@@ -229,7 +230,8 @@ run을 시작하지 않습니다.
 마지막 커밋을 모르는 것은 대개 다른 PC가 더 새 커밋을 색인한 것입니다.
 그때는 `git fetch`(얕은 클론이면 `git fetch --unshallow`) 뒤에 다시 돌립니다.
 그래도 같으면 라벨이 겹친 다른 저장소이거나 기록을 다시 쓴 것입니다.
-라벨이 겹쳤으면 한쪽에 `SILLOK_PROJECT`를 따로 줍니다.
+라벨이 겹쳤으면 한쪽에 `SILLOK_PROJECT`를 따로 주고, 그 라벨을 그 저장소의 `CLAUDE.md`에도 적습니다 —
+사건을 남길 때의 `project`는 에이전트가 직접 적습니다 (D109).
 다른 저장소가 마지막으로 색인했어도 멈춥니다. 내 저장소가 옮겨 간 것이면
 모든 PC의 `origin`을 새 주소로 고치고, 받아 온 뒤 `--force`를 한 번 씁니다.
 `--force`는 가드를 건너뜁니다 — 받아 온 뒤, 이사와 의도한 기록 재작성에만 씁니다.
@@ -297,6 +299,8 @@ Invoke-Sillok "/v1/events" @{ project = "demo" }
 어느 입구든 MCP의 두 세대에 답합니다 —
 `initialize` 핸드셰이크와, `server/discover`로 찾는 2026-07-28의 요청별 형식입니다.
 광고하는 것은 도구뿐이고, 모든 도구가 `project` 라벨을 받습니다.
+어느 입구든 에이전트에게 시키지 않아도 남길 사건을 안내합니다 —
+무엇인지는 [Claude Code 플러그인](#claude-code-플러그인)의 안내 상자에 있습니다 (D109).
 HTTP 위의 도구 호출에는 세션이 필요 없습니다. HTTP 얼굴과 같은 봉투를 텍스트로 실어 돌려줍니다 —
 결과는 [docs/service-and-mcp.md](docs/service-and-mcp.md)가 설명합니다.
 손으로 부를 때는 헤더 둘을 보냅니다 —

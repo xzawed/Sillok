@@ -115,9 +115,13 @@ def test_initialize_reports_a_real_version(client):
     assert result["serverInfo"]["version"] != ""
 
 
-def test_the_instructions_agree_with_the_service():
-    """D109. 안내문이 적은 필드와 값은 Service 가 받는 것 그대로다 — 갈라지면 모델이 적힌 대로 불러도 거절당한다."""
+def test_the_instructions_agree_with_the_service(client):
+    """D109. 안내문이 적은 도구 · 필드 · 값은 있는 것 그대로다 — 갈라지면 모델이 적힌 대로 불러도 거절당한다.
+    언제 남기는지의 문장은 여기서 재지 않는다. 고치면 D109 의 상황으로 손으로 다시 잰다."""
     text = mcp_server.INSTRUCTIONS
+    names = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", text))
+    assert {"save_event", "search_events", "root_cause"} <= names
+    assert names <= service.SAVE_EVENT_KEYS | set(tools(client)), names
     for field in service.REQUIRED_FIELDS:
         assert re.search(rf"\b{field}\b", text), field
     for field, allowed in (("kind", service.KINDS), ("result", service.RESULTS)):

@@ -490,7 +490,7 @@ DB 를 여러 PC 가 같이 써도 색인이 뒤로 가지 않게 하려는 것�
 
 ### 안내문 (D109)
 
-서버는 `initialize` 와 `server/discover` 의 답에 `instructions` 하나를 싣는다. 언제 `save_event` 를 부르고 언제 부르지 않는지, 무엇을 적지 않는지, 필수 필드의 꼴을 말한다.
+서버는 `initialize` 와 `server/discover` 의 답에 `instructions` 하나를 싣는다. 언제 `save_event` 를 부르고 언제 부르지 않는지, 무엇을 적지 않는지, 라벨을 고르는 순서와 필드의 꼴을 말한다.
 도구를 뒤늦게 싣는 클라이언트는 세션을 열 때 도구 이름과 이 글만 모델에 보인다 — 위의 설명에 적으면 늦다.
 HTTP 와 stdio 가 같은 글이고 저장소나 사용자에 따라 달라지지 않는다. 전문은 `src/sillok/mcp_server.py` 의 `INSTRUCTIONS` 가 갖는다.
 남길지는 모델이 정한다. 서버는 이벤트를 대신 만들지 않고, 검증은 `POST /v1/events` 의 거절 규칙 그대로다.
