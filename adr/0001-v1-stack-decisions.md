@@ -5210,7 +5210,7 @@ Service 의 DSN 이 되어, 러너가 그 로그인 역할을 공유 DB 에 만�
 ### D97 이 받아들이는 대가
 
 - **여는 저장소의 D9 문서가 공유 DB 로 간다.** 남의 저장소나 회사 저장소도 가리지 않는다. 끄는 것은 사람이 저장소마다 한다(⑤)
-  → **2026-12-25**: ⑤ 의 명령은 Windows 에서 돌린 폴더에서 연 세션에만 듣는다 — 같은 저장소의 하위 폴더에서 열면 서버가 떴다. Linux 에서는 저장소 전체와 그 worktree 에 들었고, 저장소의 뿌리가 홈 폴더이거나 다른 사용자의 소유이면 Windows 와 같았다(모두 Claude Code 2.1.358 실측. macOS 는 재지 않았다 — [문서](https://code.claude.com/docs/en/settings)는 저장소 뿌리의 파일을 쓴다고 적고 예외로 든 플랫폼은 Windows 뿐이다). README 가 플랫폼을 갈라 적고, 여는 폴더에서 `claude plugin list` 로 확인하게 하고 — 잰 경우마다 새 세션과 같은 답이었다 — 전체를 끄고 쓸 저장소에서만 켜는 길을 함께 적는다
+  → **2026-12-25**: ⑤ 의 명령은 Windows 에서 돌린 폴더에서 연 세션에만 듣는다 — 같은 저장소의 하위 폴더에서 열면 서버가 떴다. Linux 에서는 저장소 전체와 그 worktree 에 들었고, 저장소의 뿌리가 홈 폴더이거나 다른 사용자의 소유이면 Windows 와 같았다(모두 Claude Code 2.1.358 실측. macOS 는 재지 않았다). [문서](https://code.claude.com/docs/en/settings)는 `.git` 이나 `.claude` 만 다른 사용자의 소유일 때와 2.1.211 앞의 판도 그렇다고 적는다(재지 않았다). 경우가 이렇게 갈리므로 README 는 규칙을 외우게 하지 않고 여는 폴더마다 `claude plugin list` 로 보고 켜져 있으면 거기서도 끄게 한다 — 새 세션과 견준 경우마다 같은 답이었다. 전체를 끄고 쓸 저장소에서만 켜는 길을 함께 적는다
 - **저절로 올라가지 않는다.** Claude Code 는 제3자 마켓플레이스의 자동 업데이트를 기본으로 끈다 — PC 마다 켜거나 `claude plugin update sillok@sillok` 을 돌린다. 옛 판의 PC 는 새 판이 쓴 색인을 건너뛴다(D89 ② 의 `outdated-software`)
 - **PC 마다 uv 와 git 이 있어야 한다.** Python 은 uv 가 받는다
 - **실패의 까닭이 화면에 없다.** Claude Code 는 `Failed to connect` 만 보이고 서버의 stderr 는 그 MCP 로그에 남는다

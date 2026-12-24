@@ -150,17 +150,16 @@ The first start installs the dependencies, so it takes longer than the rest.
 > claude plugin disable sillok@sillok --scope local
 > ```
 >
-> **On Windows it covers only sessions started in that same folder** — a session started in a subfolder
-> or in a worktree made with `git worktree add` still has the plugin on.
-> Run it in every folder you start Claude Code from.
-> On macOS and Linux it covers the whole repository, unless the repository's root is your home folder
-> or belongs to another user; then it works as on Windows.
-> To be sure, run `claude plugin list` in the folder you start from: `sillok@sillok` must say `disabled`.
+> **It may not cover the subfolders.** On Windows it covers only sessions started in that same folder,
+> not in a subfolder or in a worktree made with `git worktree add`.
+> On Linux it usually covers the whole repository, but not always.
+> So run `claude plugin list` in every folder you start Claude Code from or move to with `/cd`:
+> if `sillok@sillok` says `enabled`, run the command there too.
 > The setting is not committed — repeat it on every PC and in every clone.
 >
-> If most of your repositories must stay out, run it with `--scope user` instead, once on each PC,
-> then `claude plugin enable sillok@sillok --scope local` in the ones that use Sillok —
-> it covers the same folders as the command above.
+> If you have more repositories to keep out than to index, run it with `--scope user` instead,
+> once on each PC, then `claude plugin enable sillok@sillok --scope local` in the ones that use Sillok.
+> Check those folders with `claude plugin list` too.
 > A repository that enables the plugin in its own committed `.claude/settings.json` stays on;
 > the `--scope local` command above turns it off there.
 >
@@ -168,7 +167,7 @@ The first start installs the dependencies, so it takes longer than the rest.
 > makes or reverses a decision, or finds out why an attempt failed (D109).
 > Events go to the same database and no tool deletes them.
 > To keep the search but not the events, deny that one tool in the repository's `.claude/settings.json`.
-> On every platform it holds only for sessions started in that folder, not in a subfolder of it;
+> That rule holds only for sessions started in that folder, not in a subfolder of it;
 > in `~/.claude/settings.json` it holds for every repository on that PC:
 >
 > ```json

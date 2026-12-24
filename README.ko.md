@@ -150,18 +150,16 @@ claude plugin install sillok --marketplace xzawed/Sillok
 > claude plugin disable sillok@sillok --scope local
 > ```
 >
-> **Windows에서는 바로 그 폴더에서 연 세션에만 듣습니다.** 하위 폴더나
-> `git worktree add`로 만든 폴더에서 연 세션에는 플러그인이 켜져 있으니,
-> Claude Code를 여는 폴더마다 돌리십시오.
-> macOS와 Linux에서는 저장소 전체에 듣습니다. 다만 저장소의 뿌리가 홈 폴더이거나
-> 다른 사용자의 소유이면 Windows와 같습니다.
-> 확실히 하려면 Claude Code를 여는 폴더에서 `claude plugin list`를 돌려
-> `sillok@sillok`이 `disabled`인지 보십시오.
+> **하위 폴더에는 듣지 않을 수 있습니다.** Windows에서는 바로 그 폴더에서 연 세션에만 듣고,
+> 하위 폴더나 `git worktree add`로 만든 폴더에서 연 세션에는 듣지 않습니다.
+> Linux에서는 대개 저장소 전체에 듣지만 늘 그렇지는 않습니다.
+> 그러니 Claude Code를 여는 폴더와 `/cd`로 옮겨 갈 폴더마다 `claude plugin list`를 돌리십시오.
+> `sillok@sillok`이 `enabled`이면 거기서도 위의 명령을 돌립니다.
 > 이 설정은 커밋되지 않습니다. PC마다, 클론마다 다시 돌립니다.
 >
-> 빼야 할 저장소가 더 많으면 대신 PC마다 한 번 `--scope user`로 돌리고,
+> 색인할 저장소보다 빼야 할 저장소가 더 많으면 대신 PC마다 한 번 `--scope user`로 돌리고,
 > Sillok을 쓸 저장소에서만 `claude plugin enable sillok@sillok --scope local`을 돌리십시오.
-> 이 명령이 듣는 폴더도 위와 같습니다.
+> 그 폴더들도 `claude plugin list`로 확인합니다.
 > 커밋된 `.claude/settings.json`으로 플러그인을 켜 둔 저장소는 그래도 켜져 있습니다.
 > 거기서는 위의 `--scope local` 명령으로 끕니다.
 >
@@ -169,7 +167,7 @@ claude plugin install sillok --marketplace xzawed/Sillok
 > 결정을 하거나 뒤집었을 때, 시도가 실패한 까닭을 알았을 때입니다 (D109).
 > 사건은 같은 DB로 가고, 지우는 도구는 없습니다.
 > 검색만 쓰고 사건은 남기지 않으려면 그 저장소의 `.claude/settings.json`에서 도구 하나를 막으십시오.
-> 이것은 어느 플랫폼에서나 그 폴더에서 연 세션에만 듣고, 하위 폴더에서 연 세션에는 듣지 않습니다.
+> 이 규칙은 그 폴더에서 연 세션에만 듣고, 하위 폴더에서 연 세션에는 듣지 않습니다.
 > `~/.claude/settings.json`에 두면 그 PC의 모든 저장소에 듣습니다:
 >
 > ```json
