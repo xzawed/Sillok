@@ -46,7 +46,7 @@ D66 의 복제 스택은 **둘을 함께** 내보내고 같은 블록을 돌린�
 비어 있으면 이 저장소를 그 스택에 색인한다(실측).
 
 ```bash
-DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 저장소 밖, 스택마다. 아래 두 절도 이 줄을 쓴다
+DUMP="$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"   # 저장소 밖, 스택마다. 덤프를 읽고 쓰는 아래 절마다 같은 줄을 둔다
 mkdir -p "$(dirname "$DUMP")"
 docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events \
   > "$DUMP.new" \
@@ -373,6 +373,8 @@ docker compose build test
 사유 코드의 뜻은 [service-and-mcp.md](service-and-mcp.md) 의 색인 절이 갖는다. UTF-8 이 아니거나 NUL 이 든 문서는 고칠 때까지 검색에서 빠지고, 나머지는 전에 색인된 옛 내용이 있으면 그것이 남는다.
 예상 밖 실패(`error`)와 DB 의 한도를 넘은 `too-large` 는 트레이스백이 그 위에 먼저 찍힌다. 문서의 상한을 넘은 `too-large` 는 트레이스백 없이 한 줄씩 크기를 말한다 (D105) — 문서를 나눈다. 그 문서를 고쳐 커밋하고 다시 돌리면 된다.
 `failed` 는 run 자체가 멈췄거나 읽은 문서가 하나도 없는 것이고 삭제를 반영하지 않는다 — 색인에서 문서가 사라지지 않는다.
+마지막 줄이 스키마 도장이 낮거나 없다고 하면 색인은 시작되지 않은 것이다 — DB 의 스키마가 이 판보다 옛것이다. 그 줄이 말하는 `sillok migrate` 를 돌리고 다시 색인한다.
+공유 DB 면 [공유 DB 를 올릴 때](#공유-db-를-올릴-때-service-전용-pc) 의 명령이다.
 CLI 를 돌리지 않은 PC 에서는 `GET /v1/status` 나 도구 `kb_status` 의 `last_run` 이 같은 것을 말한다.
 원천은 원격 기본값 브랜치의 커밋이다 (D88) — 커밋하지 않았거나 푸시하지 않은 수정은 색인되지 않는다. git 이 없거나 저장소가 아니거나
 `origin` 을 받아 온 적이 없으면 그 사유로 `failed` 다 — 사유 줄이 고칠 길(`git fetch origin` · `git remote set-head origin -a`)을 싣는다.
@@ -485,6 +487,7 @@ COMMIT;
 
 영어 밖의 대문자(`İ` · 그리스 글자 따위)가 든 라벨은 DB 의 `lower()` 와 프로그램의 접기가 다를 수 있다.
 그러면 가리는 SQL 이 다른 저장소를 보이지 않을 수 있다. 그런 라벨은 가린 결과와 상관없이, 아무도 쓰지 않는 영어 소문자 이름을 그 라벨에만 따로 정해 통째로 옮긴다.
+그런 라벨을 쓰던 저장소마다 앞으로 쓸 이름도 새로 정한다 — 접은 이름을 다른 저장소가 쓰는지 위의 SQL 로는 알 수 없다. 저장소마다 아무도 쓰지 않는 영어 소문자 이름을 하나씩 정해 1 의 두 곳에 두고, 5 의 색인도 그 이름으로 돌린다.
 
 ## `search_docs` 가 `INTERNAL` 일 때
 

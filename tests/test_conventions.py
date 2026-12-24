@@ -167,7 +167,7 @@ OPERATIONS = REPO / "docs" / "operations.md"
 # `test` 이미지에는 `docs/` 가 없다 — compose 가 `./src` 와 `./tests` 만 마운트하고
 # Dockerfile 도 문서를 굽지 않는다 (D22 가 그렇게 정했다). 그래서 이 파일을 읽는 검사는
 # 컨테이너에서 skip 되고 **호스트 `uv run pytest -q` 에서 돈다.** 증거(`scripts/evidence.mjs`)가 둘 다 돌리므로
-# 이 부류가 어디에서도 안 도는 일은 없다. 아래 대조군은 파일을 읽지 않아 양쪽에서 다 돈다.
+# 이 부류가 어디에서도 안 도는 일은 없다.
 needs_repo_docs = pytest.mark.skipif(
     not OPERATIONS.exists(),
     reason=f"{OPERATIONS} 가 없다 — test 이미지에는 docs/ 가 없다 (D22). 호스트에서 돈다.",
@@ -179,49 +179,33 @@ def _bash_blocks(markdown: str) -> list[str]:
     return re.findall(r"```bash\r?\n(.*?)```", markdown, re.S)
 
 
-def _truncate_is_chained(block: str) -> bool:
-    """블록의 `TRUNCATE` 줄이 **전부** `&&` 로 시작하는가.
-
-    **판정은 여기 하나뿐이다.** 아래 검사와 대조군이 같은 함수를 부른다 — 대조군이 규칙을
-    베껴 쓰면 규칙이 두 벌이 되고, 진짜 판정이 느슨해져도 대조군은 계속 초록이다.
-    """
-    targets = [
-        line.strip()
-        for line in block.splitlines()
-        if "TRUNCATE" in line and not line.strip().startswith("#")
-    ]
-    return bool(targets) and all(line.startswith("&&") for line in targets)
-
-
 # 행이 하나라도 있는 덤프인가. `COPY` 의 행은 `id` 로 시작하는 한 줄이다. `test -s` 는 머리만 있는 빈 원장의 덤프를 통과시켰다.
 _GUARD = "grep -q '^[0-9]' "
 _WHOLE = "grep -q '^-- PostgreSQL database dump complete' "  # 잘린 덤프에는 이 줄이 없다 (2026-12-23 리뷰 실측)
 
 
-def _broken_chain(code: str) -> bool:
-    """앞의 실패를 삼키는 이음(`||` · `;` · 홑 `&` · 홑 `|`)이 바깥이나 `sh -c '…'` 안에 있는가 — 그 뒤의 것이 실패해도 돈다."""
-    inner = re.findall(r"\bsh\s+-c\s+'([^']*)'", code)
-    return any(re.search(r"\||;|(?<![&>])&(?![&>])", _outside_quotes(part)) for part in (code, *inner))
+# 원장을 비우고 붓는 문장은 이 둘뿐이다 (D54). **판정이 문장을 통째로 들고 있다** — 빠지면 안 되는 조각을 하나씩 적던 검사는
+# 적지 않은 조각(`ON_ERROR_STOP` · `-f -` · `< "$DUMP"`)이 빠져도 초록이었다 (2026-12-24 실측). 되돌릴 수 없는 명령이라
+# 문서를 고치면 여기도 손으로 고친다. 조각마다의 까닭은 운영 문서의 복원 절이 갖는다.
+_RESTORES = (
+    f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP"'
+    ' && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;"'
+    ' && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 < "$DUMP"'
+    ' && docker compose exec -T db psql -U sillok -d sillok -c "SELECT count(*) FROM kb_events;"',
+    f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP"'
+    " && docker run --rm -i -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine sh -c 'echo \"$CA\" > ca.crt"
+    ' && psql "$OWNER" -v ON_ERROR_STOP=1 --single-transaction -c "TRUNCATE public.kb_events" -f - -c "SELECT count(*) FROM public.kb_events"\''
+    ' < "$DUMP"',
+)
 
 
-def _restore_problems(block: str) -> list[str]:
-    """`TRUNCATE` 가 든 **문장**이 빈 덤프 가드로 시작해 `&&` 로만 이어지는가 (PR #170 리뷰).
-
-    줄만 보면 컨테이너 안의 `&&` 에 걸린 `TRUNCATE` 도 이어진 것으로 읽힌다 — 가드와 `docker run` 을 갈라도 초록이었다.
-    `docker run` 으로 붓는 것은 비우기와 붓기가 한 트랜잭션이어야 한다.
-    """
-    problems = []
-    for code in (c.strip() for c in _statements(block) if "TRUNCATE" in c):
-        outside = " ".join(_outside_quotes(code).split())
-        guarded = " ".join(code.replace("\\\n", " ").split()).startswith(f'{_GUARD}"$DUMP" && {_WHOLE}"$DUMP" && ')
-        if not guarded or not outside.startswith("grep -q '' @DUMP@ && grep -q '' @DUMP@ && ") or _broken_chain(code):
-            problems.append(f"빈 덤프 가드에 이어져 있지 않다: {code}")
-        if "docker run" in code and not ("--single-transaction" in code and "ON_ERROR_STOP=1" in code):
-            problems.append(f"비우기와 붓기가 한 트랜잭션이 아니다: {code}")
-        # `-i` 가 없으면 `< "$DUMP"` 가 컨테이너에 닿지 않는다 — psql 은 빈 입력을 읽고 비우기만 커밋한다.
-        if "docker run" in code and not re.search(r"docker run(?: --rm)? -i ", code):
-            problems.append(f"덤프가 컨테이너의 표준입력에 닿지 않는다: {code}")
-    return problems
+def _restore_problems(markdown: str) -> list[str]:
+    """원장을 비우거나 덤프를 붓는 문장이 정한 둘(Compose · 공유 DB)과 글자까지 같은가. 줄 이음과 들여쓰기는 보지 않는다."""
+    statements = [" ".join(code.split()) for block in _bash_blocks(markdown) for code in _statements(block)]
+    found = [code for code in statements if "TRUNCATE" in code or ("psql" in code and "DUMP" in code)]
+    if found == list(_RESTORES):
+        return []
+    return [f"정한 복원 문장이 아니다: {code}" for code in found if code not in _RESTORES] or [f"복원 문장의 수나 순서가 다르다: {found}"]
 
 
 @needs_repo_docs
@@ -239,13 +223,20 @@ def _restore_problems(block: str) -> list[str]:
         ('> ca.crt \\\n    && psql', '> ca.crt \\\n    ; psql'),
         (" --single-transaction", ""),
         ("docker run --rm -i -e", "docker run --rm -e"),
+        # 아래는 2026-12-24 까지 초록이었다.
+        (' -v ON_ERROR_STOP=1 < "$DUMP"', ' < "$DUMP"'),  # 붓다 난 오류를 지나쳐 0 으로 끝난다
+        (' -v ON_ERROR_STOP=1 -c "TRUNCATE', ' -c "TRUNCATE'),
+        (" -f - -c", " -c"),  # 비우기만 커밋한다
+        ("' < \"$DUMP\"", "'"),  # 같다 — 부을 것이 오지 않는다
+        ("public.kb_events\" -f", "public.kb_query_logs\" -f"),
+        ('  && docker compose exec -T db psql -U sillok -d sillok -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;" \\\n', ""),
     ],
 )
 def test_the_restore_check_bites(old, new):
     text = OPERATIONS.read_text(encoding="utf-8")
     assert old in text, f"대조군의 앵커가 사라졌다: {old!r}"
-    assert not any(_restore_problems(b) for b in _bash_blocks(text))
-    assert any(_restore_problems(b) for b in _bash_blocks(text.replace(old, new, 1)))
+    assert _restore_problems(text) == []
+    assert _restore_problems(text.replace(old, new, 1))
 
 
 @needs_repo_docs
@@ -260,17 +251,7 @@ def test_restore_runbook_chains_its_guard_to_the_truncate():
     이벤트 셋이 0 이 됐다. **가드가 `1` 을 냈는데 아무도 그것을 보지 않았다** — 뒤의 둘
     (`TRUNCATE`·붓기)이 `0` 으로 끝나 전체가 성공처럼 보였다. 산문으로만 두면 다음 사람이 되돌린다.
     """
-    text = OPERATIONS.read_text(encoding="utf-8")
-    blocks = [b for b in _bash_blocks(text) if "TRUNCATE" in b]
-    assert blocks, "operations.md 의 bash 블록에서 TRUNCATE 를 찾지 못했다 — 이 검사가 낡았다"
-
-    for block in blocks:
-        assert _truncate_is_chained(block), (
-            "복원 블록의 TRUNCATE 가 가드에 이어져 있지 않다 — `&&` 로 시작해야 한다"
-        )
-        assert _restore_problems(block) == []
-        # 잇는 대상이 실제로 빈 덤프 가드여야 한다. `&&` 만 보면 아무거나 이어도 통과한다.
-        assert _GUARD in block, "TRUNCATE 가 있는 블록에 빈 덤프 가드가 없다"
+    assert _restore_problems(OPERATIONS.read_text(encoding="utf-8")) == []
 
 
 # `DUMP=` 을 여는 모든 모양 — `export`·`readonly`·한 줄의 둘째 문장까지. 값은 `_word` 가 읽는다.
@@ -291,6 +272,12 @@ _SWAP_STEPS = (
     "&& grep -cH '^[0-9]' \"$DUMP\"*",
 )
 _DUMP_SWAP = re.compile(r"\s+".join(r"\s+".join(map(re.escape, step.split())) for step in _SWAP_STEPS) + r"(?=\s*$)")
+# 뜨는 명령도 이 둘뿐이다 — 표 이름이 바뀌어 원장이 아닌 것을 떠도 검사는 초록이었다 (2026-12-24 실측).
+_DUMPERS = (
+    "docker compose exec -T db pg_dump -U sillok -d sillok --data-only --table=kb_events",
+    "docker run --rm -e CA -e PGSSLMODE -e PGSSLROOTCERT -e OWNER postgres:17-alpine"
+    " sh -c 'echo \"$CA\" > ca.crt && pg_dump \"$OWNER\" --data-only --table=public.kb_events'",
+)
 DUMP_PLACE = '"$HOME/sillok-backup/${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}/kb_events.sql"'
 
 
@@ -357,8 +344,8 @@ def dump_problems(blocks: list[str]) -> list[str]:
         for code in _statements(block):
             found, rest = _assignments(code)
             if re.search(r"\bpg_dump\b", rest):
-                if not _DUMP_SWAP.search(rest) or _broken_chain(_DUMP_SWAP.split(rest)[0]):
-                    problems.append(f"덤프를 새 파일에 뜨고 성공했을 때만 옮기는 꼴이 아니다: {code}")
+                if not _DUMP_SWAP.search(rest) or " ".join(_DUMP_SWAP.split(rest)[0].split()) not in _DUMPERS:
+                    problems.append(f"정한 명령으로 새 파일에 뜨고 성공했을 때만 옮기는 꼴이 아니다: {code}")
             rest = _DUMP_SWAP.sub('> "$DUMP"', rest)
             values += found
             if _DUMP_FILE.search(rest):
@@ -448,6 +435,8 @@ _SWAP = " \\\n  ".join(_SWAP_STEPS)  # Compose 절의 글자 그대로다
         (_SWAP, "& " + _SWAP, 1),
         ("--table=public.kb_events'", "--table=public.kb_events || true'", 1),  # 안쪽 셸이 실패를 삼킨다
         ("--table=public.kb_events'", "--table=public.kb_events; true'", 1),
+        ("--table=kb_events \\", "--table=kb_query_logs \\", 1),  # 원장이 아닌 것을 뜬다
+        ("--table=public.kb_events'", "--table=public.kb_query_logs'", 1),
         ("  COMPOSE_PROJECT_NAME=shared\n", "", 1),  # Compose 스택의 덤프를 덮는다
         ("  COMPOSE_PROJECT_NAME=shared\n", "  # COMPOSE_PROJECT_NAME=shared\n", 1),
         ("  COMPOSE_PROJECT_NAME=shared\n  " + _DUMP_LINE, "  " + _DUMP_LINE + "\n  COMPOSE_PROJECT_NAME=shared", 1),
@@ -516,21 +505,3 @@ def test_the_backup_block_keeps_generations_and_refuses_an_empty_ledger(tmp_path
     for bad in ({"rows": 0}, {"rows": 1, "code": 1}, {"rows": 1, "end": ""}):  # 빈 원장 · 끊긴 덤프 · 잘린 덤프
         code, shown = backup(**bad)
         assert code != 0 and shown == [] and rows() == [3, 2]
-
-
-def test_the_guard_check_would_catch_the_old_block():
-    """대조군. **옛 블록을 넣으면 위 검사가 물어야 한다.**
-
-    무는지 확인하지 않으면 위 검사가 통과하는 이유를 알 수 없다 — 이 저장소의 재발 부류다.
-    """
-    old_block = (
-        "test -s kb_events.sql\n"
-        'docker compose exec -T db psql -v ON_ERROR_STOP=1 -c "TRUNCATE kb_events;"\n'
-    )
-    # **위 검사와 같은 함수를 부른다.** 규칙을 여기 베껴 쓰면 대조군이 아니라 사본이 된다
-    # (Grok 리뷰가 그렇게 지적했다 — 처음에는 판정을 손으로 다시 적었다).
-    assert not _truncate_is_chained(old_block), "옛 블록이 통과한다 — 판정이 느슨해졌다"
-    assert _truncate_is_chained(
-        "test -s kb_events.sql \\\n"
-        '  && docker compose exec -T db psql -c "TRUNCATE kb_events;"\n'
-    ), "고친 모양이 걸린다 — 판정이 너무 조이다"

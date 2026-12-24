@@ -565,6 +565,33 @@ def test_cli_skip_hint_never_offers_force_where_it_rolls_the_index_back(capsys, 
         assert err.index("git fetch") < err.index("--force")
 
 
+@pytest.mark.parametrize("error", ["UndefinedTable", "UndefinedColumn"])
+def test_ingest_on_an_old_schema_says_what_to_do(capsys, monkeypatch, tmp_path, error):
+    """없는 표·컬럼에 걸렸고 도장이 낮으면 마지막 줄이 할 일이다 (D32) — 트레이스백이 아니다."""
+    import psycopg
+
+    from sillok import service
+
+    _ingest_env(monkeypatch, tmp_path)
+
+    def broken(*a, **k):
+        raise getattr(psycopg.errors, error)("does not exist")
+
+    monkeypatch.setattr(service, "ingest", broken)
+    monkeypatch.setattr(cli.migrations, "upgrade_needed", lambda dsn: "도장이 낮다. `sillok migrate`")
+    assert cli.main(["ingest"]) == 1
+    assert capsys.readouterr().err.splitlines() == ["도장이 낮다. `sillok migrate`"]
+    # 도장이 맞거나 읽지 못했으면 우리 결함이다 — 가리지 않는다.
+    monkeypatch.setattr(cli.migrations, "upgrade_needed", lambda dsn: None)
+    with pytest.raises(getattr(psycopg.errors, error)):
+        cli.main(["ingest"])
+
+
+def test_a_dead_db_leaves_the_first_error_alone():
+    """도장을 읽지 못하면 할 말이 없다 — 처음 난 오류를 접속 오류로 바꾸지 않는다."""
+    assert cli.migrations.upgrade_needed("postgresql://sillok:secret@127.0.0.1:1/sillok") is None
+
+
 # --- 늦게 붙는 DB (D104) ------------------------------------------------------------------------------------
 
 

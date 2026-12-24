@@ -210,6 +210,10 @@ UNREACHABLE_MESSAGE = "database unreachable; nothing was written"
 LOST_MESSAGE = "database connection lost; a write may or may not have been saved"
 
 
+# 이 판의 SQL 이 모르는 스키마를 만났을 때 난다. CLI 는 드라이버를 모르므로(D19) 여기서 이름을 준다.
+SCHEMA_ERRORS = (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn)
+
+
 class Unavailable(ContractFailure):
     """DB 에 붙지 못했거나 붙은 연결이 끊겼다 (D100). api 가 UNAVAILABLE 503 으로 접는다. 문구는 위의 둘 중 하나다."""
 
