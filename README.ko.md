@@ -150,11 +150,17 @@ claude plugin install sillok --marketplace xzawed/Sillok
 > claude plugin disable sillok@sillok --scope local
 > ```
 >
+> **바로 그 폴더에서 연 세션**에만 듣습니다. 하위 폴더에서 연 세션에서는 플러그인이 켜져 있으니,
+> Claude Code를 여는 폴더마다 돌리십시오.
+> 이 설정은 커밋되지 않습니다. PC마다, 클론마다 다시 돌립니다.
+> 빼야 할 저장소가 더 많으면 `--scope user`로 전체를 끄고,
+> 쓸 폴더에서만 `claude plugin enable sillok@sillok --scope local`을 돌리십시오.
+>
 > 서버는 에이전트에게 **시키지 않아도 사건을 남기라고** 안내합니다. 장애를 고쳤을 때,
 > 결정을 하거나 뒤집었을 때, 시도가 실패한 까닭을 알았을 때입니다 (D109).
 > 사건은 같은 DB로 가고, 지우는 도구는 없습니다.
 > 검색만 쓰고 사건은 남기지 않으려면 그 저장소의 `.claude/settings.json`에서 도구 하나를 막으십시오.
-> 그 폴더에서 연 세션에만 듣고, 하위 폴더에서 연 세션에는 듣지 않습니다.
+> 이것도 그 폴더에서 연 세션에만 듣고, 하위 폴더에서 연 세션에는 듣지 않습니다.
 > `~/.claude/settings.json`에 두면 그 PC의 모든 저장소에 듣습니다:
 >
 > ```json
