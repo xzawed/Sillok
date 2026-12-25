@@ -695,6 +695,30 @@ def test_a_record_that_covers_more_still_wins(clean, tmp_path):
     assert [r["path"] for r in docs({"query": "배포 확인 절차"})] == ["docs/reports/a.md", "docs/z.md"]
 
 
+@pytest.mark.parametrize("words, first", [(12, "docs/z.md"), (9, "docs/reports/a.md")])
+def test_the_weight_of_a_record_is_a_tenth_less(clean, tmp_path, words, first):
+    """D111. 지금의 문서는 낱말 하나가 모자란다. 맞힌 무게의 비가 열두 낱말이면 0.91, 아홉이면 0.88 이라 0.9 의 두 쪽에 선다."""
+    terms = [f"w{chr(97 + n)}x" for n in range(words)]
+    (tmp_path / "docs/reports").mkdir(parents=True)
+    (tmp_path / "docs/reports/a.md").write_text(FM + "# 글\n\n" + " ".join(terms) + "\n", encoding="utf-8", newline="\n")
+    _same_words(tmp_path, "docs/z.md", text=" ".join(terms[:-1]) + "\n")
+    assert [r["path"] for r in docs({"query": " ".join(terms)})][0] == first
+
+
+def test_many_records_do_not_push_the_current_document_out_of_the_pool(clean, tmp_path, db):
+    """D111. 후보 60행을 고르는 정렬도 같은 무게로 한다 — 아니면 기록 예순이 지금의 문서를 순위에 들기 전에 밀어낸다."""
+    # 기록 쪽이 낱말을 더 자주 적어 `ts_rank` 로도 앞선다 — 무게를 빼먹은 정렬이 우연히 맞지 않게.
+    sections = "\n".join(f"## 절 {n}\n\n" + "배포 확인 절차 " * 5 + "\n" for n in range(search.CANDIDATE_POOL + 5))
+    _same_words(tmp_path, "docs/reports/a.md", text=sections)
+    _same_words(tmp_path, "docs/z.md", text="배포 확인 절차 " + "다른 말 " * 20 + "\n")
+    row = db.execute(
+        "SELECT count(*) AS n FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.project = %s AND d.path = 'docs/reports/a.md'",
+        (PROJECT,),
+    ).fetchone()
+    assert row["n"] > search.CANDIDATE_POOL
+    assert docs({"query": "배포 확인 절차"})[0]["path"] == "docs/z.md"
+
+
 def test_a_record_does_not_leave_the_results(clean, tmp_path):
     """D111. 히트를 정하는 것은 D96 의 덮음 규칙 그대로다 — 겨우 덮은 기록도 낮춘 무게로 떨어지지 않는다."""
     _same_words(tmp_path, "docs/reports/a.md", text="배포\n")

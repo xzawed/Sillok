@@ -1476,7 +1476,7 @@ _COVER_CTE = f"""
 
 
 def _keyword_arm(cur, where: str, params: dict[str, Any], terms: list[search.Term]) -> list[search.Ranked]:
-    """정렬이 총순서가 아니면 순위가 실행마다 다르고, 그 순위가 곧 점수다 (D33 §2). 히트와 순서는 D96 이다."""
+    """정렬이 총순서가 아니면 순위가 실행마다 다르고, 그 순위가 곧 점수다 (D33 §2). 히트와 순서는 D96 이고, 지난 일을 적은 문서의 무게는 D111 이다."""
     if not terms:
         return []
     source = (
@@ -1496,10 +1496,10 @@ def _keyword_arm(cur, where: str, params: dict[str, Any], terms: list[search.Ter
         SELECT id, repo, path, chunk_idx, document_id,
                -- rank() 는 점수 식만 본다. 타이브레이크를 여기 넣으면 rank() 가
                -- row_number() 와 같아져 알파벳 순서가 그대로 점수가 된다 (D33 §2).
-               rank() OVER (ORDER BY covered * standing DESC, exactly * standing DESC, tr DESC) AS rk
+               rank() OVER (ORDER BY covered * standing DESC, exactly DESC, tr DESC) AS rk
         FROM hit
         -- 풀에 들어갈 60행을 고르는 정렬은 총순서여야 한다.
-        ORDER BY covered * standing DESC, exactly * standing DESC, tr DESC, repo COLLATE "C", path COLLATE "C", chunk_idx
+        ORDER BY covered * standing DESC, exactly DESC, tr DESC, repo COLLATE "C", path COLLATE "C", chunk_idx
         LIMIT {search.CANDIDATE_POOL}
         """,
         {
