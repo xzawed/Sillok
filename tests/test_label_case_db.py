@@ -18,6 +18,7 @@ from dbcheck import DSN, LABEL_CASE_FIND, LABEL_CASE_MOVE, LABEL_CASE_OWNERS, LA
 LABEL = "t_label_case"
 SPELLED = "T_Label_Case"
 SHOUTED = "T_LABEL_CASE"
+WIDE = ("t_\u0130stanbul", "t_\u212aapp")  # `C` 로캘의 `lower()` 가 접지 못하는 라벨
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 BODY = FM + "# 하나\n\nlabelcaseword 본문\n"
 
@@ -28,7 +29,7 @@ pytestmark = [needs_db]
 def clean(db):
     def wipe():
         for table in ("kb_query_logs", "kb_ingest_runs", "kb_documents", "kb_events"):
-            db.execute(f"DELETE FROM {table} WHERE lower(project) = %s", (LABEL,))
+            db.execute(f"DELETE FROM {table} WHERE lower(project) = %s OR project = ANY(%s)", (LABEL, list(WIDE)))
 
     wipe()
     yield db
@@ -119,17 +120,12 @@ def test_the_runbook_moves_one_label_and_touches_no_other(clean):
 def test_the_runbook_lists_labels_the_database_cannot_fold(clean):
     """`lower()` 는 DB 의 로캘을 따른다 — `C` 로캘은 `İ` 를 바꾸지 않아 첫 SQL 이 그 라벨을 빠뜨린다 (2026-12-24 실측).
     글자 수와 바이트 수의 비교는 로캘을 타지 않는다."""
-    wide = ("t_\u0130stanbul", "t_\u212aapp")
-    try:
-        for project in (*wide, SPELLED):
-            clean.execute(
-                "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
-                " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
-            clean.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/a.md', 'x')", (project,))
-            clean.execute("INSERT INTO kb_query_logs (project, tool, client) VALUES (%s, 'search_docs', 'http')", (project,))
-        seen = {(r["source"], r["project"]) for r in clean.execute(LABEL_CASE_WIDE).fetchall()}
-        assert {(t, p) for t in TABLES[:3] for p in wide} <= seen
-        assert not any(project == SPELLED for _, project in seen)
-    finally:
-        for table in TABLES[:3]:
-            clean.execute(f"DELETE FROM {table} WHERE project = ANY(%s)", (list(wide),))
+    for project in (*WIDE, SPELLED):
+        clean.execute(
+            "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
+            " VALUES (%s, 'success', 't', 's', now(), 'success')", (project,))
+        clean.execute("INSERT INTO kb_documents (project, path, content_hash) VALUES (%s, 'docs/a.md', 'x')", (project,))
+        clean.execute("INSERT INTO kb_query_logs (project, tool, client) VALUES (%s, 'search_docs', 'http')", (project,))
+    seen = {(r["source"], r["project"]) for r in clean.execute(LABEL_CASE_WIDE).fetchall()}
+    assert {(t, p) for t in TABLES[:3] for p in WIDE} <= seen
+    assert not any(project == SPELLED for _, project in seen)
