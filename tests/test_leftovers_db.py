@@ -14,32 +14,39 @@ import leftovers
 from dbcheck import DSN, needs_db
 
 OWNER = psycopg.conninfo.conninfo_to_dict(DSN).get("user")
-PROJECT = "t_leftovers"
 
 pytestmark = [needs_db]
 
 
 @pytest.fixture
 def clean(db):
-    def wipe():
-        leftovers.sweep(DSN)
-        db.execute("DELETE FROM kb_events WHERE project = %s", (PROJECT,))
-
-    wipe()
-    yield db
-    wipe()
-
-
-def test_a_ledger_left_with_a_test_role_is_taken_back_not_dropped(clean):
-    """`test_the_owner_of_the_ledger_…` 가 주인을 돌려놓기 전에 죽은 상태다 — `DROP OWNED BY` 가 원장을 지웠다 (2026-12-25 실측)."""
-    clean.execute(
-        "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
-        " VALUES (%s, 'success', 't', 's', now(), 'success')", (PROJECT,))
-    clean.execute("CREATE ROLE sillok_test_stamp LOGIN")
-    clean.execute("ALTER TABLE public.kb_events OWNER TO sillok_test_stamp")
     leftovers.sweep(DSN)
-    assert clean.execute("SELECT count(*) AS n FROM kb_events WHERE project = %s", (PROJECT,)).fetchone()["n"] == 1
-    assert clean.execute("SELECT pg_get_userbyid(relowner) AS o FROM pg_class WHERE oid = 'public.kb_events'::regclass").fetchone()["o"] == OWNER
+    yield db
+    leftovers.sweep(DSN)
+
+
+@pytest.fixture
+def spare(clean):
+    """방금 만든 빈 DB 의 DSN. `clean` 의 `sweep` 이 지운다."""
+    name = f"sillok_test_old_{secrets.token_hex(4)}"
+    clean.execute(f"CREATE DATABASE {name}")
+    return psycopg.conninfo.make_conninfo(DSN, dbname=name)
+
+
+def test_a_ledger_left_with_a_test_role_is_taken_back_not_dropped(clean, spare):
+    """원장의 주인을 시험 역할로 바꾼 검사가 돌려놓기 전에 죽으면 다음 실행의 `DROP OWNED BY` 가 원장을 지웠다 (2026-12-25 실측).
+
+    지금 그런 검사는 없지만, 새로 생기거나 옛 판이 같은 볼륨에서 돌면 다시 남는다. 원장의 주인을 바꾸는 시험은 임시 DB 에서만 한다."""
+    migrations.apply(spare)
+    clean.execute("CREATE ROLE sillok_test_stamp LOGIN")
+    with psycopg.connect(spare, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
+            " VALUES ('t_leftovers', 'success', 't', 's', now(), 'success')")
+        conn.execute("ALTER TABLE public.kb_events OWNER TO sillok_test_stamp")
+        leftovers.sweep(spare)
+        assert conn.execute("SELECT count(*) FROM kb_events").fetchone() == (1,)
+        assert conn.execute("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.kb_events'::regclass").fetchone() == (OWNER,)
     assert clean.execute("SELECT to_regrole('sillok_test_stamp') AS r").fetchone()["r"] is None
 
 
@@ -80,17 +87,14 @@ def test_a_grant_one_test_role_gave_another_does_not_keep_the_roles(clean):
     assert clean.execute("SELECT count(*) AS n FROM pg_roles WHERE rolname ~ '^sillok_test_foreign_'").fetchone()["n"] == 0
 
 
-def test_a_database_without_the_ledger_reaches_the_runner(clean):
+def test_a_database_without_the_ledger_reaches_the_runner(spare):
     """새 DB 와, 원장 표를 잃은 DB. 여기서 멈추면 표를 만들 러너에 닿지 못한다 (PR #187 리뷰)."""
-    name = f"sillok_test_old_{secrets.token_hex(4)}"
-    clean.execute(f"CREATE DATABASE {name}")
-    dsn = psycopg.conninfo.make_conninfo(DSN, dbname=name)
-    leftovers.sweep(dsn)
-    migrations.apply(dsn)
-    with psycopg.connect(dsn, autocommit=True) as conn:
+    leftovers.sweep(spare)
+    migrations.apply(spare)
+    with psycopg.connect(spare, autocommit=True) as conn:
         conn.execute("DROP TABLE kb_events")
-    leftovers.sweep(dsn)
-    migrations.apply(dsn)
+    leftovers.sweep(spare)
+    migrations.apply(spare)
 
 
 def test_a_leftover_someone_is_using_is_left_for_the_next_run(clean):
