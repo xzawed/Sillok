@@ -253,7 +253,7 @@ An unknown last commit usually means another PC indexed a newer one —
 `git fetch` (`git fetch --unshallow` in a shallow clone) and run again.
 If it stays, either another repository took the same label or the history was rewritten.
 For a shared label, give one of them its own `SILLOK_PROJECT`,
-and write that label in its `CLAUDE.md` too — the agent passes `project` itself when it saves an event (D109).
+and write that label in its `CLAUDE.md` too — the agent passes `project` itself when it searches and when it saves an event (D109, D110).
 A last run from another repository also stops it. If your repository moved,
 set the new `origin` address on every PC, then fetch and use `--force` once.
 `--force` overrides the guard; use it only after fetching, for a move or an intended history rewrite.
