@@ -20,6 +20,7 @@ import gitrepo
 from dbcheck import DSN, LABEL_PURGE, LABEL_SIZES, needs_db
 
 PROJECT = "t_step5"
+OTHER = "t_step5_other"
 FM = "---\ntitle: T\ndoc_type: other\nstatus: current\nmodule: null\n---\n\n"
 
 pytestmark = [needs_db]
@@ -28,8 +29,8 @@ pytestmark = [needs_db]
 @pytest.fixture
 def clean(db):
     def wipe():
-        for table in ("kb_ingest_runs", "kb_documents"):
-            db.execute(f"DELETE FROM {table} WHERE project = %s", (PROJECT,))
+        for table in ("kb_ingest_runs", "kb_documents", "kb_events"):
+            db.execute(f"DELETE FROM {table} WHERE project = ANY(%s)", ([PROJECT, OTHER],))
 
     wipe()
     yield PROJECT
@@ -515,19 +516,18 @@ def test_second_run_is_rejected_while_the_lock_is_held(db, clean, workspace):
 
 
 def test_a_different_project_is_not_blocked(db, clean, workspace):
-    other = PROJECT + "_other"
     with psycopg.connect(DSN, row_factory=dict_row) as holder:
         holder.autocommit = True
         holder.execute(
             "SELECT pg_try_advisory_lock(hashtext(%s), hashtext(%s))",
-            (service.LOCK_NAMESPACE, other),
+            (service.LOCK_NAMESPACE, OTHER),
         )
         try:
             assert run(workspace)["status"] == "ok"
         finally:
             holder.execute(
                 "SELECT pg_advisory_unlock(hashtext(%s), hashtext(%s))",
-                (service.LOCK_NAMESPACE, other),
+                (service.LOCK_NAMESPACE, OTHER),
             )
 
 
@@ -1653,17 +1653,12 @@ def test_documents_that_cannot_be_indexed_do_not_count_against_the_automatic_tot
 
 def test_the_documented_sql_removes_one_label_and_nothing_else(db, clean, workspace):
     """운영 문서의 SQL 이다 (D105 ④) — 이웃 라벨과 사건은 남아야 한다. 문서와 글자가 같은지는 test_documented_surface 가 본다."""
-    other = f"{PROJECT}_other"
-    try:
-        run(workspace)
-        run(workspace, other)
-        service.save_event(DSN, {"project": PROJECT, "kind": "success", "title": "t", "summary": "s", "occurred_at": "2026-12-24T00:00:00+09:00", "result": "success"})
-        assert {PROJECT, other} <= {row["project"] for row in db.execute(LABEL_SIZES).fetchall()}
-        db.execute(LABEL_PURGE.replace("some-label", PROJECT))
-        left = service.kb_status(DSN, PROJECT)
-        assert (left["documents"], left["chunks"], left["events"]) == (0, 0, 1)
-        assert service.kb_status(DSN, other)["documents"] == 3
-        assert run(workspace)["files_changed"] == 3  # 다시 만들 수 있다
-    finally:
-        for table in ("kb_documents", "kb_ingest_runs", "kb_events"):
-            db.execute(f"DELETE FROM {table} WHERE project = ANY(%s)", ([PROJECT, other],))
+    run(workspace)
+    run(workspace, OTHER)
+    service.save_event(DSN, {"project": PROJECT, "kind": "success", "title": "t", "summary": "s", "occurred_at": "2026-12-24T00:00:00+09:00", "result": "success"})
+    assert {PROJECT, OTHER} <= {row["project"] for row in db.execute(LABEL_SIZES).fetchall()}
+    db.execute(LABEL_PURGE.replace("some-label", PROJECT))
+    left = service.kb_status(DSN, PROJECT)
+    assert (left["documents"], left["chunks"], left["events"]) == (0, 0, 1)
+    assert service.kb_status(DSN, OTHER)["documents"] == 3
+    assert run(workspace)["files_changed"] == 3  # 다시 만들 수 있다
