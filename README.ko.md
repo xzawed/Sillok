@@ -575,6 +575,8 @@ HTTP 얼굴 `POST /v1/ingest`는 같은 함수를 부릅니다. MCP에는 노출
 `search_docs`에는 질의가 필수입니다. `project`·`module`·`doc_type`·`status`로 거른 뒤
 키워드 팔(`tsv`, `simple` 구성) 하나로 순위를 매기고, `score`는 그 위의 RRF(`k = 60`)입니다.
 한 문서에서는 두 행까지만 나옵니다 — 기본 8행, 최대 12행입니다.
+지난 일을 적은 문서는 비슷하게 맞은 지금의 문서 뒤에 나옵니다 (D111).
+`history`·`plans`·`releases`·`reports` 폴더의 문서와 `status`가 `stale`·`superseded`인 문서입니다.
 
 질의의 낱말을 모두 요구하지 않습니다.
 낱말 끝의 한글 조사·어미를 떼고 낱말 머리로 맞춘 뒤,

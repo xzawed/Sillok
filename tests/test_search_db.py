@@ -661,6 +661,79 @@ def test_http_empty_result_is_two_hundred_with_an_empty_array(indexed):
     assert res.json() == {"ok": True, "data": {"results": []}}
 
 
+RECORDS_FIRST = "docs/a"  # 경로 순서로는 언제나 기록이 먼저 오게 둔다 — 순위가 아니라 타이브레이크로 초록이 되지 않게
+
+
+def _same_words(tmp_path, *paths, text="배포 확인 절차\n", front=None):
+    for path in paths:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text((front or {}).get(path, FM) + "# 글\n\n" + text, encoding="utf-8", newline="\n")
+    gitrepo.ingest(DSN, PROJECT, tmp_path)
+
+
+@pytest.mark.parametrize("folder", sorted(search.RECORD_FOLDERS))
+def test_a_current_document_comes_before_a_record_with_the_same_words(clean, tmp_path, folder):
+    """D111. 지난 일을 적은 폴더의 글은 같은 낱말을 맞혀도 지금의 문서 뒤다. 폴더 이름은 대소문자를 가리지 않는다."""
+    record = f"{RECORDS_FIRST}/{folder.capitalize()}/x.md"
+    _same_words(tmp_path, record, "docs/z.md")
+    assert [r["path"] for r in docs({"query": "배포 확인 절차"})] == ["docs/z.md", record]
+
+
+@pytest.mark.parametrize("status", sorted(search.RETIRED_STATUSES))
+def test_a_retired_document_comes_after_the_current_one(clean, tmp_path, status):
+    """D111. 물러났다고 스스로 적은 문서도 같다."""
+    _same_words(tmp_path, "docs/a.md", "docs/z.md", front={"docs/a.md": FM.replace("current", status)})
+    assert [r["path"] for r in docs({"query": "배포 확인 절차"})] == ["docs/z.md", "docs/a.md"]
+
+
+def test_a_record_that_covers_more_still_wins(clean, tmp_path):
+    """D111. 낮추는 것이지 숨기는 것이 아니다 — 질의를 훨씬 많이 맞힌 기록은 그대로 먼저다."""
+    (tmp_path / "docs/reports").mkdir(parents=True)
+    (tmp_path / "docs/reports/a.md").write_text(FM + "# 글\n\n배포 확인 절차\n", encoding="utf-8", newline="\n")
+    _same_words(tmp_path, "docs/z.md", text="배포 확인\n")
+    assert [r["path"] for r in docs({"query": "배포 확인 절차"})] == ["docs/reports/a.md", "docs/z.md"]
+
+
+@pytest.mark.parametrize("words, first", [(12, "docs/z.md"), (9, "docs/reports/a.md")])
+def test_the_weight_of_a_record_is_a_tenth_less(clean, tmp_path, words, first):
+    """D111. 지금의 문서는 낱말 하나가 모자란다. 맞힌 무게의 비가 열두 낱말이면 0.91, 아홉이면 0.88 이라 0.9 의 두 쪽에 선다."""
+    terms = [f"w{chr(97 + n)}x" for n in range(words)]
+    (tmp_path / "docs/reports").mkdir(parents=True)
+    (tmp_path / "docs/reports/a.md").write_text(FM + "# 글\n\n" + " ".join(terms) + "\n", encoding="utf-8", newline="\n")
+    _same_words(tmp_path, "docs/z.md", text=" ".join(terms[:-1]) + "\n")
+    assert [r["path"] for r in docs({"query": " ".join(terms)})][0] == first
+
+
+def test_many_records_do_not_push_the_current_document_out_of_the_pool(clean, tmp_path, db):
+    """D111. 후보 60행을 고르는 정렬도 같은 무게로 한다 — 아니면 기록 예순이 지금의 문서를 순위에 들기 전에 밀어낸다."""
+    # 기록 쪽이 낱말을 더 자주 적어 `ts_rank` 로도 앞선다 — 무게를 빼먹은 정렬이 우연히 맞지 않게.
+    sections = "\n".join(f"## 절 {n}\n\n" + "배포 확인 절차 " * 5 + "\n" for n in range(search.CANDIDATE_POOL + 5))
+    _same_words(tmp_path, "docs/reports/a.md", text=sections)
+    _same_words(tmp_path, "docs/z.md", text="배포 확인 절차 " + "다른 말 " * 20 + "\n")
+    row = db.execute(
+        "SELECT count(*) AS n FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id WHERE d.project = %s AND d.path = 'docs/reports/a.md'",
+        (PROJECT,),
+    ).fetchone()
+    assert row["n"] > search.CANDIDATE_POOL
+    assert docs({"query": "배포 확인 절차"})[0]["path"] == "docs/z.md"
+
+
+def test_a_record_does_not_leave_the_results(clean, tmp_path):
+    """D111. 히트를 정하는 것은 D96 의 덮음 규칙 그대로다 — 겨우 덮은 기록도 낮춘 무게로 떨어지지 않는다."""
+    _same_words(tmp_path, "docs/reports/a.md", text="배포\n")
+    got = docs({"query": "배포 승인"})
+    assert [r["path"] for r in got] == ["docs/reports/a.md"]
+
+
+@pytest.mark.parametrize("path", ["docs/reports.md", "docs/myreports/a.md", "docs/reports-guide/a.md", "docs/specs/a.md", "docs/a history/a.md"])
+def test_only_a_whole_folder_name_marks_a_record(clean, tmp_path, path):
+    """D111. 파일 이름이나 이름의 일부는 기록의 표시가 아니다 — 같은 점수면 경로 순서다."""
+    _same_words(tmp_path, path, "docs/z.md")
+    assert [r["path"] for r in docs({"query": "배포 확인 절차"})] == [path, "docs/z.md"]
+    assert len({r["score"] for r in docs({"query": "배포 확인 절차"})}) == 1
+
+
 def test_sql_rank_keeps_ties_as_ties(indexed, tmp_path, db):
     """D33 §2. `rank()` 에 타이브레이크를 넣으면 `row_number()` 와 같아져
 
