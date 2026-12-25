@@ -322,7 +322,7 @@ def test_a_superuser_that_inherits_the_bundle_is_not_service_only(svc):
 def test_the_owner_of_the_ledger_is_not_service_only_even_when_it_inherits_the_bundle(svc, old_db):
     """D92 ⑥ — 주인 그 자체면 superuser 가 아니어도 적용 쪽이다. superuser 조건과 따로 문다 (PR #168 1차 리뷰).
 
-    같은 볼륨의 원장이 아니라 임시 DB 의 표로 잰다 — 원장의 주인을 시험 역할로 바꾼 사이에 Ctrl+C 가 들어오면
+    같은 볼륨의 원장이 아니라 임시 DB 의 표로 잰다 — 원장의 주인을 시험 역할로 바꾼 직후 Ctrl+C 가 들어오면
     `svc` 의 뒷정리(`DROP OWNED BY`)가 원장을 지웠다 (2026-12-25 실측)."""
     migrations.apply(old_db)
     mine = psycopg.conninfo.make_conninfo(svc, dbname=psycopg.conninfo.conninfo_to_dict(old_db)["dbname"])
