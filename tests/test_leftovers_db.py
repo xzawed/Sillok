@@ -1,0 +1,66 @@
+"""도중에 죽은 검사가 남긴 것을 다음 실행이 지운다 (`leftovers.sweep`). DB 가 필요하다 (D16 · D22)."""
+
+from __future__ import annotations
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from sillok import migrations
+
+import leftovers
+from dbcheck import DSN, needs_db
+
+OWNER = psycopg.conninfo.conninfo_to_dict(DSN).get("user")
+PROJECT = "t_leftovers"
+
+pytestmark = [needs_db]
+
+
+@pytest.fixture
+def clean(db):
+    def wipe():
+        leftovers.sweep(DSN)
+        db.execute("DELETE FROM kb_events WHERE project = %s", (PROJECT,))
+
+    wipe()
+    yield db
+    wipe()
+
+
+def test_a_ledger_left_with_a_test_role_is_taken_back_not_dropped(clean):
+    """`test_the_owner_of_the_ledger_…` 가 주인을 돌려놓기 전에 죽은 상태다 — `DROP OWNED BY` 가 원장을 지웠다 (2026-12-25 실측)."""
+    clean.execute(
+        "INSERT INTO kb_events (project, kind, title, summary, occurred_at, result)"
+        " VALUES (%s, 'success', 't', 's', now(), 'success')", (PROJECT,))
+    clean.execute("CREATE ROLE sillok_test_stamp LOGIN")
+    clean.execute("ALTER TABLE public.kb_events OWNER TO sillok_test_stamp")
+    leftovers.sweep(DSN)
+    assert clean.execute("SELECT count(*) AS n FROM kb_events WHERE project = %s", (PROJECT,)).fetchone()["n"] == 1
+    assert clean.execute("SELECT pg_get_userbyid(relowner) AS o FROM pg_class WHERE oid = 'public.kb_events'::regclass").fetchone()["o"] == OWNER
+    assert clean.execute("SELECT to_regrole('sillok_test_stamp') AS r").fetchone()["r"] is None
+
+
+def test_a_ledger_outside_public_left_by_a_test_does_not_stop_every_run(clean):
+    """세션을 시작하는 `migrations.apply` 가 거절해 손으로 지울 때까지 모든 DB 검사가 ERROR 였다 (2026-12-25 실측)."""
+    clean.execute("CREATE SCHEMA sillok_test_stamp_stray")
+    clean.execute("CREATE TABLE sillok_test_stamp_stray.kb_events (id int)")
+    clean.execute("CREATE ROLE sillok_test_other LOGIN")
+    clean.execute(sql.SQL("CREATE SCHEMA {} AUTHORIZATION sillok_test_other").format(sql.Identifier(OWNER)))
+    clean.execute(sql.SQL("CREATE TABLE {}.kb_events (id int)").format(sql.Identifier(OWNER)))  # 주인을 넘기기 전에 죽었다
+    with pytest.raises(migrations.MigrationFailed, match="public 밖에 원장 표가 있다"):
+        migrations.apply(DSN)
+    leftovers.sweep(DSN)
+    migrations.apply(DSN)
+
+
+def test_a_grant_the_bundle_handed_on_does_not_keep_the_role(clean):
+    """묶음(`sillok_service`)이 준 권한은 주인의 `DROP OWNED BY` 가 걷지 못한다 — 역할이 남으면 러너가 매번 멈춘다 (D94 ③)."""
+    clean.execute("CREATE ROLE sillok_test_foreign_anon NOLOGIN")
+    clean.execute("GRANT SELECT ON kb_documents TO sillok_service WITH GRANT OPTION")
+    clean.execute("SET ROLE sillok_service")
+    clean.execute("GRANT SELECT ON kb_documents TO sillok_test_foreign_anon")
+    clean.execute("RESET ROLE")
+    leftovers.sweep(DSN)
+    migrations.apply(DSN)
+    assert clean.execute("SELECT to_regrole('sillok_test_foreign_anon') AS r").fetchone()["r"] is None

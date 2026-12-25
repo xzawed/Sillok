@@ -23,12 +23,14 @@ import pytest
 from psycopg.rows import dict_row
 
 import dbcheck
+import leftovers
 from sillok import migrations
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _schema() -> None:
     if dbcheck.AVAILABLE:
+        leftovers.sweep(dbcheck.DSN)  # 도중에 죽은 지난 실행의 것 — 적용보다 먼저다
         migrations.apply(dbcheck.DSN)
 
 
