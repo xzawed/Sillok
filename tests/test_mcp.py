@@ -121,6 +121,8 @@ def test_the_instructions_agree_with_the_service(client):
     text = mcp_server.INSTRUCTIONS
     names = set(re.findall(r"(?<![A-Za-z_])[a-z][a-z0-9_]*(?![A-Za-z0-9_])", text))  # 글에 적힌 영어 소문자 낱말 전부
     assert {"save_event", "search_events", "search_docs", "root_cause", "resolution"} <= names
+    # D110 ②. 이 말이 없던 시안은 검색 대부분에서 `project` 를 빼 진짜 서버가 거절했다.
+    assert "모든 호출에 project" in text
     known = service.SAVE_EVENT_KEYS | set(tools(client)) | service.KINDS | service.RESULTS | service.SOURCES
     assert names <= known | {"origin"}, names - known
     assert re.findall(r"[A-Z][A-Z0-9_]{3,}", text) == ["SILLOK_PROJECT"]

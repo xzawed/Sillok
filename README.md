@@ -321,8 +321,8 @@ until then do not treat the index as complete.
 Either entrance speaks both MCP generations — the `initialize` handshake and
 2026-07-28's per-request form, found through `server/discover` — and advertises the tools only.
 Every tool takes the `project` label.
-Either one also tells the agent to save certain events without being asked —
-the note under [Claude Code plugin](#claude-code-plugin) says which (D109).
+Either one also tells the agent when to look first and which events to save without being asked —
+the note under [Claude Code plugin](#claude-code-plugin) says which (D109, D110).
 A tool call over HTTP needs no session. It returns the same envelope as the HTTP face,
 carried as text — [docs/service-and-mcp.md](docs/service-and-mcp.md) describes the result.
 A call by hand sends two headers —
