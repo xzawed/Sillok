@@ -34,6 +34,15 @@ STRIP_ROUNDS = 3            # 조사·어미를 되풀이해 떼는 횟수 (D96 
 WEIGHT_FLOOR = 300          # 무게를 셀 때 project 의 행 수는 적어도 이만큼으로 본다 (D96 ③)
 WEIGHT_DIGITS = 9           # 무게 합을 접는 자리 — 수학적으로 같은 합이 끝자리로 갈리지 않는다 (D96 ⑤)
 
+# --- D111 이 못 박은 값 -----------------------------------------------------
+# 지난 일을 적은 문서는 맞힌 무게를 이만큼으로 보고 순서를 정한다. 히트는 정하지 않는다 (덮음은 낮추기 전의 무게로 잰다).
+# 0.9 와 폴더 이름은 다른 저장소 셋을 넣어 골랐다 — 바꾸면 D111 의 질문으로 다시 잰다. `specs` 는 지금의 명세를 두는 저장소가 있어 넣지 않는다.
+
+RECORD_WEIGHT = "0.9"  # SQL 의 numeric 으로 그대로 간다 — 부동소수점이면 같은 무게가 끝자리로 갈린다
+RECORD_FOLDERS = frozenset({"history", "plans", "releases", "reports"})
+RETIRED_STATUSES = frozenset({"stale", "superseded"})
+RECORD_PATH = "(^|/)(" + "|".join(sorted(RECORD_FOLDERS)) + ")/"
+
 # 낱말 끝에서 떼는 한글 조사·어미 (D96 ① · D101 ①). 사전이 아니라 손으로 고른 목록이다 — 고르는 셋으로 쟀다.
 # 가장 긴 것부터 본다. 같은 길이의 둘이 한 낱말의 꼬리가 될 수는 없으므로 길이 다음 순서는 판정을 바꾸지 않는다.
 KO_TAILS: tuple[str, ...] = tuple(

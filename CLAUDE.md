@@ -30,7 +30,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 - 동작이 명세와 다르면 **코드가 틀린 것으로 본다.**
 - 계약을 바꾸려면 [docs/plan.md](docs/plan.md)와 [adr/0001-v1-stack-decisions.md](adr/0001-v1-stack-decisions.md)를 **먼저** 고치고 나서 구현한다.
-- ADR의 결정은 D1–D110 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
+- ADR의 결정은 D1–D111 까지 확정. 임의로 뒤집지 않는다 (확정일은 ADR 머리와 각 `## Dnn` 제목이 적는다).
 - 같은 값이 여러 문서에 있으면 사본에 정본 위치가 적혀 있다. 어긋나면 정본이 이긴다.
 - **충돌 판정은 파일 서열보다 사실 소유권이 먼저다.** [docs/conventions.md](docs/conventions.md)의 문서 지도에서 그 사실을 소유한 파일이 이긴다.
   소유자가 지도에 없으면 위 서열로 판정하고, 판정 후 소유자를 지도에 추가한다.
@@ -39,7 +39,7 @@ docs/plan.md = adr/0001-v1-stack-decisions.md   >   docs/ 나머지
 
 [docs/open-questions.md](docs/open-questions.md)에 **지금 열린 질문은 하나도 없다** —
 U절의 Q48(D63 해시 범위)을 D85가 닫았다.
-새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D111 이후로 적는다.
+새 공백을 발견하면 추측으로 채우지 말고 거기에 다음 번호로 열고, 답을 ADR에 D112 이후로 적는다.
 
 어느 Q가 어느 D로 닫혔는지는 [docs/open-questions.md](docs/open-questions.md)가 소유한다 —
 여기에 그 이력의 사본을 두지 않는다.
@@ -166,7 +166,7 @@ MCP에 노출하지 않는 HTTP: `POST /v1/ingest` 하나다 (D64).
 
 ## 검색 규칙
 
-- 문서: `tsv` 키워드 팔 하나, `score` 는 그 목록 위의 RRF(`k=60`) (정의는 D33 · D86). 질의는 덮음 규칙이다 — AND 가 아니다 (D96)
+- 문서: `tsv` 키워드 팔 하나, `score` 는 그 목록 위의 RRF(`k=60`) (정의는 D33 · D86). 질의는 덮음 규칙이다 — AND 가 아니다 (D96). `history`·`plans`·`releases`·`reports` 폴더와 `stale`·`superseded` 문서는 순서만 조금 뒤다 (D111)
 - 이벤트: **필터(project, kind, module, 기간) 안의 행만** 내고 키워드로만 찾는다 (D34). 낱말의 무게는 project 전체에서 센다 (D96)
 - 식별자·에러코드·날짜·건수는 벡터로 풀지 않는다 (필터/SQL)
 - 임베딩은 없다 — 문서도 이벤트도 벡터로 찾지 않는다 (D34 · D86)

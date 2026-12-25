@@ -576,6 +576,8 @@ The HTTP face `POST /v1/ingest` runs the same function; it is not exposed over M
 `search_docs` needs a query. It filters by `project`, `module`, `doc_type` and `status`,
 then ranks one keyword arm (`tsv`, `simple` configuration); `score` is RRF (`k = 60`) over it.
 At most two rows come from one document — 8 rows by default and 12 at most.
+A record of the past comes after a current document that matches about as well (D111):
+anything under a `history`, `plans`, `releases` or `reports` folder, or with `status` `stale` or `superseded`.
 
 A query does not require every word.
 Korean particles and endings are stripped from each word, words match by prefix,
