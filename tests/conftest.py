@@ -7,7 +7,7 @@
 그 첫 실행이 매번이다.
 
 DB 에 붙을 수 있으면 세션 시작에 D17 의 러너를 **한 번** 부른다. 멱등이라 이미 된 볼륨에는 아무것도 바꾸지 않고,
-`serve` 가 기동 때 하는 것과 같은 일이다. 붙을 수 없으면 아무것도 하지 않는다 — DB 검사는 `dbcheck` 가 skip 한다.
+`serve` 가 기동 때 하는 것과 같은 일이다. 그보다 먼저 `leftovers.sweep` 이 도중에 죽은 지난 실행의 것을 지운다. 붙을 수 없으면 아무것도 하지 않는다 — DB 검사는 `dbcheck` 가 skip 한다.
 
 **붙었는데 적용이 실패하면 세션의 모든 검사가 ERROR 다** — DB 가 필요 없는 검사까지. 일부러 그렇게 둔다:
 그 DB 에서는 DB 검사가 어차피 다 깨지고, 시끄러운 쪽이 조용히 일부만 도는 쪽보다 낫다.
@@ -30,7 +30,7 @@ from sillok import migrations
 @pytest.fixture(scope="session", autouse=True)
 def _schema() -> None:
     if dbcheck.AVAILABLE:
-        leftovers.sweep(dbcheck.DSN)  # 도중에 죽은 지난 실행의 것 — 적용보다 먼저다
+        leftovers.sweep(dbcheck.DSN)
         migrations.apply(dbcheck.DSN)
 
 

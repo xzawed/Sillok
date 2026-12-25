@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 import psycopg
 import pytest
 from psycopg import sql
@@ -64,3 +66,28 @@ def test_a_grant_the_bundle_handed_on_does_not_keep_the_role(clean):
     leftovers.sweep(DSN)
     migrations.apply(DSN)
     assert clean.execute("SELECT to_regrole('sillok_test_foreign_anon') AS r").fetchone()["r"] is None
+
+
+def test_a_grant_one_test_role_gave_another_does_not_keep_the_roles(clean):
+    """ANON 을 먼저 지우려 하면 RELAY 가 준 권한이 남아 거절된다 — 러너보다 먼저 돌므로 여기서 멈추면 낫지 않는다 (PR #187 리뷰)."""
+    for role in ("sillok_test_foreign_anon", "sillok_test_foreign_relay"):
+        clean.execute(f"CREATE ROLE {role} NOLOGIN")
+    clean.execute("GRANT SELECT ON kb_query_logs TO sillok_test_foreign_relay WITH GRANT OPTION")
+    clean.execute("SET ROLE sillok_test_foreign_relay")
+    clean.execute("GRANT SELECT ON kb_query_logs TO sillok_test_foreign_anon")
+    clean.execute("RESET ROLE")
+    leftovers.sweep(DSN)
+    assert clean.execute("SELECT count(*) AS n FROM pg_roles WHERE rolname ~ '^sillok_test_foreign_'").fetchone()["n"] == 0
+
+
+def test_a_database_without_the_ledger_reaches_the_runner(clean):
+    """새 DB 와, 원장 표를 잃은 DB. 여기서 멈추면 표를 만들 러너에 닿지 못한다 (PR #187 리뷰)."""
+    name = f"sillok_test_old_{secrets.token_hex(4)}"
+    clean.execute(f"CREATE DATABASE {name}")
+    dsn = psycopg.conninfo.make_conninfo(DSN, dbname=name)
+    leftovers.sweep(dsn)
+    migrations.apply(dsn)
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute("DROP TABLE kb_events")
+    leftovers.sweep(dsn)
+    migrations.apply(dsn)

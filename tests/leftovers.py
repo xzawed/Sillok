@@ -10,8 +10,12 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import psycopg
-from psycopg import sql
+from psycopg import errors, sql
+
+from sillok.migrations import MIGRATION_LOCK_KEY
 
 ROLES = (
     "sillok_test_api", "sillok_test_other", "Sillok-Test-Api",  # test_service_role_db
@@ -30,7 +34,7 @@ OBJECTS = (
     "FUNCTION public.t_d80_owned()",
     "SEQUENCE public.t_d80_probe",
 )
-# 검사가 묶음과 `PUBLIC` 에 잠깐 더 주는 권한. `kb_` 표에 남은 남의 권한은 러너가 걷는다 (D94).
+# 검사가 묶음에 잠깐 더 주는 권한. `kb_` 표에 남은 남의 권한은 러너가 걷는다 (D94).
 GRANTS = (
     "DELETE ON public.kb_ingest_runs FROM sillok_service",
     "GRANT OPTION FOR INSERT ON public.kb_ingest_runs FROM sillok_service CASCADE",
@@ -40,30 +44,45 @@ GRANTS = (
     "GRANT OPTION FOR SELECT ON public.kb_events FROM sillok_service CASCADE",
     "GRANT OPTION FOR SELECT ON public.kb_documents FROM sillok_service CASCADE",
 )
+GRANTS_PG17 = ("MAINTAIN ON public.kb_events FROM sillok_service",)
+
+# 지우지 못하는 것은 두고 간다 — 주인이 superuser 가 아니거나, 그 역할이 같은 클러스터의 다른 DB 에도 남았다.
+# 여기서 멈추면 그 역할과 무관한 검사까지 전부 ERROR 다. 두고 가면 그 역할을 쓰는 검사가 스스로 말한다.
+KEPT = (errors.InsufficientPrivilege, errors.DependentObjectsStillExist)
+MISSING = (errors.UndefinedTable, errors.UndefinedObject)  # 새 DB 이거나 표를 잃은 DB — 곧 러너가 만든다
 
 
 def sweep(dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as conn:
+        # 기동하는 러너와 같은 권한을 고친다 — 나란히 고치면 `tuple concurrently updated` 로 죽는다 (D80).
+        conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
         conn.execute("SET lock_timeout = '10s'")
 
-        def names(query: str, *params: object) -> list[sql.Identifier]:
-            return [sql.Identifier(name) for (name,) in conn.execute(query, params).fetchall()]
+        def names(query: str, param: object) -> list[sql.Identifier]:
+            return [sql.Identifier(name) for (name,) in conn.execute(query, (param,)).fetchall()]
 
-        for name in names("SELECT datname FROM pg_database WHERE datname ~ %s", DATABASES):
-            conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
-        # 원장부터 돌려받는다 — 아래의 `DROP OWNED BY` 는 그 역할의 것이면 진짜 원장도 지운다.
+        def attempt(statement: str | sql.Composable, forgiven: tuple[type[psycopg.Error], ...] = KEPT) -> None:
+            with contextlib.suppress(*forgiven):
+                conn.execute(statement)
+
+        for name in names("SELECT datname FROM pg_database WHERE datname ~ %s AND datname <> current_database()", DATABASES):
+            attempt(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
+        # 원장부터 돌려받는다 — 아래의 `DROP OWNED BY` 는 그 역할의 것이면 진짜 원장도 지운다. 돌려받지 못하면 여기서 멈춘다.
         for name in names(
-            "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'"
+            "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')"
             " AND relname ~ '^kb_' AND pg_get_userbyid(relowner) = ANY(%s)", list(ROLES),
         ):
             conn.execute(sql.SQL("ALTER TABLE public.{} OWNER TO CURRENT_USER").format(name))
         for thing in OBJECTS:
-            conn.execute(f"DROP {thing.replace(' ', ' IF EXISTS ', 1)} CASCADE")
+            attempt(f"DROP {thing.replace(' ', ' IF EXISTS ', 1)} CASCADE")
         # 역할보다 먼저다 — 묶음이 시험 역할에게 준 권한은 `DROP OWNED BY` 가 걷지 못해 `DROP ROLE` 이 거절된다.
-        if conn.execute("SELECT to_regclass('public.kb_schema') IS NOT NULL AND to_regrole('sillok_service') IS NOT NULL").fetchone()[0]:
-            for grant in GRANTS:
-                conn.execute(f"REVOKE {grant}")
-        for name in names("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", list(ROLES)):
-            conn.execute(sql.SQL("DROP OWNED BY {} CASCADE").format(name))
-            conn.execute(sql.SQL("DROP ROLE {}").format(name))
-        conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+        for grant in GRANTS + (GRANTS_PG17 if conn.info.server_version >= 170000 else ()):
+            attempt(f"REVOKE {grant}", MISSING)
+        # 전부 걷은 뒤에 지운다 — 시험 역할끼리 준 권한(RELAY → ANON)은 준 쪽의 것을 걷어야 풀린다.
+        roles = names("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", list(ROLES))
+        for name in roles:
+            attempt(sql.SQL("DROP OWNED BY {} CASCADE").format(name))
+        for name in roles:
+            attempt(sql.SQL("DROP ROLE {}").format(name))
+        # `public_create` 가 주는 것이다. 누가 줬는지는 남지 않지만, 있으면 D80 이 Service 의 역할을 거절한다.
+        attempt("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
