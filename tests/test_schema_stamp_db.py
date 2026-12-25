@@ -57,7 +57,7 @@ def svc():
     owner(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(password)))
     dsn = psycopg.conninfo.make_conninfo(DSN, user=ROLE, password=password)
     migrations.grant_service(DSN, dsn)
-    migrations.stamp(DSN, LATEST)
+    set_stamp(LATEST)  # `stamp` 는 올리기만 한다 — 도중에 죽은 검사가 남긴 더 큰 도장을 그대로 둔다
     yield dsn
     set_stamp(LATEST)
     owner("DROP SCHEMA IF EXISTS sillok_test_stamp_stray CASCADE")
