@@ -91,3 +91,14 @@ def test_a_database_without_the_ledger_reaches_the_runner(clean):
         conn.execute("DROP TABLE kb_events")
     leftovers.sweep(dsn)
     migrations.apply(dsn)
+
+
+def test_a_leftover_someone_is_using_is_left_for_the_next_run(clean):
+    """열린 트랜잭션이 쥔 표를 기다리다 멈추면 그 표와 무관한 검사까지 전부 ERROR 다 (PR #187 리뷰)."""
+    clean.execute("CREATE TABLE public.t_mig_survivor (id int)")
+    with psycopg.connect(DSN) as reader:
+        reader.execute("SELECT * FROM public.t_mig_survivor")
+        leftovers.sweep(DSN)
+        assert clean.execute("SELECT to_regclass('public.t_mig_survivor') IS NOT NULL AS kept").fetchone()["kept"]
+    leftovers.sweep(DSN)
+    assert clean.execute("SELECT to_regclass('public.t_mig_survivor') IS NULL AS gone").fetchone()["gone"]

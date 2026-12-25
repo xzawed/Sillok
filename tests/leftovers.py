@@ -12,10 +12,9 @@ from __future__ import annotations
 
 import contextlib
 
-import psycopg
 from psycopg import errors, sql
 
-from sillok.migrations import MIGRATION_LOCK_KEY
+from sillok import migrations
 
 ROLES = (
     "sillok_test_api", "sillok_test_other", "Sillok-Test-Api",  # test_service_role_db
@@ -38,31 +37,35 @@ OBJECTS = (
 GRANTS = (
     "DELETE ON public.kb_ingest_runs FROM sillok_service",
     "GRANT OPTION FOR INSERT ON public.kb_ingest_runs FROM sillok_service CASCADE",
-    "UPDATE ON public.kb_schema FROM sillok_service",
-    "UPDATE (version) ON public.kb_schema FROM sillok_service",
+    "UPDATE ON public.kb_schema FROM sillok_service",  # 컬럼에 준 것도 함께 걷힌다
     "UPDATE ON SEQUENCE public.kb_events_id_seq FROM sillok_service",
     "GRANT OPTION FOR SELECT ON public.kb_events FROM sillok_service CASCADE",
     "GRANT OPTION FOR SELECT ON public.kb_documents FROM sillok_service CASCADE",
 )
 GRANTS_PG17 = ("MAINTAIN ON public.kb_events FROM sillok_service",)
 
-# 지우지 못하는 것은 두고 간다 — 주인이 superuser 가 아니거나, 그 역할이 같은 클러스터의 다른 DB 에도 남았다.
-# 여기서 멈추면 그 역할과 무관한 검사까지 전부 ERROR 다. 두고 가면 그 역할을 쓰는 검사가 스스로 말한다.
-KEPT = (errors.InsufficientPrivilege, errors.DependentObjectsStillExist)
-MISSING = (errors.UndefinedTable, errors.UndefinedObject)  # 새 DB 이거나 표를 잃은 DB — 곧 러너가 만든다
+# 지우지 못하는 것은 두고 간다. 여기서 멈추면 그것과 무관한 검사까지 전부 ERROR 다 — 두고 가면 그것을 쓰는 검사가 스스로 말한다.
+SKIPPED = (
+    errors.InsufficientPrivilege,  # 주인이 superuser 가 아니다
+    errors.DependentObjectsStillExist,  # 역할이 같은 클러스터의 다른 DB 에도 남았다
+    errors.LockNotAvailable, errors.ObjectInUse,  # 다른 세션이 쥐고 있다
+    errors.UndefinedTable, errors.UndefinedObject,  # 새 DB 이거나 표를 잃은 DB — 곧 러너가 만든다
+)
 
 
 def sweep(dsn: str) -> None:
-    with psycopg.connect(dsn, autocommit=True) as conn:
+    # 러너와 같은 문으로 붙는다 — 트랜잭션 풀러(`6543`)면 세션 락을 잡기 전에 거절한다 (D93).
+    with migrations._connect(dsn, "DATABASE_URL") as conn:
+        conn.autocommit = True
         # 기동하는 러너와 같은 권한을 고친다 — 나란히 고치면 `tuple concurrently updated` 로 죽는다 (D80).
-        conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
-        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("SELECT pg_advisory_lock(%s)", (migrations.MIGRATION_LOCK_KEY,))
+        conn.execute("SET lock_timeout = '3s'")
 
         def names(query: str, param: object) -> list[sql.Identifier]:
             return [sql.Identifier(name) for (name,) in conn.execute(query, (param,)).fetchall()]
 
-        def attempt(statement: str | sql.Composable, forgiven: tuple[type[psycopg.Error], ...] = KEPT) -> None:
-            with contextlib.suppress(*forgiven):
+        def attempt(statement: str | sql.Composable) -> None:
+            with contextlib.suppress(*SKIPPED):
                 conn.execute(statement)
 
         for name in names("SELECT datname FROM pg_database WHERE datname ~ %s AND datname <> current_database()", DATABASES):
@@ -77,7 +80,7 @@ def sweep(dsn: str) -> None:
             attempt(f"DROP {thing.replace(' ', ' IF EXISTS ', 1)} CASCADE")
         # 역할보다 먼저다 — 묶음이 시험 역할에게 준 권한은 `DROP OWNED BY` 가 걷지 못해 `DROP ROLE` 이 거절된다.
         for grant in GRANTS + (GRANTS_PG17 if conn.info.server_version >= 170000 else ()):
-            attempt(f"REVOKE {grant}", MISSING)
+            attempt(f"REVOKE {grant}")
         # 전부 걷은 뒤에 지운다 — 시험 역할끼리 준 권한(RELAY → ANON)은 준 쪽의 것을 걷어야 풀린다.
         roles = names("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", list(ROLES))
         for name in roles:
