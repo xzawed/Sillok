@@ -164,6 +164,10 @@ The first start installs the dependencies, so it takes longer than the rest.
 > A repository that enables the plugin in its own committed `.claude/settings.json` stays on;
 > the `--scope local` command above turns it off there.
 >
+> The server tells the agent to **look first**: before fixing an error, before choosing or changing
+> an approach, and when it does not know which document holds a rule (D110).
+> The queries are logged in the same database.
+>
 > The server also tells the agent to **save an event without being asked** when it fixes an incident,
 > makes or reverses a decision, or finds out why an attempt failed (D109).
 > Events go to the same database and no tool deletes them.

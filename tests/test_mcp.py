@@ -116,11 +116,11 @@ def test_initialize_reports_a_real_version(client):
 
 
 def test_the_instructions_agree_with_the_service(client):
-    """D109. 안내문이 적은 도구 · 필드 · 값은 있는 것 그대로다 — 갈라지면 모델이 적힌 대로 불러도 거절당한다.
-    언제 남기는지의 문장은 여기서 재지 않는다. 고치면 D109 의 상황으로 손으로 다시 잰다."""
+    """D109 · D110. 안내문이 적은 도구 · 필드 · 값은 있는 것 그대로다 — 갈라지면 모델이 적힌 대로 불러도 거절당한다.
+    언제 찾고 언제 남기는지의 문장은 여기서 재지 않는다. 고치면 D109 · D110 의 상황으로 손으로 다시 잰다."""
     text = mcp_server.INSTRUCTIONS
     names = set(re.findall(r"(?<![A-Za-z_])[a-z][a-z0-9_]*(?![A-Za-z0-9_])", text))  # 글에 적힌 영어 소문자 낱말 전부
-    assert {"save_event", "search_events", "root_cause", "resolution"} <= names
+    assert {"save_event", "search_events", "search_docs", "root_cause", "resolution"} <= names
     known = service.SAVE_EVENT_KEYS | set(tools(client)) | service.KINDS | service.RESULTS | service.SOURCES
     assert names <= known | {"origin"}, names - known
     assert re.findall(r"[A-Z][A-Z0-9_]{3,}", text) == ["SILLOK_PROJECT"]
