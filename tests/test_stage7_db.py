@@ -502,7 +502,7 @@ def event(clean):
 
 def test_get_event_returns_the_row(event):
     got = service.get_event(DSN, event, PROJECT)
-    assert set(got) == set(service.EVENT_FIELDS)
+    assert set(got) == {*service.EVENT_FIELDS, "repeats", "supersedes", "superseded_by"}
     assert got["id"] == event
     # search_events 가 싣지 않아 "원문에서 본다" 로 넘긴 둘이 여기 있다.
     assert got["root_cause"] == "풀 고갈" and got["resolution"] == "상한을 올렸다"
@@ -558,7 +558,7 @@ def test_get_event_carries_every_saved_field(clean):
     }
     got = service.get_event(DSN, service.save_event(DSN, body)["id"], PROJECT)
 
-    assert set(got) == set(body) | {"id", "created_at"}
+    assert set(got) == set(body) | {"id", "created_at", "repeats", "supersedes", "superseded_by"}
     for field, value in body.items():
         if field in ("occurred_at", "resolved_at"):
             continue

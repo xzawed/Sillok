@@ -172,7 +172,10 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 }
 ```
 
-응답 `data.results[]`: `id`, `title`, `summary`, `kind`, `result`, `module`, `occurred_at`, `score`
+응답 `data.results[]`: `id`, `title`, `summary`, `kind`, `result`, `module`, `occurred_at`, `superseded_by`, `score`
+
+**`superseded_by`가 `null`이 아니면 그 행 대신 그 id 의 사건을 따른다** (D113) — 거기 적힌 원인·조치·결정이 틀렸다고 뒤의 사건이 적은 것이다.
+대체한 사건이 또 대체됐으면 끝의 것이 실린다. 순위는 그대로라 대체된 행이 먼저 나올 수 있다.
 
 **`summary`는 `excerpt`와 같은 방식으로 자른다** (D58) — 799자 + `…` 로 합 800자다 (D33 §8).
 같은 함수를 쓴다. 두 벌로 만들면 한쪽이 801자가 된다 —
@@ -214,10 +217,11 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "result": "failure", "severity": "high",
   "occurred_at": "2026-08-31T09:00:00+00:00", "resolved_at": null,
   "source": "agent", "related_doc_path": null, "payload": {},
-  "created_at": "2026-08-31T09:04:11+00:00", "created_by": "claude" }
+  "created_at": "2026-08-31T09:04:11+00:00", "created_by": "claude",
+  "repeats": null, "supersedes": null, "superseded_by": null }
 ```
 
-`save_event`가 받는 필드에 `id`와 `created_at`을 더한 것이다.
+`save_event`가 받는 필드에 `id`와 `created_at`, 그리고 이 사건 대신 지금 따를 사건의 id 인 `superseded_by`(D113)를 더한 것이다.
 `tsv`는 생성 컬럼이라, `embedding`은 채우는 코드가 없으므로(D34 · D86) 싣지 않는다.
 시각은 ISO-8601 문자열이다.
 
@@ -255,7 +259,9 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "related_doc_path": "docs/runbook.md",
   "source": "agent",
   "payload": {},
-  "created_by": "claude"
+  "created_by": "claude",
+  "repeats": null,
+  "supersedes": null
 }
 ```
 
@@ -274,6 +280,9 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   대소문자는 가리지 않는다 — 소문자로 접은 값이 라벨이고, 검사와 저장과 응답이 다 그 값이다 (D108).
   그 밖의 제어문자(유니코드 `Cc`)도 `VALIDATION` `project must not contain control characters` 다 (D75)
 - `source`를 생략하면 `agent`다
+- `repeats`는 같은 원인으로 먼저 났던 사건의 id, `supersedes`는 거기 적힌 원인·조치·결정이 이제 틀린 사건의 id다 (D113). 둘이 같아도 된다.
+  1 이상의 정수가 아니면 `VALIDATION` `<field> must be an event id`, 그 `project`에 없으면 `VALIDATION` `<field> is not an event of this project`다 — 남의 것과 없는 것이 같은 문구다.
+  `payload`에 같은 이름의 키를 넣으면 거절한다
 - **멱등이 아니다 (D24).** 같은 요청을 두 번 보내면 행이 둘 생긴다. 재시도는 통계를 부풀린다
 
 `POST /v1/docs/proposals`
@@ -330,7 +339,9 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 
 - `repeat_causes`는 `module`까지 묶는다 — Skill의 결정 트리가 `project+module+root_cause`로 세기 때문이다.
   `root_cause`만 묶으면 `?module=` 없이 부른 결과가 그 트리와 어긋난다. `project`는 질의 파라미터이므로 항목에 넣지 않는다
-- `root_cause`가 없는 행은 제외. **2회 이상만**, `count` 내림차순 → `root_cause` 오름차순 → `module` 오름차순(NULL 은 마지막), **최대 12개**.
+- **`repeats`·`supersedes`로 이어진 사건은 글과 `module`이 달라도 한 묶음이다** (D113). 보이는 `module`·`root_cause`는 묶음에서 대체되지 않은 것 가운데 가장 나중에 적은 원인의 것이다.
+  앞의 사건을 바로잡기만 한 사건은 같은 일을 다시 적은 것이라 세지 않는다. 필터는 셀 사건을 고르고 연결은 project 전체에서 읽는다
+- `root_cause`가 없는 행은 제외 — 원인을 적은 사건과 이어진 재발은 센다. **2회 이상만**, `count` 내림차순 → `root_cause` 오름차순 → `module` 오름차순(NULL 은 마지막), **최대 12개**.
   두 정렬 키는 `COLLATE "C"`다 — 로케일이 자르는 대상을 바꾸지 않게 (D69)
 - `module` 필터는 검색과 같은 뜻이다 — 앞뒤 공백을 벗기고, 비면 거르지 않는다 (D69). `since`는 포함이다
 - `module`이 없는 반복도 `"module": null`로 나간다. `by_module`이 NULL 키를 못 만드는 것과 다르다 — 여기는 필드다
@@ -548,7 +559,7 @@ capabilities 원본이 그것뿐이고 빈 값도 붙지 않는다 (`tests/test_
 | `search_events` | `project` · `query` · `kind` · `module` · `since` · `until` · `top_k` |
 | `get_event` | `event_id` · `project` |
 | `get_file` | `project` · `path` · `offset` |
-| `save_event` | 저장 계약의 필드 그대로 (`project`…`created_by`) |
+| `save_event` | 저장 계약의 필드 그대로 (`project`…`supersedes`). `repeats`·`supersedes`는 정수만 받는다 — SDK 가 넓혀 주지 않는다 (D113) |
 | `save_doc` | `project` · `path` · `body` · `base_hash` |
 | `event_stats` | `project` · `module` · `since` |
 | `kb_status` | `project` |
@@ -559,6 +570,7 @@ SDK 는 선언 밖 인자를 조용히 버리므로 서버가 도구를 부르�
 **타입이 걸린 자리는 예외다 — 둘이다** (D42). 스키마로 바꿀 수 없는 값(`top_k` 의 `5.5`, `query` 의 `5`)은
 SDK가 도구를 부르기 전에 거절하고, 결과는 `isError` 이며 본문은 봉투가 아니다.
 바꿀 수 있는 값은 SDK가 **넓혀 받는다** — `"8"`·`5.0`·`true` 가 정수 `8`·`5`·`1` 로, `'{"a":1}'` 이 객체로 Service에 닿는다.
+`save_event` 의 `repeats`·`supersedes` 만은 정수가 아니면 거절한다 (D113).
 HTTP 얼굴의 POST 본문에서는 같은 글자가 `VALIDATION` 이다 — 정수 자리의 bool 도 Service가 거절한다.
 GET 의 경로·질의 값은 FastAPI 가 먼저 읽어 `5.0` 을 `5` 로 넓히고 `true` 는 거절한다 (D42).
 전송 계층의 일이며, HTTP 얼굴에서 FastAPI가 `offset=x`를 먼저 거절하는 것과

@@ -107,7 +107,7 @@ CREATE TABLE kb_events (
   source            text NOT NULL DEFAULT 'agent',
   -- manual | github_issue | markdown | agent  (서비스가 거절한다. CHECK 없음 D25)
   related_doc_path  text,          -- 200자 이하 (D68)
-  payload           jsonb NOT NULL DEFAULT '{}'::jsonb,
+  payload           jsonb NOT NULL DEFAULT '{}'::jsonb,  -- 키 repeats · supersedes 는 앞의 사건의 id 다 (D113)
   embedding         vector(1536),  -- text-embedding-3-small, summary만. v1 은 채우지 않는다 (D34)
   created_at        timestamptz NOT NULL DEFAULT now(),
   created_by        text,          -- 200자 이하 (D68)
@@ -250,7 +250,7 @@ v1 은 이벤트를 임베딩하지 않는다 (D34).
 
 - 문서 재색인: `(project, repo, path)` 단위로 청크 삭제 후 insert.
 - 이벤트: v1은 **수정도 삭제도 하지 않는다** (D59). append-only 다 (D24) —
-  수정 경로는 `repeat_causes`가 센 근거를 나중에 고쳐 쓰게 만든다. 정정은 그 자체가 이벤트다.
+  수정 경로는 `repeat_causes`가 센 근거를 나중에 고쳐 쓰게 만든다. 정정은 그 자체가 이벤트다 — 앞의 사건의 id 를 `supersedes` 에 적는다 (D113).
 - Git이 원본이므로 문서 인덱스는 언제든 지우고 다시 만들 수 있다. 이벤트는 Git에 없는 원장이므로 백업 대상이다.
 - `kb_query_logs` 는 v1 에서 지우지 않고 **백업 대상도 아니다** (D51). 지식이 아니라 `plan.md` §9 의 마지막 완료 조건의 측정이다.
 - 무엇을 어떻게 뜨는지는 [operations.md](operations.md)가 소유한다 (D54).

@@ -10,8 +10,8 @@ module: null
 # Sillok Skill — 저장 위치 규칙
 
 > **배포용 산출물.** Claude Code 플러그인이 이 폴더를 싣는다. 플러그인 없이 쓰면 대상 프로젝트로 복사한다.
-> 원본: `Sillok:docs/skills/sillok-storage/SKILL.md` · 기준일 2026-12-24
-> 본문 해시: sha256:329563eaaf30 (게이트가 지킨다, D63)
+> 원본: `Sillok:docs/skills/sillok-storage/SKILL.md` · 기준일 2026-12-26
+> 본문 해시: sha256:80cbefc0b55e (게이트가 지킨다, D63)
 > 사본을 고치지 말고 원본을 고친 뒤 다시 복사한다.
 > 상위 계약: `Sillok:docs/plan.md` §4
 
@@ -73,6 +73,8 @@ AI가 프로젝트 운영 중 생성·정리한 글을 어디에 둘지 이 파�
 - `source` : `manual` | `github_issue` | `markdown` | `agent`
 - `payload` (객체, 압축 직렬화 2000자 이하. NaN·Infinity 불가)
 - `created_by` (200자 이하)
+- `repeats` (같은 원인으로 먼저 났던 사건의 id)
+- `supersedes` (거기 적힌 원인·조치·결정이 이제 틀린 사건의 id. `repeats` 와 같은 id 여도 된다)
 
 ## 결정 트리
 
@@ -119,6 +121,7 @@ Service가 거절해야 하는 입력:
 - `kind`·`result`·`severity`·`source`가 허용 값이 아님 (배열·객체도 허용 값이 아니다)
 - 오프셋 없는 시각, 날짜만 있는 시각, `occurred_at`보다 앞선 `resolved_at`
 - 위 필드 목록의 길이 천장을 넘음
+- `repeats`·`supersedes` 가 그 `project` 의 사건 id 가 아님. `payload` 에 같은 이름의 키가 있음
 - `project`가 비었거나, 앞뒤 공백(탭·줄바꿈을 포함한 유니코드 공백)을 벗긴 뒤 공백·슬래시·역슬래시·제어문자를 포함함
 - 위 목록에 없는 필드 (철자를 틀린 필드 포함 — 조용히 버리지 않는다)
 - 타입이 틀린 값 — 문자열이 아닌 텍스트 필드, 객체가 아닌 `payload`

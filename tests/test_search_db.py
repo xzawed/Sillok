@@ -650,7 +650,7 @@ def test_http_search_events_returns_the_envelope(clean, db):
     assert res.status_code == 200
     body = res.json()
     assert set(body["data"]["results"][0]) == {
-        "id", "title", "summary", "kind", "result", "module", "occurred_at", "score",
+        "id", "title", "summary", "kind", "result", "module", "occurred_at", "superseded_by", "score",
     }
 
 
