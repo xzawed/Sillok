@@ -350,6 +350,7 @@ def test_the_english_function_words_are_the_ones_postgres_ships(db):
         (sorted(search.EN_STOP_WORDS),),
     ).fetchall()
     assert kept == []
+    assert len(search.EN_STOP_WORDS) == 127, "그 파일의 줄 수다 — 빠진 낱말은 위의 물음에 걸리지 않는다"
 
 
 def test_a_long_english_sentence_is_a_query(tmp_path, clean):
@@ -357,6 +358,12 @@ def test_a_long_english_sentence_is_a_query(tmp_path, clean):
     _index(tmp_path, {"docs/port.md": ("other", "# Port\n\nThe service listens on a loopback port.\n")})
     query = "Which of the ports does the service listen on, and is it the same one when it is not on a loopback?"
     assert [r["path"] for r in docs({"query": query})] == ["docs/port.md"]
+
+
+def test_the_event_search_drops_english_function_words_too(clean, db):
+    """D112 ③. 두면 `does` · `the` · `when` 이 없는 낱말로 세어져 있는 낱말 하나를 덮는다."""
+    hit = _add_event(db, "Deployment stalled")
+    assert [r["id"] for r in events({"query": "when does the deployment break"})] == [hit]
 
 
 def test_a_word_as_written_counts_as_exact(clean, db):
