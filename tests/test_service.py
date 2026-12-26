@@ -283,7 +283,7 @@ def test_event_stats_counts_every_bucket_from_one_snapshot(clean_project, monkey
     stats = service.event_stats(DSN, clean_project)
     monkeypatch.undo()
 
-    assert len(seen) == 5  # 합계 · kind · result · module · repeat_causes
+    assert len(seen) == 7  # 합계 · kind · result · module · 연결 둘(D113) · repeat_causes
     assert {(s["iso"], s["ro"]) for s in seen} == {("repeatable read", "on")}
     assert len({s["snap"] for s in seen}) == 1
     assert stats["total"] == 2

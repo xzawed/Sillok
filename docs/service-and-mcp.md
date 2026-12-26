@@ -172,7 +172,10 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 }
 ```
 
-응답 `data.results[]`: `id`, `title`, `summary`, `kind`, `result`, `module`, `occurred_at`, `score`
+응답 `data.results[]`: `id`, `title`, `summary`, `kind`, `result`, `module`, `occurred_at`, `superseded_by`, `score`
+
+**`superseded_by`가 `null`이 아니면 그 행 대신 그 id 의 사건을 따른다** (D113) — 거기 적힌 원인·조치·결정이 틀렸다고 뒤의 사건이 적은 것이다.
+대체한 사건이 또 대체됐으면 끝의 것이 실린다. 순위는 그대로라 대체된 행이 먼저 나올 수 있다.
 
 **`summary`는 `excerpt`와 같은 방식으로 자른다** (D58) — 799자 + `…` 로 합 800자다 (D33 §8).
 같은 함수를 쓴다. 두 벌로 만들면 한쪽이 801자가 된다 —
@@ -214,10 +217,11 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "result": "failure", "severity": "high",
   "occurred_at": "2026-08-31T09:00:00+00:00", "resolved_at": null,
   "source": "agent", "related_doc_path": null, "payload": {},
-  "created_at": "2026-08-31T09:04:11+00:00", "created_by": "claude" }
+  "created_at": "2026-08-31T09:04:11+00:00", "created_by": "claude",
+  "repeats": null, "supersedes": null, "superseded_by": null }
 ```
 
-`save_event`가 받는 필드에 `id`와 `created_at`을 더한 것이다.
+`save_event`가 받는 필드에 `id`와 `created_at`, 그리고 이 사건 대신 지금 따를 사건의 id 인 `superseded_by`(D113)를 더한 것이다.
 `tsv`는 생성 컬럼이라, `embedding`은 채우는 코드가 없으므로(D34 · D86) 싣지 않는다.
 시각은 ISO-8601 문자열이다.
 
@@ -255,7 +259,9 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   "related_doc_path": "docs/runbook.md",
   "source": "agent",
   "payload": {},
-  "created_by": "claude"
+  "created_by": "claude",
+  "repeats": null,
+  "supersedes": null
 }
 ```
 
@@ -274,6 +280,9 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
   대소문자는 가리지 않는다 — 소문자로 접은 값이 라벨이고, 검사와 저장과 응답이 다 그 값이다 (D108).
   그 밖의 제어문자(유니코드 `Cc`)도 `VALIDATION` `project must not contain control characters` 다 (D75)
 - `source`를 생략하면 `agent`다
+- `repeats`는 같은 원인으로 먼저 났던 사건의 id, `supersedes`는 거기 적힌 원인·조치·결정이 이제 틀린 사건의 id다 (D113). 둘이 같아도 된다.
+  1 이상의 정수가 아니면 `VALIDATION` `<field> must be an event id`, 그 `project`에 없으면 `VALIDATION` `<field> is not an event of this project`다 — 남의 것과 없는 것이 같은 문구다.
+  `payload`에 같은 이름의 키를 넣으면 거절한다
 - **멱등이 아니다 (D24).** 같은 요청을 두 번 보내면 행이 둘 생긴다. 재시도는 통계를 부풀린다
 
 `POST /v1/docs/proposals`
@@ -330,6 +339,8 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 
 - `repeat_causes`는 `module`까지 묶는다 — Skill의 결정 트리가 `project+module+root_cause`로 세기 때문이다.
   `root_cause`만 묶으면 `?module=` 없이 부른 결과가 그 트리와 어긋난다. `project`는 질의 파라미터이므로 항목에 넣지 않는다
+- **`repeats`로 이어진 사건은 글이 달라도 한 묶음이다** (D113). 보이는 `module`·`root_cause`는 첫 사건의 것이고, 그것이 대체됐으면 지금 따를 사건의 것이다.
+  원인을 새로 적어 대체한 사건은 앞의 것을 대신한다 — 그것의 재발이기도 하지 않으면 앞의 것은 세지 않는다. 필터는 셀 사건을 고르고 연결은 project 전체에서 읽는다
 - `root_cause`가 없는 행은 제외. **2회 이상만**, `count` 내림차순 → `root_cause` 오름차순 → `module` 오름차순(NULL 은 마지막), **최대 12개**.
   두 정렬 키는 `COLLATE "C"`다 — 로케일이 자르는 대상을 바꾸지 않게 (D69)
 - `module` 필터는 검색과 같은 뜻이다 — 앞뒤 공백을 벗기고, 비면 거르지 않는다 (D69). `since`는 포함이다

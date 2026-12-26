@@ -470,8 +470,11 @@ and the service clips it at 800 characters. `commit_sha` is the commit the row w
 
 - **`save_event`** — the six required fields, or a `VALIDATION` refusal.
   Nothing is stored half-filled. It is not idempotent: a retry stores a second row.
+  A wrong record is never edited: the new event names it in `supersedes`,
+  and search then marks the old one with `superseded_by`, the event to follow instead (D113).
 - **`event_stats`** — filters plus `COUNT` / `AVG`, never vectors.
   `repeat_causes` lists a `root_cause` seen two or more times in one module.
+  Events linked by `repeats` count as one cause even when worded differently (D113).
   The same cause once in each of two modules is not a repeat.
   Unresolved events stay out of the average — an all-unresolved window gives `null`, not `0`.
   `by_*` are JSON objects; key order is not guaranteed.

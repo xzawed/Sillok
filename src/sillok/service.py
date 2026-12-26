@@ -79,8 +79,11 @@ QUERY_MAX = SUMMARY_MAX
 # MCP 얼굴은 SDK 가 선언 밖 인자를 여기 오기 전에 떨어뜨리므로 `mcp_server` 가 같은 검사를 앞에서 한다.
 SAVE_EVENT_KEYS = frozenset(REQUIRED_FIELDS) | frozenset(
     {"module", "root_cause", "resolution", "severity", "resolved_at", "source",
-     "related_doc_path", "payload", "created_by"}
+     "related_doc_path", "payload", "created_by", "repeats", "supersedes"}
 )
+# D113. 앞의 사건을 가리키는 두 필드. `payload` 의 같은 이름의 키에 담는다 — 컬럼을 더하지 않는다.
+EVENT_LINKS = ("repeats", "supersedes")
+EVENT_ID_MAX = 2**63 - 1
 SEARCH_DOCS_KEYS = frozenset({"project", "query", "top_k", "doc_type", "status", "module"})
 SEARCH_EVENTS_KEYS = frozenset({"project", "query", "top_k", "kind", "module", "since", "until"})
 SAVE_DOC_KEYS = frozenset({"project", "path", "body", "base_hash"})
@@ -182,6 +185,8 @@ class Event:
     related_doc_path: str | None = None
     payload: dict[str, Any] | None = None
     created_by: str | None = None
+    repeats: int | None = None
+    supersedes: int | None = None
 
 
 # D82. 요청이 동시에 쥘 수 있는 DB 연결의 수 — 프로세스 하나에 하나의 문이다. 두 얼굴(HTTP 라우트·MCP 도구)의 동기 함수는
@@ -495,6 +500,16 @@ def _enum(body: dict[str, Any], field: str, allowed: frozenset[str]) -> str | No
     return value
 
 
+def _event_link(body: dict[str, Any], field: str) -> int | None:
+    """앞의 사건의 id (D113). 그 사건이 있는지는 `save_event` 가 본다."""
+    value = body.get(field)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= EVENT_ID_MAX:
+        raise ValidationFailed(f"{field} must be an event id")
+    return value
+
+
 def _is_missing(field: str, value: object) -> bool:
     """필수 필드가 없는가 (D10). `title`·`summary` 는 공백뿐이어도 없는 것이다 (D68)."""
     if value is None or value == "":
@@ -551,6 +566,9 @@ def build_event(body: dict[str, Any]) -> Event:
         require_payload_text(payload)
     if payload is not None and len(_payload_text(payload)) > PAYLOAD_MAX:
         raise ValidationFailed(f"payload longer than {PAYLOAD_MAX}")
+    if payload is not None and any(field in payload for field in EVENT_LINKS):
+        raise ValidationFailed("repeats and supersedes are fields, not payload keys")
+    repeats, supersedes = (_event_link(body, field) for field in EVENT_LINKS)
 
     return Event(
         project=project,
@@ -568,6 +586,8 @@ def build_event(body: dict[str, Any]) -> Event:
         related_doc_path=_optional_text(body, "related_doc_path"),
         payload=payload,
         created_by=_optional_text(body, "created_by"),
+        repeats=repeats,
+        supersedes=supersedes,
     )
 
 
@@ -582,7 +602,15 @@ def save_event(dsn: str, body: dict[str, Any]) -> dict[str, int]:
     즉 `repeat_causes` 가 탐지하려는 대상 자체가 사라진다.
     """
     event = build_event(body)
+    links = {f: v for f, v in zip(EVENT_LINKS, (event.repeats, event.supersedes)) if v is not None}
+    payload = {**(event.payload or {}), **links}
     with connect(dsn) as conn, conn.cursor() as cur:
+        for field, target in links.items():
+            # 남의 project 의 id 와 없는 id 는 같은 답이다 (D35).
+            if cur.execute(
+                "SELECT 1 FROM kb_events WHERE id = %s AND project = %s", (target, event.project)
+            ).fetchone() is None:
+                raise ValidationFailed(f"{field} is not an event of this project")
         cur.execute(
             """
             INSERT INTO kb_events (
@@ -598,12 +626,64 @@ def save_event(dsn: str, body: dict[str, Any]) -> dict[str, int]:
             """,
             {
                 **event.__dict__,
-                "payload": psycopg.types.json.Jsonb(event.payload)
-                if event.payload is not None
-                else None,
+                "payload": psycopg.types.json.Jsonb(payload),
             },
         )
         return {"id": cur.fetchone()["id"]}
+
+
+def _event_links(cur: psycopg.Cursor, project: str) -> tuple[dict[int, int], dict[int, int]]:
+    """`repeats` 와 `supersedes` 를 적은 사건 → 그것이 가리키는 앞의 사건 (D113). 저보다 앞의 id 만 읽으므로 고리가 없다."""
+    rows = cur.execute(
+        "SELECT id, payload->'repeats' AS repeats, payload->'supersedes' AS supersedes FROM kb_events"
+        " WHERE project = %s AND payload ?| %s",
+        (project, list(EVENT_LINKS)),
+    ).fetchall()
+    # 옛 판은 `payload` 의 이 키를 막지 않는다 — id 꼴이 아닌 값은 없는 것으로 읽는다.
+    repeats, supersedes = (
+        {r["id"]: r[f] for r in rows if type(r[f]) is int and 0 < r[f] < r["id"]} for f in EVENT_LINKS
+    )
+    return repeats, supersedes
+
+
+def _heads(supersedes: dict[int, int]) -> dict[int, int]:
+    """대체된 사건 → 지금 따를 사건 (D113 ③). 하나를 여럿이 대체했으면 나중 것이고, 그것이 또 대체됐으면 끝까지 간다."""
+    after: dict[int, int] = {}
+    for new, old in supersedes.items():
+        after[old] = max(new, after.get(old, 0))
+    heads: dict[int, int] = {}
+    for old in sorted(after, reverse=True):  # 뒤의 사건부터 — 앞의 것이 그 답을 이어받는다
+        heads[old] = heads.get(after[old], after[old])
+    return heads
+
+
+def _repeat_links(cur: psycopg.Cursor, project: str) -> tuple[list[int], list[int], list[int]]:
+    """`repeat_causes` 가 쓰는 연결 (D113 ④) — 사건과 그것이 셀 자리의 사건(나란한 두 목록), 그리고 세지 않을 사건."""
+    repeats, supersedes = _event_links(cur, project)
+    linked = {*repeats, *repeats.values(), *supersedes, *supersedes.values()}
+    caused = {
+        r["id"]
+        for r in cur.execute(
+            "SELECT id FROM kb_events WHERE id = ANY(%s) AND root_cause IS NOT NULL", (list(linked),)
+        ).fetchall()
+    }
+    heads = _heads(supersedes)
+    # 원인을 새로 적어 대체한 사건은 앞의 사건을 대신한다 — 둘 다 세면 한 번 난 일이 반복이 된다.
+    # 그것의 재발이기도 하면 두 번 난 일이고, 원인을 적지 않았으면(조치를 바꾼 결정) 앞의 사건은 그대로 난 일이다.
+    replaced = [old for new, old in supersedes.items() if new in caused and repeats.get(new) != old]
+    groups: dict[int, list[int]] = {}
+    first_of: dict[int, int] = {}
+    for later in sorted(repeats):
+        first_of[later] = first = first_of.get(repeats[later], repeats[later])
+        groups.setdefault(first, [first]).append(later)
+    for old in heads:
+        groups.setdefault(first_of.get(old, old), [first_of.get(old, old)])
+    pairs = []
+    for first, members in groups.items():
+        # 보이는 원인은 지금 따를 사건의 것이고, 거기 없으면 묶음에서 원인을 적은 가장 앞의 것이다.
+        shown = next((e for e in (heads.get(first, first), *members) if e in caused), first)
+        pairs += [(member, shown) for member in members]
+    return [e for e, _ in pairs], [s for _, s in pairs], replaced
 
 
 def _event_filters(project: str, module: str | None, since: datetime | None):
@@ -675,18 +755,21 @@ def event_stats(
                 rows = rows[:BY_MODULE_LIMIT]
             buckets[key] = {row["bucket"]: row["n"] for row in rows}
 
+        event, shown, replaced = _repeat_links(cur, project)
         cur.execute(
             f"""
-            SELECT module, root_cause, count(*) AS count
-            FROM kb_events
-            WHERE {where} AND root_cause IS NOT NULL
-            GROUP BY module, root_cause
+            SELECT s.module, s.root_cause, count(*) AS count
+            FROM (SELECT id FROM kb_events WHERE {where}) AS hit
+            LEFT JOIN unnest(%(event)s::bigint[], %(shown)s::bigint[]) AS l (event, shown) ON l.event = hit.id
+            JOIN kb_events AS s ON s.id = coalesce(l.shown, hit.id)
+            WHERE s.root_cause IS NOT NULL AND NOT hit.id = ANY(%(replaced)s::bigint[])
+            GROUP BY s.module, s.root_cause
             HAVING count(*) >= {REPEAT_MIN_COUNT}
             -- COLLATE "C" (D69) — by_module 과 같은 이유다 (D58). LIMIT 이 이 순서로 자른다.
-            ORDER BY count DESC, root_cause COLLATE "C" ASC, module COLLATE "C" ASC NULLS LAST
+            ORDER BY count DESC, s.root_cause COLLATE "C" ASC, s.module COLLATE "C" ASC NULLS LAST
             LIMIT {REPEAT_LIMIT}
             """,
-            params,
+            {**params, "event": event, "shown": shown, "replaced": replaced},
         )
         repeat_causes = [
             {"module": r["module"], "root_cause": r["root_cause"], "count": r["count"]}
@@ -1858,6 +1941,7 @@ def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> di
                 """,
                 {**params, "query": query, "top_k": top_k},
             ).fetchall()
+        heads = _heads(_event_links(cur, project)[1])
 
     results = []
     for row in rows:
@@ -1866,6 +1950,7 @@ def search_events(dsn: str, body: dict[str, Any], *, client: str = "http") -> di
         # D58. `excerpt` 와 **같은 함수**를 쓴다 — 두 벌로 만들면 한쪽이 801자가 된다.
         # 원문은 `get_event` 가 그대로 준다 (D39).
         item["summary"] = search.clip_excerpt(item["summary"])
+        item["superseded_by"] = heads.get(item["id"])  # D113 ③
         # 목록이 하나뿐이라 RRF 는 그 순위의 단조 재표기다 (D33 §7).
         item["score"] = (
             None if query is None else round(1.0 / (search.RRF_K + row["rk"]), search.SCORE_DIGITS)
@@ -2015,6 +2100,7 @@ def get_event(dsn: str, event_id: int, project: object) -> dict[str, Any]:
             " WHERE id = %(id)s AND project = %(project)s",
             {"id": event_id, "project": project},
         ).fetchone()
+        heads = _heads(_event_links(cur, project)[1])
     if row is None:
         raise NotFound(NOT_FOUND_EVENT)
 
@@ -2022,6 +2108,9 @@ def get_event(dsn: str, event_id: int, project: object) -> dict[str, Any]:
     for field in _EVENT_TIMESTAMPS:
         value = event[field]
         event[field] = value.isoformat() if value is not None else None
+    for field in EVENT_LINKS:  # D113
+        event[field] = event["payload"].pop(field, None)
+    event["superseded_by"] = heads.get(event_id)
     return event
 
 

@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
+from pydantic import Field
 
 from . import __version__, api, service
 from .config import Config
@@ -211,6 +212,10 @@ def build(cfg: Config, ready: Callable[[], None] | None = None) -> MCPServer:
         related_doc_path: str | None = None,
         payload: dict[str, Any] | None = None,
         created_by: str | None = None,
+        repeats: Annotated[int | None, Field(description="같은 원인으로 먼저 났던 사건의 id")] = None,
+        supersedes: Annotated[
+            int | None, Field(description="거기 적힌 원인·조치·결정이 이제 틀린 사건의 id. repeats 와 같은 id 여도 된다")
+        ] = None,
     ) -> str:
         body = {
             "project": project,
@@ -228,6 +233,8 @@ def build(cfg: Config, ready: Callable[[], None] | None = None) -> MCPServer:
             "related_doc_path": related_doc_path,
             "payload": payload,
             "created_by": created_by,
+            "repeats": repeats,
+            "supersedes": supersedes,
         }
         # source 를 비우면 Service 가 기본값 agent 를 넣는다 (D25). 여기서 채우지 않는다.
         return run(lambda: service.save_event(cfg.database_url, _without_none(body)))
