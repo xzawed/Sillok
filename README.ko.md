@@ -475,7 +475,7 @@ curl -s -X POST http://127.0.0.1:8080/v1/search/docs \
 - **`event_stats`** — 필터와 `COUNT` / `AVG`만 쓰고 벡터는 쓰지 않습니다.
   `repeat_causes`에는 한 모듈 안에서 두 번 이상 나온 `root_cause`만 들어갑니다.
   적은 글이 달라도 `repeats`로 이은 사건은 한 원인으로 셉니다 (D113).
-  한 원인이 두 모듈에 한 번씩 있으면 반복이 아닙니다.
+  잇지 않은 원인이 두 모듈에 한 번씩 있으면 반복이 아닙니다.
   해결되지 않은 이벤트는 평균에서 빠집니다 — 전부 미해결인 구간은 `0`이 아니라 `null`입니다.
   `by_*`는 JSON 객체라 키 순서는 보장하지 않습니다.
 - **`search_events`** — 필터: `project`, `kind`, `module`, `[since, until)` 구간.

@@ -632,18 +632,27 @@ def save_event(dsn: str, body: dict[str, Any]) -> dict[str, int]:
         return {"id": cur.fetchone()["id"]}
 
 
-def _event_links(cur: psycopg.Cursor, project: str) -> tuple[dict[int, int], dict[int, int]]:
-    """`repeats` 와 `supersedes` 를 적은 사건 → 그것이 가리키는 앞의 사건 (D113). 저보다 앞의 id 만 읽으므로 고리가 없다."""
+def _event_links(cur: psycopg.Cursor, project: str) -> tuple[dict[int, int], dict[int, int], set[int]]:
+    """`repeats` · `supersedes` 를 적은 사건 → 그것이 가리키는 앞의 사건, 그리고 그 사건들 가운데 원인을 적은 것 (D113)."""
     rows = cur.execute(
         "SELECT id, payload->'repeats' AS repeats, payload->'supersedes' AS supersedes FROM kb_events"
         " WHERE project = %s AND payload ?| %s",
         (project, list(EVENT_LINKS)),
     ).fetchall()
-    # 옛 판은 `payload` 의 이 키를 막지 않는다 — id 꼴이 아닌 값은 없는 것으로 읽는다.
-    repeats, supersedes = (
-        {r["id"]: r[f] for r in rows if type(r[f]) is int and 0 < r[f] < r["id"]} for f in EVENT_LINKS
-    )
-    return repeats, supersedes
+    if not rows:
+        return {}, {}, set()
+    # D113 전의 판은 `payload` 의 이 키를 막지 않는다 — id 꼴이 아니거나, 저보다 앞이 아니거나, 이 project 의
+    # 사건이 아닌 값은 없는 것으로 읽는다. 앞의 것만 읽으므로 고리가 없고, 남의 사건이 새지 않는다 (D35).
+    found = [{r["id"]: r[f] for r in rows if type(r[f]) is int and 0 < r[f] < r["id"]} for f in EVENT_LINKS]
+    ours = {
+        r["id"]: r["caused"]
+        for r in cur.execute(
+            "SELECT id, root_cause IS NOT NULL AS caused FROM kb_events WHERE project = %s AND id = ANY(%s)",
+            (project, list({e for links in found for pair in links.items() for e in pair})),
+        ).fetchall()
+    }
+    repeats, supersedes = ({new: old for new, old in links.items() if old in ours} for links in found)
+    return repeats, supersedes, {e for e, caused in ours.items() if caused}
 
 
 def _heads(supersedes: dict[int, int]) -> dict[int, int]:
@@ -658,32 +667,33 @@ def _heads(supersedes: dict[int, int]) -> dict[int, int]:
 
 
 def _repeat_links(cur: psycopg.Cursor, project: str) -> tuple[list[int], list[int], list[int]]:
-    """`repeat_causes` 가 쓰는 연결 (D113 ④) — 사건과 그것이 셀 자리의 사건(나란한 두 목록), 그리고 세지 않을 사건."""
-    repeats, supersedes = _event_links(cur, project)
-    linked = {*repeats, *repeats.values(), *supersedes, *supersedes.values()}
-    caused = {
-        r["id"]
-        for r in cur.execute(
-            "SELECT id FROM kb_events WHERE id = ANY(%s) AND root_cause IS NOT NULL", (list(linked),)
-        ).fetchall()
-    }
-    heads = _heads(supersedes)
-    # 원인을 새로 적어 대체한 사건은 앞의 사건을 대신한다 — 둘 다 세면 한 번 난 일이 반복이 된다.
-    # 그것의 재발이기도 하면 두 번 난 일이고, 원인을 적지 않았으면(조치를 바꾼 결정) 앞의 사건은 그대로 난 일이다.
-    replaced = [old for new, old in supersedes.items() if new in caused and repeats.get(new) != old]
+    """`repeat_causes` 가 쓰는 연결 (D113 ④) — 이어진 사건과 그 묶음의 원인을 보일 사건(나란한 두 목록), 그리고 세지 않을 사건."""
+    repeats, supersedes, caused = _event_links(cur, project)
+    repeated, superseded = set(repeats.values()), set(supersedes.values())
     groups: dict[int, list[int]] = {}
-    first_of: dict[int, int] = {}
-    for later in sorted(repeats):
-        first_of[later] = first = first_of.get(repeats[later], repeats[later])
-        groups.setdefault(first, [first]).append(later)
-    for old in heads:
-        groups.setdefault(first_of.get(old, old), [first_of.get(old, old)])
-    pairs = []
-    for first, members in groups.items():
-        # 보이는 원인은 지금 따를 사건의 것이고, 거기 없으면 묶음에서 원인을 적은 가장 앞의 것이다.
-        shown = next((e for e in (heads.get(first, first), *members) if e in caused), first)
-        pairs += [(member, shown) for member in members]
-    return [e for e, _ in pairs], [s for _, s in pairs], replaced
+    told: set[int] = set()  # 저나 저가 대체해 온 사건 가운데 난 일로 센 것이 있다
+    uncounted: list[int] = []
+    for event in sorted({*repeats, *repeated, *supersedes, *superseded}):
+        group = groups[event] = [event]
+        for old in (repeats.get(event), supersedes.get(event)):
+            if old is not None and groups[old] is not group:
+                small, group = sorted((group, groups[old]), key=len)
+                group += small
+                groups.update(dict.fromkeys(small, group))
+        # 앞의 사건을 바로잡기만 한 사건은 같은 일을 다시 적은 것이다 — 세면 한 번 난 일이 반복이 된다.
+        before = supersedes.get(event) in told
+        occurred = event in repeats or ((event in caused or event in repeated) and not before)
+        if occurred or before:
+            told.add(event)
+        if not occurred:
+            uncounted.append(event)
+    events, shown = [], []
+    for group in {id(g): g for g in groups.values()}.values():
+        # 대체되지 않은 것 가운데 가장 나중에 적은 원인이다. 다 대체됐으면 그냥 가장 나중 것이다. 없으면(NULL) 저마다 제 자리에 남는다.
+        cause = max((e for e in group if e in caused), key=lambda e: (e not in superseded, e), default=None)
+        events += group
+        shown += [cause] * len(group)
+    return events, shown, uncounted
 
 
 def _event_filters(project: str, module: str | None, since: datetime | None):
@@ -710,7 +720,7 @@ def event_stats(
     where, params = _event_filters(project, module, since)
 
     with connect(dsn) as conn, conn.cursor() as cur:
-        # **다섯 문장이 한 스냅숏을 본다.** 서버 기본값(READ COMMITTED)이면 문장마다 새 스냅숏이라
+        # **모든 문장이 한 스냅숏을 본다.** 서버 기본값(READ COMMITTED)이면 문장마다 새 스냅숏이라
         # 그 사이 커밋된 `save_event` 가 `by_kind` 에만 들어가 `total` 과 합이 어긋났다
         # (2026-12-18 감사 실측: 쓰기 넷 아래 879번 중 130번). 읽기만 하므로 READ ONLY 다.
         # 이 트랜잭션은 SELECT 만 하고 행을 잠그지 않으니 RR 에서도 직렬화 실패(40001)가 나지 않는다 —
@@ -755,21 +765,21 @@ def event_stats(
                 rows = rows[:BY_MODULE_LIMIT]
             buckets[key] = {row["bucket"]: row["n"] for row in rows}
 
-        event, shown, replaced = _repeat_links(cur, project)
+        event, shown, uncounted = _repeat_links(cur, project)
         cur.execute(
             f"""
             SELECT s.module, s.root_cause, count(*) AS count
             FROM (SELECT id FROM kb_events WHERE {where}) AS hit
             LEFT JOIN unnest(%(event)s::bigint[], %(shown)s::bigint[]) AS l (event, shown) ON l.event = hit.id
             JOIN kb_events AS s ON s.id = coalesce(l.shown, hit.id)
-            WHERE s.root_cause IS NOT NULL AND NOT hit.id = ANY(%(replaced)s::bigint[])
+            WHERE s.root_cause IS NOT NULL AND NOT hit.id = ANY(%(uncounted)s::bigint[])
             GROUP BY s.module, s.root_cause
             HAVING count(*) >= {REPEAT_MIN_COUNT}
             -- COLLATE "C" (D69) — by_module 과 같은 이유다 (D58). LIMIT 이 이 순서로 자른다.
             ORDER BY count DESC, s.root_cause COLLATE "C" ASC, s.module COLLATE "C" ASC NULLS LAST
             LIMIT {REPEAT_LIMIT}
             """,
-            {**params, "event": event, "shown": shown, "replaced": replaced},
+            {**params, "event": event, "shown": shown, "uncounted": uncounted},
         )
         repeat_causes = [
             {"module": r["module"], "root_cause": r["root_cause"], "count": r["count"]}
@@ -2100,7 +2110,7 @@ def get_event(dsn: str, event_id: int, project: object) -> dict[str, Any]:
             " WHERE id = %(id)s AND project = %(project)s",
             {"id": event_id, "project": project},
         ).fetchone()
-        heads = _heads(_event_links(cur, project)[1])
+        repeats, supersedes, _ = _event_links(cur, project)
     if row is None:
         raise NotFound(NOT_FOUND_EVENT)
 
@@ -2108,9 +2118,11 @@ def get_event(dsn: str, event_id: int, project: object) -> dict[str, Any]:
     for field in _EVENT_TIMESTAMPS:
         value = event[field]
         event[field] = value.isoformat() if value is not None else None
-    for field in EVENT_LINKS:  # D113
-        event[field] = event["payload"].pop(field, None)
-    event["superseded_by"] = heads.get(event_id)
+    for field, links in zip(EVENT_LINKS, (repeats, supersedes)):  # D113 ③
+        event[field] = links.get(event_id)
+        if event[field] is not None:  # 연결로 읽지 않은 값은 적힌 그대로 `payload` 에 남는다
+            del event["payload"][field]
+    event["superseded_by"] = _heads(supersedes).get(event_id)
     return event
 
 

@@ -212,9 +212,11 @@ def build(cfg: Config, ready: Callable[[], None] | None = None) -> MCPServer:
         related_doc_path: str | None = None,
         payload: dict[str, Any] | None = None,
         created_by: str | None = None,
-        repeats: Annotated[int | None, Field(description="같은 원인으로 먼저 났던 사건의 id")] = None,
+        # strict — SDK 의 넓힘(D42)이 `true` 를 1 로 바꾸면 엉뚱한 사건에 이어지고, 원장이라 고칠 수 없다.
+        repeats: Annotated[int | None, Field(strict=True, description="같은 원인으로 먼저 났던 사건의 id")] = None,
         supersedes: Annotated[
-            int | None, Field(description="거기 적힌 원인·조치·결정이 이제 틀린 사건의 id. repeats 와 같은 id 여도 된다")
+            int | None,
+            Field(strict=True, description="거기 적힌 원인·조치·결정이 이제 틀린 사건의 id. repeats 와 같은 id 여도 된다"),
         ] = None,
     ) -> str:
         body = {

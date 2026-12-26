@@ -688,6 +688,24 @@ def test_nothing_finds_a_function_by_string():
     assert offenders == [], offenders
 
 
+@pytest.mark.parametrize("field", ["repeats", "supersedes"])
+def test_both_faces_take_an_event_link_and_neither_widens_it(client, field):
+    """D113 ①. SDK 가 `true` 를 1 로 넓히면 엉뚱한 사건에 이어지고, 원장이라 고칠 수 없다."""
+    body = {"project": PROJECT, "kind": "incident", "title": "t", "summary": "s", "occurred_at": "2026-12-01T00:00:00Z",
+            "result": "success"}
+    first = call(client, "save_event", body)["data"]["id"]
+    later = call(client, "save_event", {**body, field: first})["data"]["id"]
+    assert call(client, "get_event", {"project": PROJECT, "event_id": later})["data"][field] == first
+    res = client.post("/v1/events", json={**body, field: first}, headers=HEADERS)
+    assert client.get(f"/v1/events/{res.json()['data']['id']}", params={"project": PROJECT}, headers=HEADERS).json()["data"][field] == first
+    total = service.event_stats(DSN, PROJECT)["total"]
+    for wrong in (True, str(first), float(first)):
+        params = {"name": "save_event", "arguments": {**body, field: wrong}}
+        assert mcpwire.result(mcpwire.post(client, "tools/call", params, client.mcp_era), client.mcp_era)["isError"] is True
+        assert client.post("/v1/events", json={**body, field: wrong}, headers=HEADERS).status_code == 422
+    assert service.event_stats(DSN, PROJECT)["total"] == total
+
+
 def test_the_mcp_face_widens_types_where_http_rejects(client):
     """D42 가 적어 둔 **의도된 비대칭**이다. 문서화된 것이므로 `다름` 을 잠근다.
 

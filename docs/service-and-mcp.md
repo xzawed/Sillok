@@ -339,9 +339,9 @@ D88 이전에 쓴 행은 빈 문자열이고, 그 판의 첫 run 이 `RULES_VERS
 
 - `repeat_causes`는 `module`까지 묶는다 — Skill의 결정 트리가 `project+module+root_cause`로 세기 때문이다.
   `root_cause`만 묶으면 `?module=` 없이 부른 결과가 그 트리와 어긋난다. `project`는 질의 파라미터이므로 항목에 넣지 않는다
-- **`repeats`로 이어진 사건은 글이 달라도 한 묶음이다** (D113). 보이는 `module`·`root_cause`는 첫 사건의 것이고, 그것이 대체됐으면 지금 따를 사건의 것이다.
-  원인을 새로 적어 대체한 사건은 앞의 것을 대신한다 — 그것의 재발이기도 하지 않으면 앞의 것은 세지 않는다. 필터는 셀 사건을 고르고 연결은 project 전체에서 읽는다
-- `root_cause`가 없는 행은 제외. **2회 이상만**, `count` 내림차순 → `root_cause` 오름차순 → `module` 오름차순(NULL 은 마지막), **최대 12개**.
+- **`repeats`·`supersedes`로 이어진 사건은 글과 `module`이 달라도 한 묶음이다** (D113). 보이는 `module`·`root_cause`는 묶음에서 대체되지 않은 것 가운데 가장 나중에 적은 원인의 것이다.
+  앞의 사건을 바로잡기만 한 사건은 같은 일을 다시 적은 것이라 세지 않는다. 필터는 셀 사건을 고르고 연결은 project 전체에서 읽는다
+- `root_cause`가 없는 행은 제외 — 원인을 적은 사건과 이어진 재발은 센다. **2회 이상만**, `count` 내림차순 → `root_cause` 오름차순 → `module` 오름차순(NULL 은 마지막), **최대 12개**.
   두 정렬 키는 `COLLATE "C"`다 — 로케일이 자르는 대상을 바꾸지 않게 (D69)
 - `module` 필터는 검색과 같은 뜻이다 — 앞뒤 공백을 벗기고, 비면 거르지 않는다 (D69). `since`는 포함이다
 - `module`이 없는 반복도 `"module": null`로 나간다. `by_module`이 NULL 키를 못 만드는 것과 다르다 — 여기는 필드다
@@ -559,7 +559,7 @@ capabilities 원본이 그것뿐이고 빈 값도 붙지 않는다 (`tests/test_
 | `search_events` | `project` · `query` · `kind` · `module` · `since` · `until` · `top_k` |
 | `get_event` | `event_id` · `project` |
 | `get_file` | `project` · `path` · `offset` |
-| `save_event` | 저장 계약의 필드 그대로 (`project`…`created_by`) |
+| `save_event` | 저장 계약의 필드 그대로 (`project`…`supersedes`). `repeats`·`supersedes`는 정수만 받는다 — SDK 가 넓혀 주지 않는다 (D113) |
 | `save_doc` | `project` · `path` · `body` · `base_hash` |
 | `event_stats` | `project` · `module` · `since` |
 | `kb_status` | `project` |
