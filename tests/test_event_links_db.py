@@ -169,14 +169,15 @@ def test_links_an_older_version_let_through_are_read_as_absent(db, junk):
     assert service.search_events(DSN, {"project": PROJECT})["results"][0]["superseded_by"] is None
 
 
+@pytest.mark.parametrize("field", ["repeats", "supersedes"])
 @pytest.mark.parametrize("cause", [None, "제 원인"])
-def test_a_link_into_another_project_shows_nothing_of_it(db, cause):
+def test_a_link_into_another_project_shows_nothing_of_it(db, cause, field):
     """옛 판은 남의 id 도 `payload` 에 담는다. 그 원인이 이 project 의 통계로 나오지 않는다 (D35)."""
     theirs = save("남의 원인", project=OTHER)
     for _ in range(2):
         mine = save(cause)
-        db.execute("UPDATE kb_events SET payload = jsonb_build_object('repeats', %s::bigint) WHERE id = %s", (theirs, mine))
-        assert service.get_event(DSN, mine, PROJECT)["repeats"] is None
+        db.execute("UPDATE kb_events SET payload = jsonb_build_object(%s::text, %s::bigint) WHERE id = %s", (field, theirs, mine))
+        assert service.get_event(DSN, mine, PROJECT)[field] is None
     assert causes() == ([] if cause is None else [(cause, 2)])
 
 
