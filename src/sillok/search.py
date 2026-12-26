@@ -26,10 +26,12 @@ ELLIPSIS = "…"
 SCORE_DIGITS = 6
 
 # --- D96 이 못 박은 값 ------------------------------------------------------
-# 정본은 adr/0001-v1-stack-decisions.md §D96 이다. 0.45 는 검증 셋으로 고른 수다 — 여기서 바꾸지 않는다.
+# 정본은 adr/0001-v1-stack-decisions.md §D96 · §D112 이다. 문턱 둘은 재서 고른 수다 — 여기서 바꾸지 않는다.
 
 TERM_MAX = 16               # 접은 낱말이 이보다 많으면 VALIDATION (D96 ②)
-COVER_MIN = 0.45            # 행이 맞힌 낱말 무게 합 ≥ 이 값 × 전체 무게 합 (D96 ④)
+COVER_MIN = 0.40            # 행이 맞힌 낱말 무게 합 ≥ 이 값 × 전체 무게 합 (D96 ④ · D112 ①)
+COVER_MANY_MIN = 0.30       # 서로 다른 낱말을 COVER_MANY_TERMS 이상 맞힌 행의 문턱 (D112 ①)
+COVER_MANY_TERMS = 3
 STRIP_ROUNDS = 3            # 조사·어미를 되풀이해 떼는 횟수 (D96 ①)
 WEIGHT_FLOOR = 300          # 무게를 셀 때 project 의 행 수는 적어도 이만큼으로 본다 (D96 ③)
 WEIGHT_DIGITS = 9           # 무게 합을 접는 자리 — 수학적으로 같은 합이 끝자리로 갈리지 않는다 (D96 ⑤)
@@ -86,8 +88,23 @@ KO_SHORT_NOUNS = frozenset(
 # 묻는 말에만 있고 문서에는 거의 없는 낱말 (D96 ①). 떼는 중에 이 꼴이 되면 더 떼지 않는다 — `누가` 는 `누` 가 되지 않는다.
 KO_QUESTION_WORDS = frozenset("어디서 어떻게 왜 무엇 뭐 뭘 무슨 어디 어느 어떤 누가 누구 언제 몇 얼마 얼마나 그 이 저 것 수 때 뭐가 것이 것도 때가 때도".split())
 
+# 영어의 기능어 (D112 ②). PostgreSQL 이 싣는 `english.stop` 그대로다 — 손으로 고르지 않는다.
+# 한글이 든 질의에서는 빼지 않는다. `AND 재현율` 의 `AND` 는 묻는 말이 아니라 찾는 말이다.
+EN_STOP_WORDS = frozenset(
+    """
+    i me my myself we our ours ourselves you your yours yourself yourselves he him his himself she her
+    hers herself it its itself they them their theirs themselves what which who whom this that these
+    those am is are was were be been being have has had having do does did doing a an the and but if or
+    because as until while of at by for with about against between into through during before after
+    above below to from up down in out on off over under again further then once here there when where
+    why how all any both each few more most other some such no nor not only own same so than too very s
+    t can will just don should now
+    """.split()
+)
+
 # tsquery 글의 렉심 하나 — 따옴표 안이고 `''` 는 따옴표 하나다. 연산자를 찾기 전에 이것을 지운다.
 _TSQUERY_LEXEME = re.compile(r"'(?:[^']|'')*'")
+_HANGUL = re.compile("[가-힣]")
 
 
 def strip_tail(lexeme: str) -> str:
@@ -136,13 +153,15 @@ class Term:
 def query_terms(lexemes: list[str]) -> list[Term]:
     """질의의 렉심 → 낱말 (D96 ①). 순서를 지키며 겹치는 것을 접는다.
 
-    의문사와 꼬리만으로 된 것은 빼되, 다 빠지면 그대로 둔다 — `어디` 만 묻는 질의를 0건이 아니라 그 낱말로 찾는다.
+    의문사와 꼬리만으로 된 것, 한글이 없는 질의의 영어 기능어(D112 ②)는 빼되, 다 빠지면 그대로 둔다 —
+    `어디` 만 묻는 질의를 0건이 아니라 그 낱말로 찾는다.
     """
     folded: dict[str, list[str]] = {}
     for lexeme in lexemes:
         folded.setdefault(strip_tail(lexeme), []).append(lexeme)
     terms = [Term(text, tuple(raw)) for text, raw in folded.items()]
-    return [term for term in terms if not _says_nothing(term)] or terms
+    stop = frozenset() if any(_HANGUL.search(lexeme) for lexeme in lexemes) else EN_STOP_WORDS
+    return [term for term in terms if term.text not in stop and not _says_nothing(term)] or terms
 
 
 def _says_nothing(term: Term) -> bool:

@@ -1443,11 +1443,13 @@ def _cover_params(terms: list[search.Term]) -> dict[str, Any]:
         "exact": [search.exact_lexemes(term) for term in terms],
         "any": " | ".join(prefixed),
         "cover": search.COVER_MIN,
+        "cover_many": search.COVER_MANY_MIN,
+        "many": search.COVER_MANY_TERMS,
         "floor": search.WEIGHT_FLOOR,
     }
 
 
-# D96 ③④. 무게와 덮은 무게를 세는 공통 꼴. `{source}` 는 후보 행을 내는 SELECT 이고 `id` · `tsv` · `keep` 을 낸다.
+# D96 ③④ · D112 ①. 무게와 덮은 무게를 세는 공통 꼴. `{source}` 는 후보 행을 내는 SELECT 이고 `id` · `tsv` · `keep` 을 낸다.
 # - 후보는 OR 에 걸리는 행 전부다 — 낱말마다 GIN 을 따로 타면 흔한 낱말이 같은 행을 낱말 수만큼 다시 읽는다.
 # - `df` 와 `N` 은 project 전체에서 센다. 필터(`keep`)는 무게를 바꾸지 않는다.
 # - `N` 의 바닥(`floor`)은 행이 적은 project 에서 "없는 낱말" 하나가 있는 낱말을 덮어 버리지 않게 한다.
@@ -1464,14 +1466,17 @@ _COVER_CTE = f"""
         FROM t CROSS JOIN ({{total}}) AS n(n) LEFT JOIN m ON m.i = t.i
         GROUP BY t.i, n.n),
     covered AS (
-        SELECT m.id, round(sum(w.w ORDER BY w.i)::numeric, {search.WEIGHT_DIGITS}) AS covered,
+        SELECT m.id, count(*) AS matched, round(sum(w.w ORDER BY w.i)::numeric, {search.WEIGHT_DIGITS}) AS covered,
                round(coalesce(sum(w.w ORDER BY w.i) FILTER (WHERE m.exact), 0)::numeric, {search.WEIGHT_DIGITS}) AS exactly
         FROM m JOIN w ON w.i = m.i GROUP BY m.id),
     hit AS (
         SELECT cand.*, covered.covered, covered.exactly, ts_rank(cand.tsv, %(any)s::tsquery, 1) AS tr
         FROM cand JOIN covered ON covered.id = cand.id
         WHERE cand.keep
-          AND covered.covered >= round((%(cover)s * (SELECT sum(w.w ORDER BY w.i) FROM w))::numeric, {search.WEIGHT_DIGITS}))
+          -- D112 ①. 낱말 여럿이 한 행에 같이 나오면 문턱이 낮다. `m` 은 낱말마다 한 행이라 count 가 맞힌 낱말 수다.
+          AND covered.covered >= round(
+              (CASE WHEN covered.matched >= %(many)s THEN %(cover_many)s ELSE %(cover)s END
+               * (SELECT sum(w.w ORDER BY w.i) FROM w))::numeric, {search.WEIGHT_DIGITS}))
 """
 
 
@@ -1615,7 +1620,7 @@ def search_docs(dsn: str, body: dict[str, Any], *, client: str = "http") -> dict
     """문서 검색 (D33 · D86). 빈 결과는 오류가 아니다 — 200 에 `{"results": []}` 다 (D21).
 
     **키워드 팔 하나다 (D86).** 벡터 팔은 없다 — 점수는 한 목록 위의 RRF 라 키 없던 설치의 값 그대로다.
-    그 팔은 AND 가 아니라 덮음 규칙이다 (D96) — 빈 결과는 "질의 무게의 45% 를 덮는 청크가 없다" 이다.
+    그 팔은 AND 가 아니라 덮음 규칙이다 (D96) — 빈 결과는 "질의 무게의 문턱(D112)을 넘은 청크가 없다" 이다.
 
     `client` 는 **키워드 전용**이다 (D49). 값은 `http`·`mcp` 둘뿐이고 검증하지 않는다 —
     클라이언트 입력이 아니라 호출자가 자기를 밝히는 값이다.

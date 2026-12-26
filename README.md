@@ -581,7 +581,9 @@ anything under a `history`, `plans`, `releases` or `reports` folder, or with `st
 
 A query does not require every word.
 Korean particles and endings are stripped from each word, words match by prefix,
-and only rows that cover 45% of the query's weight come back — rarer words weigh more (D96).
+and only rows that cover 40% of the query's weight come back — rarer words weigh more (D96, D112).
+A row that matches three or more different words needs 30%.
+A query with no Korean in it drops English function words such as `the` and `does`.
 A question can work as a query, though a few keywords find more,
 and a topic missing from the index usually returns no rows.
 If nothing comes back, try again with the one word that matters most.

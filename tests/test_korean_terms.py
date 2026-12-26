@@ -167,6 +167,20 @@ def test_question_words_are_dropped_unless_they_are_all_there_is():
     assert _texts(["어디", "왜"]) == ["어디", "왜"]
 
 
+@pytest.mark.parametrize(
+    ("lexemes", "kept"),
+    [
+        (["how", "does", "the", "ingest", "skip", "a", "commit"], ["ingest", "skip", "commit"]),
+        (["and", "재현율"], ["and", "재현율"]),  # 한글이 든 질의의 영어 낱말은 찾는 말이다
+        (["not", "in"], ["not", "in"]),  # 다 빠지면 그대로 둔다
+        (["theme", "island"], ["theme", "island"]),  # 머리가 같을 뿐인 낱말은 기능어가 아니다
+    ],
+)
+def test_english_function_words_are_dropped_from_a_query_without_hangul(lexemes, kept):
+    """D112 ②. 두면 문서에 드문 `does` 가 핵심 낱말보다 무겁고, 문장 하나가 열여섯 낱말 상한을 넘는다."""
+    assert _texts(lexemes) == kept
+
+
 def test_query_terms_fold_duplicates_after_stripping():
     """겹침은 떼고 나서 접는다 — `백업 백업을 백업은` 은 낱말 하나다 (D96 ② 가 세는 단위)."""
     assert search.query_terms(["백업", "백업을", "백업은", "방법"]) == [
@@ -236,9 +250,10 @@ def test_phrases_and_quoted_lexemes_are_not_operators(query, websearch):
 
 
 def test_the_pinned_values():
-    """정본은 ADR D96 이다. 바꾸려면 ADR 을 먼저 고친다."""
+    """정본은 ADR D96 · D112 다. 바꾸려면 ADR 을 먼저 고친다."""
     assert search.TERM_MAX == 16
-    assert search.COVER_MIN == 0.45
+    assert search.COVER_MIN == 0.40
+    assert (search.COVER_MANY_MIN, search.COVER_MANY_TERMS) == (0.30, 3)
     assert search.STRIP_ROUNDS == 3
     assert search.WEIGHT_FLOOR == 300
     assert search.WEIGHT_DIGITS == 9
