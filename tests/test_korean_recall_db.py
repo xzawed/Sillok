@@ -78,12 +78,16 @@ def _expected(db, query, *, doc_type=None):
     df = {i: sum(1 for r in rows if i in r["hits"]) for i in range(1, len(terms) + 1)}
     w = {i: math.log((max(n, search.WEIGHT_FLOOR) + 1) / (df[i] + 0.5)) for i in df}
     total = sum(w.values())
+
+    def least(hits):  # D112 ①
+        return search.COVER_MANY_MIN if len(hits) >= search.COVER_MANY_TERMS else search.COVER_MIN
+
     return {
         r["path"]
         for r in rows
         if r["hits"]
         and (doc_type is None or r["doc_type"] == doc_type)
-        and sum(w[i] for i in r["hits"]) >= search.COVER_MIN * total
+        and sum(w[i] for i in r["hits"]) >= least(r["hits"]) * total
     }
 
 
@@ -131,7 +135,8 @@ def test_a_question_finds_its_section(corpus):
 
 @pytest.mark.parametrize(
     "query",
-    ["백업 방법", "덤프 백업", "원장 백업", "백업 포트", "원장", "역할 권한 원장", "쿠버네티스 파드 재시작", "백업 쿠버네티스", "검색 순위 키워드"],
+    ["백업 방법", "덤프 백업", "원장 백업", "백업 포트", "원장", "역할 권한 원장", "쿠버네티스 파드 재시작", "백업 쿠버네티스", "검색 순위 키워드",
+     "원장 백업 덤프 쿠버네티스 파드 재시작 결제"],
 )
 def test_hits_match_the_rule_computed_apart(corpus, db, query):
     """히트 집합이 D96 ③④ 를 따로 센 값과 같다 — 부분 일치가 나오고(`백업 포트`) 색인 밖 주제는 빈다."""
@@ -144,16 +149,16 @@ def test_an_off_topic_query_is_empty(corpus):
 
 
 def test_a_missing_term_outweighs_a_present_one(clean, db):
-    """어디에도 없는 낱말이 가장 무겁다 (D96 ③) — 두 행에 있는 낱말 하나로는 없는 낱말 하나를 이기지 못한다."""
-    for i in range(2):
+    """어디에도 없는 낱말이 가장 무겁다 (D96 ③) — 네 행에 있는 낱말 하나로는 없는 낱말 하나를 이기지 못한다."""
+    for i in range(4):
         _add_event(db, f"백업 이야기 {i}")
     assert events({"query": "백업 쿠버네티스"}) == []
-    assert len(events({"query": "백업"})) == 2, "대조: 백업 하나로는 찾는다"
+    assert len(events({"query": "백업"})) == 4, "대조: 백업 하나로는 찾는다"
 
 
 def test_a_small_project_still_finds_by_one_of_two_words(clean, db):
     """행이 적은 project 도 두 낱말 가운데 하나를 맞힌 하나뿐인 행을 낸다 (D96 ③ 의 바닥).
-    바닥이 없으면 행이 약 209 에 못 미치는 동안 0건이다 — 새 project 의 문장 질의가 거의 다 그렇다."""
+    바닥이 없으면 행이 적은 동안 0건이다 — 새 project 의 문장 질의가 거의 다 그렇다."""
     hit = _add_event(db, "백업 절차를 정했다")
     for i in range(5):
         _add_event(db, f"다른 이야기 {i}")
@@ -283,9 +288,9 @@ def test_the_pool_is_cut_by_ts_rank(tmp_path, clean):
 
 
 def test_the_floor_is_not_a_ceiling(clean, db):
-    """300 은 바닥이다 (D96 ③) — 행이 그보다 많으면 실제 수로 센다. 네 행에 있는 낱말 하나와 한 행에 있는 낱말 하나의
-    질의는 행이 약 630 을 넘어야 앞의 낱말만으로 0.45 를 덮는다."""
-    common = [_add_event(db, f"알파낱말 {i}") for i in range(4)]
+    """300 은 바닥이다 (D96 ③) — 행이 그보다 많으면 실제 수로 센다. 아홉 행에 있는 낱말 하나와 한 행에 있는 낱말 하나의
+    질의는 행이 약 380 을 넘어야 앞의 낱말만으로 0.40 을 덮는다."""
+    common = [_add_event(db, f"알파낱말 {i}") for i in range(9)]
     rare = _add_event(db, "베타낱말")
     assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "전제: 적을 때는 못 미친다"
     many = (
@@ -295,12 +300,12 @@ def test_the_floor_is_not_a_ceiling(clean, db):
     db.execute(many, (OTHER, "베타낱말 "))  # `N` 에도 `df` 에도 들어오지 않아야 한다
     assert [r["id"] for r in events({"query": "알파낱말 베타낱말"})] == [rare], "다른 project 의 행은 세지 않는다"
     db.execute(many, (PROJECT, "다른 이야기 "))
-    assert {r["id"] for r in events({"query": "알파낱말 베타낱말"})} == {rare, *common}
+    assert {r["id"] for r in events({"query": "알파낱말 베타낱말", "top_k": 12})} == {rare, *common}
 
 
 def test_other_projects_do_not_change_document_weights(tmp_path, clean, db):
     """문서의 `N` · `df` 도 그 project 의 청크만 센다 (D96 ③) — 한 DB 를 여러 저장소가 같이 쓴다 (D89)."""
-    files = {f"docs/a{i}.md": ("other", f"# 가{i}\n\n알파낱말 {i}\n") for i in range(4)}
+    files = {f"docs/a{i}.md": ("other", f"# 가{i}\n\n알파낱말 {i}\n") for i in range(9)}
     _index(tmp_path, {**files, "docs/b.md": ("other", "# 나\n\n베타낱말\n")})
     many = (
         "INSERT INTO kb_chunks (document_id, chunk_idx, content) SELECT id, 1000 + g, %s || g"
@@ -310,16 +315,48 @@ def test_other_projects_do_not_change_document_weights(tmp_path, clean, db):
     db.execute(many, ("베타낱말 ", OTHER))
     assert [r["path"] for r in docs({"query": "알파낱말 베타낱말"})] == ["docs/b.md"]
     db.execute(many, ("다른 이야기 ", PROJECT))
-    assert len(docs({"query": "알파낱말 베타낱말"})) == 5, "대조: 같은 수가 이 project 에 있으면 문턱을 넘는다"
+    assert len(docs({"query": "알파낱말 베타낱말"})) == 10, "대조: 같은 수가 이 project 에 있으면 문턱을 넘는다"
 
 
 def test_the_weight_adds_a_half_to_the_row_count(clean, db):
-    """무게의 분모는 `df + 0.5` 다 (D96 ③). 없는 낱말 둘 · 한 행의 낱말 · 두 행의 낱말로 된 질의에서 있는 둘은 0.441 만 덮는다 —
-    1 을 더했다면 0.457 로 문턱을 넘는다."""
-    _add_event(db, "감마낱말 델타낱말")
-    _add_event(db, "델타낱말")
+    """무게의 분모는 `df + 0.5` 다 (D96 ③). 없는 낱말 둘과 네 행에 있는 낱말 둘로 된 질의에서 있는 둘은 0.396 만 덮는다 —
+    1 을 더했다면 0.418 로 문턱을 넘는다."""
+    for i in range(4):
+        _add_event(db, f"감마낱말 델타낱말 {i}")
     assert events({"query": "카타낱말 파하낱말 감마낱말 델타낱말"}) == []
     assert events({"query": "카타낱말 감마낱말 델타낱말"}), "대조: 없는 낱말이 하나면 덮는다"
+
+
+def test_three_words_together_need_less_of_the_query(clean, db):
+    """D112 ①. 서로 다른 낱말 셋이 한 행에 있으면 0.30 이면 된다 — 없는 낱말이 다섯이면 0.332, 여섯이면 0.293 이다."""
+    hit = _add_event(db, "가갸낱말 나냐낱말 다댜낱말")
+    missing = [f"없는{c}{c}" for c in "각낙닥락막박"]
+    query = "가갸낱말 나냐낱말 다댜낱말 " + " ".join(missing[:5])
+    assert [r["id"] for r in events({"query": query})] == [hit]
+    assert events({"query": f"{query} {missing[5]}"}) == []
+
+
+def test_two_words_do_not_pass_the_lower_bar_however_often_they_repeat(clean, db):
+    """D112 ①. 세는 것은 서로 다른 낱말이다. 둘은 0.356 을 덮어도 0.40 에 못 미쳐 나오지 않는다."""
+    _add_event(db, "가갸낱말 나냐낱말 가갸낱말 나냐낱말")
+    assert events({"query": "가갸낱말 나냐낱말 없는각각 없는낙낙 없는닥닥"}) == []
+    assert events({"query": "가갸낱말 나냐낱말 없는각각 없는낙낙"}), "대조: 0.453 이면 나온다"
+
+
+def test_the_english_function_words_are_the_ones_postgres_ships(db):
+    """D112 ②. 목록은 PostgreSQL 의 `english.stop` 이다 — 사전이 버리는 낱말인지 하나씩 묻는다."""
+    kept = db.execute(
+        "SELECT w FROM unnest(%s::text[]) AS w WHERE ts_lexize('english_stem', w) IS DISTINCT FROM '{}'",
+        (sorted(search.EN_STOP_WORDS),),
+    ).fetchall()
+    assert kept == []
+
+
+def test_a_long_english_sentence_is_a_query(tmp_path, clean):
+    """D112 ②. 상한 열여섯은 기능어를 뺀 뒤에 센다 — 전에는 이 문장이 `VALIDATION` 이었다."""
+    _index(tmp_path, {"docs/port.md": ("other", "# Port\n\nThe service listens on a loopback port.\n")})
+    query = "Which of the ports does the service listen on, and is it the same one when it is not on a loopback?"
+    assert [r["path"] for r in docs({"query": query})] == ["docs/port.md"]
 
 
 def test_a_word_as_written_counts_as_exact(clean, db):
